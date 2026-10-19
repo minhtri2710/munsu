@@ -781,6 +781,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
 | `munsu ls [<id>[/<seat>]] [--json]` | task tree, rounds, unacked, attention, fence, plugin status; a seat's screen |
 | `munsu attach <id>/<seat>` | take over a seat |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`) |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify` | adapters and live passes |
@@ -790,13 +791,17 @@ enabled list. A plugin on both lists runs once, at its global position.
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
 resets the fresh-retry count and refuses readers of an ended round and absent readers.
 
+**`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
+the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
+`ls`.
+
 Plugins add their own commands, for example a forge plugin's `merge`. `exec-seat` and
 `plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
 `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
 
 Dependencies: `cobra`, `charm.land/lipgloss/v2`, `charm.land/huh/v2` (the `init` prompts on a
-TTY), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
+TTY), `charm.land/bubbletea/v2` (`dashboard`), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
 `Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`.
 
 The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
@@ -830,9 +835,9 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 Lines are production code. Each PR reports `wc -l`, and an overrun of more than 25% goes to
 the council.
 
-| cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total |
-|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 1700 | 1300 | 700 | 200 | 925 | 400 | 800 | 200 | 7225 |
+| cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total | dashboard |
+|---|---|---|---|---|---|---|---|---|---|---|
+| 1000 | 1700 | 1300 | 700 | 200 | 925 | 400 | 800 | 200 | 7225 | 700 |
 
 Plugin budgets live in their own specs.
 
@@ -859,6 +864,8 @@ Core:
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL)`: the core budget
   is 7225, rebalanced from 6600 by measured size (task 1700, pane 700, worktree 200, harness
   925, plugin 800, store 200).
+- `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
+  `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
   the rank theme and the default `labels: {lead: general}`.
 - `Words: Human, typed, 2026-10-19: "General = lead, giám sát trực tiếp soldier"` and

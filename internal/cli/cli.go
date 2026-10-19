@@ -77,7 +77,7 @@ func (a *app) root() *cobra.Command {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.reviewCmd(), a.restartCmd(),
-		a.stopCmd(), a.lsCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.execSeatCmd())
 	return root
 }

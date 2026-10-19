@@ -396,3 +396,21 @@ func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
 		})
 	}
 }
+
+// TestDashboardPaths: off a TTY dashboard prints the ls snapshot; its keys run the real
+// commands with their output discarded.
+func TestDashboardPaths(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	if code := r.run("dashboard"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	golden(t, "ls.json.golden", strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
+	r.out.Reset()
+	if err := r.a.quiet("send", "fix.login/soldier-1", "hi", "--dry-run"); err != nil || r.out.Len() != 0 || r.ensured != 0 {
+		t.Errorf("quiet send: %v, out %q, ensured %d", err, r.out.String(), r.ensured)
+	}
+	if err := r.a.quiet("restart", "fix.login/soldier-9"); err == nil || !strings.Contains(err.Error(), "soldier-9") {
+		t.Errorf("quiet restart of a missing seat: %v", err)
+	}
+}
