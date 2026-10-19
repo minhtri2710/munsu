@@ -1,0 +1,347 @@
+package harness
+
+import (
+	"bytes"
+	"context"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+//go:embed builtin
+var builtin embed.FS
+
+// Codes is the closed set of attention codes (§7).
+var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
+	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable"}
+
+var probes = []string{"claude-config", "pi-agent"}
+
+type Adapter struct {
+	Name          string
+	VersionCmd    []string `yaml:"version_cmd"`
+	MinVersion    string   `yaml:"min_version"`
+	Command       []string
+	SessionNew    []string `yaml:"session_new"`
+	SessionResume []string `yaml:"session_resume"`
+	Approval      []string
+	DenyTools     []string `yaml:"deny_tools"`
+	Isolate       Isolate
+	Args          []string
+	PromptArg     []string          `yaml:"prompt_arg"`
+	EnvVars       map[string]string `yaml:"env"`
+	EnvPass       []string          `yaml:"env_pass"`
+	ReadyMarkers  []string          `yaml:"ready"`
+	Composer      Composer
+	Markers       map[string][]string `yaml:"attention"`
+	ConfigDir     []ConfigDir         `yaml:"config_dir"`
+
+	assets fs.FS
+}
+
+type Isolate struct {
+	Argv  []string
+	Plant string
+	Env   map[string]string
+}
+
+type Composer struct {
+	Border         string
+	Empty, Pending []string
+}
+
+type ConfigDir struct {
+	Env, From, Probe string
+	Link             []string
+}
+
+// Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
+func Load(name, userDir string) (*Adapter, error) {
+	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
+		return nil, fmt.Errorf("unknown harness %q", name)
+	}
+	data, err := os.ReadFile(filepath.Join(userDir, name+".yaml"))
+	if errors.Is(err, fs.ErrNotExist) {
+		data, err = builtin.ReadFile("builtin/" + name + ".yaml")
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("unknown harness %q", name)
+		}
+	}
+	if err != nil {
+		return nil, err
+	}
+	a := &Adapter{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(a); err != nil {
+		return nil, fmt.Errorf("harness %s: %w", name, err)
+	}
+	if a.Name != name {
+		return nil, fmt.Errorf("harness %s: file names %q", name, a.Name)
+	}
+	if len(a.Command) == 0 || len(a.VersionCmd) == 0 {
+		return nil, fmt.Errorf("harness %s: command and version_cmd are required", name)
+	}
+	for code := range a.Markers {
+		if !slices.Contains(Codes, code) {
+			return nil, fmt.Errorf("harness %s: unknown attention code %q", name, code)
+		}
+	}
+	for _, c := range a.ConfigDir {
+		if c.Probe != "" && !slices.Contains(probes, c.Probe) {
+			return nil, fmt.Errorf("harness %s: unknown probe %q", name, c.Probe)
+		}
+	}
+	a.assets, _ = fs.Sub(builtin, "builtin/assets")
+	return a, nil
+}
+
+// Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets and config dirs go.
+type Spawn struct {
+	Session, Cwd, Prompt, CfgDir string
+	Resume, Isolate              bool
+	RoleArgs                     []string
+}
+
+var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
+
+type expander struct {
+	a      *Adapter
+	s      Spawn
+	assets []string
+	err    error
+}
+
+// expand substitutes placeholders in one template token. Values are never re-scanned.
+func (x *expander) expand(tmpl string) string {
+	return placeholder.ReplaceAllStringFunc(tmpl, func(m string) string {
+		sub := placeholder.FindStringSubmatch(m)
+		v, err := x.value(sub[1], sub[2] != "", strings.TrimPrefix(sub[2], ":"))
+		if err != nil && x.err == nil {
+			x.err = fmt.Errorf("harness %s: %s: %w", x.a.Name, m, err)
+		}
+		return v
+	})
+}
+
+func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
+	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt}
+	if v, ok := plain[kind]; ok && !hasArg {
+		if v == "" {
+			return "", errors.New("no value")
+		}
+		return v, nil
+	}
+	if x.s.CfgDir == "" && (kind == "dir" || kind == "asset") {
+		return "", errors.New("no cfg dir")
+	}
+	switch {
+	case kind == "dir" && hasArg:
+		n, err := strconv.Atoi(arg)
+		if err != nil || n < 0 || n >= len(x.a.ConfigDir) {
+			return "", errors.New("no such config_dir entry")
+		}
+		return x.dir(n), nil
+	case kind == "asset" && hasArg:
+		name := strings.TrimSuffix(arg, "/")
+		if _, err := fs.Stat(x.a.assets, name); err != nil {
+			return "", errors.New("no such asset")
+		}
+		x.assets = append(x.assets, name)
+		return filepath.Join(x.s.CfgDir, name), nil
+	}
+	return "", errors.New("unknown placeholder")
+}
+
+func (x *expander) dir(n int) string { return filepath.Join(x.s.CfgDir, x.a.ConfigDir[n].Env) }
+
+func (x *expander) all(tmpls []string) []string {
+	out := make([]string, len(tmpls))
+	for i, t := range tmpls {
+		out[i] = x.expand(t)
+	}
+	return out
+}
+
+// Argv builds the §7 order: command, session flags, approval, deny_tools, isolate.argv,
+// args, the role's args, prompt_arg. Role args are taken literally.
+func (a *Adapter) Argv(s Spawn) ([]string, error) {
+	x := &expander{a: a, s: s}
+	return x.argv(), x.err
+}
+
+func (x *expander) argv() []string {
+	a := x.a
+	session := a.SessionNew
+	if x.s.Resume {
+		session = a.SessionResume
+	}
+	var iso []string
+	if x.s.Isolate {
+		iso = a.Isolate.Argv
+	}
+	out := x.all(slices.Concat(a.Command, session, a.Approval, a.DenyTools, iso, a.Args))
+	out = append(out, x.s.RoleArgs...)
+	return append(out, x.all(a.PromptArg)...)
+}
+
+// Env returns the adapter's env, env_pass from this process, isolate env, and the
+// config_dir variables with their probe's env.
+func (a *Adapter) Env(s Spawn) (map[string]string, error) {
+	x := &expander{a: a, s: s}
+	return x.env(), x.err
+}
+
+func (x *expander) env() map[string]string {
+	env := map[string]string{}
+	for k, v := range x.a.EnvVars {
+		env[k] = x.expand(v)
+	}
+	for _, k := range x.a.EnvPass {
+		if v, ok := os.LookupEnv(k); ok {
+			env[k] = v
+		}
+	}
+	if x.s.Isolate {
+		for k, v := range x.a.Isolate.Env {
+			env[k] = x.expand(v)
+		}
+	}
+	for i, c := range x.a.ConfigDir {
+		if x.s.CfgDir == "" {
+			x.err = errors.New("no cfg dir")
+			break
+		}
+		env[c.Env] = x.dir(i)
+		if c.Probe == "claude-config" {
+			// Names the Human's keychain item: empty for the default login.
+			env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = os.Getenv(c.Env)
+		}
+	}
+	return env
+}
+
+const bottomLines = 12
+
+// bottom returns the last 12 lines after trailing blank lines.
+func bottom(lines []string) []string {
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
+	}
+	return lines[max(0, len(lines)-bottomLines):]
+}
+
+func anyMarker(lines, markers []string) bool {
+	for _, l := range bottom(lines) {
+		for _, m := range markers {
+			if m != "" && strings.Contains(l, m) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Window is a seat's attention window: open from spawn until the first hook state,
+// ready match or ack, and open again at exit (§7).
+type Window struct{ Hooked, Ready, Acked, Exited bool }
+
+func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
+
+func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
+	if !w.open() {
+		return "", false
+	}
+	for _, code := range Codes {
+		if anyMarker(screen, a.Markers[code]) {
+			return code, true
+		}
+	}
+	return "", false
+}
+
+func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
+
+type Busy int
+
+const (
+	Unknown Busy = iota
+	Working
+	Idle
+)
+
+// ParseBusy reads rw/busy, "gen=<n> state=busy|idle". A foreign gen or bad data is Unknown.
+func ParseBusy(data []byte, gen int) Busy {
+	f := strings.Fields(string(data))
+	if len(f) != 2 || f[0] != "gen="+strconv.Itoa(gen) {
+		return Unknown
+	}
+	switch f[1] {
+	case "state=busy":
+		return Working
+	case "state=idle":
+		return Idle
+	}
+	return Unknown
+}
+
+var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
+
+// Version runs version_cmd and returns the first dotted number it prints.
+func (a *Adapter) Version() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, a.VersionCmd[0], a.VersionCmd[1:]...).Output()
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", strings.Join(a.VersionCmd, " "), err)
+	}
+	v := versionRe.FindString(string(out))
+	if v == "" {
+		return "", fmt.Errorf("%s printed no version", strings.Join(a.VersionCmd, " "))
+	}
+	return v, nil
+}
+
+// Check is the §7 start gate: it refuses a version below min_version or a harness with
+// no live pass, and warns when the only pass is at another version.
+func (a *Adapter) Check(v *Verified, version, provider, level string) (warn string, err error) {
+	if a.MinVersion != "" && older(version, a.MinVersion) {
+		return "", fmt.Errorf("%s %s is below min_version %s; upgrade %s", a.Name, version, a.MinVersion, a.Name)
+	}
+	ok, other := v.Pass(a.Name, version, provider, level)
+	switch {
+	case ok:
+		return "", nil
+	case other:
+		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run munsu harness verify %s", a.Name, version, a.Name), nil
+	}
+	return "", fmt.Errorf("%s has no live pass for %s at level %s; run munsu harness verify %s", a.Name, provider, level, a.Name)
+}
+
+func older(v, min string) bool {
+	a, b := strings.Split(v, "."), strings.Split(min, ".")
+	for i := range max(len(a), len(b)) {
+		x, y := 0, 0
+		if i < len(a) {
+			x, _ = strconv.Atoi(a[i])
+		}
+		if i < len(b) {
+			y, _ = strconv.Atoi(b[i])
+		}
+		if x != y {
+			return x < y
+		}
+	}
+	return false
+}
