@@ -291,6 +291,12 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err != nil {
 		return err
 	}
+	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
+	if _, dyn := t.Dynamic[name]; dyn && s.Retired {
+		if err := t.full(); err != nil {
+			return err
+		}
+	}
 	if r.Access == "read" {
 		v, err := store.ReadNoFollow(t.seatDir(name, "verdict"), 1<<10)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {

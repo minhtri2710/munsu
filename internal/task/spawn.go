@@ -37,6 +37,89 @@ var (
 	identWait = 10 * time.Second
 )
 
+// Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
+// requesting seat, whose can_spawn grant the watcher has checked. The seat is recorded before
+// it spawns, so a failed spawn is retried by resuming.
+func Spawn(e Env, id, role, text, by string) (string, error) {
+	if err := checkID(id); err != nil {
+		return "", err
+	}
+	lk, err := store.LockTasks(e.Home, []string{id})
+	if err != nil {
+		return "", err
+	}
+	defer lk.Unlock()
+	t, err := Load(e, id)
+	if err != nil {
+		return "", err
+	}
+	r, ok := t.Layout.Roles[role]
+	lim, next := t.Layout.Limits, r.Count
+	for s := range t.Dynamic {
+		if i, err := strconv.Atoi(strings.TrimPrefix(s, role+"-")); err == nil {
+			next = max(next, i)
+		}
+	}
+	depth, full := t.Dynamic[by]+1, t.full()
+	switch {
+	case !ok:
+		return "", fmt.Errorf("layout %s has no role %s; spawn one of its roles", t.Layout.Name, role)
+	case r.Access == "read" || r.HandIn:
+		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
+	case lim.MaxSeats == 0:
+		return "", fmt.Errorf("layout %s sets no max_seats, so it spawns no seat; set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name, t.Layout.Name)
+	case full != nil:
+		return "", full
+	case depth > lim.MaxDepth:
+		return "", fmt.Errorf("a seat spawned by %s would be at spawn depth %d, past max_depth %d; ask the lead to spawn it", by, depth, lim.MaxDepth)
+	}
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return "", fmt.Errorf("pane host missing: %w", err)
+	}
+	seat := fmt.Sprintf("%s-%d", role, next+1)
+	s := &Seat{Role: role}
+	if err := os.MkdirAll(t.seatDir(seat), 0o700); err != nil {
+		return "", err
+	}
+	if text != "" {
+		brief, err := os.ReadFile(filepath.Join(t.dir, "brief.md"))
+		if err == nil {
+			s.Brief = t.seatDir(seat, "brief.md")
+			err = store.WriteFile(s.Brief, append(brief, "\n"+text+"\n"...), 0o600)
+		}
+		if err != nil {
+			return "", err
+		}
+	}
+	if t.Dynamic == nil {
+		t.Dynamic = map[string]int{}
+	}
+	t.Dynamic[seat] = depth
+	if err := cmp.Or(t.save(), store.WriteYAML(t.seatDir(seat, "seat.yaml"), s)); err != nil {
+		return "", err
+	}
+	if err := t.spawn(e, host, seat, false); err != nil {
+		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
+	}
+	return seat, nil
+}
+
+// full refuses one more live seat when the layout's slots and the live dynamic seats fill
+// max_seats. A dynamic seat whose seat.yaml cannot be read counts as live.
+func (t *Task) full() error {
+	used := t.Layout.Slots()
+	for s := range t.Dynamic {
+		if st, err := t.seat(s); err != nil || !st.Retired {
+			used++
+		}
+	}
+	if used >= t.Layout.Limits.MaxSeats {
+		return fmt.Errorf("%d seats fill max_seats %d; retire one with munsu stop %s --seat S", used, t.Layout.Limits.MaxSeats, t.ID)
+	}
+	return nil
+}
+
 // spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is
 // never respawned.
 func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
@@ -225,6 +308,13 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
 	} else {
 		s.Branch = spec.Branch
+		// A worker's branch forks from the hand-in seat's (§4 Branches), which spawns first. A
+		// harness verify task has writers and no hand-in seat.
+		if hs := t.HandinSeat(); !r.HandIn && hs != "" {
+			if spec.Base, err = t.Tip(e, hs); err != nil {
+				return fmt.Errorf("seat %s/%s forks from the hand-in seat's branch: %w", t.ID, name, err)
+			}
+		}
 	}
 	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
 		return err
@@ -287,7 +377,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		env[k] = v
 	}
 	env["MUNSU_TASK"], env["MUNSU_SEAT"], env["MUNSU_GEN"] = t.ID, name, strconv.Itoa(s.Gen)
-	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = filepath.Join(t.dir, "brief.md"), filepath.Join(t.dir, "roles", s.Role+".md")
+	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = cmp.Or(s.Brief, filepath.Join(t.dir, "brief.md")), filepath.Join(t.dir, "roles", s.Role+".md")
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
