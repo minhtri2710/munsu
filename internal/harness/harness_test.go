@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,7 +27,11 @@ func load(t *testing.T, name string) *Adapter {
 func userAdapter(t *testing.T, name, body string) (*Adapter, error) {
 	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, name+".yaml"), []byte(body), 0o600); err != nil {
+	path := filepath.Join(dir, name+".yaml")
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	return Load(name, dir)
@@ -143,8 +148,12 @@ func TestLoad(t *testing.T) {
 		{"unknown probe", "fake", base + "config_dir: [{env: E, from: /x, probe: codex-trust}]\n", `unknown probe "codex-trust"`},
 		{"name matches file", "fake", base, ""},
 		{"name differs from file", "other", base, `file names "fake"`},
-		{"command present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
+		{"name with a path, file on disk", "sub/fake", "name: sub/fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness "sub/fake"`},
+		{"dot-prefixed name, file on disk", ".fake", "name: .fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness ".fake"`},
+		{"inner dot in name, file on disk", "fa.ke", "name: fa.ke\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
+		{"command and version_cmd present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "command and version_cmd are required"},
+		{"version_cmd missing", "fake", "name: fake\ncommand: [fake]\n", "command and version_cmd are required"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,7 +163,7 @@ func TestLoad(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"codex", "../claude", ".hidden", ""} {
+	for _, name := range []string{"codex", ""} {
 		if _, err := Load(name, t.TempDir()); err == nil || !strings.Contains(err.Error(), "unknown harness") {
 			t.Fatalf("Load(%q) err = %v", name, err)
 		}
@@ -434,6 +443,34 @@ func TestPreparePi(t *testing.T) {
 	}
 	if env, _ := a.Env(s); env["PI_CODING_AGENT_DIR"] != dir {
 		t.Fatalf("env = %v", env)
+	}
+}
+
+func TestEnvPassAndIsolate(t *testing.T) {
+	t.Setenv("FAKE_PASS", "human")
+	t.Setenv("FAKE_UNSET", "")
+	os.Unsetenv("FAKE_UNSET")
+	a, err := userAdapter(t, "fake", `name: fake
+version_cmd: [fake]
+command: [fake]
+env: {FAKE_ENV: "{cwd}"}
+env_pass: [FAKE_PASS, FAKE_UNSET]
+isolate: {env: {FAKE_ISO: "{cwd}/iso"}}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		isolate bool
+		want    map[string]string
+	}{
+		{true, map[string]string{"FAKE_ENV": "/tree", "FAKE_PASS": "human", "FAKE_ISO": "/tree/iso"}},
+		{false, map[string]string{"FAKE_ENV": "/tree", "FAKE_PASS": "human"}},
+	} {
+		got, err := a.Env(Spawn{Cwd: "/tree", Isolate: tt.isolate})
+		if err != nil || !maps.Equal(got, tt.want) {
+			t.Errorf("isolate=%v: env %v (%v), want %v", tt.isolate, got, err, tt.want)
+		}
 	}
 }
 
