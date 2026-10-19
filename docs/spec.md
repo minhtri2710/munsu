@@ -209,14 +209,13 @@ overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` a
 `chair` are reserved.
 
 ```yaml
-name: supervisor-workers
+name: squad
 roles:
-  captain:  {harness: claude, count: 1, access: write, hand_in: true, prompt: captain.md,
-             reports_to: lead, can_spawn: [soldier], args: [--model, opus]}
-  soldier:  {harness: [claude, codex], count: 1, access: write, prompt: soldier.md,
-             reports_to: captain, worktree: clone}
-  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
-limits: {max_seats: 8, max_depth: 2}
+  sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
+  soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md,
+             worktree: clone}
+  reviewer: {harness: [codex, pi, claude], count: 3, access: read, prompt: reviewer.md}
+limits: {max_seats: 8, max_depth: 1}
 watch: {silent_after: 20m, review_timeout: 45m}
 ```
 
@@ -280,7 +279,10 @@ role lists `<role>` in `can_spawn`.
 **Built-ins:**
 - `solo`: a `soldier` and one `reviewer`.
 - `council-review`: a `soldier` and three `reviewer`s.
-- `supervisor-workers`: the example above, a `captain` who hands in and spawns `soldier`s.
+- `squad`: the example above. Every seat reports to the lead, so the general supervises the
+  soldiers directly and spawns extra ones. The `sergeant` writes its own scope, merges a
+  soldier's branch when the general says so (one at a time, undone on a failed check), then
+  hands in.
 - `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
   modes:
   - `vote`: the majority goes to the lead;
@@ -335,7 +337,7 @@ standing: true
 roles:
   captain: {harness: claude, count: 1, access: none, prompt: captain.md, reports_to: lead,
             can_start: true, can_manage: [review, restart]}
-children: {layouts: [solo, council-review, supervisor-workers, scout], max: 4, depth: 1}
+children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ```
 
 ## 5. State and recovery
@@ -842,7 +844,7 @@ Plugin budgets live in their own specs.
   - the plugin host, exercised by a fake plugin.
 
   M1 is accepted on a live kill-and-resume and a harness verify.
-- **M2.** `supervisor-workers`, the councils, `scout`, `fleet` and dynamic spawning.
+- **M2.** `squad`, the councils, `scout`, `fleet` and dynamic spawning.
 - **M3.** The remaining harnesses, each with a live pass, plus linux.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
 - **M5.** First-party plugins, built from `plugins/github.md`, `plugins/fence-darwin.md` and
@@ -854,8 +856,12 @@ Plugin budgets live in their own specs.
 
 Core:
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
-  the built-in role names (captain, soldier, reviewer, advisor, scout) and the default
-  `labels: {lead: general}`.
+  the rank theme and the default `labels: {lead: general}`.
+- `Words: Human, typed, 2026-10-19: "General = lead, giám sát trực tiếp soldier"` and
+  `Words: Human, typed, 2026-10-19: "Chốt như vậy (Recommended)"`: the general supervises soldiers
+  directly, `captain` exists only in `fleet`, and the built-ins are `solo`, `council-review`,
+  `squad`, `council`, `scout` and `fleet`, with the roles soldier, sergeant, reviewer, advisor,
+  scout and captain.
 - `Words: Human, typed, 2026-10-19: "không quan tâm external ngoài được không nhỉ"`: the question
   that led to the core-only spec.
 - `Words: Human, typed, 2026-10-19: "Spec chỉ lõi + giao thức plugin (Recommended)"`: this spec
@@ -874,7 +880,7 @@ Core:
   captains as the `fleet` template.
 - `Words: Human, typed, 2026-10-19: "Cấp được theo template (Recommended)"`: `can_manage`.
 - `Words: Human, typed, 2026-10-19: "phần này thêm concil xem" (council 3/3 keep solo, council-review, supervisor-workers, council, fleet; 2/3 add scout; 3/3 skip p2p, pair)`:
-  the built-in layouts.
+  the built-in layouts, with `supervisor-workers` since replaced by `squad` (below).
 - `Words: Human, typed, 2026-10-19: "Không chặn"`: process environments stay readable.
 
 Plugin-owned records live in `plugins/github.md` and `plugins/fence-darwin.md`.
