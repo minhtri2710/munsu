@@ -1,0 +1,205 @@
+package pane
+
+import (
+	"bytes"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type State int
+
+const (
+	Unknown State = iota
+	Alive
+	Dead
+)
+
+type Ident struct {
+	PID     int
+	Start   time.Time
+	Program string
+}
+
+type Host interface {
+	Spawn(tag, cwd string, argv []string) error
+	PanePID(tag string) (int, error)
+	Alive(tag string, id Ident) State
+	Read(tag string, lines int) ([]string, error)
+	Ring(tag string) error
+	Notify(tag, text string) error
+	Kill(tag string, id Ident) error
+	Attach(tag string) error
+	Adopt() (tag string, err error)
+}
+
+// Doorbell is the only line munsu types into a running pane (§6).
+const Doorbell = ": munsu message waiting, run munsu inbox"
+
+var (
+	ErrMismatch  = errors.New("process identity does not match the recorded seat; not signalled")
+	ErrNoProcess = errors.New("no such process")
+	ErrNoPane    = errors.New("not running in a pane of this host")
+	errGone      = errors.New("pane not found")
+	errBadTag    = errors.New("empty or malformed pane tag")
+)
+
+const leadPrefix = "lead:"
+
+// runner runs args[0] with args[1:]. With tty it hands over the terminal and returns no output.
+type runner func(tty bool, args ...string) ([]byte, error)
+
+type deps struct {
+	run   runner
+	probe func(pid int) (Ident, error)
+	env   func(string) string
+}
+
+func New(name string) (Host, error) {
+	if name != "tmux" && name != "herdr" {
+		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
+	}
+	if _, err := exec.LookPath(name); err != nil {
+		return nil, fmt.Errorf("pane host %s is not installed: %w", name, err)
+	}
+	d := deps{execRun, Probe, os.Getenv}
+	if name == "tmux" {
+		return &tmux{d}, nil
+	}
+	return &herdr{d}, nil
+}
+
+func Detect() string {
+	if _, err := exec.LookPath("herdr"); err == nil {
+		return "herdr"
+	}
+	return "tmux"
+}
+
+func execRun(tty bool, args ...string) ([]byte, error) {
+	c := exec.Command(args[0], args[1:]...)
+	if tty {
+		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+		for _, kv := range os.Environ() {
+			if !strings.HasPrefix(kv, "TMUX=") {
+				c.Env = append(c.Env, kv)
+			}
+		}
+		return nil, c.Run()
+	}
+	var stderr bytes.Buffer
+	c.Stderr = &stderr
+	out, err := c.Output()
+	if err != nil {
+		return out, fmt.Errorf("%s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, bytes.TrimSpace(stderr.Bytes()))
+	}
+	return out, nil
+}
+
+// Probe reads pid's start time and command line. ps reports the start time to the second,
+// the same source exec-seat records in ident before it execs.
+func Probe(pid int) (Ident, error) {
+	c := exec.Command("ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
+	c.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := c.Output()
+	var ee *exec.ExitError
+	if errors.As(err, &ee) {
+		stderr := bytes.TrimSpace(ee.Stderr)
+		if ee.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && len(stderr) == 0 {
+			return Ident{}, ErrNoProcess
+		}
+		return Ident{}, fmt.Errorf("read process table: %w: %s", err, stderr)
+	}
+	if err != nil {
+		return Ident{}, fmt.Errorf("read process table: %w", err)
+	}
+	return parsePS(pid, out)
+}
+
+func parsePS(pid int, out []byte) (Ident, error) {
+	f := strings.Fields(string(out))
+	if len(f) < 6 {
+		return Ident{}, fmt.Errorf("read process table: unexpected ps output %q", out)
+	}
+	t, err := time.ParseInLocation("Mon Jan 2 15:04:05 2006", strings.Join(f[:5], " "), time.Local)
+	if err != nil {
+		return Ident{}, fmt.Errorf("read process table: %w", err)
+	}
+	return Ident{PID: pid, Start: t, Program: strings.Join(f[5:], " ")}, nil
+}
+
+// sameProgram matches the recorded program against the first command token, or the second
+// when an interpreter runs a script (node <script>). Borrowed from piggery recover.go.
+func sameProgram(command, recorded string) bool {
+	name := filepath.Base(recorded)
+	tok := strings.Fields(command)
+	return len(tok) > 0 && (filepath.Base(tok[0]) == name || (len(tok) > 1 && filepath.Base(tok[1]) == name))
+}
+
+// check compares the pane's pid and the live process with the recorded ident (§5).
+func check(panePID int, err error, id Ident, probe func(int) (Ident, error)) State {
+	if errors.Is(err, errGone) {
+		return Dead
+	}
+	if err != nil {
+		return Unknown
+	}
+	if panePID != id.PID {
+		return Dead
+	}
+	got, err := probe(id.PID)
+	if errors.Is(err, ErrNoProcess) {
+		return Dead
+	}
+	if err != nil {
+		return Unknown
+	}
+	if !got.Start.Equal(id.Start) || !sameProgram(got.Program, id.Program) {
+		return Dead
+	}
+	return Alive
+}
+
+// killable gates Kill after a successful resolve: only a verified process may be closed.
+func killable(panePID int, id Ident, probe func(int) (Ident, error)) error {
+	switch check(panePID, nil, id, probe) {
+	case Alive:
+		return nil
+	case Unknown:
+		return errors.New("cannot read the seat process; not signalled")
+	}
+	return ErrMismatch
+}
+
+func lastLines(text string, n int) []string {
+	l := strings.Split(strings.TrimRight(text, "\n "), "\n")
+	return l[max(0, len(l)-n):]
+}
+
+func randHex() string {
+	b := make([]byte, 4)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+var plainWord = regexp.MustCompile(`^[A-Za-z0-9_./=:@%+-]+$`)
+
+func shellJoin(argv []string) string {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		if plainWord.MatchString(a) {
+			q[i] = a
+		} else {
+			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+		}
+	}
+	return strings.Join(q, " ")
+}
