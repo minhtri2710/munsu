@@ -1,0 +1,318 @@
+package layout
+
+import (
+	"bytes"
+	"embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+//go:embed builtin
+var builtin embed.FS
+
+type Layout struct {
+	Name     string
+	Standing bool
+	Roles    map[string]Role
+	Limits   Limits
+	Watch    Watch
+	Council  *Council
+	Children *Children
+}
+
+type Role struct {
+	Harness       Names
+	Count         int
+	Access        string
+	HandIn        bool `yaml:"hand_in"`
+	Prompt        string
+	ReportsTo     string   `yaml:"reports_to"`
+	CanSpawn      []string `yaml:"can_spawn"`
+	CanStart      bool     `yaml:"can_start"`
+	CanManage     []string `yaml:"can_manage"`
+	Args          []string
+	Worktree      string
+	ProjectConfig bool `yaml:"project_config"`
+	Fence         string
+}
+
+type Limits struct {
+	MaxSeats int `yaml:"max_seats"`
+	MaxDepth int `yaml:"max_depth"`
+}
+
+type Watch struct {
+	SilentAfter   time.Duration `yaml:"silent_after"`
+	ReviewTimeout time.Duration `yaml:"review_timeout"`
+}
+
+type Council struct{ Mode string }
+
+type Children struct {
+	Layouts, Projects []string
+	Max, Depth        int
+}
+
+// Names decodes one name or a list of names.
+type Names []string
+
+func (n *Names) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind == yaml.ScalarNode {
+		*n = Names{v.Value}
+		return nil
+	}
+	return v.Decode((*[]string)(n))
+}
+
+const lead = "lead"
+
+var (
+	roleRE   = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
+	seatRE   = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
+	reserved = []string{lead, "munsu", "chair"}
+	verbs    = []string{"review", "restart", "stop"}
+)
+
+func Parse(data []byte) (*Layout, error) {
+	l := &Layout{}
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	if err := dec.Decode(l); err != nil {
+		return nil, err
+	}
+	if l.Watch.ReviewTimeout == 0 {
+		l.Watch.ReviewTimeout = 45 * time.Minute
+	}
+	return l, nil
+}
+
+// Load reads <userDir>/<name>.yaml, or the built-in layout of that name.
+func Load(name, userDir string) (*Layout, error) {
+	data, err := asset(userDir, "layouts", name+".yaml")
+	if err != nil {
+		return nil, err
+	}
+	l, err := Parse(data)
+	if err != nil {
+		return nil, fmt.Errorf("layout %s: %w", name, err)
+	}
+	return l, nil
+}
+
+// Prompt reads a role's prompt file from userDir, or the built-in one.
+func Prompt(file, userDir string) ([]byte, error) {
+	return asset(userDir, "prompts", file)
+}
+
+func asset(userDir, kind, file string) ([]byte, error) {
+	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
+		return nil, fmt.Errorf("%q is not a plain file name", file)
+	}
+	data, err := os.ReadFile(filepath.Join(userDir, file))
+	if !errors.Is(err, fs.ErrNotExist) {
+		return data, err
+	}
+	return builtin.ReadFile("builtin/" + kind + "/" + file)
+}
+
+// Facts are the harness and provider facts validation needs; the caller supplies them.
+type Facts interface {
+	Verified(harness string) bool
+	Isolates(harness string) bool
+	CoreProvider(name string) bool
+}
+
+// Validate applies §4 Validation and reports every violation.
+func (l *Layout) Validate(f Facts) error {
+	var errs []error
+	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
+	var handIn, writers, readers, seats int
+	for _, name := range l.roleNames() {
+		r := l.Roles[name]
+		if !roleRE.MatchString(name) {
+			bad("role %q: name must match %s", name, roleRE)
+		}
+		if slices.Contains(reserved, name) {
+			bad("role %q: name is reserved", name)
+		}
+		seats += r.Count
+		if r.Count < 1 {
+			bad("role %s: count must be at least 1", name)
+		}
+		if len(r.Harness) == 0 || slices.Contains(r.Harness, "") {
+			bad("role %s: harness is empty", name)
+		}
+		switch r.Access {
+		case "write":
+			writers++
+		case "read":
+			readers++
+			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
+				bad("role %s: a read role takes no reports_to or can_spawn", name)
+			}
+			if r.Worktree != "" && !f.CoreProvider(r.Worktree) {
+				bad("role %s: a read role uses only a core provider, not %s", name, r.Worktree)
+			}
+		case "none":
+		default:
+			bad("role %s: access must be write, read or none, not %q", name, r.Access)
+		}
+		if r.ProjectConfig && r.Access != "write" {
+			bad("role %s: project_config needs access write", name)
+		}
+		if _, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
+			bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
+		}
+		for _, s := range r.CanSpawn {
+			if t, ok := l.Roles[s]; !ok {
+				bad("role %s: can_spawn %s is not a role", name, s)
+			} else if t.Access == "read" || t.HandIn {
+				bad("role %s: can_spawn names %s, a read or hand-in role", name, s)
+			}
+		}
+		if r.HandIn {
+			handIn++
+			if r.Count != 1 || r.Access != "write" {
+				bad("role %s: the hand-in role needs count 1 and access write", name)
+			}
+		}
+		for _, h := range r.Harness {
+			if !f.Verified(h) {
+				bad("role %s: harness %s has no live pass; run munsu harness verify %s", name, h, h)
+			}
+			if (r.Access == "read" || r.Access == "none") && !f.Isolates(h) {
+				bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
+			}
+		}
+		if l.cycles(name) {
+			bad("role %s: reports_to forms a cycle", name)
+		}
+		if l.Standing && r.Access != "none" {
+			bad("role %s: a standing layout uses only access none", name)
+		}
+		if !l.Standing && (r.CanStart || len(r.CanManage) > 0) {
+			bad("role %s: can_start and can_manage appear only in a standing layout", name)
+		}
+		if len(r.CanManage) > 0 && !r.CanStart {
+			bad("role %s: can_manage needs can_start", name)
+		}
+		for _, v := range r.CanManage {
+			if !slices.Contains(verbs, v) {
+				bad("role %s: can_manage holds only review, restart and stop, not %s", name, v)
+			}
+		}
+	}
+	if handIn > 1 {
+		bad("%d hand_in roles; at most one", handIn)
+	}
+	if writers > 0 && (handIn != 1 || readers == 0) {
+		bad("a layout with a write role needs exactly one hand_in role and at least one read role")
+	}
+	if l.Council != nil && writers > 0 {
+		bad("council needs a layout with no write role")
+	}
+	if l.Council != nil && l.Council.Mode != "vote" && l.Council.Mode != "synthesis" {
+		bad("council mode must be vote or synthesis, not %q", l.Council.Mode)
+	}
+	if l.Council != nil && l.Council.Mode == "synthesis" {
+		seats++
+	}
+	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
+		bad("max_seats and max_depth must not be negative")
+	}
+	if l.Limits.MaxSeats > 0 && seats > l.Limits.MaxSeats {
+		bad("%d seats do not fit in max_seats %d", seats, l.Limits.MaxSeats)
+	}
+	if l.Children != nil && !l.Standing {
+		bad("children appears only in a standing layout")
+	}
+	return errors.Join(errs...)
+}
+
+func (l *Layout) cycles(start string) bool {
+	seen := map[string]bool{}
+	for name := start; ; {
+		r, ok := l.Roles[name]
+		if !ok {
+			return false
+		}
+		if seen[name] {
+			return true
+		}
+		seen[name] = true
+		name = r.ReportsTo
+	}
+}
+
+// Route says whether seat from may send to seat to, and why (§4 Routing).
+func (l *Layout) Route(from, to string) (bool, string) {
+	fr, err := l.seatRole(from)
+	if err != nil {
+		return false, err.Error()
+	}
+	tr, err := l.seatRole(to)
+	if err != nil {
+		return false, err.Error()
+	}
+	switch {
+	case fr == lead:
+		return true, "lead reaches every seat"
+	case l.Roles[fr].Access == "read" && tr != lead:
+		return false, from + " is a reader; readers reach only lead"
+	case l.Roles[tr].Access == "read":
+		return false, to + " is a reader; only lead reaches it"
+	case l.parent(fr) == tr:
+		return true, fr + " reports to " + tr
+	case l.parent(tr) == fr:
+		return true, tr + " reports to " + fr
+	}
+	return false, "no reports_to edge between " + fr + " and " + tr
+}
+
+func (l *Layout) parent(role string) string {
+	if p := l.Roles[role].ReportsTo; p != "" {
+		return p
+	}
+	return lead
+}
+
+// seatRole maps lead, <role>-<i> (writer and none seats) or <role>-<i>.r<n> (readers) to its role.
+func (l *Layout) seatRole(seat string) (string, error) {
+	if seat == lead {
+		return lead, nil
+	}
+	m := seatRE.FindStringSubmatch(seat)
+	if m != nil {
+		if r, ok := l.Roles[m[1]]; ok && (r.Access == "read") == (m[2] != "") {
+			return m[1], nil
+		}
+	}
+	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
+}
+
+// Seats lists the seats start spawns: every writer and access none seat, <role>-<i> from 1.
+func (l *Layout) Seats() []string {
+	var s []string
+	for _, name := range l.roleNames() {
+		r := l.Roles[name]
+		if r.Access == "read" {
+			continue
+		}
+		for i := 1; i <= r.Count; i++ {
+			s = append(s, fmt.Sprintf("%s-%d", name, i))
+		}
+	}
+	return s
+}
+
+func (l *Layout) roleNames() []string { return slices.Sorted(maps.Keys(l.Roles)) }
