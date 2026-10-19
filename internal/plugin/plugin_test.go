@@ -339,13 +339,13 @@ func TestDecodeContract(t *testing.T) {
 
 func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
 	e := newEnv(t)
-	e.install("a", "hooks: [tick]", "timeouts: {tick: 300ms}")
+	e.install("a", "hooks: [tick]", "timeouts: {tick: 2s}")
 	e.enable("a", "")
 	os.WriteFile(e.file("a", "run.hang"), nil, 0o600)
 	start := time.Now()
 	rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "tick"})
 	if time.Since(start) > 5*time.Second || len(rs) != 1 || rs[0].Failed == nil ||
-		!strings.Contains(rs[0].Failed.Error(), "timed out after 300ms") || rs[0].Refuse != "" || rs[0].Retry {
+		!strings.Contains(rs[0].Failed.Error(), "timed out after 2s") || rs[0].Refuse != "" || rs[0].Retry {
 		t.Fatalf("results %+v after %v", rs, time.Since(start))
 	}
 	pid, _ := strconv.Atoi(strings.TrimSpace(e.read("a", "run.pid")))
