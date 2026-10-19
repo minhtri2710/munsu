@@ -27,9 +27,13 @@ type fakeHost struct {
 	rings    []string
 	notifies []string
 	start    time.Time
+	fail     string // a tag whose spawn fails
 }
 
 func (h *fakeHost) Spawn(tag, cwd string, argv []string) error {
+	if tag == h.fail {
+		return fmt.Errorf("spawn of %s failed", tag)
+	}
 	h.spawned = append(h.spawned, tag)
 	h.state[tag] = pane.Alive
 	id, seat, _ := strings.Cut(tag, "/")
@@ -1241,12 +1245,14 @@ func TestCouncilVote(t *testing.T) {
 }
 
 // TestCouncilSynthesis: no early majority end; once every advisor is in, the tally is the
-// round outcome and the chair spawns at the base sha with one notice carrying every whole
-// text. The chair's text, or its absence with the advisors' texts, reaches the lead once.
+// round outcome and the chair spawns once at the base sha with one notice carrying every
+// whole text. The chair's text reaches the lead once; a chair that keeps exiting is retried
+// fresh twice, then is absent, and the lead gets the advisors' texts.
 func TestCouncilSynthesis(t *testing.T) {
-	for _, absent := range []bool{false, true} {
-		t.Run(fmt.Sprint("absent=", absent), func(t *testing.T) {
+	for _, exits := range []bool{false, true} {
+		t.Run(fmt.Sprint("exits=", exits), func(t *testing.T) {
 			f := newFixture(t)
+			f.host.start = f.clock
 			f.start("t1", "board")
 			base := git(t, f.primary, "rev-parse", "main")
 			f.vote("t1", "advisor-1.r1", "PASS")
@@ -1261,41 +1267,78 @@ func TestCouncilSynthesis(t *testing.T) {
 				t.Fatalf("round %q lead inbox %v", r, f.inbox("t1", "lead"))
 			}
 			in := f.read("t1", "seats", "chair-1.r1", "inbox", "council_t1_chair-1.r1")
-			for _, s := range []string{"tally is PASS", "advisor-1.r1: PASS", "reasons of advisor-2.r1", "advisor-3.r1: absent: review_timeout"} {
+			for _, s := range []string{"tally is PASS", "advisor-1.r1: PASS", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
 				if !strings.Contains(in, s) {
 					t.Fatalf("chair notice lacks %q: %q", s, in)
 				}
 			}
-			if st := f.seat("t1", "chair-1.r1"); !slices.Contains(f.host.spawned, "t1/chair-1.r1") || git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
-				t.Fatalf("spawned %v chair tree %+v", f.host.spawned, st.Tree)
+			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
+				t.Fatalf("chair tree %+v", st.Tree)
 			}
-			if absent {
-				f.w.absent(f.load("t1"), "chair-1.r1", "exited without a verdict")
+			want := []string{"The chair's synthesis:", "the synthesis"}
+			if exits {
+				for range 3 {
+					f.host.state["t1/chair-1.r1"] = pane.Dead
+					f.clock = f.clock.Add(10 * time.Second)
+					f.w.files()
+					f.host.start = f.clock
+				}
+				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1"}
 			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
 			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-			want := []string{"The chair's synthesis:", "the synthesis"}
-			if absent {
-				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1"}
-			}
 			for _, s := range append(want, "tally is PASS", "The council has concluded; run munsu stop t1.") {
 				if !strings.Contains(n, s) {
 					t.Fatalf("lead notice lacks %q: %q", s, n)
 				}
 			}
-			if !slices.Contains(f.host.killed, "t1/chair-1.r1") || len(f.inbox("t1", "lead")) != 1 {
-				t.Fatalf("killed %v lead inbox %v", f.host.killed, f.inbox("t1", "lead"))
+			if !slices.Contains(f.inbox("t1", "lead"), "council_t1_1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "council") && s != "council_t1_1" }) {
+				t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
 			}
 			if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("again")); err != nil {
 				t.Fatal(err)
 			}
-			f.w.files()
+			for range 3 {
+				f.w.files()
+			}
 			if rs := f.handins("t1", "chair-1.r1"); !slices.Contains(rs, "late") {
 				t.Fatalf("chair results %v", rs)
 			}
+			spawns, wantSpawns := 0, map[bool]int{false: 1, true: 3}[exits]
+			for _, s := range f.host.spawned {
+				if s == "t1/chair-1.r1" {
+					spawns++
+				}
+			}
+			if spawns != wantSpawns {
+				t.Fatalf("chair spawned %d times, want %d: %v", spawns, wantSpawns, f.host.spawned)
+			}
 		})
+	}
+}
+
+// TestChairSpawnFails: a chair that does not start tells the lead once, and the council
+// does not conclude.
+func TestChairSpawnFails(t *testing.T) {
+	f := newFixture(t)
+	f.host.fail = "t1/chair-1.r1"
+	f.start("t1", "board")
+	for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+		f.vote("t1", s, "PASS")
+	}
+	for range 3 {
+		f.w.files()
+	}
+	if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"chair_t1"}) {
+		t.Fatalf("lead inbox %v", n)
+	}
+	if n := f.read("t1", "seats", "lead", "inbox", "chair_t1"); !strings.Contains(n, "the chair did not start: spawn of t1/chair-1.r1 failed; run munsu start t1") {
+		t.Fatalf("chair notice %q", n)
+	}
+	if v := f.read("t1", "seats", "chair-1.r1", "verdict"); v != "" {
+		t.Fatalf("concluded: %q", v)
 	}
 }
 

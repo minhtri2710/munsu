@@ -309,7 +309,7 @@ func (l *Layout) AddChair() {
 		return
 	}
 	for _, name := range l.roleNames() {
-		if r := l.Roles[name]; r.Access == "read" && name != Chair && len(r.Harness) > 0 {
+		if r := l.Roles[name]; r.Access == "read" {
 			l.Roles[Chair] = Role{Harness: Names{r.Harness[0]}, Count: 1, Access: "read", Prompt: "chair.md"}
 			return
 		}

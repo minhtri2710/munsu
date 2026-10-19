@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -110,8 +111,12 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	if err == nil {
 		t.BaseSha, err = scratchRepo(e, a, repo)
 	}
+	var ly []byte
 	if err == nil {
-		err = t.write(verifyBrief, prompts)
+		ly, err = yaml.Marshal(t.Layout)
+	}
+	if err == nil {
+		err = t.write(verifyBrief, ly, prompts)
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
 		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s open\n", t.BaseSha), 0o600)

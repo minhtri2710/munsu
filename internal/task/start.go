@@ -88,6 +88,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.Layout.Validate(facts{e}); err != nil {
 		return nil, err
 	}
+	// layout.yaml never holds the chair: Load adds it in memory.
+	ly, err := yaml.Marshal(t.Layout)
+	if err != nil {
+		return nil, err
+	}
 	t.Layout.AddChair()
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
@@ -135,7 +140,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	if err := t.write(o.Brief, prompts); err != nil {
+	if err := t.write(o.Brief, ly, prompts); err != nil {
 		os.RemoveAll(t.dir)
 		return nil, err
 	}
@@ -149,11 +154,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	return t, nil
 }
 
-func (t *Task) write(b string, prompts map[string][]byte) error {
-	ly, err := yaml.Marshal(t.Layout)
-	if err != nil {
-		return err
-	}
+func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 	if err := os.MkdirAll(filepath.Join(t.dir, "roles"), 0o700); err != nil {
 		return err
 	}
