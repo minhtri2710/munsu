@@ -831,7 +831,7 @@ the council.
 
 | cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total |
 |---|---|---|---|---|---|---|---|---|---|
-| 1000 | 950 | 1300 | 900 | 300 | 1000 | 400 | 600 | 150 | 6600 |
+| 1000 | 1700 | 1300 | 700 | 200 | 925 | 400 | 800 | 200 | 7225 |
 
 Plugin budgets live in their own specs.
 
@@ -855,6 +855,9 @@ Plugin budgets live in their own specs.
 **Words records.**
 
 Core:
+- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL)`: the core budget
+  is 7225, rebalanced from 6600 by measured size (task 1700, pane 700, worktree 200, harness
+  925, plugin 800, store 200).
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
   the rank theme and the default `labels: {lead: general}`.
 - `Words: Human, typed, 2026-10-19: "General = lead, giám sát trực tiếp soldier"` and
