@@ -60,6 +60,16 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, "not merged into main"},
 		{"stop check reports merged", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, ""},
+		{"stop check reports not merged", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(`{"ok":true}`), 0o600)
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{}
+		}, "not merged into main"},
+		{"tree gone, branch unmerged", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.RemoveAll(w.Tree.Path)
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main"},
 		{"stop check errors", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(f.e.Home.Path("plugins", "forge", "run"), []byte("#!/bin/sh\nexit 3\n"), 0o700)
 			f.e.Plugins.Enable("forge", "")
@@ -106,6 +116,9 @@ func TestStopRefusals(t *testing.T) {
 			if tc.err != "" {
 				// The cwd check is step 3, after the kill.
 				killed := len(f.host.killed) != 0 && !strings.Contains(tc.err, "cwd")
+				if strings.HasPrefix(tc.name, "tree gone") {
+					wterr = nil
+				}
 				if terr != nil || wterr != nil || len(branch) == 0 || killed || len(f.stopped("t1")) != 0 {
 					t.Fatalf("refusal deleted something: task %v tree %v branch %q killed %v", terr, wterr, branch, f.host.killed)
 				}
@@ -158,6 +171,13 @@ func TestStopSeatRetires(t *testing.T) {
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
+	// A restart brings a retired seat back.
+	if err := Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := tk.seat("reviewer-1.r1"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/reviewer-1.r1"}) {
+		t.Fatalf("restarted seat %+v, spawned %v", got, f.host.spawned)
+	}
 }
 
 // TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
@@ -194,6 +214,7 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	want(t, Stop(f.e, "t1", StopOpts{}), "")
 	want(t, Stop(f.e, "t9", StopOpts{}), "no task t9")
+	want(t, Stop(f.e, "T1", StopOpts{}), `task id "T1" is not valid`)
 }
 
 // TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
@@ -224,6 +245,15 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("PASS\n"), 0o600)
 		}, ""},
+		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("lead", "seat.yaml"), []byte("role: lead\n"), 0o600)
+		},
+			"t1/lead is not a spawned seat; list the seats with munsu ls t1"},
+		{"writer index past the role's count", "soldier-99", "", nil, "t1/soldier-99 is not a spawned seat"},
+		{"reader index past the role's count", "reviewer-99.r1", "", nil, "t1/reviewer-99.r1 is not a spawned seat"},
+		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml")) },
+			"t1/reviewer-2.r1 is not a spawned seat"},
+		{"reader that spawned", "reviewer-2.r1", "", nil, ""},
 		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
 			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
 		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
