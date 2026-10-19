@@ -53,16 +53,13 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", err
 	}
 	r, ok := t.Layout.Roles[role]
-	lim, used, next := t.Layout.Limits, t.Layout.Slots(), r.Count
+	lim, next := t.Layout.Limits, r.Count
 	for s := range t.Dynamic {
-		if st, err := t.seat(s); err != nil || !st.Retired {
-			used++
-		}
 		if i, err := strconv.Atoi(strings.TrimPrefix(s, role+"-")); err == nil {
 			next = max(next, i)
 		}
 	}
-	depth := t.Dynamic[by] + 1
+	depth, full := t.Dynamic[by]+1, t.full()
 	switch {
 	case !ok:
 		return "", fmt.Errorf("layout %s has no role %s; spawn one of its roles", t.Layout.Name, role)
@@ -70,8 +67,8 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
 	case lim.MaxSeats == 0:
 		return "", fmt.Errorf("layout %s sets no max_seats, so it spawns no seat; set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name, t.Layout.Name)
-	case used >= lim.MaxSeats:
-		return "", fmt.Errorf("%d seats fill max_seats %d; retire one with munsu stop %s --seat S", used, lim.MaxSeats, id)
+	case full != nil:
+		return "", full
 	case depth > lim.MaxDepth:
 		return "", fmt.Errorf("a seat spawned by %s would be at spawn depth %d, past max_depth %d; ask the lead to spawn it", by, depth, lim.MaxDepth)
 	}
@@ -105,6 +102,21 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
 	}
 	return seat, nil
+}
+
+// full refuses one more live seat when the layout's slots and the live dynamic seats fill
+// max_seats. A dynamic seat whose seat.yaml cannot be read counts as live.
+func (t *Task) full() error {
+	used := t.Layout.Slots()
+	for s := range t.Dynamic {
+		if st, err := t.seat(s); err != nil || !st.Retired {
+			used++
+		}
+	}
+	if used >= t.Layout.Limits.MaxSeats {
+		return fmt.Errorf("%d seats fill max_seats %d; retire one with munsu stop %s --seat S", used, t.Layout.Limits.MaxSeats, t.ID)
+	}
+	return nil
 }
 
 // spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is

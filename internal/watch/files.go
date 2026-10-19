@@ -184,11 +184,6 @@ func (w *watcher) handins(t *task.Task, s string) {
 			err = errors.New("a writer hands in with munsu done -m summary, without a verdict")
 		case r.Access != "read" && r.Access != "write":
 			err = fmt.Errorf("seat %s has access %s, which refuses munsu done", s, r.Access)
-		case !r.HandIn && r.Access == "write":
-			// A worker's branch reaches the primary, where the hand-in seat merges it.
-			if tip, terr := t.Tip(w.e, s); terr != nil || tip != h.Sha {
-				err = fmt.Errorf("hand-in %s is not the tip of munsu/%s-%s; commit, then run munsu done again", h.Sha, t.ID, s)
-			}
 		}
 		if err == nil {
 			err = store.WriteFile(w.seatPath(t, s, "files", req+".md"), []byte(h.Body), 0o600)
@@ -198,11 +193,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
 		} else if r.Access == "read" {
 			h.Result = w.verdict(t, s, req, h.Verdict)
+		} else if !r.HandIn {
+			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
+			continue
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
-		} else if !r.HandIn {
-			h.Result = "ok"
-			w.reportUp(t, s, req, h.Sha)
 		} else {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
@@ -219,6 +214,30 @@ func (w *watcher) record(p string, v any) {
 	if err := store.WriteYAML(p, v); err != nil {
 		w.once("record "+p, fmt.Sprintf("record %s: %v", p, err))
 	}
+}
+
+// worker checks a worker's hand-in outside the flock: its branch is fetched into the primary,
+// where the hand-in seat merges it, and must be at the handed-in sha.
+func (w *watcher) worker(id, s, req string, h task.Handin) {
+	t, err := task.Load(w.e, id)
+	if err != nil {
+		return
+	}
+	tip, err := t.Tip(w.e, s)
+	if err == nil && tip != h.Sha {
+		err = fmt.Errorf("the tip is %s", tip)
+	}
+	w.locked(id, func(t *task.Task) {
+		p := w.seatPath(t, s, "handin", req)
+		if err != nil {
+			why := fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s (%v); commit, then run munsu done again", h.Sha, id, s, err)
+			w.record(p, handin{h, "refused: " + why})
+			w.notice(box{t, s}, key("refused", id, s, req), why)
+			return
+		}
+		w.record(p, handin{h, "ok"})
+		w.reportUp(t, s, req, h.Sha)
+	})
 }
 
 // reportUp tells the seats a writer reports to about its hand-in.
@@ -417,6 +436,10 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		}
 		return func() (string, string, error) {
 			seat, err := task.Spawn(w.e, q.ID, q.Role, q.Text, s)
+			if seat != "" && err != nil {
+				// The seat is recorded and respawns on resume, so it is spawned, not refused.
+				return "spawned", q.ID + "/" + seat + ": " + err.Error(), nil
+			}
 			return "spawned", q.ID + "/" + seat, err
 		}, data, "", false
 	case "start":
@@ -472,8 +495,10 @@ func (w *watcher) manage(id, seat string, m manage) error {
 		return err
 	case "restart":
 		return task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+	case "stop":
+		return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
 	}
-	return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
+	return fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
 
 // answer writes the result into the consumed request and sends it to the requester.

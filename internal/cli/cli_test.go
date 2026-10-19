@@ -282,6 +282,52 @@ func TestSeatRequests(t *testing.T) {
 	}
 }
 
+// spawnHost writes the ident exec-seat would write, so a lead spawn completes.
+type spawnHost struct {
+	pane.Host
+	home string
+}
+
+func (h spawnHost) Spawn(tag, _ string, _ []string) error {
+	id, seat, _ := strings.Cut(tag, "/")
+	return store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
+}
+func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
+
+// TestSpawnLead: munsu spawn from the lead spawns the next worker seat with the -m text in its
+// brief, prints it, and starts the watcher.
+func TestSpawnLead(t *testing.T) {
+	r := newRig(t, false)
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	repo := filepath.Join(r.home, "repo")
+	for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.name=h", "-c", "user.email=h@x", "commit", "-q", "--allow-empty", "-m", "i"},
+		{"-C", repo, "branch", "munsu/t1-soldier-1"}} {
+		if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %s", args, out)
+		}
+	}
+	m := filepath.Join(r.home, ".munsu")
+	write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo, Fence: "off"}}})
+	write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+	l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n" +
+		"  worker: {harness: fake, count: 1, access: write}\n  reviewer: {harness: fake, count: 1, access: read}\nlimits: {max_seats: 4, max_depth: 1}\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
+	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
+	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree"})
+	r.a.host = func(string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if b, _ := os.ReadFile(filepath.Join(m, "tasks", "t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" || r.ensured != 1 {
+		t.Fatalf("brief %q, watcher ensured %d times", b, r.ensured)
+	}
+}
+
 // plugin installs p1, whose doctor hook saves its stdin to $HOME/stdin.json.
 func (r *rig) plugin(t *testing.T) {
 	t.Helper()

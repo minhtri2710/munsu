@@ -28,11 +28,19 @@ func (f *fixture) crew(limits string) {
 }
 
 // TestSpawnRefusals holds one blocking row and its nearest valid row per §4 Dynamic spawning
-// limit. A refusal records and spawns nothing.
+// limit. A refusal records and spawns nothing. With by "restart", the row restarts role (a
+// seat) instead: a retired dynamic seat comes back only if it fits max_seats again.
 func TestSpawnRefusals(t *testing.T) {
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
-	spawnWorker := func(f *fixture) {
-		if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+	spawnAs := func(f *fixture, by string) {
+		if _, err := Spawn(f.e, "t1", "worker", "", by); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	spawnWorker := func(f *fixture) { spawnAs(f, "lead") }
+	retire := func(f *fixture) {
+		spawnWorker(f)
+		if err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -41,23 +49,22 @@ func TestSpawnRefusals(t *testing.T) {
 		setup        func(f *fixture)
 		by, role     string
 		err, seat    string
+		depth        int
 	}{
-		{"reader role", fit, nil, "lead", "reviewer", "role reviewer is a read or hand-in role, which is never spawned", ""},
-		{"hand-in role", fit, nil, "lead", "soldier", "role soldier is a read or hand-in role, which is never spawned", ""},
-		{"chair", fit, nil, "lead", "chair", "layout crew has no role chair", ""},
-		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat", ""},
-		{"max_depth unset", "limits: {max_seats: 4}\n", nil, "lead", "worker", "would be at spawn depth 1, past max_depth 0", ""},
+		{"reader role", fit, nil, "lead", "reviewer", "role reviewer is a read or hand-in role, which is never spawned", "", 0},
+		{"hand-in role", fit, nil, "lead", "soldier", "role soldier is a read or hand-in role, which is never spawned", "", 0},
+		{"chair", fit, nil, "lead", "chair", "layout crew has no role chair", "", 0},
+		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat", "", 0},
+		{"max_depth unset", "limits: {max_seats: 4}\n", nil, "lead", "worker", "would be at spawn depth 1, past max_depth 0", "", 0},
 		// The nearest valid row for each row above: a worker role with both limits set.
-		{"worker role, limits set", fit, nil, "lead", "worker", "", "worker-2"},
-		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat S", ""},
-		{"slot freed by a retired seat, index not reused", fit, func(f *fixture) {
-			spawnWorker(f)
-			if err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
-				f.t.Fatal(err)
-			}
-		}, "lead", "worker", "", "worker-3"},
-		{"chain past max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1", ""},
-		{"chain within max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-1", "worker", "", "worker-3"},
+		{"worker role, limits set", fit, nil, "lead", "worker", "", "worker-2", 1},
+		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat S", "", 0},
+		{"slot freed by a retired seat, index not reused", fit, retire, "lead", "worker", "", "worker-3", 1},
+		{"chain past max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1", "", 0},
+		{"chain within max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-1", "worker", "", "worker-3", 1},
+		{"three-link chain records depth 3", "limits: {max_seats: 9, max_depth: 3}\n", func(f *fixture) { spawnWorker(f); spawnAs(f, "worker-2") }, "worker-3", "worker", "", "worker-4", 3},
+		{"restart of a retired seat when full", fit, func(f *fixture) { retire(f); spawnWorker(f) }, "restart", "worker-2", "4 seats fill max_seats 4", "", 0},
+		{"restart of a retired seat after a slot frees", fit, retire, "restart", "worker-2", "", "worker-2", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -67,16 +74,24 @@ func TestSpawnRefusals(t *testing.T) {
 			}
 			before, _ := Load(f.e, "t1")
 			spawned := len(f.host.spawned)
-			seat, err := Spawn(f.e, "t1", tc.role, "", tc.by)
+			seat, err := tc.role, error(nil)
+			if tc.by == "restart" {
+				err = Restart(f.e, "t1", tc.role, false, "")
+			} else {
+				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by)
+			}
 			want(t, err, tc.err)
 			after, _ := Load(f.e, "t1")
 			if tc.err != "" {
 				if !maps.Equal(before.Dynamic, after.Dynamic) || len(f.host.spawned) != spawned {
 					t.Fatalf("refusal recorded %v, spawned %v", after.Dynamic, f.host.spawned[spawned:])
 				}
+				if s, _ := after.seat("worker-2"); tc.by == "restart" && !s.Retired {
+					t.Fatal("a refused restart un-retired worker-2")
+				}
 				return
 			}
-			if seat != tc.seat || f.host.spawned[len(f.host.spawned)-1] != "t1/"+seat || after.Dynamic[seat] != 1 {
+			if seat != tc.seat || f.host.spawned[len(f.host.spawned)-1] != "t1/"+seat || after.Dynamic[seat] != tc.depth {
 				t.Fatalf("spawned %q %v, dynamic %v", seat, f.host.spawned, after.Dynamic)
 			}
 		})

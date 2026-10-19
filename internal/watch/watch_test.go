@@ -380,6 +380,12 @@ func TestHandinRefusals(t *testing.T) {
 			return "helper-1"
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/tr-helper-1"},
 		{"worker sha is the tip", func(f *fixture) string { f.start("tr", "trio"); f.handInAs("tr", "helper-1"); return "helper-1" }, "ok"},
+		{"worker clone unreadable", func(f *fixture) string {
+			f.start("tr", "trio")
+			f.handInAs("tr", "helper-1")
+			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
+			return "helper-1"
+		}, "refused: hand-in "},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", maxBody+1)})
@@ -635,7 +641,7 @@ func TestSpawnRequest(t *testing.T) {
 	}
 }
 
-// TestRequestInterrupted:a consumed request with no result gets refused ("interrupted").
+// TestRequestInterrupted: a consumed request with no result gets refused ("interrupted").
 func TestRequestInterrupted(t *testing.T) {
 	f := newFixture(t)
 	f.child()
