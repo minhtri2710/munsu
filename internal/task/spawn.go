@@ -86,7 +86,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	if s.Resume = ran && s.Session != ""; !s.Resume {
-		s.Session = newUUID()
+		s.Session = NewUUID()
 	}
 	s.Prompt = firstLine
 	if ran {
@@ -282,7 +282,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
-	env["PATH"] = store.FilteredPATH(env["PATH"], e.roots())
+	env["PATH"] = store.FilteredPATH(env["PATH"], e.Roots())
 	return env, err
 }
 
@@ -328,7 +328,7 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 // ExecSeat is the hidden exec-seat (§6): refuse inside a fence, build the allowlisted env,
 // apply the composed spawn_wrap, write ident, then exec the harness.
 func ExecSeat(e Env, id, name string) error {
-	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), e.roots()))
+	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), e.Roots()))
 	f, err := os.OpenFile(e.Home.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("exec-seat refuses to run inside a fence: cannot create %s: %w", e.Home.Path("watch.probe"), err)

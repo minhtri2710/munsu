@@ -314,3 +314,17 @@ func (l *Layout) Seats() []string {
 }
 
 func (l *Layout) roleNames() []string { return slices.Sorted(maps.Keys(l.Roles)) }
+
+// List lists the built-in and user layouts, sorted.
+func List(userDir string) []string {
+	ents, _ := fs.ReadDir(builtin, "builtin/layouts")
+	user, _ := os.ReadDir(userDir)
+	var out []string
+	for _, d := range append(ents, user...) {
+		if n, ok := strings.CutSuffix(d.Name(), ".yaml"); ok && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	slices.Sort(out)
+	return out
+}

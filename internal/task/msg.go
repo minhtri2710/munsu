@@ -53,14 +53,16 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 		return "", err
 	}
 	msg := fmt.Appendf(nil, "from: %s\nto: %s/%s\n\n%s", fromAddr, id, seat, body)
-	return why, store.WriteFile(filepath.Join(out, newUUID()), msg, 0o600)
+	return why, store.WriteFile(filepath.Join(out, NewUUID()), msg, 0o600)
 }
 
 // Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the
 // body, and Path holds the whole message.
 type Message struct {
-	From, Path, Text string
-	Acked            bool
+	From  string `json:"from"`
+	Path  string `json:"path"`
+	Text  string `json:"text"`
+	Acked bool   `json:"acked"`
 }
 
 // Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,

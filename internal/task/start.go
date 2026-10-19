@@ -52,7 +52,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if !ok || proj.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", o.Project)
 	}
-	t := &Task{ID: o.ID, UUID: newUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
+	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
 		Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
 	host, err := e.Host(t.Host)
 	if err != nil {
