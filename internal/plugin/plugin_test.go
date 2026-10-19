@@ -104,6 +104,14 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
 		{name: "reserved name refused", plugin: "github", refuse: `plugin name "github" is reserved`},
 		{name: "unreserved name allowed", plugin: "githubx"},
+		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
+		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
+		{name: "plain plugin name allowed", plugin: "a"},
+		{name: "unknown manifest key refused", plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
+		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
+		{name: "non-regular exec refused", plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
+		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `unknown project "nope"`},
+		{name: "known project allowed", plugin: "a", project: "p"},
 		{name: "core command collision refused", plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x`,
@@ -116,6 +124,8 @@ func TestEnableRefusals(t *testing.T) {
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
 		{name: "isolation plugin in another project allowed", plugin: "a", manifest: iso, project: "q",
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
+		{name: "global isolation plugin disabled where another is enabled allowed", plugin: "a", manifest: iso,
+			setup: func(e *env) { e.install("f", iso); e.enable("f", "p"); e.p.Disable("a", "p") }},
 		{name: "isolation without seat_probe refused", plugin: "a", manifest: "isolation: true\nhooks: [spawn_wrap]",
 			refuse: "isolation plugin a does not implement seat_probe"},
 		{name: "isolation with seat_probe allowed", plugin: "a", manifest: iso},
@@ -145,9 +155,16 @@ func TestWrapRefusals(t *testing.T) {
 		name       string
 		outs       map[string]string
 		level      string
+		core       map[string]string
 		refuse     string
 		quarantine string
 	}{
+		{name: "core seat env collision refused", core: map[string]string{"MUNSU_SEAT": "soldier-1"},
+			outs: map[string]string{"a": `{"ok":true,"env":{"MUNSU_SEAT":"reviewer-1"}}`}, refuse: "plugin a spawn_wrap env MUNSU_SEAT collides with the core seat env"},
+		{name: "core TMUX_TMPDIR collision refused", core: map[string]string{"TMUX_TMPDIR": "/t"},
+			outs: map[string]string{"a": `{"ok":true,"env":{"TMUX_TMPDIR":"/x"}}`}, refuse: "env TMUX_TMPDIR collides with the core seat env"},
+		{name: "key outside the core seat env allowed", core: map[string]string{"MUNSU_SEAT": "soldier-1"},
+			outs: map[string]string{"a": `{"ok":true,"env":{"GH_TOKEN":"t"}}`}},
 		{name: "env collision refused", outs: map[string]string{"a": `{"ok":true,"env":{"FOO":"1"}}`, "b": `{"ok":true,"env":{"FOO":"2"}}`},
 			refuse: "plugin b spawn_wrap env FOO collides"},
 		{name: "distinct env allowed", outs: map[string]string{"a": `{"ok":true,"env":{"FOO":"1"}}`, "b": `{"ok":true,"env":{"BAR":"2"}}`}},
@@ -178,7 +195,7 @@ func TestWrapRefusals(t *testing.T) {
 					plugins = append(plugins, n)
 				}
 			}
-			_, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", plugins, IsolationContext{Level: tc.level})
+			_, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", plugins, IsolationContext{Level: tc.level, Env: tc.core})
 			contains(t, err, tc.refuse)
 			for _, n := range plugins {
 				if q := e.c.Plugins.Pins[n].Quarantine; (q != "") != (n == tc.quarantine) {
@@ -194,11 +211,17 @@ func TestQuarantinePair(t *testing.T) {
 		name   string
 		act    func(e *env)
 		refuse string
+		fenced bool
 	}{
 		{name: "quarantined isolation plugin refuses the spawn", refuse: "plugin f is quarantined: exec does not match its pin",
 			act: func(e *env) { os.WriteFile(e.file("f", "run"), []byte(fakeScript+"#\n"), 0o700) }},
 		{name: "Human-disabled isolation plugin spawns unfenced",
 			act: func(e *env) { e.p.Disable("f", "p") }},
+		{name: "isolation manifest edited to drop its hooks refuses the spawn", refuse: "plugin f is quarantined: manifest does not match its pin",
+			act: func(e *env) {
+				os.WriteFile(e.file("f", "plugin.yaml"), []byte("name: f\nexec: run\nplatforms: [darwin, linux]\nhooks: []\n"), 0o600)
+			}},
+		{name: "intact isolation plugin spawns fenced", act: func(e *env) {}, fenced: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
@@ -208,8 +231,8 @@ func TestQuarantinePair(t *testing.T) {
 			tc.act(e)
 			w, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", e.p.Active("p"), IsolationContext{Level: "strict"})
 			contains(t, err, tc.refuse)
-			if tc.refuse == "" && (w.Fenced || w.Prefix != nil || slices.Contains(e.p.Active("p"), "f")) {
-				t.Fatalf("disabled plugin still wraps: %+v", w)
+			if tc.refuse == "" && (w.Fenced != tc.fenced || (w.Prefix != nil) != tc.fenced || slices.Contains(e.p.Active("p"), "f") != tc.fenced) {
+				t.Fatalf("wrap %+v, want fenced %v", w, tc.fenced)
 			}
 		})
 	}
@@ -227,6 +250,13 @@ func TestPinQuarantine(t *testing.T) {
 			f, _ := os.OpenFile(e.file("a", "plugin.yaml"), os.O_APPEND|os.O_WRONLY, 0)
 			f.WriteString("# edited\n")
 			f.Close()
+		}},
+		{name: "manifest edited to drop the hook still refuses", cause: "manifest does not match its pin", act: func(e *env) {
+			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
+		}},
+		{name: "unpinned manifest without the hook still refuses", cause: "no pin", act: func(e *env) {
+			delete(e.c.Plugins.Pins, "a")
+			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
 		{name: "missing exec quarantines", cause: "missing exec", act: func(e *env) { os.Remove(e.file("a", "run")) }},
 		{name: "platform mismatch quarantines", manifest: "platforms: [plan9]", cause: "is not in the manifest"},
@@ -260,8 +290,12 @@ func TestEnableClearsQuarantine(t *testing.T) {
 		t.Fatalf("malformed output: %+v", rs)
 	}
 	e.out("a", `{"ok":true}`)
+	os.Remove(e.h.Path("config.yaml"))
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK {
 		t.Fatal("quarantine cleared without enable")
+	}
+	if _, err := os.Stat(e.h.Path("config.yaml")); err == nil {
+		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
 	}
 	if st := e.p.List(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
 		t.Fatalf("list %+v", st)
@@ -287,6 +321,7 @@ func TestDecodeContract(t *testing.T) {
 		{"done", `{"ok":true,"plugin_data":{"pr":1}}`, `"plugin_data" is not allowed for done`},
 		{"start", `{"ok":true,"plugin_data":{"pr":1}}`, ""},
 		{"spawn_wrap", `{"ok":true,"fenced":true,"level":"strict"}`, `"fenced" is not allowed for spawn_wrap`},
+		{"spawn_wrap", `{"ok":true,"env":{"PATH":"/x","HOME":"/y"}}`, `forbidden env key "HOME"`},
 		{"isolation", `{"ok":true,"fenced":true,"level":"strict","prefix":["w"]}`, ""},
 		{"isolation", `{"ok":true,"env":{"A":"1"}}`, `"env" is not allowed for isolation`},
 		{"tick", `{"ok":true,"status":"` + long + `x"}`, "at most 200 bytes"},
@@ -559,7 +594,8 @@ func TestWrapComposition(t *testing.T) {
 	os.Symlink(real, link)
 	real, _ = filepath.EvalSymlinks(real)
 	ic := IsolationContext{Seat: "soldier-1", Primary: link, WriteRoots: []string{filepath.Join(link, "missing", "rw")},
-		Env: map[string]string{"MUNSU_SEAT": "soldier-1"}, Level: "strict"}
+		Trees: []worktree.Tree{{Path: filepath.Join(link, "tree"), GitDir: filepath.Join(link, "tree", ".git"), CommonDir: filepath.Join(link, ".git")}},
+		Env:   map[string]string{"MUNSU_SEAT": "soldier-1"}, Level: "strict"}
 	w, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.3", []string{"f", "a", "b"}, ic)
 	if calls, _ := os.ReadFile(e.h.Path("plugins", "calls")); string(calls) != "a\nf\n" {
 		t.Fatalf("spawn_wrap calls %q, want a then the isolation plugin once", calls)
@@ -577,6 +613,9 @@ func TestWrapComposition(t *testing.T) {
 	}
 	json.Unmarshal([]byte(e.read("f", "run.in")), &in)
 	c := in.Context
+	if len(c.Trees) != 1 || c.Trees[0] != (worktree.Tree{Path: filepath.Join(real, "tree"), GitDir: filepath.Join(real, "tree", ".git"), CommonDir: filepath.Join(real, ".git")}) {
+		t.Fatalf("trees not canonical: %+v", c.Trees)
+	}
 	if in.Event != "U/spawn_wrap/soldier-1.3" || c.Env["GH_TOKEN"] != "t" || c.Env["MUNSU_SEAT"] != "soldier-1" || c.Primary != real ||
 		c.WriteRoots[0] != filepath.Join(real, "missing", "rw") || !slices.Contains(c.Ancestors, filepath.Dir(real)) || !slices.Contains(c.Ancestors, "/") || slices.Contains(c.Ancestors, ".") || c.Home != "" {
 		t.Fatalf("isolation plugin context %+v", in)
@@ -598,9 +637,13 @@ func TestProbe(t *testing.T) {
 			e.install("f", iso)
 			e.enable("f", "")
 			e.out("f", tc.out)
-			rs, err := e.p.Probe(context.Background(), "p", "U/seat_probe/reviewer-1.r1.1", []string{"f"}, IsolationContext{Level: "strict"})
+			real := t.TempDir()
+			link := filepath.Join(t.TempDir(), "link")
+			os.Symlink(real, link)
+			real, _ = filepath.EvalSymlinks(real)
+			rs, err := e.p.Probe(context.Background(), "p", "U/seat_probe/reviewer-1.r1.1", []string{"f"}, IsolationContext{Primary: link, Level: "strict"})
 			contains(t, err, tc.refuse)
-			if len(rs) != 1 || !strings.Contains(e.read("f", "run.in"), `"hook":"seat_probe"`) {
+			if in := e.read("f", "run.in"); len(rs) != 1 || !strings.Contains(in, `"hook":"seat_probe"`) || !strings.Contains(in, `"primary":"`+real+`"`) {
 				t.Fatalf("results %+v", rs)
 			}
 		})
@@ -633,6 +676,19 @@ func TestProvider(t *testing.T) {
 	}
 	e.out("tree", `{"refuse":"slot dirty"}`)
 	contains(t, v.Release(context.Background(), got), "plugin tree worktree release: slot dirty")
+	e.out("tree", `{"ok":true,"path":"/t","git_dir":"/t/.git","common_dir":"/p/.git"}`)
+	if got, err := v.Inspect(context.Background(), "/t"); err != nil || got.CommonDir != "/p/.git" ||
+		!strings.Contains(e.read("tree", "run.in"), `"event":"U/worktree/soldier-1.inspect"`) || !strings.Contains(e.read("tree", "run.in"), `"path":"/t"`) {
+		t.Fatalf("inspect %+v, %v: %s", got, err, e.read("tree", "run.in"))
+	}
+	e.install("bare", "hooks: [start]")
+	e.enable("bare", "")
+	nv, _ := e.p.Provider("bare", "p", "U/worktree/soldier-1", []string{"bare"})
+	_, err = nv.Acquire(context.Background(), worktree.Spec{})
+	contains(t, err, "plugin bare has no worktree hook")
+	if e.read("bare", "run.in") != "" {
+		t.Fatal("plugin without a worktree hook was called")
+	}
 }
 
 func TestCommand(t *testing.T) {

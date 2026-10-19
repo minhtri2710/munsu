@@ -144,6 +144,12 @@ func (p *Host) check(name string) (*Manifest, string) {
 	p.mu.Lock()
 	pin, pinned := p.c.Plugins.Pins[name]
 	p.mu.Unlock()
+	// A manifest that does not match its pin is trusted for nothing, hooks included.
+	if m != nil && !pinned {
+		m, err = nil, errors.New("no pin")
+	} else if m != nil && pin.Manifest != m.sum {
+		m, err = nil, errors.New("manifest does not match its pin")
+	}
 	switch {
 	case pin.Quarantine != "":
 		return m, pin.Quarantine
@@ -151,10 +157,6 @@ func (p *Host) check(name string) (*Manifest, string) {
 		return m, err.Error()
 	case !slices.Contains(m.Platforms, runtime.GOOS):
 		return m, "platform " + runtime.GOOS + " is not in the manifest"
-	case !pinned:
-		return m, "no pin"
-	case pin.Manifest != m.sum:
-		return m, "manifest does not match its pin"
 	}
 	if s, err := p.execSum(m.exec); err != nil {
 		return m, err.Error()
@@ -179,8 +181,7 @@ func (p *Host) quarantine(name, cause string) {
 		return
 	}
 	set(p.c)
-	// Re-read so a concurrent config edit survives. On a failed save the quarantine still
-	// holds in this process and the next process finds the same failure.
+	// Re-read so a concurrent config edit survives.
 	if c, err := store.LoadConfig(p.h); err == nil {
 		set(c)
 		store.SaveConfig(p.h, c)
@@ -213,6 +214,9 @@ func (p *Host) Enable(name, project string) error {
 		scopes = append(scopes, slices.Sorted(maps.Keys(p.c.Projects))...)
 	}
 	for _, s := range scopes {
+		if slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
+			continue
+		}
 		for _, o := range p.Active(s) {
 			om, _ := p.load(o)
 			if o == name || om == nil {
@@ -343,16 +347,14 @@ type Output struct {
 	worktree.Tree
 }
 
-// Result is one plugin's output after its hook's error rule: a failure of a fail-closed
-// hook, or any call to a quarantined one, sets Refuse; a failed done sets Retry.
+// Result is one plugin's output after its hook's error rule (see invoke).
 type Result struct {
 	Plugin string
 	Output
 	Failed error
 }
 
-// Run calls c.Hook on each plugin that declares it, in order. done stops at the first
-// result that is not ok.
+// Run calls c.Hook on each declaring plugin in order; done stops at the first non-ok.
 func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	var out []Result
 	for _, name := range plugins {
@@ -466,7 +468,7 @@ func decode(name, kind string, data []byte) (Output, string) {
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return o, "malformed output: " + err.Error()
 	}
-	for k := range raw {
+	for _, k := range slices.Sorted(maps.Keys(raw)) {
 		if k != "ok" && k != "refuse" && k != "notices" && !slices.Contains(fields[kind], k) {
 			return o, fmt.Sprintf("output field %q is not allowed for %s", k, kind)
 		}
@@ -477,7 +479,7 @@ func decode(name, kind string, data []byte) (Output, string) {
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {
 		return o, "output needs exactly one of ok, refuse or retry"
 	}
-	for k := range o.Env {
+	for _, k := range slices.Sorted(maps.Keys(o.Env)) {
 		if k == "" || k == "PATH" || k == "HOME" || strings.HasPrefix(k, "GIT_CONFIG_") || strings.ContainsAny(k, "=\x00") {
 			return o, fmt.Sprintf("spawn_wrap sets the forbidden env key %q", k)
 		}
@@ -546,8 +548,8 @@ func escLen(s string) int {
 	return len(s)
 }
 
-// IsolationContext is the closed context of spawn_wrap and seat_probe (§9 Isolation
-// contract). Wrap and Probe resolve its paths through symlinks and derive Ancestors.
+// IsolationContext is the closed spawn_wrap and seat_probe context (§9). Env is the core
+// seat env, which no plugin key may collide with. Wrap and Probe canonicalize the paths.
 type IsolationContext struct {
 	Task       string            `json:"task"`
 	Seat       string            `json:"seat"`
@@ -627,11 +629,14 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 		if !r.OK {
 			return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %s", name, r.Refuse)
 		}
-		for k, v := range r.Env {
+		for _, k := range slices.Sorted(maps.Keys(r.Env)) {
+			if _, core := ic.Env[k]; core {
+				return Wrap{}, fmt.Errorf("plugin %s spawn_wrap env %s collides with the core seat env", name, k)
+			}
 			if _, dup := w.Env[k]; dup {
 				return Wrap{}, fmt.Errorf("plugin %s spawn_wrap env %s collides with an earlier plugin", name, k)
 			}
-			w.Env[k] = v
+			w.Env[k] = r.Env[k]
 		}
 		w.GitConfig = append(w.GitConfig, r.GitConfig...)
 		w.Notices = append(w.Notices, r.Notices...)
@@ -641,7 +646,6 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 	}
 	env := maps.Clone(w.Env)
 	maps.Copy(env, ic.Env)
-	maps.Copy(env, w.Env)
 	ic.Env = env
 	call.Context = ic
 	m, cause := p.check(iso)
