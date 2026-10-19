@@ -1,0 +1,389 @@
+package task
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
+)
+
+const (
+	firstLine   = "Read your role in $MUNSU_ROLE, then the task in $MUNSU_BRIEF, and begin."
+	restartLine = "munsu restarted this seat. Read $MUNSU_ROLE and $MUNSU_BRIEF again, check git status and munsu inbox, then continue."
+	startLine   = " Run munsu ls first."
+)
+
+var (
+	probe     = pane.Probe
+	execve    = syscall.Exec
+	identWait = 10 * time.Second
+)
+
+// spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is
+// never respawned.
+func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
+	roleName, r, err := t.role(name)
+	if err != nil {
+		return err
+	}
+	s, err := t.seat(name)
+	again := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if again {
+		_, verr := os.Lstat(t.seatDir(name, "verdict"))
+		if resume && (s.Attention != "" || verr == nil) {
+			return nil
+		}
+		if id, err := t.ident(name); err == nil {
+			switch host.Alive(t.tag(name), id) {
+			case pane.Alive:
+				return nil
+			case pane.Unknown:
+				return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
+			}
+		}
+	}
+	s.Role = roleName
+	if s.Harness == "" {
+		i, _ := strconv.Atoi(strings.TrimPrefix(strings.SplitN(name, ".", 2)[0], roleName+"-"))
+		s.Harness = r.Harness[(i-1)%len(r.Harness)]
+	}
+	if s.Tmp == "" {
+		b := make([]byte, 4)
+		rand.Read(b)
+		s.Tmp = e.Home.Path("t", hex.EncodeToString(b))
+	}
+	for _, d := range []string{s.Tmp, t.seatDir(name, "rw", "outbox"), t.seatDir(name, "rw", "ack"), t.seatDir(name, "rw", "req"),
+		t.seatDir(name, "inbox"), t.seatDir(name, "handin"), t.seatDir(name, "req"), t.seatDir(name, "files"), t.seatDir("lead", "inbox")} {
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			return err
+		}
+	}
+	if err := t.tree(e, name, s); err != nil {
+		return err
+	}
+	if s.Resume = again && s.Session != ""; !s.Resume {
+		s.Session = newUUID()
+	}
+	s.Prompt = firstLine
+	if again {
+		s.Prompt = restartLine
+		if r.CanStart {
+			s.Prompt += startLine
+		}
+	}
+	s.Gen++
+	a, err := harness.Load(s.Harness, e.Home.Path("harnesses"))
+	if err != nil {
+		return err
+	}
+	sp := t.harnessSpawn(name, s)
+	if err := a.Prepare(sp); err != nil {
+		return err
+	}
+	env, err := t.seatEnv(e, name, s, a, sp)
+	if err != nil {
+		return err
+	}
+	ctx, proj, active := context.Background(), e.Config.Projects[t.Project], e.Plugins.Active(t.Project)
+	ic := plugin.IsolationContext{Task: t.ID, Seat: name, Primary: proj.Path, Home: e.Home.Root, Env: env,
+		WriteRoots: []string{t.seatDir(name, "rw"), t.seatDir(name, "cfg"), s.Tmp, sp.Cwd},
+		SocketDirs: []string{s.Tmp, filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()))},
+		WatchProbe: e.Home.Path("watch.probe"), Level: t.level(e, roleName)}
+	for _, k := range proj.CacheEnv {
+		ic.WriteRoots = append(ic.WriteRoots, env[k])
+	}
+	others, _ := filepath.Glob(e.Home.Path("tasks", "*", "seats", "*"))
+	for _, d := range others {
+		if d != t.seatDir(name) {
+			ic.DenyRead = append(ic.DenyRead, filepath.Join(d, "cfg"), filepath.Join(d, "inbox"), filepath.Join(d, "work"), filepath.Join(d, "files"))
+		}
+	}
+	ic.DenyRead = append(ic.DenyRead, e.Home.Path("secrets"))
+	if s.Tree.Path != "" {
+		ic.Trees = []worktree.Tree{s.Tree}
+	}
+	if s.Branch != "" {
+		ic.Branch = "refs/heads/" + s.Branch
+	}
+	if pid, err := os.ReadFile(e.Home.Path("watch.pid")); err == nil {
+		ic.WatcherPID, _ = strconv.Atoi(strings.TrimSpace(string(pid)))
+	}
+	ev := fmt.Sprintf("%s/%%s/%s.%d", t.UUID, name, s.Gen)
+	if s.Wrap, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic); err != nil {
+		return err
+	}
+	if _, err := e.Plugins.Probe(ctx, t.Project, fmt.Sprintf(ev, "seat_probe"), active, ic); err != nil {
+		return err
+	}
+	if !s.Wrap.Fenced && r.Access == "read" && r.Fence != "off" && proj.FenceRoles[roleName] != "off" {
+		return fmt.Errorf("reader %s would run unfenced with full credentials; opt in with fence_roles: {%s: off} for project %s", name, roleName, t.Project)
+	}
+	if !s.Wrap.Fenced && r.Access != "read" && proj.Fence != "off" {
+		return fmt.Errorf("seat %s would run unfenced with full credentials; opt in with fence: off for project %s", name, t.Project)
+	}
+	if err := t.gitconfig(e, name, s.Wrap.GitConfig); err != nil {
+		return err
+	}
+	if err := writeYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
+		return err
+	}
+	if err := os.Remove(t.seatDir(name, "ident")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	// First-time tmux session creation races across tasks, so spawns take a home-wide lock.
+	lf, err := os.OpenFile(e.Home.Path("spawn.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	if err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err == nil {
+		err = host.Spawn(t.tag(name), sp.Cwd, []string{"munsu", "exec-seat", t.ID, name})
+	}
+	lf.Close()
+	if err != nil {
+		return err
+	}
+	return t.awaitIdent(host, name)
+}
+
+// tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
+// clone at its round's sha every spawn (§5 Recovery 3).
+func (t *Task) tree(e Env, name string, s *Seat) error {
+	_, r, _ := t.role(name)
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	dest := e.Home.Path("trees", t.ID, name)
+	if r.Access == "none" {
+		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
+	}
+	prov, p, err := t.provider(e, s.Provider, name)
+	if err != nil {
+		return err
+	}
+	s.Provider = prov
+	if r.Access == "write" && s.Tree.Path != "" {
+		if s.Tree, err = worktree.Adopt(ctx, e.git("", proj.CacheEnv), p, s.Tree.Path); err != nil {
+			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
+		}
+		return clearLocks(s.Tree.GitDir)
+	}
+	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
+	if r.Access == "read" {
+		rd, ok := t.openRound()
+		if !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
+			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
+		}
+		if s.Tree.Path != "" {
+			if err := p.Release(ctx, s.Tree); err != nil {
+				return err
+			}
+		}
+		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
+	} else {
+		s.Branch = spec.Branch
+	}
+	if err := os.MkdirAll(filepath.Dir(dest), 0o700); err != nil {
+		return err
+	}
+	if s.Tree, err = p.Acquire(ctx, spec); err != nil {
+		return err
+	}
+	return writeYAML(t.seatDir(name, "seat.yaml"), s)
+}
+
+// clearLocks removes the tree's git lock files older than boot (§5 Recovery 4).
+func clearLocks(gitDir string) error {
+	boot, err := probe(1)
+	if err != nil {
+		return err
+	}
+	locks, _ := filepath.Glob(filepath.Join(gitDir, "*.lock"))
+	for _, l := range locks {
+		if fi, err := os.Lstat(l); err == nil && fi.ModTime().Before(boot.Start) {
+			if err := os.Remove(l); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (t *Task) harnessSpawn(name string, s *Seat) harness.Spawn {
+	_, r, _ := t.role(name)
+	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.seatDir(name, "work")), Prompt: s.Prompt,
+		CfgDir: t.seatDir(name, "cfg"), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args}
+}
+
+var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
+
+// seatEnv is the one core seat env (§6 exec-seat 2): the spawner hands it to spawn_wrap
+// and seat_probe, and exec-seat execs with it.
+func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		if k, v, _ := strings.Cut(kv, "="); slices.Contains(envAllow, k) || strings.HasPrefix(k, "LC_") {
+			env[k] = v
+		}
+	}
+	proj := e.Config.Projects[t.Project]
+	for _, k := range proj.CacheEnv {
+		env[k] = e.Home.Path("cache", t.ID, name, k)
+		if err := os.MkdirAll(env[k], 0o700); err != nil {
+			return nil, err
+		}
+	}
+	if slices.Contains(proj.CacheEnv, "GOMODCACHE") {
+		home, _ := os.UserHomeDir()
+		mc := cmp.Or(os.Getenv("GOMODCACHE"), filepath.Join(cmp.Or(os.Getenv("GOPATH"), filepath.Join(home, "go")), "pkg", "mod"))
+		env["GOPROXY"] = "file://" + mc + "/cache/download," + cmp.Or(os.Getenv("GOPROXY"), "https://proxy.golang.org,direct")
+		env["GOFLAGS"] = "-modcacherw"
+	}
+	ae, err := a.Env(sp)
+	for k, v := range ae {
+		env[k] = v
+	}
+	env["MUNSU_TASK"], env["MUNSU_SEAT"], env["MUNSU_GEN"] = t.ID, name, strconv.Itoa(s.Gen)
+	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = filepath.Join(t.dir, "brief.md"), filepath.Join(t.dir, "roles", s.Role+".md")
+	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
+	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
+	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
+	return env, err
+}
+
+// gitconfig writes the munsu-made gitconfig: the Human's identity and aliases, the
+// credential.helper reset and gc.auto=0, then the spawn_wrap entries.
+func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
+	out, _ := e.git("", nil).Run(context.Background(), "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+	var kv []plugin.KV
+	for _, line := range strings.Split(out, "\n") {
+		if k, v, ok := strings.Cut(line, " "); ok {
+			kv = append(kv, plugin.KV{Key: k, Value: v})
+		}
+	}
+	kv = append(append(kv, plugin.KV{Key: "credential.helper"}, plugin.KV{Key: "gc.auto", Value: "0"}), extra...)
+	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
+	var b strings.Builder
+	for _, c := range kv {
+		i, j := strings.Index(c.Key, "."), strings.LastIndex(c.Key, ".")
+		if i <= 0 || j == len(c.Key)-1 {
+			return fmt.Errorf("gitconfig key %q has no section", c.Key)
+		}
+		sub := ""
+		if i < j {
+			sub = ` "` + q.Replace(c.Key[i+1:j]) + `"`
+		}
+		fmt.Fprintf(&b, "[%s%s]\n\t%s = \"%s\"\n", c.Key[:i], sub, c.Key[j+1:], q.Replace(c.Value))
+	}
+	return store.WriteFile(t.seatDir(name, "gitconfig"), []byte(b.String()), 0o600)
+}
+
+// awaitIdent checks the ident exec-seat writes against the host's pane pid (§6).
+func (t *Task) awaitIdent(host pane.Host, name string) error {
+	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
+		if id, err := t.ident(name); err == nil {
+			pid, err := host.PanePID(t.tag(name))
+			if err == nil && pid != id.PID {
+				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
+			}
+			return err
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, identWait, t.ID, name)
+		}
+	}
+}
+
+// ExecSeat is the hidden exec-seat (§6): refuse inside a fence, build the allowlisted env,
+// apply the composed spawn_wrap, write ident, then exec the harness.
+func ExecSeat(e Env, id, name string) error {
+	f, err := os.OpenFile(e.Home.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("exec-seat refuses to run inside a fence: cannot create %s: %w", e.Home.Path("watch.probe"), err)
+	}
+	f.Close()
+	t, err := Load(e, id)
+	if err != nil {
+		return err
+	}
+	s, err := t.seat(name)
+	if err != nil {
+		return err
+	}
+	a, err := harness.Load(s.Harness, e.Home.Path("harnesses"))
+	if err != nil {
+		return err
+	}
+	sp := t.harnessSpawn(name, s)
+	env, err := t.seatEnv(e, name, s, a, sp)
+	if err != nil {
+		return err
+	}
+	for k, v := range s.Wrap.Env {
+		if _, core := env[k]; !core {
+			env[k] = v
+		}
+	}
+	argv, err := a.Argv(sp)
+	if err != nil {
+		return err
+	}
+	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
+	os.Setenv("PATH", env["PATH"])
+	bin, err := exec.LookPath(argv[0])
+	if err != nil {
+		return err
+	}
+	me, err := probe(os.Getpid())
+	if err != nil {
+		return err
+	}
+	me.Program = a.Command[0]
+	if err := writeYAML(t.seatDir(name, "ident"), me); err != nil {
+		return err
+	}
+	var list []string
+	for k, v := range env {
+		list = append(list, k+"="+v)
+	}
+	return execve(bin, argv, list)
+}
+
+// kill saves the screen and closes the seat's pane when its identity matches. A seat that
+// never ran or is dead needs nothing; an unknown one refuses.
+func (t *Task) kill(host pane.Host, name string) error {
+	id, err := t.ident(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	switch host.Alive(t.tag(name), id) {
+	case pane.Dead:
+		return nil
+	case pane.Unknown:
+		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
+	}
+	if lines, err := host.Read(t.tag(name), 200); err == nil {
+		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
+	}
+	return host.Kill(t.tag(name), id)
+}
