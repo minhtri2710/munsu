@@ -216,9 +216,9 @@ func TestConfig(t *testing.T) {
 		t.Fatalf("missing config: %+v, %v", c, err)
 	}
 	c.Plugins.Enabled = []string{"acme-forge"}
-	c.Plugins.Pins = map[string]Pin{"acme-forge": {Manifest: "aa", Exec: "bb"}}
+	c.Plugins.Pins = map[string]Pin{"acme-forge": {Manifest: "aa", Exec: "bb", Quarantine: "exec changed"}}
 	c.Projects = map[string]Project{"munsu": {
-		Path: "/src/munsu", Fence: "off", FenceRoles: map[string]string{"reviewer": "off"},
+		Path: "/src/munsu", Fence: "off", DisabledPlugins: []string{"fence-darwin"}, FenceRoles: map[string]string{"reviewer": "off"},
 		CacheEnv: []string{"GOMODCACHE"}, PluginKeys: map[string]map[string]any{"acme-forge": {"repo": "o/r"}},
 	}}
 	if err := SaveConfig(h, c); err != nil {
@@ -226,7 +226,8 @@ func TestConfig(t *testing.T) {
 	}
 	back, err := LoadConfig(h)
 	if err != nil || back.Projects["munsu"].FenceRoles["reviewer"] != "off" ||
-		back.Projects["munsu"].PluginKeys["acme-forge"]["repo"] != "o/r" || back.Plugins.Pins["acme-forge"].Exec != "bb" {
+		back.Projects["munsu"].PluginKeys["acme-forge"]["repo"] != "o/r" || back.Plugins.Pins["acme-forge"].Exec != "bb" ||
+		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"fence-darwin"}) {
 		t.Fatalf("round trip: %+v, %v", back, err)
 	}
 
@@ -235,6 +236,7 @@ func TestConfig(t *testing.T) {
 	}{
 		{"unknown project key refused", "projects:\n  p:\n    path: /p\n    fence_role: {reviewer: off}\n", "field fence_role not found"},
 		{"known project key loads", "projects:\n  p:\n    path: /p\n    fence_roles: {reviewer: off}\n", ""},
+		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [fence-darwin]\n", ""},
 		{"unknown top key refused", "maxtasks: 3\n", "field maxtasks not found"},
 		{"known top key loads", "max_tasks: 3\n", ""},
 	} {
