@@ -113,14 +113,36 @@ func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
 	}
 }
 
-func TestRunNoGitOnFilteredPATH(t *testing.T) {
-	seat := tempDir(t)
-	if err := os.WriteFile(filepath.Join(seat, "git"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-		t.Fatal(err)
+func TestRunLookGit(t *testing.T) {
+	script := func(mode os.FileMode) func(string) error {
+		return func(p string) error { return os.WriteFile(p, []byte("#!/bin/sh\n"), mode) }
 	}
-	_, err := Git{PATH: seat, Roots: []string{seat}}.Run(context.Background(), "status")
-	if err == nil || !strings.Contains(err.Error(), "not found on the filtered PATH") {
-		t.Fatalf("err %v", err)
+	tests := []struct {
+		name string
+		seat bool
+		make func(path string) error
+		want string
+	}{
+		{"git under a seat root", true, script(0o755), "not found on the filtered PATH"},
+		{"git outside the seat roots", false, script(0o755), ""},
+		{"git is a directory", false, func(p string) error { return os.Mkdir(p, 0o755) }, "not found on the filtered PATH"},
+		{"git is not executable", false, script(0o644), "not found on the filtered PATH"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := tempDir(t)
+			if err := tt.make(filepath.Join(dir, "git")); err != nil {
+				t.Fatal(err)
+			}
+			g := Git{PATH: dir}
+			if tt.seat {
+				g.Roots = []string{dir}
+			}
+			_, err := g.Run(context.Background(), "status")
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+		})
 	}
 }
 
@@ -181,6 +203,31 @@ func TestAcquireInspectRelease(t *testing.T) {
 	}
 }
 
+func TestCloneRelease(t *testing.T) {
+	p, _ := Core("clone", Git{})
+	for _, tc := range []struct{ name, path, err string }{
+		{"relative path", "tree", `"tree" is not an absolute path`},
+		{"absolute path", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := tempDir(t)
+			t.Chdir(dir)
+			if err := os.Mkdir("tree", 0o700); err != nil {
+				t.Fatal(err)
+			}
+			path := tc.path
+			if path == "" {
+				path = filepath.Join(dir, "tree")
+			}
+			err := p.Release(context.Background(), Tree{Path: path})
+			_, stat := os.Stat(filepath.Join(dir, "tree"))
+			if tc.err == "" && (err != nil || !os.IsNotExist(stat)) || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err) || stat != nil) {
+				t.Errorf("err %v, tree stat %v, want %q", err, stat, tc.err)
+			}
+		})
+	}
+}
+
 func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
 	prim, _, second := primary(t)
 	dest := filepath.Join(tempDir(t), "reader")
@@ -217,13 +264,27 @@ func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
 
 func TestAdopt(t *testing.T) {
 	ctx := context.Background()
+	head := func(ref string) func(*testing.T, string, string) {
+		return func(t *testing.T, prim, _ string) {
+			if err := os.WriteFile(filepath.Join(prim, ".git", "worktrees", "tree", "HEAD"), []byte("ref: "+ref+"\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, tc := range []struct {
-		name    string
-		corrupt bool
-		err     string
+		name string
+		edit func(t *testing.T, prim, first string)
+		err  string
 	}{
-		{"corrupted object store", true, "git fsck --connectivity-only"},
-		{"clean object store", false, ""},
+		{"corrupted object store", func(t *testing.T, prim, first string) {
+			blob := git(t, prim, "rev-parse", first+":a.txt")
+			if err := os.Remove(filepath.Join(prim, ".git", "objects", blob[:2], blob[2:])); err != nil {
+				t.Fatal(err)
+			}
+		}, "git fsck --connectivity-only"},
+		{"clean object store", func(*testing.T, string, string) {}, ""},
+		{"HEAD names a missing branch", head("refs/heads/missing"), "git rev-parse --verify HEAD"},
+		{"HEAD names an existing branch", head("refs/heads/main"), ""},
 	} {
 		prim, first, _ := primary(t)
 		g, _ := hostGit(t)
@@ -232,12 +293,7 @@ func TestAdopt(t *testing.T) {
 		if _, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: first}); err != nil {
 			t.Fatal(err)
 		}
-		if tc.corrupt {
-			blob := git(t, prim, "rev-parse", first+":a.txt")
-			if err := os.Remove(filepath.Join(prim, ".git", "objects", blob[:2], blob[2:])); err != nil {
-				t.Fatal(err)
-			}
-		}
+		tc.edit(t, prim, first)
 		_, err := Adopt(ctx, g, p, dest)
 		if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) {
 			t.Errorf("%s: err %v, want %q", tc.name, err, tc.err)
