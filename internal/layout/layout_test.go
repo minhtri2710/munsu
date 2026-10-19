@@ -186,6 +186,29 @@ func TestBuiltins(t *testing.T) {
 	}
 }
 
+// TestSquad: the sergeant hand-in seat spawns first, and the 3 reader slots stay reserved in
+// max_seats 8, leaving room for 3 spawned soldiers.
+func TestSquad(t *testing.T) {
+	l, err := Load("squad", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Validate(facts{}); err != nil {
+		t.Fatal(err)
+	}
+	if s := l.Seats(); !slices.Equal(s, []string{"sergeant-1", "soldier-1"}) || l.Slots() != 5 || l.Limits != (Limits{8, 1}) {
+		t.Fatalf("seats %v slots %d limits %+v", s, l.Slots(), l.Limits)
+	}
+	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "clone" || !slices.Equal(l.Roles["soldier"].Harness, Names{"codex", "claude"}) {
+		t.Fatalf("roles %+v", l.Roles)
+	}
+	for _, r := range l.Roles {
+		if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
+			t.Errorf("prompt %s: %v", r.Prompt, err)
+		}
+	}
+}
+
 func TestLoadUserOverride(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte("name: mine\n"), 0o600); err != nil {
@@ -234,7 +257,7 @@ func TestSeats(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := l.Seats(), []string{"n-1", "w-1", "x-1", "x-2"}; !slices.Equal(got, want) {
+	if got, want := l.Seats(), []string{"w-1", "n-1", "x-1", "x-2"}; !slices.Equal(got, want) {
 		t.Fatalf("Seats() = %v, want %v", got, want)
 	}
 }

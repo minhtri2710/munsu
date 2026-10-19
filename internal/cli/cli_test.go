@@ -248,6 +248,7 @@ func TestSeatRequests(t *testing.T) {
 		want map[string]any
 	}{
 		{[]string{"start", "child", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "brief": "go", "project": ""}},
+		{[]string{"spawn", "fix.login", "soldier", "-m", "parser"}, map[string]any{"kind": "spawn", "id": "fix.login", "role": "soldier", "text": "parser"}},
 		{[]string{"review", "child"}, map[string]any{"kind": "manage", "verb": "review", "target": "child"}},
 		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
 		{[]string{"stop", "child", "--discard"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "discard": true}},
