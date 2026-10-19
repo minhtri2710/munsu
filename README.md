@@ -17,7 +17,7 @@ until its milestone lands.
 ## Install
 
 ```sh
-go install github.com/minhtri2710/munsu/cmd/munsu@latest
+go install github.com/minhtri2710/munsu@latest
 ```
 
 The repo is private until M4, so set `GOPRIVATE=github.com/minhtri2710/munsu` first.
