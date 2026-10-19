@@ -211,11 +211,11 @@ overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` a
 ```yaml
 name: supervisor-workers
 roles:
-  supervisor: {harness: claude, count: 1, access: write, hand_in: true, prompt: supervisor.md,
-               reports_to: lead, can_spawn: [worker], args: [--model, opus]}
-  worker:     {harness: [claude, codex], count: 1, access: write, prompt: worker.md,
-               reports_to: supervisor, worktree: clone}
-  reviewer:   {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
+  captain:  {harness: claude, count: 1, access: write, hand_in: true, prompt: captain.md,
+             reports_to: lead, can_spawn: [soldier], args: [--model, opus]}
+  soldier:  {harness: [claude, codex], count: 1, access: write, prompt: soldier.md,
+             reports_to: captain, worktree: clone}
+  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
 limits: {max_seats: 8, max_depth: 2}
 watch: {silent_after: 20m, review_timeout: 45m}
 ```
@@ -278,15 +278,16 @@ role lists `<role>` in `can_spawn`.
   stop.
 
 **Built-ins:**
-- `solo`: a writer and one reviewer.
-- `council-review`: a writer and three reviewers.
-- `supervisor-workers`: the example above.
-- `council`: N readers vote on the base sha, then `stop`. It runs in one of two modes:
+- `solo`: a `soldier` and one `reviewer`.
+- `council-review`: a `soldier` and three `reviewer`s.
+- `supervisor-workers`: the example above, a `captain` who hands in and spawns `soldier`s.
+- `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
+  modes:
   - `vote`: the majority goes to the lead;
   - `synthesis`: a chair weighs every text, does not vote, and sends one text.
   *Borrowed from piggery `manifests/prompts/council/chair.md`.*
-- `scout`: `council` in `vote` mode with one reader and no writer, so no hand-in and no new
-  core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
+- `scout`: `council` in `vote` mode with one `scout` reader and no writer, so no hand-in and
+  no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
   lead starts a new task with the report as the brief.
 
@@ -324,7 +325,9 @@ captain or soldier.
   - Every child is prechecked, and any refusal refuses the whole command.
   - `stop` recurses. `--discard` never propagates.
   - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
-- **Labels.** `labels:` in config renames roles for display, e.g. `{lead: general}`.
+- **Labels.** `labels:` in config renames roles for display. `init` writes
+  `labels: {lead: general}`, so every home shows one general: the pane lead. The built-in role
+  names carry the rest of the rank theme (captain, soldier), in YAML only.
 
 ```yaml
 name: fleet
@@ -850,6 +853,9 @@ Plugin budgets live in their own specs.
 **Words records.**
 
 Core:
+- `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
+  the built-in role names (captain, soldier, reviewer, advisor, scout) and the default
+  `labels: {lead: general}`.
 - `Words: Human, typed, 2026-10-19: "không quan tâm external ngoài được không nhỉ"`: the question
   that led to the core-only spec.
 - `Words: Human, typed, 2026-10-19: "Spec chỉ lõi + giao thức plugin (Recommended)"`: this spec
