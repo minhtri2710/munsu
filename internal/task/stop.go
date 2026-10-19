@@ -1,0 +1,315 @@
+package task
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
+)
+
+type StopOpts struct {
+	Seat    string
+	Discard bool
+}
+
+// pendingApply is tasks/.done/<id>.<seconds>/pending-apply.yaml: the stop apply calls with
+// no terminal result. It is written before the hooks run, so a crash leaves it too.
+type pendingApply struct {
+	Plugins []string `yaml:"plugins"`
+	Discard bool     `yaml:"discard"`
+	Event   string   `yaml:"event"`
+}
+
+var cwdWait = 5 * time.Second
+
+// Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
+// retries only the apply, and stopping a stopped task does nothing.
+func Stop(e Env, id string, o StopOpts) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
+		return retryApply(e, id)
+	}
+	t, err := Load(e, id)
+	if err != nil {
+		return err
+	}
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+	}
+	seats := []string{o.Seat}
+	if o.Seat == "" {
+		seats = nil
+		ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
+		for _, d := range ents {
+			if _, err := os.Lstat(t.seatDir(d.Name(), "seat.yaml")); err == nil {
+				seats = append(seats, d.Name())
+			}
+		}
+	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
+		return cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, id))
+	}
+	ss := map[string]*Seat{}
+	for _, name := range seats {
+		if ss[name], err = t.seat(name); err != nil {
+			return err
+		}
+		id, err := t.ident(name)
+		if err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
+			err = errors.New("identity unknown")
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("seat %s/%s: %v; nothing stopped or deleted; check it with munsu attach %s/%s", t.ID, name, err, t.ID, name)
+		}
+	}
+	if !o.Discard {
+		if err := t.merged(e, ss); err != nil {
+			return err
+		}
+	}
+	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	if err != nil {
+		return err
+	}
+	defer lk.Unlock()
+	if err := t.teardown(e, host, ss); err != nil {
+		return err
+	}
+	if o.Seat != "" {
+		ss[o.Seat].Retired, ss[o.Seat].Tree, ss[o.Seat].Branch = true, worktree.Tree{}, ""
+		return store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
+	}
+	p := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
+	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), p); err != nil {
+		return err
+	}
+	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", id, time.Now().UTC().Unix()))
+	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
+		return err
+	}
+	if err := os.Rename(t.dir, done); err != nil {
+		return err
+	}
+	lk.Unlock()
+	return apply(e, t, done, p)
+}
+
+// merged refuses while a writer's work is not in the base branch, unless a stop check hook
+// reports it merged. A failed or quarantined check reads as not known merged.
+func (t *Task) merged(e Env, ss map[string]*Seat) error {
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	g := e.git(proj.Path, proj.CacheEnv)
+	var open []string
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		s := ss[name]
+		if s.Branch == "" {
+			continue
+		}
+		var tip string
+		_, err := os.Lstat(s.Tree.Path)
+		if s.Tree.Path != "" && err == nil {
+			tip, err = e.git(s.Tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+		} else if tip, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err != nil {
+			continue // the tree and the branch are both gone: no work is left
+		}
+		if err == nil {
+			_, err = g.Run(ctx, "merge-base", "--is-ancestor", tip, "refs/heads/"+t.BaseBranch)
+		}
+		if err != nil {
+			open = append(open, s.Branch)
+		}
+	}
+	if len(open) == 0 {
+		return nil
+	}
+	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "stop", Event: t.UUID + "/stop/check", Project: t.Project,
+		Context: map[string]any{"phase": "check", "task": t.ID, "branches": open, "base_branch": t.BaseBranch}}) {
+		if r.OK && r.Merged {
+			return nil
+		}
+	}
+	return fmt.Errorf("%s not merged into %s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, t.ID)
+}
+
+// teardown is §3 Stop steps 1-5. The caller holds the task flock.
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
+	var trees []string
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		if err := t.kill(host, name); err != nil {
+			return err
+		}
+		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && err == nil {
+			trees = append(trees, p)
+		}
+	}
+	if err := cwdFree(trees); err != nil {
+		return err
+	}
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	g := e.git(proj.Path, proj.CacheEnv)
+	for name, s := range ss {
+		if _, err := os.Lstat(s.Tree.Path); s.Tree.Path != "" && err == nil {
+			_, p, err := t.provider(e, s.Provider, name)
+			if err == nil {
+				err = p.Release(ctx, s.Tree)
+			}
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && err == nil {
+			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
+				return err
+			}
+		}
+		if filepath.Dir(s.Tmp) == e.Home.Path("t") {
+			os.RemoveAll(s.Tmp)
+		}
+		os.RemoveAll(e.Home.Path("cache", t.ID, name))
+	}
+	os.Remove(e.Home.Path("cache", t.ID))
+	os.Remove(e.Home.Path("trees", t.ID))
+	return nil
+}
+
+// cwdFree refuses while a process has its cwd in one of the trees, giving killed seats
+// cwdWait to exit.
+func cwdFree(trees []string) error {
+	if len(trees) == 0 {
+		return nil
+	}
+	for end := time.Now().Add(cwdWait); ; time.Sleep(100 * time.Millisecond) {
+		out, err := exec.Command("lsof", "-n", "-d", "cwd", "-Fpn").Output()
+		if err != nil && len(out) == 0 {
+			return fmt.Errorf("list process cwds: %w", err)
+		}
+		var pid string
+		var hits []string
+		for _, l := range strings.Split(string(out), "\n") {
+			if p, ok := strings.CutPrefix(l, "p"); ok {
+				pid = p
+			} else if n, ok := strings.CutPrefix(l, "n"); ok && store.Under(n, trees) {
+				hits = append(hits, "pid "+pid+" in "+n)
+			}
+		}
+		if len(hits) == 0 {
+			return nil
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("a process has its cwd in a tree (%s); end it, then run munsu stop again", strings.Join(hits, ", "))
+		}
+	}
+}
+
+// apply runs the stop apply hooks of p.Plugins, then keeps only the calls that did not
+// finish in the pending-apply record.
+func apply(e Env, t *Task, done string, p pendingApply) error {
+	var failed []string
+	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
+		Context: map[string]any{"phase": "apply", "task": t.ID, "discard": p.Discard}}) {
+		if !r.OK {
+			failed = append(failed, r.Plugin)
+		}
+	}
+	rec := filepath.Join(done, "pending-apply.yaml")
+	if len(failed) == 0 {
+		return os.Remove(rec)
+	}
+	p.Plugins = failed
+	if err := store.WriteYAML(rec, p); err != nil {
+		return err
+	}
+	return fmt.Errorf("stop apply failed for %s; retry it with munsu stop %s", strings.Join(failed, ", "), t.ID)
+}
+
+func retryApply(e Env, id string) error {
+	dir, stopped, err := pending(e.Home, id)
+	if err != nil || dir == "" {
+		if !stopped && err == nil {
+			err = fmt.Errorf("no task %s", id)
+		}
+		return err
+	}
+	var p pendingApply
+	t := &Task{}
+	if err := cmp.Or(store.ReadYAML(filepath.Join(dir, "pending-apply.yaml"), 1<<20, &p), store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, t)); err != nil {
+		return err
+	}
+	return apply(e, t, dir, p)
+}
+
+// Restart kills and respawns one seat (§10 restart). --fresh starts a new harness session,
+// and --harness picks another harness from the role's list.
+func Restart(e Env, id, name string, fresh bool, harn string) error {
+	if err := checkID(id); err != nil {
+		return err
+	}
+	lk, err := store.LockTasks(e.Home, []string{id})
+	if err != nil {
+		return err
+	}
+	defer lk.Unlock()
+	t, err := Load(e, id)
+	if err != nil {
+		return err
+	}
+	roleName, r, err := t.role(name)
+	if err != nil {
+		return err
+	}
+	switch {
+	case harn != "" && !slices.Contains(r.Harness, harn):
+		return fmt.Errorf("harness %s is not in role %s's list %v; pick one of them", harn, roleName, []string(r.Harness))
+	case harn != "" && r.Access != "write" && !isolates(e, harn):
+		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
+	}
+	s, err := t.seat(name)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	if r.Access == "read" {
+		if rd, ok := t.openRound(); !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
+			return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
+		}
+		v, err := store.ReadNoFollow(t.seatDir(name, "verdict"), 1<<10)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
+			return fmt.Errorf("reader %s is absent, and absence is final; open a new round with munsu review %s", name, id)
+		}
+	}
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return fmt.Errorf("pane host missing: %w", err)
+	}
+	if err := t.kill(host, name); err != nil {
+		return err
+	}
+	s.Harness, s.Attention = cmp.Or(harn, s.Harness), ""
+	if fresh {
+		s.Session = ""
+	}
+	if err := os.MkdirAll(t.seatDir(name), 0o700); err != nil {
+		return err
+	}
+	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
+		return err
+	}
+	return t.spawn(e, host, name, false)
+}

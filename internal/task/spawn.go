@@ -48,7 +48,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	_, verr := os.Lstat(t.seatDir(name, "verdict"))
-	if resume && (s.Attention != "" || verr == nil) {
+	if resume && (s.Attention != "" || s.Retired || verr == nil) {
 		return nil
 	}
 	// ran: exec-seat wrote an ident, so the seat has a session to resume and needs the

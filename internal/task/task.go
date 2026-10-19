@@ -83,6 +83,7 @@ type Seat struct {
 	Wrap      plugin.Wrap   `yaml:"wrap"`
 	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
+	Retired   bool          `yaml:"retired,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)

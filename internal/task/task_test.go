@@ -778,3 +778,93 @@ func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 		t.Fatalf("warnings %q", f.warns)
 	}
 }
+
+// TestStartWithoutBrief: an id with no task needs a brief, an existing task resumes, and a
+// dry run on it only loads.
+func TestStartWithoutBrief(t *testing.T) {
+	f := newFixture(t)
+	_, err := Start(f.e, StartOpts{ID: "t1", Project: "p"})
+	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
+	f.mustStart("t1")
+	f.host.spawned, f.host.state["t1/soldier-1"] = nil, pane.Dead
+	if tk, err := Start(f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {
+		t.Fatalf("dry run on an existing task spawned %v: %v", f.host.spawned, err)
+	}
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 1 {
+		t.Fatalf("resume spawned %v: %v", f.host.spawned, err)
+	}
+}
+
+func TestResumeKeepsParent(t *testing.T) {
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	tk.Parent, tk.Lead = "t0/captain-1", ""
+	tk.save()
+	f.host.lead, f.host.state["t1/soldier-1"] = "lead:%9", pane.Dead
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := Load(f.e, "t1"); got.Parent != "t0/captain-1" || got.Lead != "" {
+		t.Fatalf("parent %q lead %q after resume", got.Parent, got.Lead)
+	}
+}
+
+func TestCoreProvider(t *testing.T) {
+	for name, ok := range map[string]bool{"clone": true, "git-worktree": true, "treehouse": false} {
+		if (facts{}).CoreProvider(name) != ok {
+			t.Errorf("CoreProvider(%s) != %v", name, ok)
+		}
+	}
+}
+
+func TestHarnessCycles(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\"}\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
+	tk := f.mustStart("t1")
+	if _, err := Review(f.e, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {
+		if s, _ := tk.seat(seat); s.Harness != h {
+			t.Errorf("%s harness %s, want %s", seat, s.Harness, h)
+		}
+	}
+}
+
+// TestCaptainRestartLine: a can_start seat's restart line tells it to run munsu ls first.
+func TestCaptainRestartLine(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("layouts", "stand.yaml"), []byte(strings.Replace(stand, "prompt: soldier.md", "prompt: soldier.md, can_start: true", 1)), 0o600)
+	if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
+		t.Fatal(err)
+	}
+	f.host.state["t1/captain-1"] = pane.Dead
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if argv := f.execs["captain-1"].argv; argv[len(argv)-1] != restartLine+startLine {
+		t.Fatalf("captain restart argv %q", argv)
+	}
+}
+
+func TestCacheEnv(t *testing.T) {
+	f := newFixture(t)
+	t.Setenv("GOMODCACHE", "/mc")
+	t.Setenv("GOPROXY", "https://proxy.example")
+	p := f.e.Config.Projects["p"]
+	p.CacheEnv = []string{"GOMODCACHE"}
+	f.e.Config.Projects["p"] = p
+	f.mustStart("t1")
+	env := f.execs["soldier-1"].env
+	for k, v := range map[string]string{"GOMODCACHE": f.e.Home.Path("cache", "t1", "soldier-1", "GOMODCACHE"),
+		"GOPROXY": "file:///mc/cache/download,https://proxy.example", "GOFLAGS": "-modcacherw"} {
+		if env[k] != v {
+			t.Errorf("env %s = %q, want %q", k, env[k], v)
+		}
+	}
+	if fi, err := os.Stat(env["GOMODCACHE"]); err != nil || !fi.IsDir() {
+		t.Fatalf("seat cache dir: %v", err)
+	}
+}

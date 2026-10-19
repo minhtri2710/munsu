@@ -546,8 +546,8 @@ func TestStrip(t *testing.T) {
 		"unterminated\x1b]0;x":     "unterminated",
 		"ünïcode":                  "ünïcode",
 	} {
-		if got := strip(in); got != want {
-			t.Errorf("strip(%q) = %q, want %q", in, got, want)
+		if got := Strip(in); got != want {
+			t.Errorf("Strip(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
