@@ -887,20 +887,30 @@ council: {mode: synthesis}
 `
 
 // TestCouncilStart: a council opens round 1 on the base sha at start and spawns only the
-// advisors; the advisors and the chair need the reader opt-in before anything is written.
+// advisors; the advisors and the chair need the reader opt-in and a live pass before
+// anything is written. The chair takes no worktree key, so it runs on clone.
 func TestCouncilStart(t *testing.T) {
+	both := map[string]string{"advisor": "off", "chair": "off"}
+	onWorktree := strings.Replace(board, "access: read,", "access: read, worktree: git-worktree,", 1)
+	worktreeOnly := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n"
 	for _, tc := range []struct {
-		name  string
-		roles map[string]string
-		err   string
+		name             string
+		roles            map[string]string
+		layout, verified string
+		err              string
 	}{
-		{"advisor without opt-in", map[string]string{"chair": "off"}, "reader role advisor would run unfenced with full credentials; opt in with fence_roles: {advisor: off} for project p"},
-		{"chair without opt-in", map[string]string{"advisor": "off"}, "reader role chair would run unfenced with full credentials; opt in with fence_roles: {chair: off} for project p"},
-		{"advisors and chair opted in", map[string]string{"advisor": "off", "chair": "off"}, ""},
+		{"advisor without opt-in", map[string]string{"chair": "off"}, board, "", "reader role advisor would run unfenced with full credentials; opt in with fence_roles: {advisor: off} for project p"},
+		{"chair without opt-in", map[string]string{"advisor": "off"}, board, "", "reader role chair would run unfenced with full credentials; opt in with fence_roles: {chair: off} for project p"},
+		{"chair without a live pass", both, onWorktree, worktreeOnly, "role chair: fake has no live pass for clone at level off; run munsu harness verify fake"},
+		{"chair with a live pass", both, onWorktree, "", ""},
+		{"advisors and chair opted in", both, board, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
+			if tc.verified != "" {
+				os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(tc.verified), 0o600)
+			}
 			p := f.e.Config.Projects["p"]
 			p.FenceRoles = tc.roles
 			f.e.Config.Projects["p"] = p

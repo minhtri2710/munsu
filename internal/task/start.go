@@ -82,18 +82,18 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			}
 		}
 	}
-	if err := t.verify(e); err != nil {
-		return nil, err
-	}
 	if err := t.Layout.Validate(facts{e}); err != nil {
 		return nil, err
 	}
-	// layout.yaml never holds the chair: Load adds it in memory.
+	// layout.yaml never holds the chair: Load adds it in memory, and verify gates it too.
 	ly, err := yaml.Marshal(t.Layout)
 	if err != nil {
 		return nil, err
 	}
 	t.Layout.AddChair()
+	if err := t.verify(e); err != nil {
+		return nil, err
+	}
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
@@ -292,7 +292,7 @@ func (t *Task) verify(e Env) error {
 	return nil
 }
 
-// facts answers layout validation after verify has refused every unverified harness.
+// facts answers layout validation; verify then refuses every unverified harness.
 type facts struct{ e Env }
 
 func (facts) Verified(string) bool { return true }

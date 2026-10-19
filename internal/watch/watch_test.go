@@ -1338,16 +1338,21 @@ func TestCouncilVote(t *testing.T) {
 
 // TestCouncilSynthesis: no early majority end; once every advisor is in, the tally is the
 // round outcome and the chair spawns once at the base sha with one notice carrying every
-// whole text. The chair's text reaches the lead once; a chair that keeps exiting is retried
-// fresh twice, then is absent, and the lead gets the advisors' texts.
+// whole text. The chair's text reaches the lead once and the chair is killed; a chair that
+// keeps exiting is retried fresh twice, then is absent, as is a live one past review_timeout,
+// and the lead gets the advisors' texts.
 func TestCouncilSynthesis(t *testing.T) {
-	for _, exits := range []bool{false, true} {
-		t.Run(fmt.Sprint("exits=", exits), func(t *testing.T) {
+	for _, end := range []string{"done", "exits", "timeout"} {
+		t.Run(end, func(t *testing.T) {
+			exits := end == "exits"
 			f := newFixture(t)
 			f.host.start = f.clock
 			f.start("t1", "board")
 			base := git(t, f.primary, "rev-parse", "main")
-			f.vote("t1", "advisor-1.r1", "PASS")
+			long := strings.Repeat("w", 3<<10)
+			if err := task.Done(f.seatEnv("t1", "advisor-1.r1"), "PASS", []byte("reasons of advisor-1.r1 "+long+"\x1b[31mEND")); err != nil {
+				t.Fatal(err)
+			}
 			f.vote("t1", "advisor-2.r1", "PASS")
 			f.w.files()
 			if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 {
@@ -1359,10 +1364,13 @@ func TestCouncilSynthesis(t *testing.T) {
 				t.Fatalf("round %q lead inbox %v", r, f.inbox("t1", "lead"))
 			}
 			in := f.read("t1", "seats", "chair-1.r1", "inbox", "council_t1_chair-1.r1")
-			for _, s := range []string{"tally is PASS", "advisor-1.r1: PASS", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
+			for _, s := range []string{"tally is PASS", "advisor-1.r1: PASS", long + "END\n[end of t1/advisor-1.r1's text]", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
 				if !strings.Contains(in, s) {
 					t.Fatalf("chair notice lacks %q: %q", s, in)
 				}
+			}
+			if strings.Contains(in, "\x1b") {
+				t.Fatalf("chair notice carries control bytes: %q", in)
 			}
 			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("chair tree %+v", st.Tree)
@@ -1376,6 +1384,11 @@ func TestCouncilSynthesis(t *testing.T) {
 					f.host.start = f.clock
 				}
 				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1"}
+			} else if end == "timeout" {
+				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				f.clock = f.clock.Add(46 * time.Minute)
+				f.w.panes()
+				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1"}
 			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
 				t.Fatal(err)
 			}
@@ -1385,6 +1398,9 @@ func TestCouncilSynthesis(t *testing.T) {
 				if !strings.Contains(n, s) {
 					t.Fatalf("lead notice lacks %q: %q", s, n)
 				}
+			}
+			if !exits && !slices.Contains(f.host.killed, "t1/chair-1.r1") {
+				t.Fatalf("chair not killed after conclude: %v", f.host.killed)
 			}
 			if !slices.Contains(f.inbox("t1", "lead"), "council_t1_1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "council") && s != "council_t1_1" }) {
 				t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
