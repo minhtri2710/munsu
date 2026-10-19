@@ -1,0 +1,322 @@
+package task
+
+import (
+	"cmp"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
+)
+
+func (f *fixture) commit(dir, file string) string {
+	f.t.Helper()
+	os.WriteFile(filepath.Join(dir, file), []byte(file+"\n"), 0o644)
+	git(f.t, dir, "add", file)
+	git(f.t, dir, "commit", "-q", "-m", file)
+	return git(f.t, dir, "rev-parse", "HEAD")
+}
+
+// stopped returns the task's .done dirs.
+func (f *fixture) stopped(id string) []string {
+	dirs, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", id+".*"))
+	return dirs
+}
+
+// TestStopRefusals holds one blocking row and its nearest valid row per stop refusal. A
+// refusal deletes nothing; a whole-task stop clears every tree, branch and pane and moves
+// the task to tasks/.done.
+func TestStopRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture, w *Seat) StopOpts
+		err   string
+	}{
+		{"unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} },
+			"munsu/t1-soldier-1 not merged into main; merge it, or drop the work with munsu stop t1 --discard"},
+		{"work merged into the base branch", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			return StopOpts{}
+		}, ""},
+		{"unmerged work discarded", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{Discard: true} }, ""},
+		{"clone writer with unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, "not merged into main"},
+		{"clone writer with merged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			return StopOpts{}
+		}, ""},
+		{"squash merge by hand", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "merge", "-q", "--squash", w.Branch)
+			git(f.t, f.primary, "commit", "-q", "-m", "squash")
+			return StopOpts{}
+		}, "not merged into main"},
+		{"stop check reports merged", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, ""},
+		{"stop check reports not merged", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(`{"ok":true}`), 0o600)
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{}
+		}, "not merged into main"},
+		{"tree gone, branch unmerged", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.RemoveAll(w.Tree.Path)
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main"},
+		{"stop check errors", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(f.e.Home.Path("plugins", "forge", "run"), []byte("#!/bin/sh\nexit 3\n"), 0o700)
+			f.e.Plugins.Enable("forge", "")
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{}
+		}, "not merged into main"},
+		{"stop check quarantined", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(f.e.Home.Path("plugins", "forge", "run"), []byte(fakeScript+"# changed\n"), 0o700)
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{}
+		}, "not merged into main"},
+		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
+			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
+		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
+		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
+			"a process has its cwd in a tree (pid "},
+		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
+		{"--seat on the hand-in seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "soldier-1"} },
+			"seat soldier-1 is the hand-in seat; stop the whole task with munsu stop t1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			cwdWait = 300 * time.Millisecond
+			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			clone := strings.HasPrefix(tc.name, "clone")
+			if clone {
+				p := f.e.Config.Projects["p"]
+				p.Worktree = "clone"
+				f.e.Config.Projects["p"] = p
+			}
+			if strings.HasPrefix(tc.name, "stop check") {
+				f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"ok":true,"merged":true}`})
+			}
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			o := tc.setup(f, w)
+			alive := f.host.state["t1/soldier-1"] == pane.Alive
+			err := Stop(f.e, "t1", o)
+			want(t, err, tc.err)
+			_, terr := os.Lstat(tk.dir)
+			_, wterr := os.Lstat(w.Tree.Path)
+			// A clone writer's branch lives in its clone.
+			branch, _ := exec.Command("git", "-C", map[bool]string{false: f.primary, true: w.Tree.Path}[clone], "branch", "--list", w.Branch).Output()
+			if tc.err != "" {
+				// The cwd check is step 3, after the kill.
+				killed := len(f.host.killed) != 0 && !strings.Contains(tc.err, "cwd")
+				if strings.HasPrefix(tc.name, "tree gone") {
+					wterr = nil
+				}
+				if terr != nil || wterr != nil || len(branch) == 0 || killed || len(f.stopped("t1")) != 0 {
+					t.Fatalf("refusal deleted something: task %v tree %v branch %q killed %v", terr, wterr, branch, f.host.killed)
+				}
+				return
+			}
+			if terr == nil || wterr == nil || len(branch) != 0 || len(f.stopped("t1")) != 1 {
+				t.Fatalf("after stop: task %v tree %v branch %q done %v", terr, wterr, branch, f.stopped("t1"))
+			}
+			if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
+				t.Fatal("pending-apply.yaml left after a clean apply")
+			}
+			if _, err := os.Lstat(w.Tmp); err == nil {
+				t.Fatalf("TMPDIR %s kept", w.Tmp)
+			}
+			if alive != slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+				t.Fatalf("killed %v", f.host.killed)
+			}
+			want(t, Stop(f.e, "t1", StopOpts{}), "")
+		})
+	}
+}
+
+// sleepIn runs a process with its cwd in dir for the length of the test.
+func (f *fixture) sleepIn(dir string) {
+	f.t.Helper()
+	cmd := exec.Command("sleep", "30")
+	cmd.Dir = dir
+	if err := cmd.Start(); err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+}
+
+func TestStopSeatRetires(t *testing.T) {
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	if _, err := Review(f.e, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := tk.seat("reviewer-1.r1")
+	if err := Stop(f.e, "t1", StopOpts{Seat: "reviewer-1.r1"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := tk.seat("reviewer-1.r1")
+	if _, err := os.Lstat(r.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1"}) {
+		t.Fatalf("retired seat %+v, tree %v, killed %v", got, err, f.host.killed)
+	}
+	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Alive}
+	f.host.spawned = nil
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
+		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
+	}
+	// A restart brings a retired seat back.
+	if err := Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := tk.seat("reviewer-1.r1"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/reviewer-1.r1"}) {
+		t.Fatalf("restarted seat %+v, spawned %v", got, f.host.spawned)
+	}
+}
+
+// TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
+// and stop <id> retries only the failed plugin's apply.
+func TestStopApplyRetry(t *testing.T) {
+	f := newFixture(t)
+	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
+	badDir := f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+	tk := f.mustStart("t1")
+	want(t, Stop(f.e, "t1", StopOpts{Discard: true}), "stop apply failed for forge; retry it with munsu stop t1")
+	if len(f.stopped("t1")) != 1 {
+		t.Fatalf("task not moved: %v", f.stopped("t1"))
+	}
+	var p pendingApply
+	if err := store.ReadYAML(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml"), 1<<20, &p); err != nil ||
+		!slices.Equal(p.Plugins, []string{"forge"}) || !p.Discard || p.Event != tk.UUID+"/stop/apply" {
+		t.Fatalf("pending apply %+v: %v", p, err)
+	}
+	_, err := f.start("t1")
+	want(t, err, "stopped task t1 has a pending apply")
+	want(t, Stop(f.e, "t1", StopOpts{}), "stop apply failed for forge")
+	os.Remove(filepath.Join(badDir, "stop.out"))
+	want(t, Stop(f.e, "t1", StopOpts{}), "")
+	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
+		t.Fatal("pending-apply.yaml kept after the retry passed")
+	}
+	tidy, _ := os.ReadFile(filepath.Join(okDir, "stop.all"))
+	forge, _ := os.ReadFile(filepath.Join(badDir, "stop.all"))
+	if n, m := strings.Count(string(tidy), `"phase":"apply"`), strings.Count(string(forge), `"phase":"apply"`); n != 1 || m != 3 {
+		t.Fatalf("apply calls: tidy %d, forge %d", n, m)
+	}
+	if !strings.Contains(string(forge), `"discard":true`) {
+		t.Fatalf("retry lost discard: %s", forge)
+	}
+	want(t, Stop(f.e, "t1", StopOpts{}), "")
+	want(t, Stop(f.e, "t9", StopOpts{}), "no task t9")
+	want(t, Stop(f.e, "T1", StopOpts{}), `task id "T1" is not valid`)
+}
+
+// TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
+func TestRestartRefusals(t *testing.T) {
+	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
+	for _, tc := range []struct {
+		name, seat, harness string
+		setup               func(f *fixture, tk *Task)
+		err                 string
+	}{
+		{"harness outside the role's list", "soldier-1", "pi", nil, "harness pi is not in role soldier's list [fake plain]; pick one of them"},
+		{"harness in the role's list", "soldier-1", "plain", nil, ""},
+		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
+		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1") }, "reader reviewer-1.r1 belongs to an ended round; open a new one with munsu review t1"},
+		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1") }, ""},
+		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
+		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
+		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
+		}, "is absent"},
+		{"reader at attention", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			s, _ := tk.seat("reviewer-1.r1")
+			s.Attention = "trust_gate"
+			store.WriteYAML(tk.seatDir("reviewer-1.r1", "seat.yaml"), s)
+		}, "is absent"},
+		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("PASS\n"), 0o600)
+		}, ""},
+		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("lead", "seat.yaml"), []byte("role: lead\n"), 0o600)
+		},
+			"t1/lead is not a spawned seat; list the seats with munsu ls t1"},
+		{"writer index past the role's count", "soldier-99", "", nil, "t1/soldier-99 is not a spawned seat"},
+		{"reader index past the role's count", "reviewer-99.r1", "", nil, "t1/reviewer-99.r1 is not a spawned seat"},
+		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml")) },
+			"t1/reviewer-2.r1 is not a spawned seat"},
+		{"reader that spawned", "reviewer-2.r1", "", nil, ""},
+		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
+			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
+		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "plain.yaml"), []byte(plain), 0o600)
+			tk := f.mustStart("t1")
+			for _, name := range []string{"soldier", "reviewer"} {
+				r := tk.Layout.Roles[name]
+				r.Harness = append(r.Harness, "plain")
+				tk.Layout.Roles[name] = r
+			}
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			if _, err := Review(f.e, "t1"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				tc.setup(f, tk)
+			}
+			before, _ := tk.seat(tc.seat)
+			alive := f.host.state["t1/"+tc.seat] == pane.Alive
+			f.host.spawned, f.host.killed = nil, nil
+			err := Restart(f.e, "t1", tc.seat, false, tc.harness)
+			want(t, err, tc.err)
+			if tc.err != "" {
+				if len(f.host.killed)+len(f.host.spawned) != 0 {
+					t.Fatalf("refusal killed %v spawned %v", f.host.killed, f.host.spawned)
+				}
+				return
+			}
+			s, _ := tk.seat(tc.seat)
+			if alive != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
+				t.Fatalf("alive %v, killed %v", alive, f.host.killed)
+			}
+			if !slices.Equal(f.host.spawned, []string{"t1/" + tc.seat}) || s.Gen != before.Gen+1 || s.Harness != cmp.Or(tc.harness, before.Harness) {
+				t.Fatalf("restart spawned %v, seat %+v", f.host.spawned, s)
+			}
+		})
+	}
+}
+
+// TestRestartSession: a restart resumes the session with the restart line and clears
+// attention; --fresh starts a new session.
+func TestRestartSession(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		f := newFixture(t)
+		tk := f.mustStart("t1")
+		w, _ := tk.seat("soldier-1")
+		w.Attention = "trust_gate"
+		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+		if err := Restart(f.e, "t1", "soldier-1", fresh, ""); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := tk.seat("soldier-1")
+		wantArgv := []string{"fakeagent", "--resume", w.Session, "--isolate", restartLine}
+		if fresh {
+			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
+		}
+		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || fresh == (s.Session == w.Session) ||
+			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
+		}
+	}
+}

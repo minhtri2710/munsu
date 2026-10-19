@@ -45,7 +45,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
-	if dir, err := pending(e.Home, o.ID); err != nil || dir != "" {
+	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
 		return nil, cmp.Or(err, fmt.Errorf("stopped task %s has a pending apply in %s; retry it with munsu stop %s", o.ID, dir, o.ID))
 	}
 	proj, ok := e.Config.Projects[o.Project]
@@ -288,8 +288,11 @@ type facts struct{ e Env }
 
 func (facts) Verified(string) bool { return true }
 
-func (f facts) Isolates(h string) bool {
-	a, err := harness.Load(h, f.e.Home.Path("harnesses"))
+func (f facts) Isolates(h string) bool { return isolates(f.e, h) }
+
+// isolates is the §4 isolate rule for a harness name, shared by validation and restart.
+func isolates(e Env, h string) bool {
+	a, err := harness.Load(h, e.Home.Path("harnesses"))
 	return err == nil && len(a.Isolate.Argv) > 0
 }
 
@@ -298,20 +301,22 @@ func (facts) CoreProvider(name string) bool {
 	return ok
 }
 
-// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any.
-func pending(h store.Home, id string) (string, error) {
+// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any, and
+// whether a stopped task with that id exists at all.
+func pending(h store.Home, id string) (dir string, stopped bool, err error) {
 	ents, err := os.ReadDir(h.Path("tasks", ".done"))
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil
+		return "", false, nil
 	}
 	for _, d := range ents {
 		sec, ok := strings.CutPrefix(d.Name(), id+".")
 		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
 			continue
 		}
+		stopped = true
 		if _, err := os.Lstat(h.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err == nil {
-			return h.Path("tasks", ".done", d.Name()), nil
+			return h.Path("tasks", ".done", d.Name()), true, nil
 		}
 	}
-	return "", err
+	return "", stopped, err
 }
