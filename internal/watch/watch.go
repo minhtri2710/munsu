@@ -89,18 +89,25 @@ func Run(e task.Env, once bool) error {
 	if err != nil {
 		return err
 	}
+	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
+		return err
+	}
 	w := newWatcher(e)
-	w.recover()
 	var next time.Time
-	for ; ; sleep(filePoll) {
-		w.files()
+	for first := true; ; sleep(filePoll) {
 		if t := now(); !t.Before(next) {
-			w.panes()
-			next = t.Add(panePoll)
-			if err := cmp.Or(store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600),
-				store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t})); err != nil {
+			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
 				return err
 			}
+			if first {
+				w.recover()
+				first = false
+			}
+			w.files()
+			w.panes()
+			next = t.Add(panePoll)
+		} else {
+			w.files()
 		}
 		if once {
 			return nil
