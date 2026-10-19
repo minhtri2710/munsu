@@ -82,6 +82,8 @@ type Task struct {
 	Plugins    []string       `yaml:"plugins"`
 	PluginData map[string]any `yaml:"plugin_data,omitempty"`
 	FenceFloor string         `yaml:"fence_floor,omitempty"`
+	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
+	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 
 	Layout *layout.Layout `yaml:"-"`
 	dir    string
@@ -105,6 +107,8 @@ type Seat struct {
 	// Retries counts the watcher's fresh retries in a row (§7); restart resets it.
 	Retries int  `yaml:"retries,omitempty"`
 	Retired bool `yaml:"retired,omitempty"`
+	// Brief is a spawned seat's own brief, when munsu spawn gave it text.
+	Brief string `yaml:"brief,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)
@@ -227,9 +231,10 @@ func (t *Task) Readers(n int) []string {
 	return s
 }
 
-// seats is the recovery seat set: the layout's seats plus the open round's readers.
+// seats is the recovery seat set: the layout's seats, the dynamic seats and the open round's
+// readers.
 func (t *Task) seats() []string {
-	s := t.Layout.Seats()
+	s := append(t.Layout.Seats(), slices.Sorted(maps.Keys(t.Dynamic))...)
 	if r, ok := t.openRound(); ok {
 		s = append(s, t.Readers(r.N)...)
 	}

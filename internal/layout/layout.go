@@ -134,7 +134,7 @@ type Facts interface {
 func (l *Layout) Validate(f Facts) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
-	var handIn, writers, readers, seats int
+	var handIn, writers, readers int
 	for _, name := range l.roleNames() {
 		r := l.Roles[name]
 		if !roleRE.MatchString(name) {
@@ -143,7 +143,6 @@ func (l *Layout) Validate(f Facts) error {
 		if slices.Contains(reserved, name) {
 			bad("role %q: name is reserved", name)
 		}
-		seats += r.Count
 		if r.Count < 1 {
 			bad("role %s: count must be at least 1", name)
 		}
@@ -222,14 +221,11 @@ func (l *Layout) Validate(f Facts) error {
 	if l.Council != nil && l.Council.Mode != "vote" && l.Council.Mode != "synthesis" {
 		bad("council mode must be vote or synthesis, not %q", l.Council.Mode)
 	}
-	if l.Council != nil && l.Council.Mode == "synthesis" {
-		seats++
-	}
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")
 	}
-	if l.Limits.MaxSeats > 0 && seats > l.Limits.MaxSeats {
-		bad("%d seats do not fit in max_seats %d", seats, l.Limits.MaxSeats)
+	if l.Limits.MaxSeats > 0 && l.Slots() > l.Limits.MaxSeats {
+		bad("%d seats do not fit in max_seats %d", l.Slots(), l.Limits.MaxSeats)
 	}
 	if l.Children != nil && !l.Standing {
 		bad("children appears only in a standing layout")
@@ -298,16 +294,31 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
 }
 
+// Slots counts the layout's own seats against max_seats: every role's count, plus a chair.
+func (l *Layout) Slots() int {
+	n := 0
+	for _, r := range l.Roles {
+		n += r.Count
+	}
+	if l.Council != nil && l.Council.Mode == "synthesis" {
+		n++
+	}
+	return n
+}
+
 // Seats lists the seats start spawns: every writer and access none seat, <role>-<i> from 1.
+// The hand-in seat comes first, since a worker's branch forks from its branch.
 func (l *Layout) Seats() []string {
 	var s []string
-	for _, name := range l.roleNames() {
-		r := l.Roles[name]
-		if r.Access == "read" {
-			continue
-		}
-		for i := 1; i <= r.Count; i++ {
-			s = append(s, fmt.Sprintf("%s-%d", name, i))
+	for _, handIn := range []bool{true, false} {
+		for _, name := range l.roleNames() {
+			r := l.Roles[name]
+			if r.Access == "read" || r.HandIn != handIn {
+				continue
+			}
+			for i := 1; i <= r.Count; i++ {
+				s = append(s, fmt.Sprintf("%s-%d", name, i))
+			}
 		}
 	}
 	return s

@@ -72,12 +72,13 @@ const stand = `name: stand
 standing: true
 roles:
   captain: {harness: fake, count: 1, access: none, prompt: soldier.md, can_start: true, can_spawn: [captain], can_manage: [restart, stop]}
+limits: {max_seats: 2, max_depth: 1}
 `
 
 const trio = `name: trio
 roles:
   soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}
-  helper:   {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md}
+  helper:   {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md, worktree: clone}
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `
 
@@ -372,6 +373,19 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/t1-soldier-1"},
 		{"sha is the tip", func(f *fixture) string { f.handIn("t1"); return "soldier-1" }, "ok"},
+		{"worker sha is not the tip", func(f *fixture) string {
+			f.start("tr", "trio")
+			f.handInAs("tr", "helper-1")
+			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
+			return "helper-1"
+		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/tr-helper-1"},
+		{"worker sha is the tip", func(f *fixture) string { f.start("tr", "trio"); f.handInAs("tr", "helper-1"); return "helper-1" }, "ok"},
+		{"worker clone unreadable", func(f *fixture) string {
+			f.start("tr", "trio")
+			f.handInAs("tr", "helper-1")
+			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
+			return "helper-1"
+		}, "refused: hand-in "},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", maxBody+1)})
@@ -399,9 +413,9 @@ func TestHandinRefusals(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
 			s := tc.setup(f)
-			id := "t1"
-			if s == "captain-1" {
-				id = "boss"
+			id := map[string]string{"captain-1": "boss", "helper-1": "tr"}[s]
+			if id == "" {
+				id = "t1"
 			}
 			f.w.files()
 			f.w.files()
@@ -521,8 +535,8 @@ func (f *fixture) child() {
 const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 
 // TestRequestRefusals: one blocking and one nearest valid row per request check (§4). A
-// refusal restarts or stops nothing and answers refused, logged once; a valid manage request
-// is managed; a granted spawn or start stays unconsumed in rw/req with no result.
+// refusal restarts, stops or spawns nothing and answers refused, logged once; a valid manage
+// request is managed, a valid spawn spawned; a granted start stays unconsumed in rw/req.
 func TestRequestRefusals(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	captain, soldier := "boss/captain-1", "kid/soldier-1"
@@ -545,8 +559,9 @@ func TestRequestRefusals(t *testing.T) {
 		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, false},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, false},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, false},
-		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier", false, false},
-		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, true},
+		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, false},
+		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, false},
+		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, false},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: solo\n", "role soldier may not start tasks", false, false},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: solo\n", "", false, true},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: solo\nbogus: 1\n", "field bogus not found", false, false},
@@ -572,7 +587,7 @@ func TestRequestRefusals(t *testing.T) {
 					t.Fatalf("granted %s request: %v inbox %v logs %v", tc.row, err, f.inbox(id, s), f.logs)
 				}
 				if _, err := os.Lstat(f.path(id, "seats", s, "req", tc.file)); err == nil {
-					t.Fatal("a granted spawn or start was consumed")
+					t.Fatal("a granted start was consumed")
 				}
 				return
 			}
@@ -581,13 +596,16 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, kidErr := os.Stat(f.path("kid"))
-			kind := "managed"
+			kind, result := "managed", "managed"
+			if strings.HasPrefix(tc.body, "kind: spawn") {
+				kind, result = "spawned", "spawned boss/captain-2"
+			}
 			if tc.why != "" {
 				kind = "refused"
 				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, f.logs)
 				}
-			} else if c.Result != "managed" || (len(f.host.spawned) == spawned) == (kidErr == nil) {
+			} else if c.Result != result || (len(f.host.spawned) == spawned) == (kidErr == nil) {
 				t.Fatalf("result %q spawned %v kid %v", c.Result, f.host.spawned[spawned:], kidErr)
 			}
 			if n := f.inbox(id, s); len(n) != 1 || !strings.HasPrefix(n[0], kind+"_"+id+"_"+s+"_") {
@@ -597,6 +615,29 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatal("request not consumed")
 			}
 		})
+	}
+}
+
+// TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
+// brief, and a spawn that task.Spawn refuses answers refused with its reason.
+func TestSpawnRequest(t *testing.T) {
+	f := newFixture(t)
+	f.start("boss", "stand")
+	dir := f.path("boss", "seats", "captain-1", "rw", "req")
+	os.WriteFile(filepath.Join(dir, m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\ntext: watch the docs\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+	f.w.files()
+	results := map[string]string{}
+	for _, m := range []string{m1, m2} {
+		var c consumed
+		store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c)
+		results[m] = c.Result
+	}
+	if results[m1] != "spawned boss/captain-2" || !strings.HasPrefix(results[m2], "refused 2 seats fill max_seats 2") {
+		t.Fatalf("results %v", results)
+	}
+	if b := f.seat("boss", "captain-2").Brief; !strings.HasSuffix(f.read("boss", "seats", "captain-2", "brief.md"), "watch the docs\n") || b != f.path("boss", "seats", "captain-2", "brief.md") {
+		t.Fatalf("captain-2 brief %s", b)
 	}
 }
 
@@ -708,12 +749,16 @@ func TestChildRoute(t *testing.T) {
 }
 
 // TestReportUp: a writer that is not the hand-in seat notifies the seat it reports to, and
-// opens no round.
+// opens no round. Its branch reaches the primary from its clone, where the hand-in seat
+// merges it.
 func TestReportUp(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "trio")
-	f.handInAs("t1", "helper-1")
+	sha := f.handInAs("t1", "helper-1")
 	f.w.files()
+	if got := git(t, f.primary, "rev-parse", "munsu/t1-helper-1"); got != sha {
+		t.Fatalf("primary has munsu/t1-helper-1 at %s, want %s", got, sha)
+	}
 	n := f.inbox("t1", "soldier-1")
 	if rs := f.handins("t1", "helper-1"); !slices.Equal(rs, []string{"ok"}) || len(n) != 1 || !strings.HasPrefix(n[0], "handin_t1_helper-1_") ||
 		!strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "summary of helper-1") || len(f.inbox("t1", "lead")) != 0 {

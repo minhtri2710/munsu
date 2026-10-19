@@ -193,11 +193,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
 		} else if r.Access == "read" {
 			h.Result = w.verdict(t, s, req, h.Verdict)
+		} else if !r.HandIn {
+			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
+			continue
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
-		} else if !r.HandIn {
-			h.Result = "ok"
-			w.reportUp(t, s, req, h.Sha)
 		} else {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
@@ -214,6 +214,30 @@ func (w *watcher) record(p string, v any) {
 	if err := store.WriteYAML(p, v); err != nil {
 		w.once("record "+p, fmt.Sprintf("record %s: %v", p, err))
 	}
+}
+
+// worker checks a worker's hand-in outside the flock: its branch is fetched into the primary,
+// where the hand-in seat merges it, and must be at the handed-in sha.
+func (w *watcher) worker(id, s, req string, h task.Handin) {
+	t, err := task.Load(w.e, id)
+	if err != nil {
+		return
+	}
+	tip, err := t.Tip(w.e, s)
+	if err == nil && tip != h.Sha {
+		err = fmt.Errorf("the tip is %s", tip)
+	}
+	w.locked(id, func(t *task.Task) {
+		p := w.seatPath(t, s, "handin", req)
+		if err != nil {
+			why := fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s (%v); commit, then run munsu done again", h.Sha, id, s, err)
+			w.record(p, handin{h, "refused: " + why})
+			w.notice(box{t, s}, key("refused", id, s, req), why)
+			return
+		}
+		w.record(p, handin{h, "ok"})
+		w.reportUp(t, s, req, h.Sha)
+	})
 }
 
 // reportUp tells the seats a writer reports to about its hand-in.
@@ -333,7 +357,7 @@ type manage struct {
 	Seat    string `yaml:"seat,omitempty"`
 }
 
-// spawnReq and startReq are the kinds M2 serves: a granted one stays in rw/req until then.
+// spawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat (§4).
 type spawnReq struct {
 	Kind string `yaml:"kind"`
 	ID   string `yaml:"id"`
@@ -341,6 +365,7 @@ type spawnReq struct {
 	Text string `yaml:"text,omitempty"`
 }
 
+// startReq is the kind M2 standing serves: a granted one stays in rw/req until then.
 type startReq struct {
 	Kind    string `yaml:"kind"`
 	ID      string `yaml:"id"`
@@ -359,7 +384,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 			continue
 		}
 		src, p := w.seatPath(t, s, "rw", "req", name), w.seatPath(t, s, "req", name)
-		m, data, why, keep := w.validate(t, s, name, src)
+		act, data, why, keep := w.validate(t, s, name, src)
 		if keep {
 			continue
 		}
@@ -374,49 +399,64 @@ func (w *watcher) requests(t *task.Task, s string) {
 			w.answer(t, s, name, "refused", why)
 			continue
 		}
-		w.later = append(w.later, func() { w.manage(t, s, name, m) })
+		w.later = append(w.later, func() {
+			result, detail, err := act()
+			if err != nil {
+				result, detail = "refused", err.Error()
+			}
+			w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, result, detail) })
+		})
 	}
 }
 
-// validate checks a request's name, file, fields and grant. keep is true for a granted
-// spawn or start, which is left unconsumed.
-func (w *watcher) validate(t *task.Task, s, name, p string) (m manage, data []byte, why string, keep bool) {
+// validate checks a request's name, file, fields and grant, and returns the action a valid
+// one runs after the flock is released. keep is true for a granted start, which is left
+// unconsumed.
+func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string, keep bool) {
 	if !uuidName.MatchString(name) {
-		return m, nil, "the file name is not <uuid>.yaml", false
+		return nil, nil, "the file name is not <uuid>.yaml", false
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)
 	if err != nil {
-		return m, nil, err.Error(), false
+		return nil, nil, err.Error(), false
 	}
 	var k struct{ Kind string }
 	yaml.Unmarshal(data, &k)
 	role, _ := t.Layout.SeatRole(s)
 	r := t.Layout.Roles[role]
+	var m manage
 	switch k.Kind {
 	case "spawn":
 		var q spawnReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return m, data, err.Error(), false
+			return nil, data, err.Error(), false
 		}
-		if !slices.Contains(r.CanSpawn, q.Role) {
-			return m, data, fmt.Sprintf("role %s may not spawn %s", role, q.Role), false
+		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
+			return nil, data, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID), false
 		}
-		return m, data, "", true
+		return func() (string, string, error) {
+			seat, err := task.Spawn(w.e, q.ID, q.Role, q.Text, s)
+			if seat != "" && err != nil {
+				// The seat is recorded and respawns on resume, so it is spawned, not refused.
+				return "spawned", q.ID + "/" + seat + ": " + err.Error(), nil
+			}
+			return "spawned", q.ID + "/" + seat, err
+		}, data, "", false
 	case "start":
 		var q startReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return m, data, err.Error(), false
+			return nil, data, err.Error(), false
 		}
 		if !r.CanStart {
-			return m, data, fmt.Sprintf("role %s may not start tasks", role), false
+			return nil, data, fmt.Sprintf("role %s may not start tasks", role), false
 		}
-		return m, data, "", true
+		return nil, data, "", true
 	case "manage":
 	default:
-		return m, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind), false
+		return nil, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind), false
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
-		return m, data, err.Error(), false
+		return nil, data, err.Error(), false
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
@@ -429,7 +469,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (m manage, data []by
 	case !w.descends(id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
-	return m, data, why, false
+	return func() (string, string, error) { return "managed", "", w.manage(id, seat, m) }, data, why, false
 }
 
 // descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
@@ -448,24 +488,17 @@ func (w *watcher) descends(id, seat string) bool {
 }
 
 // manage runs the lead command's own code for a valid manage request.
-func (w *watcher) manage(t *task.Task, s, name string, m manage) {
-	id, seat, _ := strings.Cut(m.Target, "/")
-	var err error
+func (w *watcher) manage(id, seat string, m manage) error {
 	switch m.Verb {
 	case "review":
-		_, err = task.Review(w.e, id)
+		_, err := task.Review(w.e, id)
+		return err
 	case "restart":
-		err = task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+		return task.Restart(w.e, id, seat, m.Fresh, m.Harness)
 	case "stop":
-		err = task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
+		return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
 	}
-	w.locked(t.ID, func(t *task.Task) {
-		if err != nil {
-			w.answer(t, s, name, "refused", err.Error())
-		} else {
-			w.answer(t, s, name, "managed", "")
-		}
-	})
+	return fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
 
 // answer writes the result into the consumed request and sends it to the requester.

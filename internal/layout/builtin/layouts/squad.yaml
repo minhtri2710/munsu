@@ -1,0 +1,8 @@
+name: squad
+roles:
+  sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
+  soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md,
+             worktree: clone}
+  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
+limits: {max_seats: 8, max_depth: 1}
+watch: {silent_after: 20m, review_timeout: 45m}

@@ -84,6 +84,27 @@ func (a *app) request(req map[string]any) error {
 	return nil
 }
 
+func (a *app) spawnCmd() *cobra.Command {
+	var msg string
+	c := &cobra.Command{Use: "spawn <id> <role> [-m TEXT]", Short: "Add a seat", Args: args(2, 2),
+		RunE: func(_ *cobra.Command, as []string) error {
+			if a.e.Seat != "" {
+				return a.request(map[string]any{"kind": "spawn", "id": as[0], "role": as[1], "text": msg})
+			}
+			seat, err := task.Spawn(a.e, as[0], as[1], msg, "lead")
+			if seat != "" {
+				err = cmp.Or(err, a.ensureLead())
+			}
+			if err != nil {
+				return err
+			}
+			a.emit(map[string]string{"spawned": as[0] + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s/%s spawned\n", as[0], seat) })
+			return nil
+		}}
+	c.Flags().StringVarP(&msg, "message", "m", "", "text added to the seat's brief")
+	return c
+}
+
 func (a *app) sendCmd() *cobra.Command {
 	var dry bool
 	c := &cobra.Command{Use: "send <to> <text|-> [--dry-run]", Short: "Send a message, or explain a route", Args: args(2, 2),
