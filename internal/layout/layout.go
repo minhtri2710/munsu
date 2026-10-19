@@ -146,16 +146,38 @@ func (l *Layout) Validate(f Facts) error {
 			bad("role %q: name is reserved", name)
 		}
 		seats += r.Count
+		if r.Count < 1 {
+			bad("role %s: count must be at least 1", name)
+		}
+		if len(r.Harness) == 0 || slices.Contains(r.Harness, "") {
+			bad("role %s: harness is empty", name)
+		}
 		switch r.Access {
 		case "write":
 			writers++
 		case "read":
 			readers++
-			if r.ReportsTo != "" || len(r.CanSpawn) > 0 || r.ProjectConfig {
-				bad("role %s: a read role takes no reports_to, can_spawn or project_config", name)
+			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
+				bad("role %s: a read role takes no reports_to or can_spawn", name)
 			}
 			if r.Worktree != "" && !f.CoreProvider(r.Worktree) {
 				bad("role %s: a read role uses only a core provider, not %s", name, r.Worktree)
+			}
+		case "none":
+		default:
+			bad("role %s: access must be write, read or none, not %q", name, r.Access)
+		}
+		if r.ProjectConfig && r.Access != "write" {
+			bad("role %s: project_config needs access write", name)
+		}
+		if _, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
+			bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
+		}
+		for _, s := range r.CanSpawn {
+			if t, ok := l.Roles[s]; !ok {
+				bad("role %s: can_spawn %s is not a role", name, s)
+			} else if t.Access == "read" || t.HandIn {
+				bad("role %s: can_spawn names %s, a read or hand-in role", name, s)
 			}
 		}
 		if r.HandIn {
@@ -199,8 +221,14 @@ func (l *Layout) Validate(f Facts) error {
 	if l.Council != nil && writers > 0 {
 		bad("council needs a layout with no write role")
 	}
+	if l.Council != nil && l.Council.Mode != "vote" && l.Council.Mode != "synthesis" {
+		bad("council mode must be vote or synthesis, not %q", l.Council.Mode)
+	}
 	if l.Council != nil && l.Council.Mode == "synthesis" {
 		seats++
+	}
+	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
+		bad("max_seats and max_depth must not be negative")
 	}
 	if l.Limits.MaxSeats > 0 && seats > l.Limits.MaxSeats {
 		bad("%d seats do not fit in max_seats %d", seats, l.Limits.MaxSeats)
@@ -241,7 +269,7 @@ func (l *Layout) Route(from, to string) (bool, string) {
 		return true, "lead reaches every seat"
 	case l.Roles[fr].Access == "read" && tr != lead:
 		return false, from + " is a reader; readers reach only lead"
-	case tr != lead && l.Roles[tr].Access == "read":
+	case l.Roles[tr].Access == "read":
 		return false, to + " is a reader; only lead reaches it"
 	case l.parent(fr) == tr:
 		return true, fr + " reports to " + tr

@@ -31,6 +31,30 @@ func TestValidateRefusals(t *testing.T) {
 		{"role name 16 ok", roles(w, "abcdefghijklmnop: {harness: a, count: 1, access: read}\n"), ""},
 		{"reserved name", roles(w, "chair: {harness: a, count: 1, access: read}\n"), `role "chair": name is reserved`},
 		{"reserved name ok", roles(w, "chairs: {harness: a, count: 1, access: read}\n"), ""},
+		{"reserved lead", roles(w, "lead: {harness: a, count: 1, access: read}\n"), `role "lead": name is reserved`},
+		{"reserved munsu", roles(w, "munsu: {harness: a, count: 1, access: read}\n"), `role "munsu": name is reserved`},
+		{"unknown access", roles(w, rd, "n: {harness: a, count: 1, access: rw}\n"), `role n: access must be write, read or none, not "rw"`},
+		{"empty access", roles(w, rd, "n: {harness: a, count: 1}\n"), `role n: access must be write, read or none, not ""`},
+		{"access none", roles(w, rd, "n: {harness: a, count: 1, access: none}\n"), ""},
+		{"count 0", roles(w, "r: {harness: a, count: 0, access: read}\n"), "role r: count must be at least 1"},
+		{"count omitted", roles(w, "r: {harness: a, access: read}\n"), "role r: count must be at least 1"},
+		{"count 1", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
+		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), "role r: harness is empty"},
+		{"harness empty list", roles(w, "r: {harness: [], count: 1, access: read}\n"), "role r: harness is empty"},
+		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness is empty"},
+		{"harness one name", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
+		{"dangling reports_to", roles(w, "x: {harness: a, count: 1, access: write, reports_to: nobody}\n", rd), "role x: reports_to nobody is neither lead nor a role"},
+		{"reports_to lead", roles(w, "x: {harness: a, count: 1, access: write, reports_to: lead}\n", rd), ""},
+		{"dangling can_spawn", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [nobody]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn nobody is not a role"},
+		{"can_spawn a reader", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [r]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn names r, a read or hand-in role"},
+		{"can_spawn the hand-in role", roles(w, "x: {harness: a, count: 1, access: write, can_spawn: [w]}\n", rd), "role x: can_spawn names w, a read or hand-in role"},
+		{"can_spawn a worker role", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [x]}\n", "x: {harness: a, count: 1, access: write}\n", rd), ""},
+		{"unknown council mode", roles(rd) + "council: {mode: debate}\n", `council mode must be vote or synthesis, not "debate"`},
+		{"empty council mode", roles(rd) + "council: {}\n", `council mode must be vote or synthesis, not ""`},
+		{"council mode synthesis", roles(rd) + "council: {mode: synthesis}\n", ""},
+		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth must not be negative"},
+		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth must not be negative"},
+		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
 		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "field handin not found"},
 		{"unknown key ok", roles(w, rd), ""},
 		{"two hand-in roles", roles(w, "x: {harness: a, count: 1, access: write, hand_in: true}\n", rd), "2 hand_in roles; at most one"},
@@ -41,9 +65,10 @@ func TestValidateRefusals(t *testing.T) {
 		{"writer without hand-in", roles("w: {harness: a, count: 1, access: write}\n", rd), "needs exactly one hand_in role and at least one read role"},
 		{"write role without read role", roles(w), "needs exactly one hand_in role and at least one read role"},
 		{"write role with read role", roles(w, rd), ""},
-		{"reader reports_to", roles(w, "r: {harness: a, count: 1, access: read, reports_to: w}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
-		{"reader can_spawn", roles(w, "r: {harness: a, count: 1, access: read, can_spawn: [w]}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
-		{"reader project_config", roles(w, "r: {harness: a, count: 1, access: read, project_config: true}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
+		{"reader reports_to", roles(w, "r: {harness: a, count: 1, access: read, reports_to: w}\n"), "role r: a read role takes no reports_to or can_spawn"},
+		{"reader can_spawn", roles(w, "r: {harness: a, count: 1, access: read, can_spawn: [w]}\n"), "role r: a read role takes no reports_to or can_spawn"},
+		{"reader project_config", roles(w, "r: {harness: a, count: 1, access: read, project_config: true}\n"), "role r: project_config needs access write"},
+		{"none project_config", roles(w, rd, "n: {harness: a, count: 1, access: none, project_config: true}\n"), "role n: project_config needs access write"},
 		{"writer project_config", roles("w: {harness: a, count: 1, access: write, hand_in: true, project_config: true}\n", rd), ""},
 		{"reader non-isolate harness", roles(w, "r: {harness: [a, noiso], count: 2, access: read}\n"), "role r: harness noiso cannot isolate, which access read needs"},
 		{"writer non-isolate harness", roles("w: {harness: noiso, count: 1, access: write, hand_in: true}\n", rd), ""},
@@ -67,6 +92,7 @@ func TestValidateRefusals(t *testing.T) {
 		{"can_manage without can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_manage needs can_start"},
 		{"can_manage with can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, restart, stop]}\n"), ""},
 		{"can_manage other verb", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, merge]}\n"), "role n: can_manage holds only review, restart and stop, not merge"},
+		{"can_manage outside standing", roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_start and can_manage appear only in a standing layout"},
 		{"can_start outside standing", roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), "role n: can_start and can_manage appear only in a standing layout"},
 		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
 		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children appears only in a standing layout"},
@@ -170,6 +196,20 @@ func TestLoadUserOverride(t *testing.T) {
 	}
 	if _, err := Load("nope", dir); err == nil {
 		t.Fatal("missing layout loaded")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("nmae: x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load("bad", dir); err == nil || !strings.Contains(err.Error(), "layout bad: ") {
+		t.Fatalf("malformed override: %v", err)
+	}
+}
+
+func TestReviewTimeout(t *testing.T) {
+	for in, want := range map[string]time.Duration{"name: x\n": 45 * time.Minute, "watch: {review_timeout: 10m}\n": 10 * time.Minute} {
+		if l, err := Parse([]byte(in)); err != nil || l.Watch.ReviewTimeout != want {
+			t.Errorf("Parse(%q): %v %v, want %v", in, l, err, want)
+		}
 	}
 }
 
