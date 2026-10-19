@@ -49,6 +49,7 @@ var (
 	ErrNoProcess = errors.New("no such process")
 	ErrNoPane    = errors.New("not running in a pane of this host")
 	errGone      = errors.New("pane not found")
+	errBadTag    = errors.New("empty or malformed pane tag")
 )
 
 const leadPrefix = "lead:"
@@ -110,8 +111,12 @@ func Probe(pid int) (Ident, error) {
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := c.Output()
 	var ee *exec.ExitError
-	if errors.As(err, &ee) && len(bytes.TrimSpace(out)) == 0 {
-		return Ident{}, ErrNoProcess
+	if errors.As(err, &ee) {
+		stderr := bytes.TrimSpace(ee.Stderr)
+		if ee.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 && len(stderr) == 0 {
+			return Ident{}, ErrNoProcess
+		}
+		return Ident{}, fmt.Errorf("read process table: %w: %s", err, stderr)
 	}
 	if err != nil {
 		return Ident{}, fmt.Errorf("read process table: %w", err)

@@ -28,11 +28,17 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 	srv, opt, val := seatServer, "@munsu_seat", tag
 	if rest, ok := strings.CutPrefix(tag, leadPrefix); ok {
 		v, sock, _ := strings.Cut(rest, ":")
+		if sock == "" {
+			return tpane{}, errBadTag
+		}
 		srv, opt, val = []string{"tmux", "-S", sock}, "@munsu_lead", v
+	}
+	if val == "" {
+		return tpane{}, errBadTag
 	}
 	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{"+opt+"}")
 	if err != nil {
-		if s := err.Error(); strings.Contains(s, "no server running") || strings.Contains(s, "error connecting to") {
+		if s := err.Error(); strings.Contains(s, "no server running") || strings.Contains(s, "No such file or directory") {
 			return tpane{}, errGone
 		}
 		return tpane{}, err
@@ -51,12 +57,15 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 }
 
 func (t *tmux) Spawn(tag, cwd string, argv []string) error {
-	create := []string{"new-window", "-t", "munsu:"}
-	if _, err := t.tm(seatServer, "has-session", "-t", "munsu"); err != nil {
-		create = []string{"new-session", "-s", "munsu"}
+	// The last new-window covers another process creating the session between our two tries.
+	var out []byte
+	var err error
+	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
+		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--")
+		if out, err = t.tm(seatServer, append(args, argv...)...); err == nil {
+			break
+		}
 	}
-	args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--")
-	out, err := t.tm(seatServer, append(args, argv...)...)
 	if err != nil {
 		return err
 	}

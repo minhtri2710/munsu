@@ -14,23 +14,32 @@ import (
 
 type fake struct {
 	calls [][]string
+	tty   []int // indices of calls run with the terminal handed over
 	reply func(args []string) (string, error)
 }
 
 func (f *fake) run(tty bool, args ...string) ([]byte, error) {
+	if tty {
+		f.tty = append(f.tty, len(f.calls))
+	}
 	f.calls = append(f.calls, args)
 	out, err := f.reply(args)
 	return []byte(out), err
 }
 
-func (f *fake) last() []string { return f.calls[len(f.calls)-1] }
+func (f *fake) last() []string {
+	if len(f.calls) == 0 {
+		return nil
+	}
+	return f.calls[len(f.calls)-1]
+}
 
 const seatTag = "t1/soldier-1"
 
 var start = time.Date(2026, 10, 19, 9, 0, 0, 0, time.Local)
 
 // fakeHost answers the read-only calls of either host: the seat pane has pid panePID, and
-// listErr fails the pane listing as a host error would.
+// listErr fails the pane listing as a host error would. Each host also lists an untagged pane.
 func fakeHost(kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
 	f := &fake{}
 	d := deps{f.run, probe, func(k string) string { return env[k] }}
@@ -38,7 +47,7 @@ func fakeHost(kind string, panePID int, listErr error, env map[string]string, pr
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
 			case "list-panes":
-				return fmt.Sprintf("%%1 11 other\n%%7 %d %s\n", panePID, seatTag), listErr
+				return fmt.Sprintf("%%0 4242 \n%%1 11 other\n%%7 %d %s\n", panePID, seatTag), listErr
 			case "capture-pane":
 				return "a\nb\nc\nd\n\n\n", nil
 			}
@@ -51,7 +60,7 @@ func fakeHost(kind string, panePID int, listErr error, env map[string]string, pr
 		case "workspace list":
 			return `{"result":{"workspaces":[{"workspace_id":"w2","label":"other"},{"workspace_id":"w9","label":"munsu"}]}}`, listErr
 		case "pane list":
-			return `{"result":{"panes":[{"pane_id":"w9:p1","workspace_id":"w9","label":"x"},{"pane_id":"w9:p2","workspace_id":"w9","label":"` + seatTag + `"}]}}`, nil
+			return `{"result":{"panes":[{"pane_id":"w9:p0","workspace_id":"w9","label":null},{"pane_id":"w9:p1","workspace_id":"w9","label":"x"},{"pane_id":"w9:p2","workspace_id":"w9","label":"` + seatTag + `"}]}}`, nil
 		case "pane process-info":
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"w9:p2","shell_pid":%d}}}`, panePID), nil
 		case "pane read":
@@ -83,8 +92,10 @@ func TestAliveAndKill(t *testing.T) {
 		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{4242, start, "claude"}, nil), Dead, ErrMismatch.Error()},
 		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error()},
 		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process"},
-		{"host error reads unknown", seatTag, 4242, errors.New("connection refused"), is(Ident{4242, start, "claude"}, nil), Unknown, "connection refused"},
+		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to /tmp/tmux-501/munsu (Permission denied)"), is(Ident{4242, start, "claude"}, nil), Unknown, "Permission denied"},
 		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{4242, start, "claude"}, nil), Dead, "-"},
+		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error()},
+		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error()},
 	}
 	for _, kind := range []string{"tmux", "herdr"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-L", "munsu", "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"}}[kind]
@@ -116,11 +127,54 @@ func TestAliveAndKill(t *testing.T) {
 	}
 }
 
-func TestTmuxNoServerReadsDead(t *testing.T) {
-	for _, msg := range []string{"no server running on /tmp/tmux-501/munsu", "error connecting to /tmp/tmux-501/munsu (No such file or directory)"} {
-		h, _ := fakeHost("tmux", 1, errors.New(msg), nil, nil)
-		if got := h.Alive(seatTag, Ident{PID: 1}); got != Dead {
-			t.Errorf("%s: Alive = %v, want Dead", msg, got)
+// Host answers that are not a plain listing: which read as gone, which as unknown.
+func TestHostStates(t *testing.T) {
+	tmuxErr := func(msg string) func([]string) (string, error) {
+		return func([]string) (string, error) { return "", errors.New(msg) }
+	}
+	// The Human's own workspace holds a pane carrying the seat's label; it must never match.
+	herdrNoWS := func(a []string) (string, error) {
+		switch strings.Join(a[1:3], " ") {
+		case "workspace list":
+			return `{"result":{"workspaces":[{"workspace_id":"w2","label":"other"}]}}`, nil
+		case "pane list":
+			return `{"result":{"panes":[{"pane_id":"w2:p1","workspace_id":"w2","label":"` + seatTag + `"}]}}`, nil
+		}
+		return `{"result":{"process_info":{"pane_id":"w2:p1","shell_pid":1}}}`, nil
+	}
+	tmuxList := func(out string) func([]string) (string, error) {
+		return func([]string) (string, error) { return out, nil }
+	}
+	herdrNullPID := func(a []string) (string, error) {
+		switch a[2] {
+		case "list":
+			if a[1] == "workspace" {
+				return `{"result":{"workspaces":[{"workspace_id":"w9","label":"munsu"}]}}`, nil
+			}
+			return `{"result":{"panes":[{"pane_id":"w9:p2","label":"` + seatTag + `"}]}}`, nil
+		}
+		return `{"result":{"process_info":{"pane_id":"w9:p2","shell_pid":null}}}`, nil
+	}
+	live := Ident{PID: 1, Start: start, Program: "claude"}
+	rows := []struct {
+		name, kind, tag string
+		reply           func([]string) (string, error)
+		want            State
+	}{
+		{"tmux no server reads dead", "tmux", seatTag, tmuxErr("no server running on /tmp/tmux-501/munsu"), Dead},
+		{"tmux missing socket reads dead", "tmux", seatTag, tmuxErr("error connecting to /tmp/tmux-501/munsu (No such file or directory)"), Dead},
+		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to /tmp/tmux-501/munsu (Permission denied)"), Unknown},
+		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 1 \n"), Unknown},
+		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 1 ab12\n"), Unknown},
+		{"herdr without the munsu workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
+		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, Unknown},
+	}
+	for _, r := range rows {
+		f := &fake{reply: r.reply}
+		d := deps{f.run, func(int) (Ident, error) { return live, nil }, nil}
+		h := map[string]Host{"tmux": &tmux{d}, "herdr": &herdr{d}}[r.kind]
+		if got := h.Alive(r.tag, live); got != r.want {
+			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
 	}
 }
@@ -172,6 +226,13 @@ func TestCommands(t *testing.T) {
 		if !reflect.DeepEqual(f.calls, r.want) {
 			t.Errorf("row %d %s calls:\n got %q\nwant %q", i, r.kind, f.calls, r.want)
 		}
+		var tty []int
+		if r.want[len(r.want)-1][3] == "attach-session" {
+			tty = []int{len(r.want) - 1}
+		}
+		if !reflect.DeepEqual(f.tty, tty) {
+			t.Errorf("row %d %s: terminal handed over on calls %v, want %v", i, r.kind, f.tty, tty)
+		}
 	}
 }
 
@@ -188,25 +249,31 @@ func TestRead(t *testing.T) {
 func TestSpawn(t *testing.T) {
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-L", "munsu"}, a...) }
-	for _, hasSession := range []bool{false, true} {
-		f := &fake{reply: func(a []string) (string, error) {
-			if a[3] == "has-session" && !hasSession {
-				return "", errors.New("no server running on /tmp/tmux-501/munsu")
+	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, argv...)...)
+	newSession := tm(append([]string{"new-session", "-s", "munsu", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, argv...)...)
+	tagIt := tm("set-option", "-p", "-t", "%5", "@munsu_seat", seatTag)
+	for _, r := range []struct {
+		name  string
+		fails map[int]string // call index -> tmux error
+		want  [][]string
+	}{
+		{"session exists", nil, [][]string{newWindow, tagIt}},
+		{"no server", map[int]string{0: "no server running on /tmp/tmux-501/munsu"}, [][]string{newWindow, newSession, tagIt}},
+		{"another process created the session first", map[int]string{0: "can't find session: munsu", 1: "duplicate session: munsu"},
+			[][]string{newWindow, newSession, newWindow, tagIt}},
+	} {
+		f := &fake{}
+		f.reply = func(a []string) (string, error) {
+			if msg, ok := r.fails[len(f.calls)-1]; ok {
+				return "", errors.New(msg)
 			}
 			return "%5\n", nil
-		}}
+		}
 		if err := (&tmux{deps{run: f.run}}).Spawn(seatTag, "/w", argv); err != nil {
-			t.Fatal(err)
+			t.Fatalf("tmux %s: %v", r.name, err)
 		}
-		create := []string{"new-session", "-s", "munsu"}
-		if hasSession {
-			create = []string{"new-window", "-t", "munsu:"}
-		}
-		want := [][]string{tm("has-session", "-t", "munsu"),
-			tm(append(append(create, "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"), argv...)...),
-			tm("set-option", "-p", "-t", "%5", "@munsu_seat", seatTag)}
-		if !reflect.DeepEqual(f.calls, want) {
-			t.Errorf("tmux session=%v calls:\n got %q\nwant %q", hasSession, f.calls, want)
+		if !reflect.DeepEqual(f.calls, r.want) {
+			t.Errorf("tmux %s calls:\n got %q\nwant %q", r.name, f.calls, r.want)
 		}
 	}
 	for _, hasWS := range []bool{false, true} {
@@ -272,34 +339,56 @@ func TestAdopt(t *testing.T) {
 	if tag, err := h.Adopt(); tag != "lead:w1:p4" || err != nil {
 		t.Errorf("herdr Adopt = %q, %v", tag, err)
 	}
-	none := deps{env: func(string) string { return "" }}
-	for _, h := range []Host{&tmux{none}, &herdr{none}} {
-		if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
-			t.Errorf("%T Adopt outside a pane = %v, want ErrNoPane", h, err)
+	for _, env := range []map[string]string{{}, {"TMUX_PANE": "%3"}, {"TMUX": sock + ",123,0"}} {
+		d := deps{env: func(k string) string { return env[k] }}
+		for _, h := range []Host{&tmux{d}, &herdr{d}} {
+			if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
+				t.Errorf("%T Adopt with env %v = %v, want ErrNoPane", h, env, err)
+			}
 		}
 	}
 }
 
-func TestNewRefusesMissingHost(t *testing.T) {
-	withTmux := t.TempDir()
-	if err := os.WriteFile(filepath.Join(withTmux, "tmux"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
-		t.Fatal(err)
+func fakeBins(t *testing.T, names ...string) string {
+	dir := t.TempDir()
+	for _, n := range names {
+		if err := os.WriteFile(filepath.Join(dir, n), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	return dir
+}
+
+func TestNewRefusesMissingHost(t *testing.T) {
+	both := fakeBins(t, "tmux", "herdr")
 	rows := []struct {
 		name, host, path, refusal string
+		want                      Host
 	}{
-		{"missing binary blocks", "tmux", t.TempDir(), "pane host tmux is not installed"},
-		{"installed binary allows", "tmux", withTmux, ""},
-		{"unknown host blocks", "zellij", withTmux, `unknown pane host "zellij"`},
+		{"missing binary blocks", "tmux", fakeBins(t, "herdr"), "pane host tmux is not installed", nil},
+		{"installed tmux allows", "tmux", both, "", &tmux{}},
+		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "pane host herdr is not installed", nil},
+		{"installed herdr allows", "herdr", both, "", &herdr{}},
+		{"unknown host blocks", "zellij", both, `unknown pane host "zellij"`, nil},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			t.Setenv("PATH", r.path)
-			_, err := New(r.host)
-			if r.refusal == "" && err != nil || r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
-				t.Fatalf("New(%q) = %v, want %q", r.host, err, r.refusal)
+			h, err := New(r.host)
+			if r.refusal == "" && (err != nil || reflect.TypeOf(h) != reflect.TypeOf(r.want)) ||
+				r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
+				t.Fatalf("New(%q) = %T, %v; want %T, %q", r.host, h, err, r.want, r.refusal)
 			}
 		})
+	}
+}
+
+func TestDetect(t *testing.T) {
+	for path, want := range map[string]string{fakeBins(t, "tmux", "herdr"): "herdr", fakeBins(t, "tmux"): "tmux"} {
+		t.Setenv("PATH", path)
+		if got := Detect(); got != want {
+			t.Errorf("Detect = %q, want %q", got, want)
+		}
 	}
 }
 
@@ -309,8 +398,10 @@ func TestParsePS(t *testing.T) {
 	if err != nil || !id.Start.Equal(want.Start) || id.Program != want.Program {
 		t.Fatalf("parsePS = %+v, %v", id, err)
 	}
-	if _, err := parsePS(7, []byte("garbage\n")); err == nil {
-		t.Fatal("parsePS accepted garbage")
+	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 /bin/pi\n"} {
+		if _, err := parsePS(7, []byte(bad)); err == nil || !strings.Contains(err.Error(), "read process table") {
+			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
+		}
 	}
 }
 
@@ -325,5 +416,37 @@ func TestProbe(t *testing.T) {
 	}
 	if _, err := Probe(c.Process.Pid); !errors.Is(err, ErrNoProcess) {
 		t.Fatalf("Probe(exited) = %v, want ErrNoProcess", err)
+	}
+}
+
+// Only a silent exit 1 from ps means no such process; any other failure reads as unknown.
+func TestProbePSFailures(t *testing.T) {
+	rows := []struct {
+		name, script string
+		gone         bool
+	}{
+		{"silent exit 1 is no such process", "exit 1", true},
+		{"exit 1 with stderr is a table error", "echo 'ps: proc table unavailable' >&2; exit 1", false},
+		{"exit 2 is a table error", "exit 2", false},
+		{"killed by a signal is a table error", "kill -9 $$", false},
+		{"ps not installed is a table error", "", false},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if r.script != "" {
+				if err := os.WriteFile(filepath.Join(dir, "ps"), []byte("#!/bin/sh\n"+r.script+"\n"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Setenv("PATH", dir)
+			_, err := Probe(4242)
+			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
+				t.Fatalf("Probe = %v, want no-such-process %v", err, r.gone)
+			}
+			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) {
+				t.Fatalf("Probe = %v, want a process-table error", err)
+			}
+		})
 	}
 }

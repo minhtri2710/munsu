@@ -62,7 +62,9 @@ func (h *herdr) panes(ws string) ([]hpane, error) {
 
 func (h *herdr) resolve(tag string) (hpane, error) {
 	ws, match := "", func(p hpane) bool { return p.Label == tag }
-	if id, ok := strings.CutPrefix(tag, leadPrefix); ok {
+	if id, ok := strings.CutPrefix(tag, leadPrefix); tag == "" || ok && id == "" {
+		return hpane{}, errBadTag
+	} else if ok {
 		match = func(p hpane) bool { return p.PaneID == id }
 	} else {
 		var err error
