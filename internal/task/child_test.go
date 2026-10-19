@@ -253,6 +253,31 @@ func TestStopChildren(t *testing.T) {
 
 func must[T any](v T, _ error) T { return v }
 
+// TestStopRaces: a child written while its parent stops is never orphaned. A child whose
+// parent was moved away under the flock is not written, and a stop that finds a child started
+// after its checks refuses before it touches the task.
+func TestStopRaces(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
+	_, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
+	want(t, err, "parent task gone is gone")
+	if _, err := os.Lstat(f.e.Home.Path("tasks", "kid")); err == nil {
+		t.Fatal("a child of a gone parent was written")
+	}
+	os.Remove(f.e.Home.Path("tasks", "gone"))
+
+	f.boss("children: {layouts: [duo]}\n")
+	p, err := planStop(f.e, "boss", StopOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.kid("boss/captain-1", "kid", "duo")
+	want(t, p.run(f.e), "a child started during the stop: task boss has live children kid")
+	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
+		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
+	}
+}
+
 // TestManagedReview: a managed review opens a round only after STALLED or once the hand-in
 // head moved past the last round's sha (the base sha before any round); the lead's review
 // may re-roll any round.
