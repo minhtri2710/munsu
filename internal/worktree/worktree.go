@@ -1,0 +1,171 @@
+package worktree
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+type Tree struct{ Path, GitDir, CommonDir string }
+
+// Spec asks for a tree at Dest from Primary. A writer gets a new Branch at Base; a reader
+// gets a detached checkout of Sha. Base and Sha are rev-parsed full hex.
+type Spec struct {
+	Primary, Dest, Branch, Base, Sha string
+	Reader                           bool
+}
+
+type Provider interface {
+	Acquire(ctx context.Context, s Spec) (Tree, error)
+	Release(ctx context.Context, t Tree) error
+	Inspect(ctx context.Context, path string) (Tree, error)
+}
+
+// Core returns a core provider whose git calls run through g (Dir is set per call).
+func Core(name string, g Git) (Provider, bool) {
+	switch name {
+	case "git-worktree":
+		return gitWorktree{core{g}}, true
+	case "clone":
+		return clone{core{g}}, true
+	}
+	return nil, false
+}
+
+// Adopt is the provider's Inspect plus the core's rev-parse and fsck (§5 Recovery 3).
+func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
+	t, err := p.Inspect(ctx, path)
+	if err != nil {
+		return Tree{}, err
+	}
+	g.Dir = t.Path
+	if _, err := g.Run(ctx, "rev-parse", "--verify", "HEAD"); err != nil {
+		return Tree{}, err
+	}
+	if _, err := g.Run(ctx, "fsck", "--connectivity-only"); err != nil {
+		return Tree{}, err
+	}
+	return t, nil
+}
+
+// Git runs git in Dir with the §8 prefix, PATH filtered of relative entries and of entries
+// under Roots (the seat-writable roots), and the Strip variables (cache_env names) removed.
+type Git struct {
+	Dir, PATH string
+	Roots     []string
+	Strip     []string
+}
+
+func GitArgv() []string {
+	return []string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false", "-c", "credential.helper="}
+}
+
+func (g Git) Run(ctx context.Context, args ...string) (string, error) {
+	path := store.FilteredPATH(g.PATH, g.Roots)
+	bin, err := lookGit(path)
+	if err != nil {
+		return "", err
+	}
+	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
+	cmd.Dir = g.Dir
+	cmd.Env = append(g.env(), "PATH="+path)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+func (g Git) env() []string {
+	var env []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if name != "PATH" && !slices.Contains(g.Strip, name) {
+			env = append(env, kv)
+		}
+	}
+	return env
+}
+
+func lookGit(path string) (string, error) {
+	for _, dir := range filepath.SplitList(path) {
+		p := filepath.Join(dir, "git")
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", errors.New("git not found on the filtered PATH")
+}
+
+type core struct{ g Git }
+
+func (c core) in(dir string) Git {
+	g := c.g
+	g.Dir = dir
+	return g
+}
+
+func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
+	out, err := c.in(path).Run(ctx, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return Tree{}, err
+	}
+	dirs := strings.Split(out, "\n")
+	if len(dirs) != 2 {
+		return Tree{}, fmt.Errorf("git rev-parse in %s: unexpected output %q", path, out)
+	}
+	return Tree{Path: path, GitDir: dirs[0], CommonDir: dirs[1]}, nil
+}
+
+type gitWorktree struct{ core }
+
+func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
+	args := []string{"worktree", "add", "-b", s.Branch, "--", s.Dest, s.Base}
+	if s.Reader {
+		args = []string{"worktree", "add", "--detach", "--", s.Dest, s.Sha}
+	}
+	if _, err := w.in(s.Primary).Run(ctx, args...); err != nil {
+		return Tree{}, err
+	}
+	return w.Inspect(ctx, s.Dest)
+}
+
+func (w gitWorktree) Release(ctx context.Context, t Tree) error {
+	_, err := w.in(t.CommonDir).Run(ctx, "worktree", "remove", "--force", "--", t.Path)
+	return err
+}
+
+type clone struct{ core }
+
+// Acquire clones through alternates, so the clone never hardlinks the primary's objects
+// and writes only its own store, then checks out before the tree reaches a seat.
+func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
+	if _, err := c.in(s.Primary).Run(ctx, "clone", "--shared", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
+		return Tree{}, err
+	}
+	args := []string{"checkout", "-b", s.Branch, s.Base}
+	if s.Reader {
+		args = []string{"checkout", "--detach", s.Sha}
+	}
+	if _, err := c.in(s.Dest).Run(ctx, args...); err != nil {
+		return Tree{}, err
+	}
+	return c.Inspect(ctx, s.Dest)
+}
+
+func (c clone) Release(ctx context.Context, t Tree) error {
+	if !filepath.IsAbs(t.Path) {
+		return fmt.Errorf("clone release: %q is not an absolute path", t.Path)
+	}
+	return os.RemoveAll(t.Path)
+}
