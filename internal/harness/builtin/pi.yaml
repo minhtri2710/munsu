@@ -1,0 +1,15 @@
+name: pi
+version_cmd: [pi, --version]
+command: [pi]
+session_new: [--session-id, "{session}"]
+session_resume: [--session-id, "{session}"]
+deny_tools: [--exclude-tools, ask_user_question]
+isolate:
+  argv: [--no-approve, --no-mcp]
+  plant: "{asset:pi-plant/}"
+args: [-e, "{asset:pi-busy.ts}"]
+prompt_arg: [--, "{prompt}"]
+composer: {border: "", empty: [], pending: []}
+config_dir:
+  - {env: PI_CODING_AGENT_DIR, from: "${PI_CODING_AGENT_DIR:-~/.pi/agent}", probe: pi-agent,
+     link: [auth.json, models.json, extensions, skills, npm, AGENTS.md]}

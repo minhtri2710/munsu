@@ -1,0 +1,24 @@
+name: claude
+version_cmd: [claude, --version]
+min_version: "2.1.300"
+command: [claude]
+session_new: [--session-id, "{session}"]
+session_resume: [--resume, "{session}"]
+approval: [--permission-mode, bypassPermissions]
+deny_tools: [--disallowedTools, AskUserQuestion, Agent, SendMessage, CronCreate,
+             ScheduleWakeup, Monitor, RemoteTrigger, EnterWorktree, ExitWorktree,
+             EnterPlanMode, ExitPlanMode, PushNotification]
+isolate:
+  argv: [--setting-sources, user, --strict-mcp-config, --mcp-config, "{asset:empty-mcp.json}"]
+  plant: "{asset:claude-plant/}"
+args: [--settings, "{asset:claude-busy.json}"]
+prompt_arg: [--, "{prompt}"]
+env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
+composer: {border: "", empty: [], pending: []}
+attention:
+  trust_gate: ["Yes, I trust this folder"]
+  login_required: ["Not logged in · Run /login"]
+  session_not_found: ["No conversation found"]
+config_dir:
+  - {env: CLAUDE_CONFIG_DIR, from: "${CLAUDE_CONFIG_DIR:-~/.claude}", probe: claude-config,
+     link: [settings.json, CLAUDE.md, rules, skills, agents, commands, output-styles, hooks, plugins]}
