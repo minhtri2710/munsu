@@ -81,6 +81,7 @@ const every = time.Second
 type model struct {
 	d               Deps
 	snap            Snapshot
+	screen          []string // the selected seat's screen
 	events, notices []string
 	sel             string // the selected seat, <id>/<seat>
 	showEv, showNo  bool
@@ -93,8 +94,16 @@ type model struct {
 
 type fetched struct {
 	snap            Snapshot
+	sel             string
+	screen          []string
 	events, notices []string
 	err             error
+}
+
+// screened is a seat's screen, read when the selection changes.
+type screened struct {
+	sel    string
+	screen []string
 }
 
 type tick struct{}
@@ -121,15 +130,24 @@ func (m *model) fetch() tea.Cmd {
 		if err != nil {
 			return fetched{err: err}
 		}
-		if id, seat, ok := strings.Cut(sel, "/"); ok {
-			one, err := m.d.Snapshot(id, seat)
-			s.Screen = one.Screen
-			if err != nil {
-				s.Screen = []string{err.Error()}
+		if seats := seatsOf(s); !slices.Contains(seats, sel) {
+			sel = ""
+			if len(seats) > 0 {
+				sel = seats[0]
 			}
 		}
-		return fetched{snap: s, events: tail(m.d.Home.Path("watch.log"), 8<<10), notices: notices(m.d.Home, s)}
+		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.Path("watch.log"), 8<<10), notices: notices(m.d.Home, s)}
 	}
+}
+
+// read is a seat's screen, through the ls snapshot of that seat.
+func (m *model) read(sel string) []string {
+	id, seat, _ := strings.Cut(sel, "/")
+	one, err := m.d.Snapshot(id, seat)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	return one.Screen
 }
 
 // tail is the last lines of a log, read from its end.
@@ -197,15 +215,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		}
 		m.snap, m.events, m.notices = msg.snap, msg.events, msg.notices
-		if seats := m.seats(); !slices.Contains(seats, m.sel) {
-			m.sel = ""
-			if len(seats) > 0 {
-				m.sel = seats[0]
-			}
+		if !slices.Contains(seatsOf(m.snap), m.sel) {
+			m.sel = msg.sel
+		}
+		if m.sel == msg.sel {
+			m.screen = msg.screen
 		}
 		return m, tea.Tick(every, func(time.Time) tea.Msg { return tick{} })
 	case tick:
 		return m, m.fetch()
+	case screened:
+		if msg.sel == m.sel {
+			m.screen = msg.screen
+		}
 	case ran:
 		m.note = msg.note
 	case tea.KeyPressMsg:
@@ -245,9 +267,9 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case "q", "ctrl+c":
 		return tea.Quit
 	case "j", "down":
-		m.move(1)
+		return m.move(1)
 	case "k", "up":
-		m.move(-1)
+		return m.move(-1)
 	case "e":
 		m.showEv = !m.showEv
 	case "n":
@@ -277,10 +299,10 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// seats lists every seat as <id>/<seat>, in the order the list draws them.
-func (m *model) seats() []string {
+// seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
+func seatsOf(s Snapshot) []string {
 	var out []string
-	for _, r := range m.rows() {
+	for _, r := range rows(s, func(r string) string { return r }) {
 		if r.seat != "" {
 			out = append(out, r.seat)
 		}
@@ -288,11 +310,16 @@ func (m *model) seats() []string {
 	return out
 }
 
-func (m *model) move(d int) {
-	seats := m.seats()
-	if i := slices.Index(seats, m.sel); i >= 0 {
-		m.sel = seats[min(max(i+d, 0), len(seats)-1)]
+// move changes the selection and reads the new seat's screen at once.
+func (m *model) move(d int) tea.Cmd {
+	seats := seatsOf(m.snap)
+	i := slices.Index(seats, m.sel)
+	if i < 0 {
+		return nil
 	}
+	sel := seats[min(max(i+d, 0), len(seats)-1)]
+	m.sel, m.screen = sel, nil
+	return func() tea.Msg { return screened{sel, m.read(sel)} }
 }
 
 func (m *model) label(role string) string { return cmp.Or(m.d.Labels[role], role) }

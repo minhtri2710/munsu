@@ -73,13 +73,13 @@ type row struct {
 }
 
 // rows is the task and seat tree: each task, its seats, rounds and plugins, then its children.
-func (m *model) rows() []row {
+func rows(snap Snapshot, label func(string) string) []row {
 	var out []row
 	ids, kids, roots := map[string]bool{}, map[string][]Task{}, []Task{}
-	for _, t := range m.snap.Tasks {
+	for _, t := range snap.Tasks {
 		ids[t.ID] = true
 	}
-	for _, t := range m.snap.Tasks {
+	for _, t := range snap.Tasks {
 		if pid, _, _ := strings.Cut(t.Parent, "/"); ids[pid] {
 			kids[pid] = append(kids[pid], t)
 		} else {
@@ -88,10 +88,10 @@ func (m *model) rows() []row {
 	}
 	var walk func(t Task, in string)
 	walk = func(t Task, in string) {
-		out = append(out, row{text: in + TaskLine(m.label, t)})
+		out = append(out, row{text: in + TaskLine(label, t)})
 		in += "  "
 		for _, s := range t.Seats {
-			out = append(out, row{text: in + SeatLine(m.label, s), seat: t.ID + "/" + s.Name})
+			out = append(out, row{text: in + SeatLine(label, s), seat: t.ID + "/" + s.Name})
 		}
 		for _, r := range t.Rounds {
 			out = append(out, row{text: in + RoundLine(r)})
@@ -118,44 +118,55 @@ func (m *model) View() tea.View {
 	return v
 }
 
+// render draws at most h lines of w cells; a box that does not fit is left out.
 func (m *model) render() string {
-	avail := m.h - 2
+	w, avail := max(m.w, 0), m.h-2
 	var bottom []string
-	if m.showEv {
-		bottom = append(bottom, box("Events", last(m.events, 4), m.w, 6)...)
-		avail -= 6
+	for _, p := range []struct {
+		on    bool
+		title string
+		lines []string
+	}{{m.showEv, "Events", m.events}, {m.showNo, "Notices", m.notices}} {
+		if p.on {
+			ph := min(6, avail)
+			bottom = append(bottom, box(p.title, last(p.lines, ph-2), w, ph)...)
+			avail -= ph
+		}
 	}
-	if m.showNo {
-		bottom = append(bottom, box("Notices", last(m.notices, 4), m.w, 6)...)
-		avail -= 6
+	name := strings.TrimSpace("Screen " + m.sel)
+	var mid []string
+	if w >= 120 {
+		lw := w * 11 / 20
+		mid = box("Seats", m.list(avail-2), lw, avail)
+		for i, l := range box(name, last(m.screen, avail-2), w-lw, avail) {
+			mid[i] += l
+		}
+	} else {
+		lh := avail / 2
+		mid = append(box("Seats", m.list(lh-2), w, lh), box(name, last(m.screen, avail-lh-2), w, avail-lh)...)
 	}
-	lw, lh := m.w, avail/2
-	if m.w >= 120 {
-		lw, lh = m.w*11/20, avail
-	}
+	lines := append(append(append([]string{fit(m.header(), w)}, mid...), bottom...), fit(m.footer(), w))
+	return strings.Join(lines[:min(len(lines), max(m.h, 0))], "\n")
+}
+
+// list is the tree's rows, scrolled so the selected seat is among the first n.
+func (m *model) list(n int) []string {
 	var list []string
 	at := 0
-	for i, r := range m.rows() {
+	for i, r := range rows(m.snap, m.label) {
 		mark := "  "
 		if r.seat != "" && r.seat == m.sel {
 			mark, at = "▌ ", i
 		}
 		list = append(list, mark+r.text)
 	}
-	list = list[max(0, min(at-(lh-3), len(list)-(lh-2))):]
 	if len(list) == 0 {
-		list = []string{dim.Render("no tasks; start one with munsu start <id> -m TEXT")}
+		return []string{dim.Render("no tasks; start one with munsu start <id> -m TEXT")}
 	}
-	seats, scr := box("Seats", list, lw, lh), box(strings.TrimSpace("Screen "+m.sel), last(m.snap.Screen, avail-lh-2), m.w, avail-lh)
-	if m.w >= 120 {
-		scr = box(strings.TrimSpace("Screen "+m.sel), last(m.snap.Screen, avail-2), m.w-lw, avail)
-		for i := range seats {
-			seats[i] += scr[i]
-		}
-		scr = nil
+	if n > 0 {
+		list = list[max(0, min(at-n+1, len(list)-n)):]
 	}
-	lines := append(append(append([]string{fit(m.header(), m.w)}, seats...), scr...), bottom...)
-	return strings.Join(append(lines, fit(m.footer(), m.w)), "\n")
+	return list
 }
 
 func (m *model) header() string {
@@ -215,6 +226,9 @@ func box(title string, lines []string, w, h int) []string {
 
 // fit truncates or pads s to w cells.
 func fit(s string, w int) string {
+	if w <= 0 {
+		return ""
+	}
 	s = lipgloss.NewStyle().MaxWidth(w).Render(s)
 	return s + strings.Repeat(" ", max(0, w-lipgloss.Width(s)))
 }
