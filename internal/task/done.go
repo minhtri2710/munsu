@@ -47,7 +47,7 @@ func Done(e Env, verdict string, body []byte) error {
 		if err != nil {
 			return err
 		}
-		if h.Sha, err = e.git(s.Tree.Path, nil).Run(context.Background(), "rev-parse", "--verify", "HEAD"); err != nil {
+		if h.Sha, err = e.Git(s.Tree.Path, nil).Run(context.Background(), "rev-parse", "--verify", "HEAD"); err != nil {
 			return err
 		}
 	}

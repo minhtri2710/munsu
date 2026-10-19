@@ -27,25 +27,40 @@ func Review(e Env, id string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	s := t.HandinSeat()
+	if s == "" {
+		return 0, fmt.Errorf("task %s has no hand-in seat to review", id)
+	}
+	sha, err := t.Tip(e, s)
+	if err != nil {
+		return 0, err
+	}
+	return t.OpenRound(e, sha)
+}
+
+// HandinSeat returns the hand-in seat, or "" when the layout has none.
+func (t *Task) HandinSeat() string {
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.HandIn {
-			proj, ref := e.Config.Projects[t.Project], "refs/heads/munsu/"+id+"-"+s
-			g, ctx := e.git(proj.Path, proj.CacheEnv), context.Background()
-			hs, err := t.seat(s)
-			if err == nil && hs.Provider == "clone" {
-				_, err = g.Run(ctx, "fetch", "--no-tags", "--", hs.Tree.Path, "+"+ref+":"+ref)
-			}
-			sha := ""
-			if err == nil {
-				sha, err = g.Run(ctx, "rev-parse", "--verify", ref)
-			}
-			if err != nil {
-				return 0, err
-			}
-			return t.OpenRound(e, sha)
+			return s
 		}
 	}
-	return 0, fmt.Errorf("task %s has no hand-in seat to review", id)
+	return ""
+}
+
+// Tip returns the tip of the seat's branch in the primary, fetched there first from a
+// clone tree.
+func (t *Task) Tip(e Env, seat string) (string, error) {
+	proj, ref := e.Config.Projects[t.Project], "refs/heads/munsu/"+t.ID+"-"+seat
+	g, ctx := e.Git(proj.Path, proj.CacheEnv), context.Background()
+	s, err := t.seat(seat)
+	if err == nil && s.Provider == "clone" {
+		_, err = g.Run(ctx, "fetch", "--no-tags", "--", s.Tree.Path, "+"+ref+":"+ref)
+	}
+	if err != nil {
+		return "", err
+	}
+	return g.Run(ctx, "rev-parse", "--verify", ref)
 }
 
 // OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, kills
@@ -62,7 +77,7 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 	}
 	n := len(rs) + 1
 	if iso, _ := t.isolation(e); iso == "" {
-		for _, name := range t.readers(n) {
+		for _, name := range t.Readers(n) {
 			if role, _, _ := t.role(name); t.optIn(e, role) != nil {
 				return 0, t.optIn(e, role)
 			}
@@ -77,13 +92,13 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 		return 0, err
 	}
 	ctx := context.Background()
-	for _, name := range t.readers(n - 1) {
+	for _, name := range t.Readers(n - 1) {
 		s, err := t.seat(name)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err == nil {
-			err = t.kill(host, name)
+			err = t.Kill(host, name)
 		}
 		if err == nil && s.Tree.Path != "" {
 			var p worktree.Provider
@@ -96,7 +111,7 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 		}
 	}
 	var errs []error
-	for _, name := range t.readers(n) {
+	for _, name := range t.Readers(n) {
 		errs = append(errs, t.spawn(e, host, name, false))
 	}
 	return n, errors.Join(errs...)

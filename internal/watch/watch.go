@@ -1,0 +1,321 @@
+// Package watch is the watcher (§6): it routes mail, rings doorbells, consumes hand-ins and
+// seat requests, runs review rounds and plugin hooks, and watches the panes.
+package watch
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+const (
+	filePoll = time.Second
+	panePoll = 30 * time.Second
+)
+
+var (
+	now     = time.Now
+	sleep   = time.Sleep
+	probe   = pane.Probe
+	version = sync.OnceValue(binaryVersion)
+	detach  = startDetached
+)
+
+// watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
+// the refusals already logged. All of it is rebuilt from files after a restart.
+type watcher struct {
+	e      task.Env
+	log    func(string)
+	logged map[string]bool
+	bells  map[string]*bell
+	undel  map[string]time.Time
+	backs  map[string]*backoff
+	seen   map[string]*seen
+	later  []func()
+}
+
+func newWatcher(e task.Env) *watcher {
+	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]bool{}, bells: map[string]*bell{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}}
+}
+
+// beat is watch.beat: the watcher's identity, binary version and last heartbeat.
+type beat struct {
+	Ident   pane.Ident
+	Version string
+	Time    time.Time
+}
+
+// Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
+// and polls files every 1s and panes and tick hooks every 30s. once runs one pass.
+func Run(e task.Env, once bool) error {
+	h := e.Home
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(h.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
+	}
+	f.Close()
+	lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lk.Close()
+	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	id, err := probe(os.Getpid())
+	if err != nil {
+		return err
+	}
+	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
+		return err
+	}
+	w := newWatcher(e)
+	var next time.Time
+	for first := true; ; sleep(filePoll) {
+		if t := now(); !t.Before(next) {
+			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
+				return err
+			}
+			if first {
+				w.recover()
+				first = false
+			}
+			w.files()
+			w.panes()
+			next = t.Add(panePoll)
+		} else {
+			w.files()
+		}
+		if once {
+			return nil
+		}
+	}
+}
+
+// Ensure starts the watcher detached when none runs, and restarts one running another binary
+// version (§6 Watcher). Only a caller without MUNSU_SEAT starts it.
+func Ensure(e task.Env) error {
+	h := e.Home
+	if e.Seat != "" {
+		return nil
+	}
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		return err
+	}
+	if running(h) {
+		var b beat
+		if err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b); err != nil || b.Version == version() {
+			return nil
+		}
+		got, err := probe(b.Ident.PID)
+		if err != nil || !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program {
+			return fmt.Errorf("a watcher of another version holds %s, but pid %d does not match its identity; not signalled", h.Path("watch.lock"), b.Ident.PID)
+		}
+		if err := syscall.Kill(b.Ident.PID, syscall.SIGTERM); err != nil {
+			return err
+		}
+		for end := now().Add(5 * time.Second); running(h); sleep(100 * time.Millisecond) {
+			if now().After(end) {
+				return fmt.Errorf("watcher pid %d did not exit after SIGTERM", b.Ident.PID)
+			}
+		}
+	}
+	return detach(h)
+}
+
+func running(h store.Home) bool {
+	f, err := os.OpenFile(h.Path("watch.lock"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
+}
+
+func startDetached(h store.Home) error {
+	bin, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	out, err := os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+	c := exec.Command(bin, "watch")
+	c.Stdout, c.Stderr, c.SysProcAttr = out, out, &syscall.SysProcAttr{Setsid: true}
+	if err := c.Start(); err != nil {
+		return err
+	}
+	return c.Process.Release()
+}
+
+// binaryVersion is a hash of the running executable, so any rebuild reads as a new version.
+func binaryVersion() string {
+	bin, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	f, err := os.Open(bin)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	sum := sha256.New()
+	io.Copy(sum, f)
+	return hex.EncodeToString(sum.Sum(nil)[:8])
+}
+
+// once logs a refusal the first time it is seen, not on every poll.
+func (w *watcher) once(key, msg string) {
+	if !w.logged[key] {
+		w.logged[key] = true
+		w.log(msg)
+	}
+}
+
+// tasks loads every live task; one that fails to load is logged once and skipped.
+func (w *watcher) tasks() []*task.Task {
+	ents, _ := os.ReadDir(w.e.Home.Path("tasks"))
+	var ts []*task.Task
+	for _, d := range ents {
+		if strings.HasPrefix(d.Name(), ".") {
+			continue
+		}
+		t, err := task.Load(w.e, d.Name())
+		if err != nil {
+			w.once("load "+d.Name(), err.Error())
+			continue
+		}
+		ts = append(ts, t)
+	}
+	return ts
+}
+
+// locked runs fn under the task flock after re-checking that the task exists, so a racing
+// stop wins (§5 Writes). Work queued in w.later runs after the flock is released.
+func (w *watcher) locked(id string, fn func(t *task.Task)) {
+	lk, err := store.LockTasks(w.e.Home, []string{id})
+	if err != nil {
+		return
+	}
+	if t, err := task.Load(w.e, id); err == nil {
+		fn(t)
+	}
+	lk.Unlock()
+	later := w.later
+	w.later = nil
+	for _, f := range later {
+		f()
+	}
+}
+
+func (w *watcher) path(t *task.Task, elem ...string) string {
+	return w.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...)
+}
+
+func (w *watcher) seatPath(t *task.Task, seat string, elem ...string) string {
+	return w.path(t, append([]string{"seats", seat}, elem...)...)
+}
+
+// seatNames lists the task's seat dirs, the lead's excepted.
+func (w *watcher) seatNames(t *task.Task) []string {
+	ents, _ := os.ReadDir(w.path(t, "seats"))
+	var s []string
+	for _, d := range ents {
+		if d.IsDir() && d.Name() != "lead" {
+			s = append(s, d.Name())
+		}
+	}
+	return s
+}
+
+func (w *watcher) seat(t *task.Task, s string) (*task.Seat, pane.Ident, error) {
+	st, id := &task.Seat{}, pane.Ident{}
+	err := store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, st)
+	if err == nil {
+		err = store.ReadYAML(w.seatPath(t, s, "ident"), 1<<20, &id)
+	}
+	return st, id, err
+}
+
+// box is an inbox: a seat's, or with seat "lead" a root task's lead.
+type box struct {
+	t    *task.Task
+	seat string
+}
+
+func (b box) addr() string { return b.t.ID + "/" + b.seat }
+
+// leadBox is the task's lead: the root pane's inbox, or the parent seat's for a child.
+func (w *watcher) leadBox(t *task.Task) (box, error) {
+	if t.Parent == "" {
+		return box{t, "lead"}, nil
+	}
+	id, s, _ := strings.Cut(t.Parent, "/")
+	p, err := task.Load(w.e, id)
+	return box{p, s}, err
+}
+
+func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
+
+func (w *watcher) acks(b box) string {
+	if b.seat == "lead" {
+		return w.seatPath(b.t, "lead", "ack")
+	}
+	return w.seatPath(b.t, b.seat, "rw", "ack")
+}
+
+func key(parts ...any) string {
+	s := make([]string, len(parts))
+	for i, p := range parts {
+		s[i] = fmt.Sprint(p)
+	}
+	return strings.Join(s, "_")
+}
+
+// notice delivers a message from munsu into b's inbox; linking it under its key makes it
+// once-only (§6 Messages).
+func (w *watcher) notice(b box, k, text string) {
+	in := w.inbox(b)
+	err := os.MkdirAll(in, 0o700)
+	var f *os.File
+	if err == nil {
+		f, err = os.CreateTemp(filepath.Dir(in), ".tmp-*")
+	}
+	if err == nil {
+		_, err = fmt.Fprintf(f, "from: munsu\nto: %s\n\n%s\n", b.addr(), text)
+		if err = cmp.Or(err, f.Sync(), f.Close()); err == nil {
+			if err = os.Link(f.Name(), filepath.Join(in, k)); errors.Is(err, fs.ErrExist) {
+				err = nil
+			}
+		}
+		os.Remove(f.Name())
+	}
+	if err != nil {
+		w.log(fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
+	}
+}

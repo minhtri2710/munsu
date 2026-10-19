@@ -197,7 +197,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	}
 	s.Provider = prov
 	if r.Access == "write" && s.Tree.Path != "" {
-		if s.Tree, err = worktree.Adopt(ctx, e.git("", proj.CacheEnv), p, s.Tree.Path); err != nil {
+		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, s.Tree.Path); err != nil {
 			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
 		}
 		return clearLocks(s.Tree.GitDir)
@@ -289,7 +289,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 // gitconfig writes the munsu-made gitconfig: the Human's identity and aliases, the
 // credential.helper reset and gc.auto=0, then the spawn_wrap entries.
 func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
-	out, _ := e.git("", nil).Run(context.Background(), "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
+	out, _ := e.Git("", nil).Run(context.Background(), "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
 	var kv []plugin.KV
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(line, " "); ok {
@@ -302,7 +302,7 @@ func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
 		return err
 	}
 	for _, c := range kv {
-		if _, err := e.git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
+		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
 			return err
 		}
 	}
@@ -380,9 +380,9 @@ func ExecSeat(e Env, id, name string) error {
 	return execve(bin, argv, list)
 }
 
-// kill saves the screen and closes the seat's pane when its identity matches. A seat that
+// Kill saves the screen and closes the seat's pane when its identity matches. A seat that
 // never ran or is dead needs nothing; an unknown one refuses.
-func (t *Task) kill(host pane.Host, name string) error {
+func (t *Task) Kill(host pane.Host, name string) error {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil

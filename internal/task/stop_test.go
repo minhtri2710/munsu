@@ -298,13 +298,13 @@ func TestRestartRefusals(t *testing.T) {
 }
 
 // TestRestartSession: a restart resumes the session with the restart line and clears
-// attention; --fresh starts a new session.
+// attention and the fresh-retry count; --fresh starts a new session.
 func TestRestartSession(t *testing.T) {
 	for _, fresh := range []bool{false, true} {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
 		w, _ := tk.seat("soldier-1")
-		w.Attention = "trust_gate"
+		w.Attention, w.Retries = "trust_gate", 2
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
 		if err := Restart(f.e, "t1", "soldier-1", fresh, ""); err != nil {
 			t.Fatal(err)
@@ -314,7 +314,7 @@ func TestRestartSession(t *testing.T) {
 		if fresh {
 			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
 		}
-		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || fresh == (s.Session == w.Session) ||
+		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || s.Retries != 0 || fresh == (s.Session == w.Session) ||
 			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
 		}

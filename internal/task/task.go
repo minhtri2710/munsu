@@ -46,7 +46,7 @@ func (e Env) roots() []string {
 	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
 }
 
-func (e Env) git(dir string, strip []string) worktree.Git {
+func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.roots()}
 }
 
@@ -83,7 +83,9 @@ type Seat struct {
 	Wrap      plugin.Wrap   `yaml:"wrap"`
 	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
-	Retired   bool          `yaml:"retired,omitempty"`
+	// Retries counts the watcher's fresh retries in a row (§7); restart resets it.
+	Retries int  `yaml:"retries,omitempty"`
+	Retired bool `yaml:"retired,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)
@@ -195,7 +197,7 @@ func (t *Task) openRound() (Round, bool) {
 	return rs[len(rs)-1], true
 }
 
-func (t *Task) readers(n int) []string {
+func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
@@ -209,7 +211,7 @@ func (t *Task) readers(n int) []string {
 func (t *Task) seats() []string {
 	s := t.Layout.Seats()
 	if r, ok := t.openRound(); ok {
-		s = append(s, t.readers(r.N)...)
+		s = append(s, t.Readers(r.N)...)
 	}
 	return s
 }
