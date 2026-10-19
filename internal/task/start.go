@@ -1,0 +1,317 @@
+package task
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
+	"go.yaml.in/yaml/v3"
+)
+
+type StartOpts struct {
+	ID, Brief, Layout, Project string
+	DryRun                     bool
+}
+
+// Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
+// §5). Every refusal runs before the first write; a seat that fails to spawn after that is
+// retried by resuming.
+func Start(e Env, o StartOpts) (*Task, error) {
+	if err := checkID(o.ID); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
+		if o.Brief != "" {
+			return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
+		}
+		if o.DryRun {
+			return Load(e, o.ID)
+		}
+		return resume(e, o.ID)
+	}
+	if o.Brief == "" {
+		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
+	}
+	if dir, err := pending(e.Home, o.ID); err != nil || dir != "" {
+		return nil, cmp.Or(err, fmt.Errorf("stopped task %s has a pending apply in %s; retry it with munsu stop %s", o.ID, dir, o.ID))
+	}
+	proj, ok := e.Config.Projects[o.Project]
+	if !ok || proj.Path == "" {
+		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", o.Project)
+	}
+	t := &Task{ID: o.ID, UUID: newUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
+		Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+	}
+	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
+		return nil, err
+	}
+	ctx, g := context.Background(), e.git(proj.Path, proj.CacheEnv)
+	if t.BaseBranch = proj.Base; t.BaseBranch == "" {
+		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
+			return nil, err
+		}
+	}
+	if t.BaseSha, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
+		return nil, err
+	}
+	if out, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*"); err != nil {
+		return nil, err
+	} else if out != "" {
+		return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", strings.Fields(out)[0])
+	}
+	for _, s := range t.Layout.Seats() {
+		if _, r, _ := t.role(s); r.Access == "write" {
+			if _, _, err := t.provider(e, "", s); err != nil {
+				return nil, err
+			}
+		}
+	}
+	if err := t.verify(e); err != nil {
+		return nil, err
+	}
+	if err := t.Layout.Validate(facts{e}); err != nil {
+		return nil, err
+	}
+	prompts := map[string][]byte{}
+	for name, r := range t.Layout.Roles {
+		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
+			return nil, fmt.Errorf("role %s prompt: %w", name, err)
+		}
+	}
+	iso, _ := t.isolation(e)
+	for _, s := range t.Layout.Seats() {
+		role, _, _ := t.role(s)
+		if err := t.optIn(e, role); iso == "" && err != nil {
+			return nil, err
+		}
+	}
+	if o.DryRun {
+		return t, nil
+	}
+	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
+		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
+		if !r.OK {
+			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
+		}
+		if r.PluginData != nil {
+			t.PluginData[r.Plugin] = r.PluginData
+		}
+	}
+	if t.Lead, err = adopt(host); err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(t.dir, 0o700); err != nil {
+		return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
+	}
+	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	if err != nil {
+		return nil, err
+	}
+	defer lk.Unlock()
+	if err := t.write(o.Brief, prompts); err != nil {
+		os.RemoveAll(t.dir)
+		return nil, err
+	}
+	var errs []error
+	for _, s := range t.Layout.Seats() {
+		errs = append(errs, t.spawn(e, host, s, false))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
+	}
+	return t, nil
+}
+
+func (t *Task) write(b string, prompts map[string][]byte) error {
+	ly, err := yaml.Marshal(t.Layout)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(t.dir, "roles"), 0o700); err != nil {
+		return err
+	}
+	for name, p := range prompts {
+		if err := store.WriteFile(filepath.Join(t.dir, "roles", name+".md"), p, 0o600); err != nil {
+			return err
+		}
+	}
+	return errors.Join(store.WriteFile(filepath.Join(t.dir, "layout.yaml"), ly, 0o600),
+		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
+}
+
+// resume is §5 Recovery 1-5 under the task flock.
+func resume(e Env, id string) (*Task, error) {
+	lk, err := store.LockTasks(e.Home, []string{id})
+	if err != nil {
+		return nil, err
+	}
+	defer lk.Unlock()
+	t, err := Load(e, id)
+	if err != nil {
+		return nil, err
+	}
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return nil, fmt.Errorf("pane host missing: %w", err)
+	}
+	if t.Parent == "" {
+		if t.Lead, err = adopt(host); err != nil {
+			return nil, err
+		}
+		if err := t.save(); err != nil {
+			return nil, err
+		}
+	}
+	var errs []error
+	for _, s := range t.seats() {
+		errs = append(errs, t.spawn(e, host, s, true))
+	}
+	return t, errors.Join(errs...)
+}
+
+// adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then
+// inbox-only.
+func adopt(host pane.Host) (string, error) {
+	tag, err := host.Adopt()
+	if errors.Is(err, pane.ErrNoPane) {
+		return "", nil
+	}
+	return tag, err
+}
+
+// provider returns a seat's worktree provider: the recorded one, else the role's, the
+// project's or the default, from the core or the task's plugin snapshot.
+func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, error) {
+	proj := e.Config.Projects[t.Project]
+	if name == "" {
+		role, _, _ := t.role(seat)
+		name = t.defaultProvider(e, role)
+	}
+	if p, ok := worktree.Core(name, e.git("", proj.CacheEnv)); ok {
+		return name, p, nil
+	}
+	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {
+		return name, p, nil
+	}
+	return name, nil, fmt.Errorf("worktree provider %s is missing; enable its plugin or set worktree in config.yaml", name)
+}
+
+func (t *Task) defaultProvider(e Env, role string) string {
+	r := t.Layout.Roles[role]
+	if r.Access == "read" {
+		return cmp.Or(r.Worktree, "clone")
+	}
+	return cmp.Or(r.Worktree, e.Config.Projects[t.Project].Worktree, e.Config.Defaults.Worktree, "git-worktree")
+}
+
+// isolation returns the project's active isolation plugin and its levels.
+func (t *Task) isolation(e Env) (string, []string) {
+	return e.Plugins.Isolation(e.Plugins.Active(t.Project))
+}
+
+func (t *Task) level(e Env, role string) string {
+	p, r := e.Config.Projects[t.Project], t.Layout.Roles[role]
+	_, levels := t.isolation(e)
+	return plugin.ResolveLevel(plugin.LevelInputs{Project: p.Fence, Role: r.Fence, ProjectRole: p.FenceRoles[role],
+		Floor: t.FenceFloor, Reader: r.Access == "read"}, levels)
+}
+
+// optIn is the §2 rule for a seat of role that runs unfenced. A writer needs the project's
+// fence: off, or the Human's disable of the isolation plugin while none is active; a reader
+// needs its per-role opt-in.
+func (t *Task) optIn(e Env, role string) error {
+	p, r := e.Config.Projects[t.Project], t.Layout.Roles[role]
+	if r.Access == "read" {
+		if r.Fence == "off" || p.FenceRoles[role] == "off" {
+			return nil
+		}
+		return fmt.Errorf("reader role %s would run unfenced with full credentials; opt in with fence_roles: {%s: off} for project %s", role, role, t.Project)
+	}
+	active, _ := t.isolation(e)
+	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, p.DisabledPlugins))
+	if p.Fence == "off" || active == "" && disabled != "" {
+		return nil
+	}
+	return fmt.Errorf("role %s would run unfenced with full credentials; opt in with fence: off for project %s", role, t.Project)
+}
+
+// verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
+// for the role's provider and level; a pass at another version only warns.
+func (t *Task) verify(e Env) error {
+	v, err := harness.LoadVerified(e.Home)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		for _, h := range t.Layout.Roles[name].Harness {
+			a, err := harness.Load(h, e.Home.Path("harnesses"))
+			if err != nil {
+				return err
+			}
+			ver, err := a.Version()
+			if err != nil {
+				return err
+			}
+			warn, err := a.Check(v, ver, t.defaultProvider(e, name), t.level(e, name))
+			if err != nil {
+				return fmt.Errorf("role %s: %w", name, err)
+			}
+			if warn != "" {
+				e.warn(warn)
+			}
+		}
+	}
+	return nil
+}
+
+// facts answers layout validation after verify has refused every unverified harness.
+type facts struct{ e Env }
+
+func (facts) Verified(string) bool { return true }
+
+func (f facts) Isolates(h string) bool {
+	a, err := harness.Load(h, f.e.Home.Path("harnesses"))
+	return err == nil && len(a.Isolate.Argv) > 0
+}
+
+func (facts) CoreProvider(name string) bool {
+	_, ok := worktree.Core(name, worktree.Git{})
+	return ok
+}
+
+// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any.
+func pending(h store.Home, id string) (string, error) {
+	ents, err := os.ReadDir(h.Path("tasks", ".done"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+	for _, d := range ents {
+		sec, ok := strings.CutPrefix(d.Name(), id+".")
+		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
+			continue
+		}
+		if _, err := os.Lstat(h.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err == nil {
+			return h.Path("tasks", ".done", d.Name()), nil
+		}
+	}
+	return "", err
+}

@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"bytes"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -85,9 +85,7 @@ var (
 
 func Parse(data []byte) (*Layout, error) {
 	l := &Layout{}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(l); err != nil {
+	if err := store.DecodeYAML(data, l); err != nil {
 		return nil, err
 	}
 	if l.Watch.ReviewTimeout == 0 {
@@ -256,11 +254,11 @@ func (l *Layout) cycles(start string) bool {
 
 // Route says whether seat from may send to seat to, and why (§4 Routing).
 func (l *Layout) Route(from, to string) (bool, string) {
-	fr, err := l.seatRole(from)
+	fr, err := l.SeatRole(from)
 	if err != nil {
 		return false, err.Error()
 	}
-	tr, err := l.seatRole(to)
+	tr, err := l.SeatRole(to)
 	if err != nil {
 		return false, err.Error()
 	}
@@ -286,8 +284,8 @@ func (l *Layout) parent(role string) string {
 	return lead
 }
 
-// seatRole maps lead, <role>-<i> (writer and none seats) or <role>-<i>.r<n> (readers) to its role.
-func (l *Layout) seatRole(seat string) (string, error) {
+// SeatRole maps lead, <role>-<i> (writer and none seats) or <role>-<i>.r<n> (readers) to its role.
+func (l *Layout) SeatRole(seat string) (string, error) {
 	if seat == lead {
 		return lead, nil
 	}

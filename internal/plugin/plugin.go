@@ -23,7 +23,6 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
-	"go.yaml.in/yaml/v3"
 )
 
 // reserved holds the built-in plugin names (§9 Trust).
@@ -84,9 +83,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 		return nil, err
 	}
 	m := &Manifest{sum: sum(data)}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(m); err != nil {
+	if err := store.DecodeYAML(data, m); err != nil {
 		return nil, fmt.Errorf("plugin %s manifest: %w", name, err)
 	}
 	if m.dir, err = filepath.EvalSymlinks(dir); err != nil {
@@ -701,10 +698,20 @@ func ResolveLevel(in LevelInputs, levels []string) string {
 // Provider returns the worktree provider of the plugin with that name, if the task's
 // snapshot holds it. event is <task uuid>/worktree/<seat>; each call appends .<op>.
 func (p *Host) Provider(name, project, event string, snapshot []string) (worktree.Provider, bool) {
-	if !slices.Contains(snapshot, name) {
+	if m, _ := p.load(name); !slices.Contains(snapshot, name) || m != nil && !slices.Contains(m.Hooks, "worktree") {
 		return nil, false
 	}
 	return provider{p, name, project, event}, true
+}
+
+// Isolation returns the first isolation plugin among names and its levels, loosest first.
+func (p *Host) Isolation(names []string) (string, []string) {
+	for _, n := range names {
+		if m, _ := p.load(n); m != nil && m.Isolation {
+			return n, m.Levels
+		}
+	}
+	return "", nil
 }
 
 type provider struct {
@@ -714,9 +721,6 @@ type provider struct {
 
 func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
 	m, cause := v.p.check(v.name)
-	if m != nil && !slices.Contains(m.Hooks, "worktree") {
-		return worktree.Tree{}, fmt.Errorf("plugin %s has no worktree hook", v.name)
-	}
 	arg["op"] = op
 	r := v.p.invoke(ctx, v.name, m, cause, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
 	if !r.OK {

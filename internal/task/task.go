@@ -1,0 +1,221 @@
+package task
+
+import (
+	"crypto/rand"
+	_ "embed"
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
+)
+
+//go:embed protocol.md
+var protocol string
+
+type Env struct {
+	Home    store.Home
+	Config  *store.Config
+	Plugins *plugin.Host
+	Host    func(name string) (pane.Host, error)
+	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
+	Task, Seat string
+	Warn       func(string)
+}
+
+func (e Env) warn(s string) {
+	if e.Warn != nil {
+		e.Warn(s)
+	}
+}
+
+// roots are the home dirs that hold seat-writable paths.
+func (e Env) roots() []string {
+	h := e.Home
+	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
+}
+
+func (e Env) git(dir string, strip []string) worktree.Git {
+	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.roots()}
+}
+
+// Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
+type Task struct {
+	ID         string         `yaml:"id"`
+	UUID       string         `yaml:"uuid"`
+	Project    string         `yaml:"project"`
+	Host       string         `yaml:"host"`
+	BaseBranch string         `yaml:"base_branch"`
+	BaseSha    string         `yaml:"base_sha"`
+	Lead       string         `yaml:"lead,omitempty"`
+	Parent     string         `yaml:"parent,omitempty"`
+	Plugins    []string       `yaml:"plugins"`
+	PluginData map[string]any `yaml:"plugin_data,omitempty"`
+	FenceFloor string         `yaml:"fence_floor,omitempty"`
+
+	Layout *layout.Layout `yaml:"-"`
+	dir    string
+}
+
+// Seat is the watcher-owned seats/<s>/seat.yaml.
+type Seat struct {
+	Role      string        `yaml:"role"`
+	Harness   string        `yaml:"harness"`
+	Provider  string        `yaml:"provider,omitempty"`
+	Tree      worktree.Tree `yaml:"tree,omitempty"`
+	Branch    string        `yaml:"branch,omitempty"`
+	Session   string        `yaml:"session"`
+	Resume    bool          `yaml:"resume"`
+	Prompt    string        `yaml:"prompt"`
+	Gen       int           `yaml:"gen"`
+	Tmp       string        `yaml:"tmp"`
+	Wrap      plugin.Wrap   `yaml:"wrap"`
+	Probe     []string      `yaml:"probe,omitempty"`
+	Attention string        `yaml:"attention,omitempty"`
+}
+
+var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)
+
+func checkID(id string) error {
+	if idRE.MatchString(id) && !strings.Contains(id, "..") && !strings.HasSuffix(id, ".") && !strings.Contains(id, ".lock") {
+		return nil
+	}
+	return fmt.Errorf("task id %q is not valid: use 1-40 lowercase letters, digits and single dots, for example %s", id, suggest(id))
+}
+
+func suggest(id string) string {
+	s := strings.Map(func(r rune) rune {
+		if r >= 'A' && r <= 'Z' {
+			r += 'a' - 'A'
+		}
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			return r
+		}
+		return '.'
+	}, id)
+	for strings.Contains(s, "..") {
+		s = strings.ReplaceAll(s, "..", ".")
+	}
+	s = strings.ReplaceAll(s, ".lock", ".lk")
+	s = strings.Trim(s[:min(len(s), 40)], ".")
+	if s == "" {
+		return "task1"
+	}
+	return s
+}
+
+func Load(e Env, id string) (*Task, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	t := &Task{dir: e.Home.Path("tasks", id)}
+	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, fmt.Errorf("no task %s; start it with munsu start %s -m TEXT", id, id)
+		}
+		return nil, err
+	}
+	data, err := store.ReadNoFollow(filepath.Join(t.dir, "layout.yaml"), 1<<20)
+	if err == nil {
+		t.Layout, err = layout.Parse(data)
+	}
+	return t, err
+}
+
+func (t *Task) save() error { return store.WriteYAML(filepath.Join(t.dir, "task.yaml"), t) }
+
+func (t *Task) seatDir(seat string, elem ...string) string {
+	return filepath.Join(append([]string{t.dir, "seats", seat}, elem...)...)
+}
+
+func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
+
+func (t *Task) role(seat string) (string, layout.Role, error) {
+	name, err := t.Layout.SeatRole(seat)
+	return name, t.Layout.Roles[name], err
+}
+
+func (t *Task) seat(name string) (*Seat, error) {
+	s := &Seat{}
+	return s, store.ReadYAML(t.seatDir(name, "seat.yaml"), 1<<20, s)
+}
+
+func (t *Task) ident(seat string) (pane.Ident, error) {
+	var id pane.Ident
+	return id, store.ReadYAML(t.seatDir(seat, "ident"), 1<<20, &id)
+}
+
+// Round is one review round; Outcome is empty while it is open.
+type Round struct {
+	N            int
+	Sha, Outcome string
+}
+
+// Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
+// line after it ends it.
+func (t *Task) Rounds() ([]Round, error) {
+	data, err := os.ReadFile(filepath.Join(t.dir, "round"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var rs []Round
+	for _, line := range strings.Split(string(data), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 {
+			continue
+		}
+		n, _ := strconv.Atoi(f[0])
+		switch {
+		case f[2] == "open" && n == len(rs)+1:
+			rs = append(rs, Round{n, f[1], ""})
+		case n >= 1 && n <= len(rs) && rs[n-1].Outcome == "" && f[2] != "open":
+			rs[n-1].Outcome = f[2]
+		}
+	}
+	return rs, err
+}
+
+func (t *Task) openRound() (Round, bool) {
+	rs, _ := t.Rounds()
+	if len(rs) == 0 || rs[len(rs)-1].Outcome != "" {
+		return Round{}, false
+	}
+	return rs[len(rs)-1], true
+}
+
+func (t *Task) readers(n int) []string {
+	var s []string
+	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
+			s = append(s, fmt.Sprintf("%s-%d.r%d", name, i, n))
+		}
+	}
+	return s
+}
+
+// seats is the recovery seat set: the layout's seats plus the open round's readers.
+func (t *Task) seats() []string {
+	s := t.Layout.Seats()
+	if r, ok := t.openRound(); ok {
+		s = append(s, t.readers(r.N)...)
+	}
+	return s
+}
+
+func newUUID() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}

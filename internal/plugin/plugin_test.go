@@ -683,11 +683,20 @@ func TestProvider(t *testing.T) {
 	}
 	e.install("bare", "hooks: [start]")
 	e.enable("bare", "")
-	nv, _ := e.p.Provider("bare", "p", "U/worktree/soldier-1", []string{"bare"})
-	_, err = nv.Acquire(context.Background(), worktree.Spec{})
-	contains(t, err, "plugin bare has no worktree hook")
-	if e.read("bare", "run.in") != "" {
-		t.Fatal("plugin without a worktree hook was called")
+	if _, ok := e.p.Provider("bare", "p", "U/worktree/soldier-1", []string{"bare"}); ok {
+		t.Fatal("a plugin without a worktree hook is a provider")
+	}
+}
+
+func TestIsolation(t *testing.T) {
+	e := newEnv(t)
+	e.install("a", "hooks: [done]")
+	e.install("f", iso)
+	if name, levels := e.p.Isolation([]string{"missing", "a", "f"}); name != "f" || !slices.Equal(levels, []string{"standard", "strict"}) {
+		t.Fatalf("isolation %q %v", name, levels)
+	}
+	if name, levels := e.p.Isolation([]string{"a"}); name != "" || levels != nil {
+		t.Fatalf("non-isolation plugin read as isolation: %q %v", name, levels)
 	}
 }
 
