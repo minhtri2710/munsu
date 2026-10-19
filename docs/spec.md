@@ -209,14 +209,13 @@ overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` a
 `chair` are reserved.
 
 ```yaml
-name: supervisor-workers
+name: squad
 roles:
-  supervisor: {harness: claude, count: 1, access: write, hand_in: true, prompt: supervisor.md,
-               reports_to: lead, can_spawn: [worker], args: [--model, opus]}
-  worker:     {harness: [claude, codex], count: 1, access: write, prompt: worker.md,
-               reports_to: supervisor, worktree: clone}
-  reviewer:   {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
-limits: {max_seats: 8, max_depth: 2}
+  sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
+  soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md,
+             worktree: clone}
+  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
+limits: {max_seats: 8, max_depth: 1}
 watch: {silent_after: 20m, review_timeout: 45m}
 ```
 
@@ -278,15 +277,19 @@ role lists `<role>` in `can_spawn`.
   stop.
 
 **Built-ins:**
-- `solo`: a writer and one reviewer.
-- `council-review`: a writer and three reviewers.
-- `supervisor-workers`: the example above.
-- `council`: N readers vote on the base sha, then `stop`. It runs in one of two modes:
+- `solo`: a `soldier` and one `reviewer`.
+- `council-review`: a `soldier` and three `reviewer`s.
+- `squad`: the example above. Every seat reports to the lead, so the general supervises the
+  soldiers directly and spawns extra ones. The `sergeant` writes its own scope, merges a
+  soldier's branch when the general says so (one at a time, undone on a failed check), then
+  hands in.
+- `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
+  modes:
   - `vote`: the majority goes to the lead;
   - `synthesis`: a chair weighs every text, does not vote, and sends one text.
   *Borrowed from piggery `manifests/prompts/council/chair.md`.*
-- `scout`: `council` in `vote` mode with one reader and no writer, so no hand-in and no new
-  core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
+- `scout`: `council` in `vote` mode with one `scout` reader and no writer, so no hand-in and
+  no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
   lead starts a new task with the report as the brief.
 
@@ -294,7 +297,7 @@ Review on a hand-in always uses the majority rule.
 
 **Standing tasks and child tasks.** Captains are a template built from `standing`,
 `can_start`, `can_manage`, `reports_to` and `labels`. No code path knows the words general,
-captain or soldier.
+captain, sergeant or soldier.
 - **Standing tasks.** `standing: true` means no hand-in and no rounds, running until `stop`.
   An `access: none` seat runs in its own `work/` dir, needs an `isolate` harness, refuses
   `done`, and is exempt from `silent`.
@@ -324,7 +327,9 @@ captain or soldier.
   - Every child is prechecked, and any refusal refuses the whole command.
   - `stop` recurses. `--discard` never propagates.
   - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
-- **Labels.** `labels:` in config renames roles for display, e.g. `{lead: general}`.
+- **Labels.** `labels:` in config renames roles for display. `init` writes
+  `labels: {lead: general}`, so every home shows one general: the pane lead. The built-in role
+  names carry the rest of the rank theme (captain, sergeant, soldier), in YAML only.
 
 ```yaml
 name: fleet
@@ -332,7 +337,7 @@ standing: true
 roles:
   captain: {harness: claude, count: 1, access: none, prompt: captain.md, reports_to: lead,
             can_start: true, can_manage: [review, restart]}
-children: {layouts: [solo, council-review, supervisor-workers, scout], max: 4, depth: 1}
+children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ```
 
 ## 5. State and recovery
@@ -839,7 +844,7 @@ Plugin budgets live in their own specs.
   - the plugin host, exercised by a fake plugin.
 
   M1 is accepted on a live kill-and-resume and a harness verify.
-- **M2.** `supervisor-workers`, the councils, `scout`, `fleet` and dynamic spawning.
+- **M2.** `squad`, the councils, `scout`, `fleet` and dynamic spawning.
 - **M3.** The remaining harnesses, each with a live pass, plus linux.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
 - **M5.** First-party plugins, built from `plugins/github.md`, `plugins/fence-darwin.md` and
@@ -850,6 +855,13 @@ Plugin budgets live in their own specs.
 **Words records.**
 
 Core:
+- `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
+  the rank theme and the default `labels: {lead: general}`.
+- `Words: Human, typed, 2026-10-19: "General = lead, giám sát trực tiếp soldier"` and
+  `Words: Human, typed, 2026-10-19: "Chốt như vậy (Recommended)"`: the general supervises soldiers
+  directly, `captain` exists only in `fleet`, and the built-ins are `solo`, `council-review`,
+  `squad`, `council`, `scout` and `fleet`, with the roles soldier, sergeant, reviewer, advisor,
+  scout and captain.
 - `Words: Human, typed, 2026-10-19: "không quan tâm external ngoài được không nhỉ"`: the question
   that led to the core-only spec.
 - `Words: Human, typed, 2026-10-19: "Spec chỉ lõi + giao thức plugin (Recommended)"`: this spec
@@ -868,7 +880,7 @@ Core:
   captains as the `fleet` template.
 - `Words: Human, typed, 2026-10-19: "Cấp được theo template (Recommended)"`: `can_manage`.
 - `Words: Human, typed, 2026-10-19: "phần này thêm concil xem" (council 3/3 keep solo, council-review, supervisor-workers, council, fleet; 2/3 add scout; 3/3 skip p2p, pair)`:
-  the built-in layouts.
+  the built-in layouts, with `supervisor-workers` since replaced by `squad` (below).
 - `Words: Human, typed, 2026-10-19: "Không chặn"`: process environments stay readable.
 
 Plugin-owned records live in `plugins/github.md` and `plugins/fence-darwin.md`.
