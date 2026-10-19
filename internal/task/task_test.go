@@ -2,6 +2,7 @@ package task
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,7 +65,9 @@ type fixture struct {
 	e       Env
 	host    *fakeHost
 	primary string
+	project string
 	execs   map[string]execCall
+	warns   []string
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -84,6 +87,12 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
 env: {FAKE_ENV: "1"}
+`
+
+const stand = `name: stand
+standing: true
+roles:
+  captain: {harness: fake, count: 1, access: none, prompt: soldier.md}
 `
 
 const duo = `name: duo
@@ -115,21 +124,21 @@ func newFixture(t *testing.T) *fixture {
 	git(t, primary, "commit", "-q", "-m", "init")
 
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
-	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n"} {
+	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand,
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
 	c := &store.Config{Defaults: store.Defaults{Host: "fake", Layout: "duo"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}}
-	f := &fixture{t: t, primary: primary, execs: map[string]execCall{}}
+	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, os.ErrNotExist
 		}
 		return f.host, nil
-	}}
+	}, Warn: func(s string) { f.warns = append(f.warns, s) }}
 	boot := time.Now()
 	probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
 	execve = func(bin string, argv, env []string) error {
@@ -148,7 +157,7 @@ func newFixture(t *testing.T) *fixture {
 var realExec = execve
 
 func (f *fixture) start(id string) (*Task, error) {
-	return Start(f.e, StartOpts{ID: id, Brief: "do it", Project: "p"})
+	return Start(f.e, StartOpts{ID: id, Brief: "do it", Project: f.project})
 }
 
 func (f *fixture) mustStart(id string) *Task {
@@ -160,14 +169,28 @@ func (f *fixture) mustStart(id string) *Task {
 	return tk
 }
 
-// fakePlugin installs and enables a plugin that answers each hook with <hook>.out, or ok,
-// and records each hook's stdin.
-func (f *fixture) fakePlugin(name, hooks string, outs map[string]string) string {
+// fakeScript answers each hook with <hook>.out, or ok, and keeps the last stdin in
+// <hook>.in and every stdin in <hook>.all. Its seat_probe refuses when the seat gitconfig
+// named in the context env does not exist yet.
+const fakeScript = `#!/bin/sh
+d=$(dirname "$0")
+cat > "$d/$2.in"
+cat "$d/$2.in" >> "$d/$2.all"
+echo >> "$d/$2.all"
+if [ "$2" = seat_probe ]; then
+  g=$(sed -n 's/.*"GIT_CONFIG_GLOBAL":"\([^"]*\)".*/\1/p' "$d/$2.in")
+  [ -f "$g" ] || { echo '{"refuse":"no gitconfig at probe"}'; exit 0; }
+fi
+cat "$d/$2.out" 2>/dev/null || echo '{"ok":true}'
+`
+
+// fakePlugin installs and enables a plugin with the manifest lines given.
+func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) string {
 	f.t.Helper()
 	dir := f.e.Home.Path("plugins", name)
 	os.MkdirAll(dir, 0o700)
-	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: "+name+"\nexec: run\nplatforms: [darwin, linux]\nhooks: "+hooks+"\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\ncat > \"$d/$2.in\"\ncat \"$d/$2.out\" 2>/dev/null || echo '{\"ok\":true}'\n"), 0o700)
+	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: "+name+"\nexec: run\nplatforms: [darwin, linux]\n"+manifest+"\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript), 0o700)
 	for hook, out := range outs {
 		os.WriteFile(filepath.Join(dir, hook+".out"), []byte(out), 0o600)
 	}
@@ -197,6 +220,10 @@ func TestCheckID(t *testing.T) {
 		".fix":                  "for example fix",
 		"fix.lock":              "for example fix.lk",
 		"a.lock.b":              "for example a.lk.b",
+		"fix-lock":              "for example fix.lk",
+		"fix_lock":              "for example fix.lk",
+		"FIX.LOCK":              "for example fix.lk",
+		"a.-lock":               "for example a.lk",
 		strings.Repeat("a", 40): "",
 		strings.Repeat("a", 41): "for example " + strings.Repeat("a", 40),
 		"":                      "for example task1",
@@ -226,17 +253,55 @@ func TestStartRefusals(t *testing.T) {
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
 		{"provider clone", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", func(f *fixture) {
-			f.fakePlugin("gate", "[start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
+			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
 		}, "t1", "plugin gate refused start: no forge repo"},
-		{"start hook ok", func(f *fixture) { f.fakePlugin("gate", "[start]", nil) }, "t1", ""},
-		{"writer without fence off", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Fence = ""; f.e.Config.Projects["p"] = p }, "t1", "seat soldier-1 would run unfenced with full credentials; opt in with fence: off"},
+		{"start hook ok", func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) }, "t1", ""},
+		{"writer without fence off", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Fence = ""; f.e.Config.Projects["p"] = p }, "t1", "role soldier would run unfenced with full credentials; opt in with fence: off for project p"},
+		{"provider plugin without a worktree hook", func(f *fixture) {
+			f.fakePlugin("gate", "hooks: [start]", nil)
+			p := f.e.Config.Projects["p"]
+			p.Worktree = "gate"
+			f.e.Config.Projects["p"] = p
+		}, "t1", "worktree provider gate is missing"},
+		{"no project", func(f *fixture) { f.project = "" }, "t1", `no project "" in config.yaml; pass --project`},
+		{"role prompt missing", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
+		}, "t1", "role reviewer prompt"},
+		{"role prompt from the layouts dir", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "mine.md"), []byte("mine"), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: mine.md", 1)), 0o600)
+		}, "t1", ""},
+		{"harness below min_version", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"9.0\"\n"), 0o600)
+		}, "t1", "role reviewer: fake 1.0 is below min_version 9.0; upgrade fake"},
+		{"harness at min_version", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
+		}, "t1", ""},
+		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for clone at level off; run munsu harness verify fake"},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			tc.setup(f)
-			_, err := f.start(tc.id)
-			want(t, err, tc.err)
-		})
+		for _, dry := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {
+				f := newFixture(t)
+				tc.setup(f)
+				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry})
+				// start hooks run on creation only, so a dry run never meets their refusal.
+				wantErr := tc.err
+				if dry && tc.name == "start hook refuses" {
+					wantErr = ""
+				}
+				want(t, err, wantErr)
+				if tc.name == "task exists" {
+					return
+				}
+				// A refusal or a dry run writes nothing: no task dir, tree or branch.
+				_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
+				_, rerr := os.Lstat(f.e.Home.Path("trees", "t1"))
+				out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/t1-soldier-1").Output()
+				if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
+					t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
+				}
+			})
+		}
 	}
 }
 
@@ -247,32 +312,46 @@ func TestReaderOptIn(t *testing.T) {
 		name    string
 		roles   map[string]string
 		roleOff bool
+		isoOff  bool
 		err     string
 	}{
-		{"no per-role opt-in", nil, false, "reader reviewer-1.r1 would run unfenced with full credentials; opt in with fence_roles: {reviewer: off}"},
-		{"project fence_roles off", map[string]string{"reviewer": "off"}, false, ""},
-		{"role fence off", nil, true, ""},
+		{"no per-role opt-in", nil, false, false, "reader role reviewer would run unfenced with full credentials; opt in with fence_roles: {reviewer: off} for project p"},
+		{"isolation plugin disabled, no per-role opt-in", nil, false, true, "reader role reviewer would run unfenced"},
+		{"project fence_roles off", map[string]string{"reviewer": "off"}, false, false, ""},
+		{"role fence off", nil, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if tc.isoOff {
+				f.fakePlugin("fence", isoManifest, nil)
+				f.e.Plugins.Disable("fence", "")
+			}
 			p := f.e.Config.Projects["p"]
 			p.FenceRoles = tc.roles
 			f.e.Config.Projects["p"] = p
 			if tc.roleOff {
 				os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, fence: \"off\"", 1)), 0o600)
 			}
-			f.mustStart("t1")
+			tk := f.mustStart("t1")
 			_, err := Review(f.e, "t1")
 			want(t, err, tc.err)
+			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
+				t.Fatalf("rounds %v after %v", rs, err)
+			}
 		})
 	}
 }
 
 func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	f := newFixture(t)
-	dir := f.fakePlugin("data", "[start, spawn_wrap]", map[string]string{
+	dir := f.fakePlugin("data", "hooks: [start, spawn_wrap, seat_probe]", map[string]string{
 		"start":      `{"ok":true,"plugin_data":{"pr":7}}`,
 		"spawn_wrap": `{"ok":true,"env":{"PLUGIN_X":"1"},"gitconfig":[{"key":"url.https://x/.insteadOf","value":"git@x:"}]}`})
+	// A relative entry and a seat-writable entry holding a planted harness binary.
+	planted := f.e.Home.Path("trees", "planted")
+	os.MkdirAll(planted, 0o700)
+	os.WriteFile(filepath.Join(planted, "fakeagent"), []byte("#!/bin/sh\n"), 0o700)
+	t.Setenv("PATH", ".:"+planted+":"+os.Getenv("PATH"))
 	tk := f.mustStart("t1")
 	got, err := Load(f.e, "t1")
 	if err != nil {
@@ -294,8 +373,20 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 		t.Fatalf("seat %+v", s)
 	}
 	x := f.execs["soldier-1"]
-	if want := []string{"fakeagent", "--session", s.Session, "--isolate", firstLine}; !slices.Equal(x.argv, want) || filepath.Base(x.bin) != "fakeagent" {
+	if want := []string{"fakeagent", "--session", s.Session, "--isolate", firstLine}; !slices.Equal(x.argv, want) || filepath.Base(x.bin) != "fakeagent" ||
+		strings.HasPrefix(x.bin, f.e.Home.Root) {
 		t.Fatalf("argv %q bin %s", x.argv, x.bin)
+	}
+	if path := filepath.SplitList(x.env["PATH"]); slices.Contains(path, ".") || slices.Contains(path, planted) || len(path) == 0 {
+		t.Fatalf("seat PATH %q keeps a relative or seat-writable entry", x.env["PATH"])
+	}
+	// seat_probe sees the composed env, after the seat gitconfig exists (the fake refuses
+	// otherwise), and its result is recorded.
+	var probeIn struct{ Context plugin.IsolationContext }
+	data, _ := os.ReadFile(filepath.Join(dir, "seat_probe.in"))
+	json.Unmarshal(data, &probeIn)
+	if probeIn.Context.Env["PLUGIN_X"] != "1" || !slices.Equal(s.Probe, []string{"data"}) {
+		t.Fatalf("seat_probe env PLUGIN_X %q, seat.yaml probe %v", probeIn.Context.Env["PLUGIN_X"], s.Probe)
 	}
 	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", "PLUGIN_X": "1", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
 		"MUNSU_BUSY": tk.seatDir("soldier-1", "rw", "busy"), "MUNSU_BRIEF": filepath.Join(tk.dir, "brief.md"), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
@@ -306,7 +397,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	}
 	// The core env spawn_wrap saw is exactly what exec-seat ran with, minus the plugin's keys.
 	var in struct{ Context plugin.IsolationContext }
-	data, _ := os.ReadFile(filepath.Join(dir, "spawn_wrap.in"))
+	data, _ = os.ReadFile(filepath.Join(dir, "spawn_wrap.in"))
 	json.Unmarshal(data, &in)
 	delete(x.env, "PLUGIN_X")
 	if len(in.Context.Env) != len(x.env) {
@@ -327,7 +418,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	}
 	// A seat.yaml wrap env that names a core key never overrides the core env.
 	s.Wrap.Env = map[string]string{"HOME": "/elsewhere", "PLUGIN_X": "2"}
-	writeYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 	if err := ExecSeat(f.e, "t1", "soldier-1"); err != nil || f.execs["soldier-1"].env["HOME"] != os.Getenv("HOME") || f.execs["soldier-1"].env["PLUGIN_X"] != "2" {
 		t.Fatalf("exec env %v: %v", f.execs["soldier-1"].env, err)
 	}
@@ -377,6 +468,7 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 
 func TestReviewRounds(t *testing.T) {
 	f := newFixture(t)
+	dir := f.fakePlugin("deny", "hooks: [spawn_wrap]", nil)
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
@@ -387,6 +479,19 @@ func TestReviewRounds(t *testing.T) {
 		if got, err := Review(f.e, "t1"); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
+	}
+	// The first reader of a round denies reads of its sibling, spawned after it.
+	all, _ := os.ReadFile(filepath.Join(dir, "spawn_wrap.all"))
+	var first plugin.IsolationContext
+	for _, line := range strings.Split(string(all), "\n") {
+		var in struct{ Context plugin.IsolationContext }
+		if json.Unmarshal([]byte(line), &in) == nil && in.Context.Seat == "reviewer-1.r1" {
+			first = in.Context
+			break
+		}
+	}
+	if !slices.Contains(first.DenyRead, tk.seatDir("reviewer-2.r1", "cfg")) || slices.Contains(first.DenyRead, tk.seatDir("reviewer-1.r1", "cfg")) {
+		t.Fatalf("reviewer-1.r1 deny_read %v", first.DenyRead)
 	}
 	rs, _ := tk.Rounds()
 	if len(rs) != 2 || rs[1] != (Round{2, sha, ""}) {
@@ -455,7 +560,7 @@ func TestResume(t *testing.T) {
 	f.host.state["t1/reviewer-1.r1"] = pane.Unknown
 	f.host.state["t1/soldier-1"] = pane.Dead
 	w2.Attention = "trust_gate"
-	writeYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
+	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
 	_, err := Start(f.e, StartOpts{ID: "t1"})
 	want(t, err, "seat t1/reviewer-1.r1: state unknown; not respawned")
 	if len(f.host.spawned) != 0 {
@@ -464,7 +569,7 @@ func TestResume(t *testing.T) {
 
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Alive}
 	w2.Attention = ""
-	writeYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
+	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("alive seats respawned %v: %v", f.host.spawned, err)
 	}
@@ -499,6 +604,8 @@ func TestDone(t *testing.T) {
 		size                int
 		err                 string
 	}{
+		{"access none seat", "captain-1", "", 10, "seat captain-1 has access none, which refuses munsu done"},
+		{"outside a seat", "", "", 10, "munsu done runs inside a seat"},
 		{"body over 256 KiB", "soldier-1", "", maxBody + 1, "over the 256 KiB cap; shorten it, or write it to a file"},
 		{"body at the cap", "soldier-1", "", maxBody, ""},
 		{"reader without verdict", "reviewer-1.r1", "", 10, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
@@ -507,18 +614,21 @@ func TestDone(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			tk := f.mustStart("t1")
-			if _, err := Review(f.e, "t1"); err != nil {
+			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: map[bool]string{true: "stand"}[tc.seat == "captain-1"]})
+			if err == nil && tc.seat != "captain-1" {
+				_, err = Review(f.e, "t1")
+			}
+			if err != nil {
 				t.Fatal(err)
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
-			err := Done(e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
+			err = Done(e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
 			want(t, err, tc.err)
 			var h Handin
-			rerr := readYAML(tk.seatDir(tc.seat, "rw", "done"), &h)
+			rerr := store.ReadYAML(tk.seatDir(tc.seat, "rw", "done"), 1<<20, &h)
 			if tc.err != "" {
-				if rerr == nil {
+				if rerr == nil && tc.seat != "" {
 					t.Fatal("rw/done written on a refusal")
 				}
 				return
@@ -545,5 +655,126 @@ func TestRounds(t *testing.T) {
 	}
 	if r, ok := tk.openRound(); !ok || r.N != 3 {
 		t.Fatalf("open round %+v %v", r, ok)
+	}
+}
+
+const isoManifest = "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]"
+
+// TestIsolationOptIn is the §10 quarantine pair plus the §9 level: a Human-disabled isolation
+// plugin is the writers' opt-in, a quarantined one refuses, and an active one gets its level.
+func TestIsolationOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name, fence string
+		setup       func(f *fixture)
+		err, warn   string
+	}{
+		{"isolation plugin quarantined", "", func(f *fixture) {
+			dir := f.fakePlugin("fence", isoManifest, nil)
+			os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript+"# changed\n"), 0o700)
+		}, "plugin fence spawn_wrap refused", ""},
+		{"isolation plugin disabled by the Human", "", func(f *fixture) {
+			f.fakePlugin("fence", isoManifest, nil)
+			f.e.Plugins.Disable("fence", "")
+		}, "", "seat t1/soldier-1 runs unfenced, full credentials"},
+		{"isolation plugin disabled for the project", "", func(f *fixture) {
+			f.fakePlugin("fence", isoManifest, nil)
+			f.e.Plugins.Disable("fence", "p")
+		}, "", "runs unfenced, full credentials"},
+		{"non-isolation plugin disabled", "", func(f *fixture) {
+			f.fakePlugin("gate", "hooks: [start]", nil)
+			f.e.Plugins.Disable("gate", "")
+		}, "role soldier would run unfenced", ""},
+		{"active isolation plugin at the project's level", "strict", func(f *fixture) {
+			f.fakePlugin("fence", isoManifest, map[string]string{"spawn_wrap": `{"ok":true,"prefix":["sandbox"],"fenced":true,"level":"strict"}`})
+		}, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "sandbox"), []byte("#!/bin/sh\n"), 0o700)
+			p := f.e.Config.Projects["p"]
+			p.Fence = tc.fence
+			f.e.Config.Projects["p"] = p
+			tc.setup(f)
+			_, err := f.start("t1")
+			want(t, err, tc.err)
+			if got := strings.Join(f.warns, "\n"); !strings.Contains(got, tc.warn) || tc.warn == "" && strings.Contains(got, "unfenced") {
+				t.Fatalf("warnings %q, want %q", got, tc.warn)
+			}
+			if tc.fence == "strict" {
+				if x := f.execs["soldier-1"]; len(x.argv) == 0 || x.argv[0] != "sandbox" || filepath.Base(x.bin) != "sandbox" {
+					t.Fatalf("wrap prefix not applied: %q %s", x.argv, x.bin)
+				}
+			}
+		})
+	}
+}
+
+// TestSpawnFailureResumes: a seat refused at spawn leaves a task that resume completes as a
+// first spawn, never as a restart.
+func TestSpawnFailureResumes(t *testing.T) {
+	f := newFixture(t)
+	dir := f.fakePlugin("probe", "hooks: [seat_probe]", map[string]string{"seat_probe": `{"refuse":"keychain open"}`})
+	_, err := f.start("t1")
+	want(t, err, "keychain open\nfix it, then resume with munsu start t1")
+	os.Remove(filepath.Join(dir, "seat_probe.out"))
+	tk, err := Start(f.e, StartOpts{ID: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := tk.seat("soldier-1")
+	if x := f.execs["soldier-1"]; s.Resume || !slices.Equal(x.argv, []string{"fakeagent", "--session", s.Session, "--isolate", firstLine}) {
+		t.Fatalf("resumed after a failed first spawn: %+v %q", s, x.argv)
+	}
+}
+
+func TestResumeIdent(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		ident func(path string)
+		err   string
+	}{
+		{"corrupt ident", func(p string) { os.WriteFile(p, []byte("pid: [\n"), 0o600) }, "seat t1/soldier-1"},
+		{"ident a symlink", func(p string) { os.Remove(p); os.Symlink("/dev/null", p) }, "seat t1/soldier-1"},
+		{"no ident", func(p string) { os.Remove(p) }, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			tc.ident(tk.seatDir("soldier-1", "ident"))
+			f.host.spawned = nil
+			_, err := Start(f.e, StartOpts{ID: "t1"})
+			want(t, err, tc.err)
+			if (len(f.host.spawned) == 0) != (tc.err != "") {
+				t.Fatalf("spawned %v after %v", f.host.spawned, err)
+			}
+		})
+	}
+}
+
+func TestReviewCloneWriter(t *testing.T) {
+	f := newFixture(t)
+	p := f.e.Config.Projects["p"]
+	p.Worktree = "clone"
+	f.e.Config.Projects["p"] = p
+	tk := f.mustStart("t1")
+	s, _ := tk.seat("soldier-1")
+	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
+	git(t, s.Tree.Path, "add", "b.txt")
+	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
+	if _, err := Review(f.e, "t1"); err != nil {
+		t.Fatal(err)
+	}
+	rs, _ := tk.Rounds()
+	if sha := git(t, s.Tree.Path, "rev-parse", "HEAD"); len(rs) != 1 || rs[0].Sha != sha || git(t, f.primary, "rev-parse", "munsu/t1-soldier-1") != sha {
+		t.Fatalf("rounds %+v, want the clone's head", rs)
+	}
+}
+
+func TestVerifyWarnsOnOtherVersion(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\"}\n"), 0o600)
+	f.mustStart("t1")
+	if !strings.Contains(strings.Join(f.warns, "\n"), "fake 1.0 has no live pass; it passed at another version") {
+		t.Fatalf("warnings %q", f.warns)
 	}
 }

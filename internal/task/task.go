@@ -1,7 +1,6 @@
 package task
 
 import (
-	"bytes"
 	"crypto/rand"
 	_ "embed"
 	"errors"
@@ -20,7 +19,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
-	"go.yaml.in/yaml/v3"
 )
 
 //go:embed protocol.md
@@ -42,10 +40,14 @@ func (e Env) warn(s string) {
 	}
 }
 
-func (e Env) git(dir string, strip []string) worktree.Git {
+// roots are the home dirs that hold seat-writable paths.
+func (e Env) roots() []string {
 	h := e.Home
-	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip,
-		Roots: []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}}
+	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
+}
+
+func (e Env) git(dir string, strip []string) worktree.Git {
+	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.roots()}
 }
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
@@ -79,6 +81,7 @@ type Seat struct {
 	Gen       int           `yaml:"gen"`
 	Tmp       string        `yaml:"tmp"`
 	Wrap      plugin.Wrap   `yaml:"wrap"`
+	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
 }
 
@@ -100,10 +103,11 @@ func suggest(id string) string {
 			return r
 		}
 		return '.'
-	}, strings.ReplaceAll(id, ".lock", ".lk"))
+	}, id)
 	for strings.Contains(s, "..") {
 		s = strings.ReplaceAll(s, "..", ".")
 	}
+	s = strings.ReplaceAll(s, ".lock", ".lk")
 	s = strings.Trim(s[:min(len(s), 40)], ".")
 	if s == "" {
 		return "task1"
@@ -111,33 +115,12 @@ func suggest(id string) string {
 	return s
 }
 
-func readYAML(path string, v any) error {
-	data, err := store.ReadNoFollow(path, 1<<20)
-	if err != nil {
-		return err
-	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
-func writeYAML(path string, v any) error {
-	data, err := yaml.Marshal(v)
-	if err != nil {
-		return err
-	}
-	return store.WriteFile(path, data, 0o600)
-}
-
 func Load(e Env, id string) (*Task, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
 	t := &Task{dir: e.Home.Path("tasks", id)}
-	if err := readYAML(filepath.Join(t.dir, "task.yaml"), t); err != nil {
+	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("no task %s; start it with munsu start %s -m TEXT", id, id)
 		}
@@ -150,7 +133,7 @@ func Load(e Env, id string) (*Task, error) {
 	return t, err
 }
 
-func (t *Task) save() error { return writeYAML(filepath.Join(t.dir, "task.yaml"), t) }
+func (t *Task) save() error { return store.WriteYAML(filepath.Join(t.dir, "task.yaml"), t) }
 
 func (t *Task) seatDir(seat string, elem ...string) string {
 	return filepath.Join(append([]string{t.dir, "seats", seat}, elem...)...)
@@ -165,12 +148,12 @@ func (t *Task) role(seat string) (string, layout.Role, error) {
 
 func (t *Task) seat(name string) (*Seat, error) {
 	s := &Seat{}
-	return s, readYAML(t.seatDir(name, "seat.yaml"), s)
+	return s, store.ReadYAML(t.seatDir(name, "seat.yaml"), 1<<20, s)
 }
 
 func (t *Task) ident(seat string) (pane.Ident, error) {
 	var id pane.Ident
-	return id, readYAML(t.seatDir(seat, "ident"), &id)
+	return id, store.ReadYAML(t.seatDir(seat, "ident"), 1<<20, &id)
 }
 
 // Round is one review round; Outcome is empty while it is open.
@@ -235,13 +218,4 @@ func newUUID() string {
 	rand.Read(b)
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
-}
-
-func under(p string, roots []string) bool {
-	for _, r := range roots {
-		if rel, err := filepath.Rel(r, p); err == nil && rel != ".." && !strings.HasPrefix(rel, "../") {
-			return true
-		}
-	}
-	return false
 }

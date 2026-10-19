@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 const maxBody = 256 << 10
@@ -34,6 +36,8 @@ func Done(e Env, verdict string, body []byte) error {
 	}
 	h := Handin{Verdict: verdict, Body: string(body)}
 	switch {
+	case r.Access == "none":
+		return fmt.Errorf("seat %s has access none, which refuses munsu done; report with munsu send lead", e.Seat)
 	case r.Access == "read" && !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, verdict):
 		return errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 	case r.Access != "read" && verdict != "":
@@ -47,5 +51,5 @@ func Done(e Env, verdict string, body []byte) error {
 			return err
 		}
 	}
-	return writeYAML(t.seatDir(e.Seat, "rw", "done"), h)
+	return store.WriteYAML(t.seatDir(e.Seat, "rw", "done"), h)
 }

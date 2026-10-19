@@ -44,22 +44,26 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	s, err := t.seat(name)
-	again := err == nil
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	if again {
-		_, verr := os.Lstat(t.seatDir(name, "verdict"))
-		if resume && (s.Attention != "" || verr == nil) {
+	_, verr := os.Lstat(t.seatDir(name, "verdict"))
+	if resume && (s.Attention != "" || verr == nil) {
+		return nil
+	}
+	// ran: exec-seat wrote an ident, so the seat has a session to resume and needs the
+	// restart line.
+	id, err := t.ident(name)
+	ran := err == nil
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("seat %s/%s: %w; not respawned", t.ID, name, err)
+	}
+	if ran {
+		switch host.Alive(t.tag(name), id) {
+		case pane.Alive:
 			return nil
-		}
-		if id, err := t.ident(name); err == nil {
-			switch host.Alive(t.tag(name), id) {
-			case pane.Alive:
-				return nil
-			case pane.Unknown:
-				return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
-			}
+		case pane.Unknown:
+			return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
 		}
 	}
 	s.Role = roleName
@@ -81,11 +85,11 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err := t.tree(e, name, s); err != nil {
 		return err
 	}
-	if s.Resume = again && s.Session != ""; !s.Resume {
+	if s.Resume = ran && s.Session != ""; !s.Resume {
 		s.Session = newUUID()
 	}
 	s.Prompt = firstLine
-	if again {
+	if ran {
 		s.Prompt = restartLine
 		if r.CanStart {
 			s.Prompt += startLine
@@ -113,6 +117,11 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		ic.WriteRoots = append(ic.WriteRoots, env[k])
 	}
 	others, _ := filepath.Glob(e.Home.Path("tasks", "*", "seats", "*"))
+	for _, o := range t.seats() {
+		if d := t.seatDir(o); !slices.Contains(others, d) {
+			others = append(others, d)
+		}
+	}
 	for _, d := range others {
 		if d != t.seatDir(name) {
 			ic.DenyRead = append(ic.DenyRead, filepath.Join(d, "cfg"), filepath.Join(d, "inbox"), filepath.Join(d, "work"), filepath.Join(d, "files"))
@@ -132,19 +141,27 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if s.Wrap, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic); err != nil {
 		return err
 	}
-	if _, err := e.Plugins.Probe(ctx, t.Project, fmt.Sprintf(ev, "seat_probe"), active, ic); err != nil {
-		return err
+	if !s.Wrap.Fenced {
+		if err := t.optIn(e, roleName); err != nil {
+			return err
+		}
+		e.warn(fmt.Sprintf("seat %s/%s runs unfenced, full credentials", t.ID, name))
 	}
-	if !s.Wrap.Fenced && r.Access == "read" && r.Fence != "off" && proj.FenceRoles[roleName] != "off" {
-		return fmt.Errorf("reader %s would run unfenced with full credentials; opt in with fence_roles: {%s: off} for project %s", name, roleName, t.Project)
-	}
-	if !s.Wrap.Fenced && r.Access != "read" && proj.Fence != "off" {
-		return fmt.Errorf("seat %s would run unfenced with full credentials; opt in with fence: off for project %s", name, t.Project)
+	for k, v := range s.Wrap.Env {
+		ic.Env[k] = v
 	}
 	if err := t.gitconfig(e, name, s.Wrap.GitConfig); err != nil {
 		return err
 	}
-	if err := writeYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
+	probes, err := e.Plugins.Probe(ctx, t.Project, fmt.Sprintf(ev, "seat_probe"), active, ic)
+	if err != nil {
+		return err
+	}
+	s.Probe = nil
+	for _, r := range probes {
+		s.Probe = append(s.Probe, r.Plugin)
+	}
+	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
 	if err := os.Remove(t.seatDir(name, "ident")); err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -206,7 +223,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	if s.Tree, err = p.Acquire(ctx, spec); err != nil {
 		return err
 	}
-	return writeYAML(t.seatDir(name, "seat.yaml"), s)
+	return store.WriteYAML(t.seatDir(name, "seat.yaml"), s)
 }
 
 // clearLocks removes the tree's git lock files older than boot (§5 Recovery 4).
@@ -265,6 +282,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
+	env["PATH"] = store.FilteredPATH(env["PATH"], e.roots())
 	return env, err
 }
 
@@ -279,20 +297,16 @@ func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
 		}
 	}
 	kv = append(append(kv, plugin.KV{Key: "credential.helper"}, plugin.KV{Key: "gc.auto", Value: "0"}), extra...)
-	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`)
-	var b strings.Builder
-	for _, c := range kv {
-		i, j := strings.Index(c.Key, "."), strings.LastIndex(c.Key, ".")
-		if i <= 0 || j == len(c.Key)-1 {
-			return fmt.Errorf("gitconfig key %q has no section", c.Key)
-		}
-		sub := ""
-		if i < j {
-			sub = ` "` + q.Replace(c.Key[i+1:j]) + `"`
-		}
-		fmt.Fprintf(&b, "[%s%s]\n\t%s = \"%s\"\n", c.Key[:i], sub, c.Key[j+1:], q.Replace(c.Value))
+	path := t.seatDir(name, "gitconfig")
+	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
 	}
-	return store.WriteFile(t.seatDir(name, "gitconfig"), []byte(b.String()), 0o600)
+	for _, c := range kv {
+		if _, err := e.git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // awaitIdent checks the ident exec-seat writes against the host's pane pid (§6).
@@ -314,6 +328,7 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 // ExecSeat is the hidden exec-seat (§6): refuse inside a fence, build the allowlisted env,
 // apply the composed spawn_wrap, write ident, then exec the harness.
 func ExecSeat(e Env, id, name string) error {
+	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), e.roots()))
 	f, err := os.OpenFile(e.Home.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return fmt.Errorf("exec-seat refuses to run inside a fence: cannot create %s: %w", e.Home.Path("watch.probe"), err)
@@ -346,7 +361,6 @@ func ExecSeat(e Env, id, name string) error {
 		return err
 	}
 	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
-	os.Setenv("PATH", env["PATH"])
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
 		return err
@@ -356,7 +370,7 @@ func ExecSeat(e Env, id, name string) error {
 		return err
 	}
 	me.Program = a.Command[0]
-	if err := writeYAML(t.seatDir(name, "ident"), me); err != nil {
+	if err := store.WriteYAML(t.seatDir(name, "ident"), me); err != nil {
 		return err
 	}
 	var list []string

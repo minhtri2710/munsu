@@ -12,7 +12,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
-// Review is the lead form of munsu review: a new round on the hand-in branch's tip.
+// Review is the lead form of munsu review: a new round on the tip of the hand-in branch in
+// the primary, fetched there first from a clone tree.
 func Review(e Env, id string) (int, error) {
 	if err := checkID(id); err != nil {
 		return 0, err
@@ -28,8 +29,16 @@ func Review(e Env, id string) (int, error) {
 	}
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.HandIn {
-			proj := e.Config.Projects[t.Project]
-			sha, err := e.git(proj.Path, proj.CacheEnv).Run(context.Background(), "rev-parse", "--verify", "refs/heads/munsu/"+id+"-"+s)
+			proj, ref := e.Config.Projects[t.Project], "refs/heads/munsu/"+id+"-"+s
+			g, ctx := e.git(proj.Path, proj.CacheEnv), context.Background()
+			hs, err := t.seat(s)
+			if err == nil && hs.Provider == "clone" {
+				_, err = g.Run(ctx, "fetch", "--no-tags", "--", hs.Tree.Path, "+"+ref+":"+ref)
+			}
+			sha := ""
+			if err == nil {
+				sha, err = g.Run(ctx, "rev-parse", "--verify", ref)
+			}
 			if err != nil {
 				return 0, err
 			}
@@ -52,6 +61,13 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 		return 0, err
 	}
 	n := len(rs) + 1
+	if iso, _ := t.isolation(e); iso == "" {
+		for _, name := range t.readers(n) {
+			if role, _, _ := t.role(name); t.optIn(e, role) != nil {
+				return 0, t.optIn(e, role)
+			}
+		}
+	}
 	path := filepath.Join(t.dir, "round")
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
