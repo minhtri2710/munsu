@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"runtime/debug"
+	"slices"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -47,6 +48,10 @@ func Execute() int {
 }
 
 func (a *app) run(args []string) int {
+	// Checked before parsing, so flag and argument errors are JSON too.
+	if slices.Contains(args, "--json") || slices.Contains(args, "--json=true") {
+		a.tty, a.prompt = false, false
+	}
 	root := a.root()
 	root.SetArgs(args)
 	root.SetOut(a.out)
@@ -64,16 +69,10 @@ func (a *app) run(args []string) int {
 }
 
 func (a *app) root() *cobra.Command {
-	var asJSON bool
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes", Version: version(),
 		SilenceUsage: true, SilenceErrors: true,
-		PersistentPreRunE: func(*cobra.Command, []string) error {
-			if asJSON {
-				a.tty, a.prompt = false, false
-			}
-			return a.open()
-		}}
-	root.PersistentFlags().BoolVar(&asJSON, "json", false, "print JSON")
+		PersistentPreRunE: func(*cobra.Command, []string) error { return a.open() }}
+	root.PersistentFlags().Bool("json", false, "print JSON")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})

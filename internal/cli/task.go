@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
@@ -30,12 +31,13 @@ func (a *app) startCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "brief": o.Brief, "project": o.Project})
 			}
-			if !o.DryRun {
-				if err := a.ensure(a.e); err != nil {
-					return err
-				}
+			if o.Project == "" {
+				o.Project, _, _ = a.repoProject()
 			}
 			t, err := task.Start(a.e, o)
+			if t != nil && !o.DryRun {
+				err = cmp.Or(err, a.ensureLead())
+			}
 			if err != nil {
 				return err
 			}
@@ -56,6 +58,14 @@ func (a *app) startCmd() *cobra.Command {
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+// ensureLead starts the watcher after a lead command succeeded; seats never start it (§6).
+func (a *app) ensureLead() error {
+	if a.e.Seat != "" {
+		return nil
+	}
+	return a.ensure(a.e)
 }
 
 // request writes a seat request for the watcher to validate and act on (§4 Seat requests).
@@ -85,12 +95,10 @@ func (a *app) sendCmd() *cobra.Command {
 					return err
 				}
 			}
-			if !dry {
-				if err := a.ensure(a.e); err != nil {
-					return err
-				}
-			}
 			why, err := task.Send(a.e, as[0], body, dry)
+			if err == nil && !dry {
+				err = a.ensureLead()
+			}
 			if err != nil {
 				return err
 			}
@@ -149,10 +157,10 @@ func (a *app) reviewCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
 			}
-			if err := a.ensure(a.e); err != nil {
-				return err
-			}
 			n, err := task.Review(a.e, as[0])
+			if n > 0 {
+				err = cmp.Or(err, a.ensureLead())
+			}
 			if err != nil {
 				return err
 			}
@@ -173,10 +181,10 @@ func (a *app) restartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := a.ensure(a.e); err != nil {
-				return err
+			if err = task.Restart(a.e, id, seat, fresh, harn); err == nil {
+				err = a.ensureLead()
 			}
-			if err := task.Restart(a.e, id, seat, fresh, harn); err != nil {
+			if err != nil {
 				return err
 			}
 			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s/%s restarted\n", id, seat) })

@@ -6,6 +6,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -246,6 +247,7 @@ func TestSeatRequests(t *testing.T) {
 		args []string
 		want map[string]any
 	}{
+		{[]string{"start", "child", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "brief": "go", "project": ""}},
 		{[]string{"review", "child"}, map[string]any{"kind": "manage", "verb": "review", "target": "child"}},
 		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
 		{[]string{"stop", "child", "--discard"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "discard": true}},
@@ -276,5 +278,121 @@ func TestSeatRequests(t *testing.T) {
 	}
 	if r.ensured != 0 {
 		t.Errorf("a seat started the watcher %d times", r.ensured)
+	}
+}
+
+// plugin installs p1, whose doctor hook saves its stdin to $HOME/stdin.json.
+func (r *rig) plugin(t *testing.T) {
+	t.Helper()
+	d := filepath.Join(r.home, ".munsu", "plugins", "p1")
+	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: p1\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
+	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true}'\n"))
+	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStartDefaultProject(t *testing.T) {
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Skip("not in a git checkout")
+	}
+	for _, c := range []struct {
+		name    string
+		outside bool
+	}{{"cwd in a recorded project starts with it", false}, {"cwd outside every project refuses", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
+				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}}})
+			if c.outside {
+				t.Chdir(t.TempDir())
+			}
+			r.run("start", "t1", "-m", "hi", "--dry-run")
+			refused := strings.Contains(r.err.String(), `no project \"\" in config.yaml; pass --project`)
+			if refused != c.outside {
+				t.Errorf("refused %v, want %v: %s", refused, c.outside, r.err.String())
+			}
+		})
+	}
+}
+
+func TestUnconfinedIsHomeWide(t *testing.T) {
+	for _, args := range [][]string{{"ls", "fix.login/reviewer-1.r1"}, {"ls", "other"}} {
+		r := newRig(t, false)
+		r.fixture(t)
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "other", "task.yaml"), task.Task{ID: "other", UUID: "u2", Project: "app", Host: "tmux"})
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "other", "layout.yaml"), []byte("name: solo\n"))
+		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), `"unconfined": true`) {
+			t.Errorf("%v: exit %d, home-wide unconfined missing: %s%s", args, code, r.out.String(), r.err.String())
+		}
+	}
+}
+
+func TestDoctorHookContext(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	r.plugin(t)
+	if code := r.run("plugin", "enable", "p1"); code != 0 {
+		t.Fatalf("enable: %s", r.err.String())
+	}
+	if code := r.run("doctor"); code != 0 {
+		t.Fatalf("doctor: %s", r.err.String())
+	}
+	in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
+	if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"app"`) {
+		t.Errorf("doctor hook stdin lacks primary and project: %s", in)
+	}
+}
+
+func TestJSONErrorsOnTTY(t *testing.T) {
+	r := newRig(t, true)
+	if code := r.run("send", "x", "--json"); code != 1 || !strings.HasPrefix(r.err.String(), `{`) {
+		t.Errorf("exit %d, error not JSON: %q", code, r.err.String())
+	}
+}
+
+func TestInitPluginIdempotent(t *testing.T) {
+	r := newRig(t, false)
+	r.plugin(t)
+	t.Chdir(t.TempDir())
+	if code := r.run("init", "--plugin", "p1"); code != 0 {
+		t.Fatalf("init: %s", r.err.String())
+	}
+	cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+	before, _ := os.Stat(cfg)
+	time.Sleep(10 * time.Millisecond)
+	if code := r.run("init", "--plugin", "p1"); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) {
+		t.Errorf("re-run: exit %d %s%s", code, r.out.String(), r.err.String())
+	}
+	if after, _ := os.Stat(cfg); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("re-run rewrote config.yaml")
+	}
+}
+
+func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		seat bool
+		args []string
+		want int
+	}{
+		{"refused start", false, []string{"start", "Bad_ID", "-m", "hi"}, 0},
+		{"lead send", false, []string{"send", "fix.login/soldier-1", "hi"}, 1},
+		{"seat send", true, []string{"send", "lead", "hi"}, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if c.seat {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", "soldier-1")
+			}
+			r.run(c.args...)
+			if r.ensured != c.want {
+				t.Errorf("ensured %d times, want %d: %s", r.ensured, c.want, r.err.String())
+			}
+		})
 	}
 }

@@ -24,6 +24,17 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// repoProject returns the git toplevel of the cwd and the recorded project with that path.
+func (a *app) repoProject() (name, top string, err error) {
+	top, err = a.e.Git("", nil).Run(context.Background(), "rev-parse", "--show-toplevel")
+	for n, p := range a.e.Config.Projects {
+		if err == nil && p.Path == top {
+			name = n
+		}
+	}
+	return name, top, err
+}
+
 func optInLine(project string) string {
 	return fmt.Sprintf("reader opt-in: project %s has no active isolation plugin, so its seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}", project)
 }
@@ -36,13 +47,7 @@ func (a *app) initCmd() *cobra.Command {
 		RunE: func(*cobra.Command, []string) error {
 			c, d := a.e.Config, &a.e.Config.Defaults
 			before, _ := yaml.Marshal(c)
-			top, gerr := a.e.Git("", nil).Run(context.Background(), "rev-parse", "--show-toplevel")
-			name := ""
-			for n, p := range c.Projects {
-				if gerr == nil && p.Path == top {
-					name = n
-				}
-			}
+			name, top, gerr := a.repoProject()
 			add := gerr == nil && name == ""
 			if add {
 				name = cmp.Or(project, filepath.Base(top))
@@ -88,15 +93,19 @@ func (a *app) initCmd() *cobra.Command {
 				}
 				c.Projects[name] = store.Project{Path: top}
 			}
-			after, _ := yaml.Marshal(c)
-			if !bytes.Equal(before, after) {
-				if err := store.SaveConfig(a.e.Home, c); err != nil {
-					return err
-				}
-			}
 			for _, p := range plugins {
+				if slices.Contains(c.Plugins.Enabled, p) && c.Plugins.Pins[p].Quarantine == "" {
+					continue
+				}
 				if err := a.e.Plugins.Enable(p, ""); err != nil {
 					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
+				}
+			}
+			after, _ := yaml.Marshal(c)
+			changed := !bytes.Equal(before, after)
+			if changed {
+				if err := store.SaveConfig(a.e.Home, c); err != nil {
+					return err
 				}
 			}
 			var notes []string
@@ -105,7 +114,6 @@ func (a *app) initCmd() *cobra.Command {
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
 				notes = append(notes, optInLine(name))
 			}
-			changed := !bytes.Equal(before, after) || len(plugins) > 0
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\nproject %s, host %s, provider %s, layout %s\n", bold.Render("config"), a.e.Home.Path("config.yaml"), cmp.Or(name, "none"), hv, wv, lv)
@@ -177,7 +185,8 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	}
 	for _, p := range projects {
 		active := slices.DeleteFunc(a.e.Plugins.Active(p), func(n string) bool { return only != "" && n != only })
-		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p}) {
+		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
+			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
 			cs = append(cs, check{"plugin " + r.Plugin + " for project " + p, r.OK && r.Failed == nil, strings.Trim(plugin.Strip(detail), "; ")})
 		}

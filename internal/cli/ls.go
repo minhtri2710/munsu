@@ -83,24 +83,28 @@ func (a *app) lsCmd() *cobra.Command {
 		}}
 }
 
-// snapshot reads every live task, or one, and with seat that seat's screen.
+// snapshot reads every live task, or one, and with seat that seat's screen. Unconfined is
+// home-wide: it counts every live task's seats (§2).
 func (a *app) snapshot(id, seat string) (snapshot, error) {
-	var ts []*task.Task
-	var err error
-	if id == "" {
-		ts, err = task.List(a.e)
-	} else {
-		var t *task.Task
-		t, err = task.Load(a.e, id)
-		ts = []*task.Task{t}
-	}
 	s := snapshot{Tasks: []taskView{}}
+	if id != "" {
+		if _, err := task.Load(a.e, id); err != nil {
+			return s, err
+		}
+	}
+	ts, err := task.List(a.e)
 	if err != nil {
 		return s, err
 	}
 	statuses := a.e.Plugins.List()
 	for _, t := range ts {
 		v, host := a.taskView(t, statuses)
+		for _, sv := range v.Seats {
+			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
+		}
+		if id != "" && t.ID != id {
+			continue
+		}
 		if seat != "" {
 			i := slices.IndexFunc(v.Seats, func(sv seatView) bool { return sv.Name == seat })
 			if i < 0 {
@@ -108,9 +112,6 @@ func (a *app) snapshot(id, seat string) (snapshot, error) {
 			}
 			v.Seats = v.Seats[i : i+1]
 			s.Screen = screen(a.e.Home, t, seat, v.Seats[0].State, host)
-		}
-		for _, sv := range v.Seats {
-			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
 		}
 		s.Tasks = append(s.Tasks, v)
 	}
