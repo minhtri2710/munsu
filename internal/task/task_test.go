@@ -25,11 +25,17 @@ type fakeHost struct {
 	killed  []string
 	pid     int
 	lead    string
+	screen  []string
+	// exits makes every spawned seat read as dead.
+	exits bool
 }
 
 func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
 	f.spawned = append(f.spawned, tag)
 	f.state[tag] = pane.Alive
+	if f.exits {
+		f.state[tag] = pane.Dead
+	}
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
 		return &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
 	}
@@ -37,10 +43,15 @@ func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
 }
 func (f *fakeHost) PanePID(string) (int, error)               { return f.pid, nil }
 func (f *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.state[tag] }
-func (f *fakeHost) Read(string, int) ([]string, error)        { return []string{"last screen"}, nil }
-func (f *fakeHost) Ring(string) error                         { return nil }
-func (f *fakeHost) Notify(string, string) error               { return nil }
-func (f *fakeHost) Attach(string) error                       { return nil }
+func (f *fakeHost) Read(string, int) ([]string, error) {
+	if f.screen != nil {
+		return f.screen, nil
+	}
+	return []string{"last screen"}, nil
+}
+func (f *fakeHost) Ring(string) error           { return nil }
+func (f *fakeHost) Notify(string, string) error { return nil }
+func (f *fakeHost) Attach(string) error         { return nil }
 func (f *fakeHost) Kill(tag string, _ pane.Ident) error {
 	f.killed = append(f.killed, tag)
 	f.state[tag] = pane.Dead

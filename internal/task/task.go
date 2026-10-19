@@ -43,7 +43,26 @@ func (e Env) warn(s string) {
 // Roots are the home dirs that hold seat-writable paths.
 func (e Env) Roots() []string {
 	h := e.Home
-	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
+	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache"), h.Path("verify")}
+}
+
+var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
+
+// taskDir is tasks/<id>, or verify/<id>/task for a harness verify task, whose id form no
+// task id can take, so stop, ls and the watcher never see it.
+func (e Env) taskDir(id string) (string, error) {
+	if verifyRE.MatchString(id) {
+		return e.Home.Path("verify", id, "task"), nil
+	}
+	return e.Home.Path("tasks", id), checkID(id)
+}
+
+// treesDir holds the task's trees; a verify task keeps them in its verify dir.
+func (t *Task) treesDir(e Env) string {
+	if verifyRE.MatchString(t.ID) {
+		return filepath.Join(filepath.Dir(t.dir), "trees")
+	}
+	return e.Home.Path("trees", t.ID)
 }
 
 func (e Env) Git(dir string, strip []string) worktree.Git {
@@ -119,10 +138,11 @@ func suggest(id string) string {
 }
 
 func Load(e Env, id string) (*Task, error) {
-	if err := checkID(id); err != nil {
+	dir, err := e.taskDir(id)
+	if err != nil {
 		return nil, err
 	}
-	t := &Task{dir: e.Home.Path("tasks", id)}
+	t := &Task{dir: dir}
 	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("no task %s; start it with munsu start %s -m TEXT", id, id)

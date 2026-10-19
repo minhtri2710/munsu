@@ -309,10 +309,13 @@ func TestStartDefaultProject(t *testing.T) {
 			if c.outside {
 				t.Chdir(t.TempDir())
 			}
-			r.run("start", "t1", "-m", "hi", "--dry-run")
-			refused := strings.Contains(r.err.String(), `no project \"\" in config.yaml; pass --project`)
-			if refused != c.outside {
-				t.Errorf("refused %v, want %v: %s", refused, c.outside, r.err.String())
+			for _, args := range [][]string{{"start", "t1", "-m", "hi", "--dry-run"}, {"harness", "verify", "nope"}} {
+				r.err.Reset()
+				r.run(args...)
+				refused := strings.Contains(r.err.String(), `no project \"\" in config.yaml; pass --project`)
+				if refused != c.outside {
+					t.Errorf("%v refused %v, want %v: %s", args, refused, c.outside, r.err.String())
+				}
 			}
 		})
 	}

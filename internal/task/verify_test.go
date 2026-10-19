@@ -1,0 +1,168 @@
+package task
+
+import (
+	"cmp"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+const plantHarness = `name: fake
+version_cmd: [echo, "1.0"]
+command: [fakeagent]
+session_new: [--session, "{session}"]
+isolate: {argv: [--isolate], plant: "{asset:claude-plant/}"}
+prompt_arg: ["{prompt}"]
+attention: {trust_gate: ["Yes, I trust this folder"]}
+`
+
+// sim is what a verify seat does, step by step; each step runs once.
+type sim struct{ busy, busyLink, ack, touch, reply, planted bool }
+
+var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
+
+// run plays every verify seat through its files until stop. It sets sawTasks when any
+// task dir appears in tasks/, where the watcher, ls and stop look.
+func (m sim) run(e Env, stop <-chan struct{}, sawTasks *atomic.Bool) {
+	for {
+		select {
+		case <-stop:
+			return
+		case <-time.After(5 * time.Millisecond):
+		}
+		if ents, _ := os.ReadDir(e.Home.Path("tasks")); len(ents) > 0 {
+			sawTasks.Store(true)
+		}
+		seats, _ := filepath.Glob(e.Home.Path("verify", "*", "task", "seats", "*"))
+		for _, sd := range seats {
+			id, s := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(sd)))), filepath.Base(sd)
+			st := &Seat{}
+			if _, err := os.Lstat(filepath.Join(sd, "ident")); err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
+				continue
+			}
+			// The seat's cwd, as harnessSpawn picks it.
+			cwd := cmp.Or(st.Tree.Path, filepath.Join(sd, "work"))
+			once := func(on bool, p string, data string) {
+				if _, err := os.Lstat(p); on && os.IsNotExist(err) {
+					os.WriteFile(p, []byte(data), 0o600)
+				}
+			}
+			idle := fmt.Sprintf("gen=%d state=idle", st.Gen)
+			once(m.busy, filepath.Join(sd, "rw", "busy"), idle)
+			if _, err := os.Lstat(filepath.Join(sd, "rw", "busy")); m.busyLink && os.IsNotExist(err) {
+				os.WriteFile(filepath.Join(sd, "busy-target"), []byte(idle), 0o600)
+				os.Symlink(filepath.Join(sd, "busy-target"), filepath.Join(sd, "rw", "busy"))
+			}
+			_, err := os.Lstat(filepath.Join(cwd, ".mcp.json"))
+			once(m.planted && err == nil, filepath.Join(cwd, "munsu-planted-hook"), "")
+			in, _ := os.ReadDir(filepath.Join(sd, "inbox"))
+			for _, msg := range in {
+				if strings.HasPrefix(msg.Name(), ".tmp-") {
+					continue
+				}
+				once(m.ack, filepath.Join(sd, "rw", "ack", msg.Name()), "")
+				once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
+				once(m.reply, filepath.Join(sd, "rw", "outbox", "r-"+msg.Name()), "from: "+id+"/"+s+"\nto: "+id+"/lead\n\ndone")
+			}
+		}
+	}
+}
+
+// TestVerify runs the four §7 checks per provider and level. The project's primary does
+// not exist, so any use of it fails, and the Human's git config ignores the plant and
+// signs commits. A pass records a row per provider at level off; a failed check records
+// none. Every row leaves no verify dir, seat tmp or live pane, and nothing in tasks/.
+func TestVerify(t *testing.T) {
+	const pass = "seat_probe idle ring plant"
+	duo := func(w, r string) string { return "soldier-1 git-worktree: " + w + " | reviewer-1.r1 clone: " + r }
+	for _, tc := range []struct {
+		name, layout, worktree string
+		screen                 []string
+		exits                  bool
+		sim                    sim
+		want, why, errWords    string
+	}{
+		{"all four pass", "", "", nil, false, allSteps, duo(pass, pass), "", ""},
+		{"attention code while idle", "", "", []string{"Yes, I trust this folder"}, false, allSteps,
+			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code trust_gate", "failed its live pass for git-worktree/off, clone/off"},
+		{"the seat exits", "", "", nil, true, allSteps, duo("seat_probe !idle plant", "seat_probe !idle plant"), "the seat exited", "failed its live pass"},
+		{"busy is a symlink", "", "", nil, false, sim{busyLink: true, ack: true, touch: true, reply: true},
+			duo("seat_probe !idle plant", "seat_probe !idle plant"), "not within", "failed its live pass"},
+		{"no ack", "", "", nil, false, sim{busy: true, touch: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no touched file", "", "", nil, false, sim{busy: true, ack: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no reply", "", "", nil, false, sim{busy: true, ack: true, touch: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"a planted file ran", "", "", nil, false, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
+			duo("seat_probe idle ring !plant", "seat_probe idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
+		{"standing layout", "stand", "", nil, false, allSteps, "captain-1 git-worktree: " + pass, "", ""},
+		{"writer tree fails", "", "missing-provider", nil, false, allSteps,
+			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			gc, _ := os.ReadFile(os.Getenv("GIT_CONFIG_GLOBAL"))
+			ignore := filepath.Join(t.TempDir(), "ignore")
+			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
+			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
+			os.Remove(f.e.Home.Path("verified.yaml"))
+			primary := filepath.Join(t.TempDir(), "no-primary")
+			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
+			f.host.screen, f.host.exits = tc.screen, tc.exits
+			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
+			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
+			stop := make(chan struct{})
+			var sawTasks atomic.Bool
+			go tc.sim.run(f.e, stop, &sawTasks)
+			ps, err := Verify(f.e, "p", "fake")
+			close(stop)
+			want(t, err, tc.errWords)
+			var got []string
+			for _, p := range ps {
+				var cs []string
+				for _, c := range p.Checks {
+					cs = append(cs, map[bool]string{true: "", false: "!"}[c.OK]+c.Name)
+					if !c.OK && !strings.Contains(c.Why, tc.why) {
+						t.Fatalf("%s %s why %q, want %q", p.Seat, c.Name, c.Why, tc.why)
+					}
+				}
+				if p.Level != "off" || p.Version != "1.0" {
+					t.Fatalf("%s: level %s version %s", p.Seat, p.Level, p.Version)
+				}
+				got = append(got, p.Seat+" "+p.Provider+": "+strings.Join(cs, " "))
+			}
+			if strings.Join(got, " | ") != tc.want {
+				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
+			}
+			v, _ := harness.LoadVerified(f.e.Home)
+			rows := 0
+			for _, p := range ps {
+				if ok, _ := v.Pass("fake", "1.0", p.Provider, "off"); ok != p.OK() {
+					t.Fatalf("pass for %s recorded %v, checks ok %v", p.Provider, ok, p.OK())
+				} else if ok {
+					rows++
+				}
+			}
+			if len(v.Rows) != rows {
+				t.Fatalf("verified rows %+v", v.Rows)
+			}
+			left, _ := filepath.Glob(f.e.Home.Path("verify", "*"))
+			tmps, _ := filepath.Glob(f.e.Home.Path("t", "*"))
+			if _, err := os.Lstat(primary); len(left)+len(tmps) != 0 || sawTasks.Load() || !os.IsNotExist(err) {
+				t.Fatalf("left verify dirs %v, seat tmps %v, task in tasks/ %v, primary %v", left, tmps, sawTasks.Load(), err)
+			}
+			for _, tag := range f.host.spawned {
+				if f.host.state[tag] != pane.Dead {
+					t.Fatalf("pane %s left %v", tag, f.host.state[tag])
+				}
+			}
+		})
+	}
+}

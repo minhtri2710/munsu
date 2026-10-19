@@ -71,7 +71,11 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	type box struct{ in, ack string }
 	var boxes []box
 	if e.Seat != "" {
-		d := e.Home.Path("tasks", e.Task, "seats", e.Seat)
+		d, err := e.taskDir(e.Task)
+		if err != nil {
+			return nil, err
+		}
+		d = filepath.Join(d, "seats", e.Seat)
 		boxes = []box{{filepath.Join(d, "inbox"), filepath.Join(d, "rw", "ack")}}
 	} else {
 		var ts []*Task
