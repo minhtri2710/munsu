@@ -132,7 +132,7 @@ func newFixture(t *testing.T) *fixture {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
-	c := &store.Config{Defaults: store.Defaults{Host: "fake", Layout: "duo"},
+	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off"}}}}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}}

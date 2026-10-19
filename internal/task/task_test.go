@@ -140,7 +140,7 @@ func newFixture(t *testing.T) *fixture {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
-	c := &store.Config{Defaults: store.Defaults{Host: "fake", Layout: "duo"},
+	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
@@ -344,7 +344,7 @@ func TestReaderOptIn(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, fence: \"off\"", 1)), 0o600)
 			}
 			tk := f.mustStart("t1")
-			_, err := Review(f.e, "t1")
+			_, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
 			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
 				t.Fatalf("rounds %v after %v", rs, err)
@@ -487,7 +487,7 @@ func TestReviewRounds(t *testing.T) {
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	for n := 1; n <= 2; n++ {
-		if got, err := Review(f.e, "t1"); err != nil || got != n {
+		if got, err := Review(f.e, "t1", false); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
@@ -528,7 +528,7 @@ func TestReviewRounds(t *testing.T) {
 func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1"); err != nil {
+	if _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("soldier-1")
@@ -627,7 +627,7 @@ func TestDone(t *testing.T) {
 			f := newFixture(t)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: map[bool]string{true: "stand"}[tc.seat == "captain-1"]})
 			if err == nil && tc.seat != "captain-1" {
-				_, err = Review(f.e, "t1")
+				_, err = Review(f.e, "t1", false)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -772,7 +772,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
 	git(t, s.Tree.Path, "add", "b.txt")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
-	if _, err := Review(f.e, "t1"); err != nil {
+	if _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := tk.Rounds()
@@ -834,7 +834,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\"}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1"); err != nil {
+	if _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {

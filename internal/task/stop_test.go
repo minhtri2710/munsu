@@ -155,7 +155,7 @@ func (f *fixture) sleepIn(dir string) {
 func TestStopSeatRetires(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1"); err != nil {
+	if _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := tk.seat("reviewer-1.r1")
@@ -229,8 +229,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"harness in the role's list", "soldier-1", "plain", nil, ""},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
-		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1") }, "reader reviewer-1.r1 belongs to an ended round; open a new one with munsu review t1"},
-		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1") }, ""},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, "reader reviewer-1.r1 belongs to an ended round; open a new one with munsu review t1"},
+		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, ""},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
 		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
@@ -269,7 +269,7 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
-			if _, err := Review(f.e, "t1"); err != nil {
+			if _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 			if tc.setup != nil {

@@ -241,6 +241,45 @@ func (t *Task) seats() []string {
 	return s
 }
 
+// kids lists the live tasks whose parent is seat of t, or any seat of t when seat is "".
+func (t *Task) kids(e Env, seat string) ([]*Task, error) {
+	ts, err := List(e)
+	var out []*Task
+	for _, c := range ts {
+		if p, s, _ := strings.Cut(c.Parent, "/"); p == t.ID && (seat == "" || s == seat) {
+			out = append(out, c)
+		}
+	}
+	return out, err
+}
+
+// ancestors returns t, its parent and so on up to the root task.
+func (t *Task) ancestors(e Env) ([]*Task, error) {
+	chain := []*Task{t}
+	for range 32 {
+		if t.Parent == "" {
+			return chain, nil
+		}
+		id, _, _ := strings.Cut(t.Parent, "/")
+		var err error
+		if t, err = Load(e, id); err != nil {
+			return nil, err
+		}
+		chain = append(chain, t)
+	}
+	return nil, fmt.Errorf("task %s: the parent chain is over 32 links", chain[0].ID)
+}
+
+// Descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
+func Descends(e Env, id, seat string) bool {
+	t, err := Load(e, id)
+	if err != nil {
+		return false
+	}
+	chain, _ := t.ancestors(e)
+	return slices.ContainsFunc(chain, func(a *Task) bool { return a.Parent == seat })
+}
+
 func NewUUID() string {
 	b := make([]byte, 16)
 	rand.Read(b)
