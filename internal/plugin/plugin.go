@@ -30,7 +30,7 @@ var reserved = []string{"fence-darwin", "github", "treehouse"}
 
 // coreCommands are the §10 commands plus cobra's own.
 var coreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "review", "restart",
-	"stop", "ls", "attach", "watch", "layout", "harness", "plugin", "doctor", "exec-seat",
+	"stop", "ls", "dashboard", "attach", "watch", "layout", "harness", "plugin", "doctor", "exec-seat",
 	"plugin-run", "help", "completion"}
 
 // failClosed hooks refuse the call on a failure; done retries, the rest fail open.
