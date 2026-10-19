@@ -1,0 +1,32 @@
+munsu  2 tasks · 2 seats alive · 3 unacked · needs you 1 · unconfined seat present                                                                    
+╭─ Seats ────────────────────────────────────────────────────────────────────────╮╭─ Screen fix.login/soldier-1 ─────────────────────────────────────╮
+│   fix.login  solo  munsu  general lead:%1 (1 unacked)                          ││ $ go test ./...                                                  │
+│ ▌   soldier-1  soldier  claude  alive  fence strict                            ││ ok  fix.login/soldier-1                                          │
+│     reviewer-1.r1  reviewer  pi  alive  fence off unfenced  2 unacked  needs y ││                                                                  │
+│     round 1  0123456789ab  FAIL                                                ││                                                                  │
+│       reviewer-1.r1 FAIL: tests missing                                        ││                                                                  │
+│     plugin fence enabled; fenced 1/2                                           ││                                                                  │
+│     fix.child  solo  munsu  general fix.login/soldier-1                        ││                                                                  │
+│       soldier-1  soldier  claude  dead  fence strict                           ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+│                                                                                ││                                                                  │
+╰────────────────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────────────────────────╯
+╭─ Events ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ request a.yaml refused: unknown kind                                                                                                               │
+│ notice exit_fix.login_soldier-1 sent                                                                                                               │
+│                                                                                                                                                    │
+│                                                                                                                                                    │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Notices ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ fix.login: attention_fix.login_reviewer-1.r1                                                                                                       │
+│                                                                                                                                                    │
+│                                                                                                                                                    │
+│                                                                                                                                                    │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+j/k move  ⏎ attach  s send  r review  R restart  x stop  e/n panes  q quit                                                                            
