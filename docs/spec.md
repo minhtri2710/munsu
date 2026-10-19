@@ -234,7 +234,7 @@ Role keys:
   writers.
 - Readers report only to `lead`.
 - `send --dry-run` explains a route.
--
+
 *Borrowed from piggery's `why <from> <to>`.*
 
 **Branches.** Every writer's branch is `munsu/<id>-<seat>`. The hand-in seat's branch forks
@@ -262,7 +262,7 @@ role lists `<role>` in `can_spawn`.
   in `max_seats`. Reader slots stay reserved, so rounds always spawn.
 - `max_depth` caps the spawn chain.
 - Readers, the chair and the hand-in role cannot be spawned.
--
+
 *Borrowed from piggery manifests and openrig `rig grow`.*
 
 **Validation** runs in `start` and `--dry-run`, and fails closed:
@@ -485,7 +485,7 @@ reported.
 - Every other code is `attention_required`: the lead gets the evidence, and the Human runs
   `attach`, then `restart`.
 - munsu never sends bare keys. Modals are disabled in config.
--
+
 *Borrowed from openrig `domain/runtime-adapter.ts:74-111`.*
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle`. A foreign `gen`,
