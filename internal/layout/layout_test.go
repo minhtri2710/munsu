@@ -1,0 +1,200 @@
+package layout
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+type facts struct{}
+
+func (facts) Verified(h string) bool     { return h != "unverified" }
+func (facts) Isolates(h string) bool     { return h != "noiso" }
+func (facts) CoreProvider(p string) bool { return p == "clone" || p == "git-worktree" }
+
+const (
+	w  = "w: {harness: a, count: 1, access: write, hand_in: true}\n"
+	rd = "r: {harness: [a, b], count: 1, access: read}\n"
+)
+
+func roles(lines ...string) string { return "roles:\n  " + strings.Join(lines, "  ") }
+
+// One row per refusal blocks; the row after it is the nearest valid case (want "").
+func TestValidateRefusals(t *testing.T) {
+	cases := []struct{ name, yaml, want string }{
+		{"role name regex", roles(w, "Rev: {harness: a, count: 1, access: read}\n"), `role "Rev": name must match`},
+		{"role name regex ok", roles(w, "rev: {harness: a, count: 1, access: read}\n"), ""},
+		{"role name too long", roles(w, "abcdefghijklmnopq: {harness: a, count: 1, access: read}\n"), `role "abcdefghijklmnopq": name must match`},
+		{"role name 16 ok", roles(w, "abcdefghijklmnop: {harness: a, count: 1, access: read}\n"), ""},
+		{"reserved name", roles(w, "chair: {harness: a, count: 1, access: read}\n"), `role "chair": name is reserved`},
+		{"reserved name ok", roles(w, "chairs: {harness: a, count: 1, access: read}\n"), ""},
+		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "field handin not found"},
+		{"unknown key ok", roles(w, rd), ""},
+		{"two hand-in roles", roles(w, "x: {harness: a, count: 1, access: write, hand_in: true}\n", rd), "2 hand_in roles; at most one"},
+		{"one hand-in role", roles(w, "x: {harness: a, count: 1, access: write}\n", rd), ""},
+		{"hand-in count 2", roles("w: {harness: a, count: 2, access: write, hand_in: true}\n", rd), "role w: the hand-in role needs count 1 and access write"},
+		{"hand-in count 1", roles(w, rd), ""},
+		{"hand-in on a reader", roles(w, "r: {harness: a, count: 1, access: read, hand_in: true}\n"), "role r: the hand-in role needs count 1 and access write"},
+		{"writer without hand-in", roles("w: {harness: a, count: 1, access: write}\n", rd), "needs exactly one hand_in role and at least one read role"},
+		{"write role without read role", roles(w), "needs exactly one hand_in role and at least one read role"},
+		{"write role with read role", roles(w, rd), ""},
+		{"reader reports_to", roles(w, "r: {harness: a, count: 1, access: read, reports_to: w}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
+		{"reader can_spawn", roles(w, "r: {harness: a, count: 1, access: read, can_spawn: [w]}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
+		{"reader project_config", roles(w, "r: {harness: a, count: 1, access: read, project_config: true}\n"), "role r: a read role takes no reports_to, can_spawn or project_config"},
+		{"writer project_config", roles("w: {harness: a, count: 1, access: write, hand_in: true, project_config: true}\n", rd), ""},
+		{"reader non-isolate harness", roles(w, "r: {harness: [a, noiso], count: 2, access: read}\n"), "role r: harness noiso cannot isolate, which access read needs"},
+		{"writer non-isolate harness", roles("w: {harness: noiso, count: 1, access: write, hand_in: true}\n", rd), ""},
+		{"none non-isolate harness", roles("n: {harness: noiso, count: 1, access: none}\n"), "role n: harness noiso cannot isolate, which access none needs"},
+		{"none isolate harness", roles("n: {harness: a, count: 1, access: none}\n"), ""},
+		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: treehouse}\n"), "role r: a read role uses only a core provider, not treehouse"},
+		{"reader core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: clone}\n"), ""},
+		{"cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true, reports_to: x}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role w: reports_to forms a cycle"},
+		{"no cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), ""},
+		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats do not fit in max_seats 1"},
+		{"max_seats fits", roles(w, rd) + "limits: {max_seats: 2}\n", ""},
+		{"chair overflows max_seats", roles("r: {harness: a, count: 2, access: read}\n") + "council: {mode: synthesis}\nlimits: {max_seats: 2}\n", "3 seats do not fit in max_seats 2"},
+		{"vote needs no chair seat", roles("r: {harness: a, count: 2, access: read}\n") + "council: {mode: vote}\nlimits: {max_seats: 2}\n", ""},
+		{"unverified harness", roles(w, "r: {harness: [a, unverified], count: 1, access: read}\n"), "role r: harness unverified has no live pass; run munsu harness verify unverified"},
+		{"verified harness", roles(w, "r: {harness: [a, b], count: 1, access: read}\n"), ""},
+		{"council with a writer", roles(w, rd) + "council: {mode: vote}\n", "council needs a layout with no write role"},
+		{"council without a writer", roles(rd) + "council: {mode: vote}\n", ""},
+		{"standing with a writer", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", w, rd), "role w: a standing layout uses only access none"},
+		{"standing with a reader", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", rd), "role r: a standing layout uses only access none"},
+		{"standing with none only", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n"), ""},
+		{"can_manage without can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_manage: [review]}\n"), "role n: can_manage needs can_start"},
+		{"can_manage with can_start", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, restart, stop]}\n"), ""},
+		{"can_manage other verb", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true, can_manage: [review, merge]}\n"), "role n: can_manage holds only review, restart and stop, not merge"},
+		{"can_start outside standing", roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), "role n: can_start and can_manage appear only in a standing layout"},
+		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
+		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children appears only in a standing layout"},
+		{"children in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			l, err := Parse([]byte(c.yaml))
+			if err == nil {
+				err = l.Validate(facts{})
+			}
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("refused the valid case: %v", err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Fatalf("want refusal %q, got %v", c.want, err)
+			}
+		})
+	}
+}
+
+func TestRoute(t *testing.T) {
+	l, err := Parse([]byte("name: t\n" + roles(w, "x: {harness: a, count: 2, access: write, reports_to: w}\n", "y: {harness: a, count: 1, access: write}\n", rd)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		from, to string
+		ok       bool
+		why      string
+	}{
+		{"lead", "w-1", true, "lead reaches every seat"},
+		{"lead", "r-1.r2", true, "lead reaches every seat"},
+		{"r-1.r2", "lead", true, "r reports to lead"},
+		{"r-1.r2", "w-1", false, "r-1.r2 is a reader; readers reach only lead"},
+		{"w-1", "r-1.r2", false, "r-1.r2 is a reader; only lead reaches it"},
+		{"w-1", "lead", true, "w reports to lead"},
+		{"x-2", "w-1", true, "x reports to w"},
+		{"w-1", "x-3", true, "x reports to w"},
+		{"x-1", "x-2", false, "no reports_to edge between x and x"},
+		{"x-1", "y-1", false, "no reports_to edge between x and y"},
+		{"lead", "r-1", false, "r-1 is not a seat of layout t"},
+		{"lead", "w-1.r1", false, "w-1.r1 is not a seat of layout t"},
+		{"lead", "z-1", false, "z-1 is not a seat of layout t"},
+		{"w-0", "lead", false, "w-0 is not a seat of layout t"},
+	}
+	for _, c := range cases {
+		ok, why := l.Route(c.from, c.to)
+		if ok != c.ok || why != c.why {
+			t.Errorf("Route(%s, %s) = %v %q, want %v %q", c.from, c.to, ok, why, c.ok, c.why)
+		}
+	}
+}
+
+func TestBuiltins(t *testing.T) {
+	for name, readers := range map[string]int{"solo": 1, "council-review": 3} {
+		l, err := Load(name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Validate(facts{}); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if l.Name != name || l.Watch.ReviewTimeout != 45*time.Minute || l.Watch.SilentAfter != 20*time.Minute {
+			t.Errorf("%s: name %q watch %+v", name, l.Name, l.Watch)
+		}
+		var handIn Role
+		n := 0
+		for _, r := range l.Roles {
+			if r.HandIn {
+				handIn = r
+			}
+			if r.Access == "read" {
+				n += r.Count
+			}
+			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
+				t.Errorf("%s: prompt %s: %v", name, r.Prompt, err)
+			}
+		}
+		if n != readers {
+			t.Errorf("%s: %d readers, want %d", name, n, readers)
+		}
+		for _, r := range l.Roles {
+			if r.Access == "read" && r.Harness[0] == handIn.Harness[0] {
+				t.Errorf("%s: first reader harness %s is the hand-in's family", name, r.Harness[0])
+			}
+		}
+		if s := l.Seats(); len(s) != 1 || !strings.HasSuffix(s[0], "-1") {
+			t.Errorf("%s: seats %v, want one writer seat", name, s)
+		}
+	}
+}
+
+func TestLoadUserOverride(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte("name: mine\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if l, err := Load("solo", dir); err != nil || l.Name != "mine" {
+		t.Fatalf("override not used: %v %v", l, err)
+	}
+	if _, err := Load("nope", dir); err == nil {
+		t.Fatal("missing layout loaded")
+	}
+}
+
+func TestLoadNameRefusals(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		ok   bool
+	}{
+		{"../solo", false},
+		{".solo", false},
+		{"solo", true},
+	} {
+		_, err := Load(c.name, t.TempDir())
+		if c.ok != (err == nil) || (!c.ok && !strings.Contains(err.Error(), "is not a plain file name")) {
+			t.Errorf("Load(%q): %v", c.name, err)
+		}
+	}
+}
+
+func TestSeats(t *testing.T) {
+	l, err := Parse([]byte(roles(w, "x: {harness: a, count: 2, access: write}\n", "n: {harness: a, count: 1, access: none}\n", rd)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := l.Seats(), []string{"n-1", "w-1", "x-1", "x-2"}; !slices.Equal(got, want) {
+		t.Fatalf("Seats() = %v, want %v", got, want)
+	}
+}
