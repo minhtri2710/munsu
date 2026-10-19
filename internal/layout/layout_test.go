@@ -238,3 +238,37 @@ func TestSeats(t *testing.T) {
 		t.Fatalf("Seats() = %v, want %v", got, want)
 	}
 }
+
+func TestCouncilBuiltins(t *testing.T) {
+	for _, c := range []struct {
+		name, mode, chair string
+		readers           int
+	}{{"council", "synthesis", "chair-1.r1", 3}, {"scout", "vote", "", 1}} {
+		l, err := Load(c.name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := l.Validate(facts{}); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		n := 0
+		for _, r := range l.Roles {
+			n += r.Count
+		}
+		if l.Council == nil || l.Council.Mode != c.mode || n != c.readers || len(l.Seats()) != 0 {
+			t.Errorf("%s: council %+v, %d readers, seats %v", c.name, l.Council, n, l.Seats())
+		}
+		l.AddChair()
+		if got := l.ChairSeat(); got != c.chair {
+			t.Errorf("%s: chair seat %q, want %q", c.name, got, c.chair)
+		}
+		for name, r := range l.Roles {
+			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
+				t.Errorf("%s: role %s prompt %s: %v", c.name, name, r.Prompt, err)
+			}
+		}
+		if role, err := l.SeatRole(c.chair); c.chair != "" && (err != nil || role != Chair || l.Roles[Chair].Harness[0] != "pi" || l.Roles[Chair].Access != "read") {
+			t.Errorf("%s: chair role %q %+v: %v", c.name, role, l.Roles[Chair], err)
+		}
+	}
+}

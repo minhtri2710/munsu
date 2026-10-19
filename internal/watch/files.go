@@ -34,6 +34,7 @@ func (w *watcher) files() {
 				w.handins(t, s)
 				w.young(t, s)
 			}
+			w.chair(t)
 		})
 		w.doorbells(t)
 	}
@@ -178,7 +179,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		case err != nil:
 		case len(h.Body) > maxBody:
 			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
-		case r.Access == "read" && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
+		case r.Access == "read" && s != t.Layout.ChairSeat() && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
 			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 		case r.Access == "write" && h.Verdict != "":
 			err = errors.New("a writer hands in with munsu done -m summary, without a verdict")
@@ -191,6 +192,8 @@ func (w *watcher) handins(t *task.Task, s string) {
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
 			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
+		} else if s == t.Layout.ChairSeat() {
+			h.Result = w.conclude(t, s, "SYNTHESIS "+req)
 		} else if r.Access == "read" {
 			h.Result = w.verdict(t, s, req, h.Verdict)
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {

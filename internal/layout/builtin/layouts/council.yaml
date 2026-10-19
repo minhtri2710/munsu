@@ -1,0 +1,6 @@
+name: council
+roles:
+  advisor: {harness: [pi, claude], count: 3, access: read, prompt: advisor.md}
+council: {mode: synthesis}
+limits: {max_seats: 4}
+watch: {silent_after: 20m, review_timeout: 45m}

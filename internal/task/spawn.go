@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -191,7 +192,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
 // clone at its round's sha every spawn (§5 Recovery 3).
 func (t *Task) tree(e Env, name string, s *Seat) error {
-	_, r, _ := t.role(name)
+	role, r, _ := t.role(name)
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	dest := filepath.Join(t.treesDir(e), name)
 	if r.Access == "none" {
@@ -211,7 +212,9 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
 		rd, ok := t.openRound()
-		if !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
+		if role == layout.Chair {
+			rd.Sha = t.BaseSha
+		} else if !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {

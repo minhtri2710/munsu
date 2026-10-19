@@ -879,3 +879,58 @@ func TestCacheEnv(t *testing.T) {
 		t.Fatalf("seat cache dir: %v", err)
 	}
 }
+
+const board = `name: board
+roles:
+  advisor: {harness: fake, count: 2, access: read, prompt: reviewer.md}
+council: {mode: synthesis}
+`
+
+// TestCouncilStart: a council opens round 1 on the base sha at start and spawns only the
+// advisors; the advisors and the chair need the reader opt-in before anything is written.
+func TestCouncilStart(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		roles map[string]string
+		err   string
+	}{
+		{"advisor without opt-in", map[string]string{"chair": "off"}, "reader role advisor would run unfenced with full credentials; opt in with fence_roles: {advisor: off} for project p"},
+		{"chair without opt-in", map[string]string{"advisor": "off"}, "reader role chair would run unfenced with full credentials; opt in with fence_roles: {chair: off} for project p"},
+		{"advisors and chair opted in", map[string]string{"advisor": "off", "chair": "off"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+			p := f.e.Config.Projects["p"]
+			p.FenceRoles = tc.roles
+			f.e.Config.Projects["p"] = p
+			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			want(t, err, tc.err)
+			if tc.err != "" {
+				if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); !os.IsNotExist(err) {
+					t.Fatalf("task dir written on a refusal: %v", err)
+				}
+				return
+			}
+			base := git(t, f.primary, "rev-parse", "main")
+			if rs, _ := tk.Rounds(); len(rs) != 1 || rs[0] != (Round{1, base, ""}) {
+				t.Fatalf("rounds %+v", rs)
+			}
+			if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
+				t.Fatalf("spawned %v", f.host.spawned)
+			}
+			if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
+				t.Fatalf("advisor tree %+v", s.Tree)
+			}
+			if _, err := os.Stat(filepath.Join(tk.dir, "roles", "chair.md")); err != nil {
+				t.Fatal(err)
+			}
+			e := f.e
+			e.Task, e.Seat = "t1", "chair-1.r1"
+			os.MkdirAll(tk.seatDir(e.Seat, "rw"), 0o700)
+			if err := Done(e, "", []byte("synthesis")); err != nil {
+				t.Fatalf("chair done without a verdict: %v", err)
+			}
+		})
+	}
+}

@@ -88,6 +88,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.Layout.Validate(facts{e}); err != nil {
 		return nil, err
 	}
+	t.Layout.AddChair()
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
@@ -95,7 +96,14 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	iso, _ := t.isolation(e)
-	for _, s := range t.Layout.Seats() {
+	seats := t.Layout.Seats()
+	if t.Layout.Council != nil {
+		seats = append(seats, t.Readers(1)...)
+	}
+	if c := t.Layout.ChairSeat(); c != "" {
+		seats = append(seats, c)
+	}
+	for _, s := range seats {
 		role, _, _ := t.role(s)
 		if err := t.optIn(e, role); iso == "" && err != nil {
 			return nil, err
@@ -135,7 +143,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, t.spawn(e, host, s, false))
 	}
-	if err := errors.Join(errs...); err != nil {
+	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
 		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
 	}
 	return t, nil
@@ -185,7 +193,7 @@ func resume(e Env, id string) (*Task, error) {
 	for _, s := range t.seats() {
 		errs = append(errs, t.spawn(e, host, s, true))
 	}
-	return t, errors.Join(errs...)
+	return t, errors.Join(append(errs, t.convene(e))...)
 }
 
 // adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then

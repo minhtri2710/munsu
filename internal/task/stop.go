@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -278,7 +279,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
-	if rd, ok := t.openRound(); r.Access == "read" && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
+	if rd, ok := t.openRound(); r.Access == "read" && roleName != layout.Chair && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
 		return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
 	}
 	// Restart only respawns a recorded seat: never lead, an index past the role's count, or

@@ -74,12 +74,16 @@ func (n *Names) UnmarshalYAML(v *yaml.Node) error {
 	return v.Decode((*[]string)(n))
 }
 
-const lead = "lead"
+const (
+	lead = "lead"
+	// Chair is the reserved role of a synthesis council's chair.
+	Chair = "chair"
+)
 
 var (
 	roleRE   = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
 	seatRE   = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
-	reserved = []string{lead, "munsu", "chair"}
+	reserved = []string{lead, "munsu", Chair}
 	verbs    = []string{"review", "restart", "stop"}
 )
 
@@ -296,6 +300,28 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 		}
 	}
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
+}
+
+// AddChair adds a synthesis council's chair as a read role on the first harness of the first
+// read role, with chair.md. Validation runs before it, so the reserved name stays refused.
+func (l *Layout) AddChair() {
+	if l.Council == nil || l.Council.Mode != "synthesis" {
+		return
+	}
+	for _, name := range l.roleNames() {
+		if r := l.Roles[name]; r.Access == "read" && name != Chair && len(r.Harness) > 0 {
+			l.Roles[Chair] = Role{Harness: Names{r.Harness[0]}, Count: 1, Access: "read", Prompt: "chair.md"}
+			return
+		}
+	}
+}
+
+// ChairSeat is the chair's seat once AddChair has run, or "".
+func (l *Layout) ChairSeat() string {
+	if _, ok := l.Roles[Chair]; ok {
+		return Chair + "-1.r1"
+	}
+	return ""
 }
 
 // Seats lists the seats start spawns: every writer and access none seat, <role>-<i> from 1.

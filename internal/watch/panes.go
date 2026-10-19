@@ -70,7 +70,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	reader := t.Layout.Roles[st.Role].Access == "read"
 	rd, open := current(t)
-	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); reader && (!open || roundOf(s) != rd.N || err == nil) {
+	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); reader && (err == nil || s != t.Layout.ChairSeat() && (!open || roundOf(s) != rd.N)) {
 		return
 	}
 	host, err := w.e.Host(t.Host)
