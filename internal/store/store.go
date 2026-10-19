@@ -123,8 +123,9 @@ type PluginConfig struct {
 	Pins              map[string]Pin
 }
 
-// Pin holds the sha256 hex of a plugin's manifest bytes and of its exec (§9 Trust).
-type Pin struct{ Manifest, Exec string }
+// Pin holds the sha256 hex of a plugin's manifest bytes and of its exec, and the cause of
+// a quarantine, which only a new pin clears (§9 Trust).
+type Pin struct{ Manifest, Exec, Quarantine string }
 
 type Project struct {
 	Path, Base, Host, Worktree, Layout string
@@ -132,6 +133,7 @@ type Project struct {
 	Fence                              string
 	FenceRoles                         map[string]string `yaml:"fence_roles"`
 	Plugins                            []string
+	DisabledPlugins                    []string                  `yaml:"disabled_plugins"`
 	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys"`
 }
 

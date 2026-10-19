@@ -14,13 +14,21 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-type Tree struct{ Path, GitDir, CommonDir string }
+type Tree struct {
+	Path      string `json:"path"`
+	GitDir    string `json:"git_dir"`
+	CommonDir string `json:"common_dir"`
+}
 
 // Spec asks for a tree at Dest from Primary. A writer gets a new Branch at Base; a reader
 // gets a detached checkout of Sha. Base and Sha are rev-parsed full hex.
 type Spec struct {
-	Primary, Dest, Branch, Base, Sha string
-	Reader                           bool
+	Primary string `json:"primary"`
+	Dest    string `json:"dest"`
+	Branch  string `json:"branch"`
+	Base    string `json:"base"`
+	Sha     string `json:"sha"`
+	Reader  bool   `json:"reader"`
 }
 
 type Provider interface {
