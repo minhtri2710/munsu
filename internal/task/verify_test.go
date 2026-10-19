@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -47,6 +48,8 @@ func (m sim) run(e Env, stop <-chan struct{}, sawTasks *atomic.Bool) {
 			if _, err := os.Lstat(filepath.Join(sd, "ident")); err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
 				continue
 			}
+			// The seat's cwd, as harnessSpawn picks it.
+			cwd := cmp.Or(st.Tree.Path, filepath.Join(sd, "work"))
 			once := func(on bool, p string, data string) {
 				if _, err := os.Lstat(p); on && os.IsNotExist(err) {
 					os.WriteFile(p, []byte(data), 0o600)
@@ -58,15 +61,15 @@ func (m sim) run(e Env, stop <-chan struct{}, sawTasks *atomic.Bool) {
 				os.WriteFile(filepath.Join(sd, "busy-target"), []byte(idle), 0o600)
 				os.Symlink(filepath.Join(sd, "busy-target"), filepath.Join(sd, "rw", "busy"))
 			}
-			_, err := os.Lstat(filepath.Join(st.Tree.Path, ".mcp.json"))
-			once(m.planted && err == nil, filepath.Join(st.Tree.Path, "munsu-planted-hook"), "")
+			_, err := os.Lstat(filepath.Join(cwd, ".mcp.json"))
+			once(m.planted && err == nil, filepath.Join(cwd, "munsu-planted-hook"), "")
 			in, _ := os.ReadDir(filepath.Join(sd, "inbox"))
 			for _, msg := range in {
 				if strings.HasPrefix(msg.Name(), ".tmp-") {
 					continue
 				}
 				once(m.ack, filepath.Join(sd, "rw", "ack", msg.Name()), "")
-				once(m.touch, filepath.Join(st.Tree.Path, "munsu-verify"), "")
+				once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
 				once(m.reply, filepath.Join(sd, "rw", "outbox", "r-"+msg.Name()), "from: "+id+"/"+s+"\nto: "+id+"/lead\n\ndone")
 			}
 		}
