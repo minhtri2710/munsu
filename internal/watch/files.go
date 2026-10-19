@@ -1,6 +1,8 @@
 package watch
 
 import (
+	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -56,8 +58,14 @@ func (w *watcher) route(t *task.Task) {
 
 func (w *watcher) deliver(t *task.Task, from, p string) {
 	refuse := func(why string) {
-		w.log(fmt.Sprintf("message %s refused: %s", p, why))
-		os.Remove(p)
+		w.once("message "+p, fmt.Sprintf("message %s refused: %s", p, why))
+		if os.RemoveAll(p) == nil {
+			delete(w.logged, "message "+p)
+		}
+	}
+	if !uuidMsg.MatchString(filepath.Base(p)) {
+		refuse("its name is not a uuid, so it could take a notice's key")
+		return
 	}
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if err != nil {
@@ -121,7 +129,7 @@ func (w *watcher) check(t *task.Task, from, to string) (box, string) {
 		if ok, why := t.Layout.Route(from, seat); !ok {
 			return box{}, why
 		}
-	} else if c, err := task.Load(w.e, id); from == "lead" || err != nil || c.Parent != t.ID+"/"+from {
+	} else if c, err := task.Load(w.e, id); err != nil || c.Parent != t.ID+"/"+from {
 		return box{}, fmt.Sprintf("%s does not lead task %s", from, id)
 	} else if r, err := c.Layout.SeatRole(seat); err != nil || c.Layout.Roles[r].Access != "write" {
 		return box{}, "a seat acting as a child's lead reaches only that child's writers"
@@ -198,9 +206,13 @@ func (w *watcher) handins(t *task.Task, s string) {
 	}
 }
 
-func (w *watcher) record(p string, h handin) {
-	if err := store.WriteYAML(p, h); err != nil {
-		w.log(fmt.Sprintf("record %s: %v", p, err))
+// record writes a consumed file whole; a seat-planted dir in its place is removed first.
+func (w *watcher) record(p string, v any) {
+	if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+		os.RemoveAll(p)
+	}
+	if err := store.WriteYAML(p, v); err != nil {
+		w.once("record "+p, fmt.Sprintf("record %s: %v", p, err))
 	}
 }
 
@@ -300,7 +312,10 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 	}
 }
 
-var uuidName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.yaml$`)
+var (
+	uuidMsg  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+	uuidName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.yaml$`)
+)
 
 // consumed is a consumed request in seats/<s>/req/; the result is written into it last.
 type consumed struct {
@@ -318,7 +333,23 @@ type manage struct {
 	Seat    string `yaml:"seat,omitempty"`
 }
 
-// requests consumes each rw/req file by a move under the flock, validates it, and runs a
+// spawnReq and startReq are the kinds M2 serves: a granted one stays in rw/req until then.
+type spawnReq struct {
+	Kind string `yaml:"kind"`
+	ID   string `yaml:"id"`
+	Role string `yaml:"role"`
+	Text string `yaml:"text,omitempty"`
+}
+
+type startReq struct {
+	Kind    string `yaml:"kind"`
+	ID      string `yaml:"id"`
+	Layout  string `yaml:"layout"`
+	Project string `yaml:"project,omitempty"`
+	Text    string `yaml:"text,omitempty"`
+}
+
+// requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one after the flock is released (§4 Seat requests).
 func (w *watcher) requests(t *task.Task, s string) {
 	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "req"))
@@ -327,14 +358,18 @@ func (w *watcher) requests(t *task.Task, s string) {
 		if strings.HasPrefix(name, ".tmp-") {
 			continue
 		}
-		p := w.seatPath(t, s, "req", name)
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
-			err = os.Rename(w.seatPath(t, s, "rw", "req", name), p)
-		} else {
-			w.once("request "+p, err.Error())
+		src, p := w.seatPath(t, s, "rw", "req", name), w.seatPath(t, s, "req", name)
+		m, data, why, keep := w.validate(t, s, name, src)
+		if keep {
 			continue
 		}
-		m, why := w.validate(t, s, name, p)
+		if err := cmp.Or(os.MkdirAll(filepath.Dir(p), 0o700), os.Rename(src, p)); err != nil {
+			w.once("request "+src, err.Error())
+			continue
+		}
+		if got, err := store.ReadNoFollow(p, 64<<10); why == "" && (err != nil || !bytes.Equal(got, data)) {
+			why = "the request changed while it was consumed"
+		}
 		if why != "" {
 			w.answer(t, s, name, "refused", why)
 			continue
@@ -343,36 +378,58 @@ func (w *watcher) requests(t *task.Task, s string) {
 	}
 }
 
-func (w *watcher) validate(t *task.Task, s, name, p string) (manage, string) {
-	var m manage
+// validate checks a request's name, file, fields and grant. keep is true for a granted
+// spawn or start, which is left unconsumed.
+func (w *watcher) validate(t *task.Task, s, name, p string) (m manage, data []byte, why string, keep bool) {
 	if !uuidName.MatchString(name) {
-		return m, "the file name is not <uuid>.yaml"
+		return m, nil, "the file name is not <uuid>.yaml", false
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)
 	if err != nil {
-		return m, err.Error()
+		return m, nil, err.Error(), false
 	}
 	var k struct{ Kind string }
 	yaml.Unmarshal(data, &k)
-	if k.Kind != "manage" {
-		return m, fmt.Sprintf("kind %q is not served by this build", k.Kind)
+	role, _ := t.Layout.SeatRole(s)
+	r := t.Layout.Roles[role]
+	switch k.Kind {
+	case "spawn":
+		var q spawnReq
+		if err := store.DecodeYAML(data, &q); err != nil {
+			return m, data, err.Error(), false
+		}
+		if !slices.Contains(r.CanSpawn, q.Role) {
+			return m, data, fmt.Sprintf("role %s may not spawn %s", role, q.Role), false
+		}
+		return m, data, "", true
+	case "start":
+		var q startReq
+		if err := store.DecodeYAML(data, &q); err != nil {
+			return m, data, err.Error(), false
+		}
+		if !r.CanStart {
+			return m, data, fmt.Sprintf("role %s may not start tasks", role), false
+		}
+		return m, data, "", true
+	case "manage":
+	default:
+		return m, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind), false
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
-		return m, err.Error()
+		return m, data, err.Error(), false
 	}
-	role, _ := t.Layout.SeatRole(s)
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
-	case !slices.Contains(t.Layout.Roles[role].CanManage, m.Verb):
-		return m, fmt.Sprintf("role %s may not manage %s", role, m.Verb)
+	case !slices.Contains(r.CanManage, m.Verb):
+		why = fmt.Sprintf("role %s may not manage %s", role, m.Verb)
 	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
-		return m, "flags are closed: restart takes fresh and harness, stop takes seat"
+		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):
-		return m, "restart names <id>/<seat>; review and stop name <id>"
+		why = "restart names <id>/<seat>; review and stop name <id>"
 	case !w.descends(id, t.ID+"/"+s):
-		return m, fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
+		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
-	return m, ""
+	return m, data, why, false
 }
 
 // descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
@@ -421,9 +478,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 	}
-	if err := store.WriteYAML(p, c); err != nil {
-		w.log(fmt.Sprintf("record %s: %v", p, err))
-	}
+	w.record(p, c)
 	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %s: %s", name, c.Result))
 }
 

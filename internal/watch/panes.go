@@ -26,10 +26,11 @@ const (
 
 // seen is what the watcher knows of one seat generation.
 type seen struct {
-	closed bool // the attention window closed: a hook state, ready match or ack
-	gone   bool // its exit was handled
-	hash   [32]byte
-	since  time.Time // the screen last changed
+	started bool // a hook state or ready marker was seen
+	closed  bool // the attention window closed: started, or an ack of this generation
+	gone    bool // its exit was handled
+	hash    [32]byte
+	since   time.Time // the screen last changed
 }
 
 // panes is the 30s pass: every seat's pane, the tick hooks, and git gc --auto per primary.
@@ -88,7 +89,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	case pane.Dead:
 		if !sn.gone {
 			sn.gone = true
-			w.exited(t, s, st, id, a)
+			w.exited(t, s, st, id, a, host)
 		}
 		return
 	case pane.Unknown:
@@ -106,7 +107,8 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 	}
 	busy := w.busy(t, s, st.Gen)
-	if !sn.closed && (busy != harness.Unknown || a.Ready(screen) || w.acked(t, s)) {
+	sn.started = sn.started || busy != harness.Unknown || a.Ready(screen)
+	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 		if st.Retries > 0 {
 			st.Retries = 0
@@ -130,13 +132,23 @@ func silentAfter(t *task.Task) time.Duration {
 	return cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 }
 
-// exited handles a seat that exited on its own (§7): an exit within 30s or session_not_found
-// retries fresh, at most twice in a row. Otherwise a reader is absent and the lead gets exit.
-func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter) {
-	data, _ := store.ReadNoFollow(w.seatPath(t, s, "last.txt"), 1<<20)
-	last := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
-	code, _ := a.Attention(last, harness.Window{Exited: true})
-	if (code == "session_not_found" || now().Sub(id.Start) < quick+filePoll) && st.Retries < 2 {
+// exited handles a seat that exited on its own (§7). It saves the screen when the pane still
+// reads, and matches the markers once more: a code goes through attention. An exit within
+// 30s retries fresh, at most twice in a row. Otherwise a reader is absent and the lead gets
+// exit.
+func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
+	last, err := host.Read(t.ID+"/"+s, 200)
+	if err == nil && len(last) > 0 {
+		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(last, "\n")+"\n"), 0o600)
+	} else {
+		data, _ := store.ReadNoFollow(w.seatPath(t, s, "last.txt"), 1<<20)
+		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	}
+	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
+		w.attention(t, s, st, code, last)
+		return
+	}
+	if now().Sub(id.Start) < quick+filePoll && st.Retries < 2 {
 		w.fresh(t, s, st.Retries)
 		return
 	}
@@ -191,9 +203,16 @@ func (w *watcher) busy(t *task.Task, s string, gen int) harness.Busy {
 	return harness.ParseBusy(data, gen)
 }
 
-func (w *watcher) acked(t *task.Task, s string) bool {
+// acked reports an ack written since the seat's process started, so an earlier
+// generation's acks never close this one's window.
+func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
 	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "ack"))
-	return len(ents) > 0
+	for _, d := range ents {
+		if fi, err := d.Info(); err == nil && !fi.ModTime().Before(since) {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) {
@@ -374,7 +393,7 @@ func (w *watcher) ring(b box) ringState {
 		return wait
 	}
 	sn := w.seen[fmt.Sprintf("%s.%d", b.addr(), st.Gen)]
-	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.closed) {
+	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return wait
 	}
 	if _, ok := a.Attention(screen, harness.Window{}); ok {

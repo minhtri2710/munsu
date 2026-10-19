@@ -139,6 +139,8 @@ func TestResolve(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			// A stopped task under tasks/.done is not live.
+			os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700)
 			for _, id := range tc.tasks {
 				f.mustStart(id)
 			}
