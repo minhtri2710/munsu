@@ -333,7 +333,8 @@ func TestRoundLifecycle(t *testing.T) {
 }
 
 // TestHandinRefusals: one blocking and one nearest valid row per hand-in check. A refusal is
-// recorded once, tells the seat, and logs nothing on later passes.
+// recorded once, tells the seat, and logs nothing on later passes. A "*" in a result splits
+// the wanted prefix from text the result must contain.
 func TestHandinRefusals(t *testing.T) {
 	done := func(f *fixture, seat string, h task.Handin) {
 		store.WriteYAML(f.path("t1", "seats", seat, "rw", "done"), h)
@@ -387,7 +388,22 @@ func TestHandinRefusals(t *testing.T) {
 			f.handInAs("tr", "helper-1")
 			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
 			return "helper-1"
-		}, "refused: hand-in "},
+		}, "refused: hand-in *does not appear to be a git repository); commit, then run munsu done again"},
+		{"worker sha is the round's", func(f *fixture) string {
+			f.start("tr", "trio")
+			sha := f.handInAs("tr", "soldier-1")
+			f.w.files()
+			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
+			return "helper-1"
+		}, "duplicate"},
+		{"worker with a new commit", func(f *fixture) string {
+			f.start("tr", "trio")
+			f.handInAs("tr", "soldier-1")
+			f.w.files()
+			f.clock = f.clock.Add(time.Second)
+			f.handInAs("tr", "helper-1")
+			return "helper-1"
+		}, "ok"},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", maxBody+1)})
@@ -422,7 +438,8 @@ func TestHandinRefusals(t *testing.T) {
 			f.w.files()
 			f.w.files()
 			rs := f.handins(id, s)
-			if len(rs) != 1 || !strings.HasPrefix(rs[0], tc.result) || len(f.logs) != 0 {
+			pre, has, _ := strings.Cut(tc.result, "*")
+			if len(rs) != 1 || !strings.HasPrefix(rs[0], pre) || !strings.Contains(rs[0], has) || len(f.logs) != 0 {
 				t.Fatalf("results %v, want %q; logs %v", rs, tc.result, f.logs)
 			}
 			if s == "soldier-1" {
@@ -430,7 +447,7 @@ func TestHandinRefusals(t *testing.T) {
 					t.Fatalf("round file %v", err)
 				}
 			}
-			if refused := slices.ContainsFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, "refused_"+id+"_"+s+"_") }); refused == (tc.result == "ok") {
+			if refused := slices.ContainsFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, "refused_"+id+"_"+s+"_") }); refused != strings.HasPrefix(tc.result, "refused") {
 				t.Fatalf("seat inbox %v", f.inbox(id, s))
 			}
 		})
@@ -641,7 +658,8 @@ func TestRequestRefusals(t *testing.T) {
 }
 
 // TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
-// brief, and a spawn that task.Spawn refuses answers refused with its reason.
+// brief, and a spawn that task.Spawn refuses answers refused with its reason. A seat that is
+// recorded but fails to start answers spawned with the error, since it respawns on resume.
 func TestSpawnRequest(t *testing.T) {
 	f := newFixture(t)
 	f.start("boss", "stand")
@@ -660,6 +678,35 @@ func TestSpawnRequest(t *testing.T) {
 	}
 	if b := f.seat("boss", "captain-2").Brief; !strings.HasSuffix(f.read("boss", "seats", "captain-2", "brief.md"), "watch the docs\n") || b != f.path("boss", "seats", "captain-2", "brief.md") {
 		t.Fatalf("captain-2 brief %s", b)
+	}
+	f = newFixture(t)
+	f.start("boss", "stand")
+	os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
+	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+	f.w.files()
+	var c consumed
+	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
+	if !strings.HasPrefix(c.Result, "spawned boss/captain-2: ") || !strings.Contains(c.Result, "resume with munsu start boss") {
+		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
+	}
+}
+
+// TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
+// nothing.
+func TestManageVerb(t *testing.T) {
+	for _, tc := range []struct{ verb, err string }{
+		{"grow", "verb grow is not review, restart or stop"},
+		{"stop", ""},
+	} {
+		t.Run(tc.verb, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			err := f.w.manage("t1", "", manage{Verb: tc.verb})
+			_, gone := os.Stat(f.path("t1"))
+			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
+				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)
+			}
+		})
 	}
 }
 
