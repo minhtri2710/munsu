@@ -130,7 +130,7 @@ func (w *watcher) check(t *task.Task, from, to string) (box, string) {
 		if ok, why := t.Layout.Route(from, seat); !ok {
 			return box{}, why
 		}
-	} else if c, err := task.Load(w.e, id); from == "lead" || err != nil || c.Parent != t.ID+"/"+from {
+	} else if c, err := task.Load(w.e, id); err != nil || c.Parent != t.ID+"/"+from {
 		return box{}, fmt.Sprintf("%s does not lead task %s", from, id)
 	} else if r, err := c.Layout.SeatRole(seat); err != nil || c.Layout.Roles[r].Access != "write" {
 		return box{}, "a seat acting as a child's lead reaches only that child's writers"

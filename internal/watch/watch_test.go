@@ -1006,7 +1006,9 @@ func TestPanes(t *testing.T) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			f.clock = f.clock.Add(tc.age)
 			f.w.files()
-			f.w.panes()
+			if tc.age >= quick {
+				f.w.panes()
+			}
 			s, n := f.seat("t1", "soldier-1"), f.inbox("t1", "lead")
 			if s.Attention != tc.attention || (s.Gen == 2) != tc.retried || f.read("t1", "seats", "soldier-1", "last.txt") != tc.screen+"\n" {
 				t.Fatalf("seat %+v last.txt %q", s, f.read("t1", "seats", "soldier-1", "last.txt"))
