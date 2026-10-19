@@ -193,11 +193,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
 		} else if r.Access == "read" {
 			h.Result = w.verdict(t, s, req, h.Verdict)
+		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+			h.Result = "duplicate"
 		} else if !r.HandIn {
 			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
 			continue
-		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
-			h.Result = "duplicate"
 		} else {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
@@ -230,7 +230,8 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 	w.locked(id, func(t *task.Task) {
 		p := w.seatPath(t, s, "handin", req)
 		if err != nil {
-			why := fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s (%v); commit, then run munsu done again", h.Sha, id, s, err)
+			first, _, _ := strings.Cut(err.Error(), "\n")
+			why := fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s (%s); commit, then run munsu done again", h.Sha, id, s, first)
 			w.record(p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, key("refused", id, s, req), why)
 			return

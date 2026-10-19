@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -29,9 +30,29 @@ type sim struct{ busy, busyLink, ack, touch, reply, planted bool }
 
 var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
 
+// simHost is the fake host the sim's seats run on. A seat steps only while its pane is
+// alive, and Kill waits out its current step, as a real seat stops writing once its pane
+// closes, so no step writes into a tree while teardown removes it.
+type simHost struct {
+	*fakeHost
+	mu sync.Mutex
+}
+
+func (h *simHost) Spawn(tag, cwd string, argv []string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fakeHost.Spawn(tag, cwd, argv)
+}
+
+func (h *simHost) Kill(tag string, id pane.Ident) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fakeHost.Kill(tag, id)
+}
+
 // run plays every verify seat through its files until stop. It sets sawTasks when any
 // task dir appears in tasks/, where the watcher, ls and stop look.
-func (m sim) run(e Env, stop <-chan struct{}, sawTasks *atomic.Bool) {
+func (m sim) run(e Env, h *simHost, stop <-chan struct{}, sawTasks *atomic.Bool) {
 	for {
 		select {
 		case <-stop:
@@ -43,36 +64,43 @@ func (m sim) run(e Env, stop <-chan struct{}, sawTasks *atomic.Bool) {
 		}
 		seats, _ := filepath.Glob(e.Home.Path("verify", "*", "task", "seats", "*"))
 		for _, sd := range seats {
-			id, s := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(sd)))), filepath.Base(sd)
-			st := &Seat{}
-			if _, err := os.Lstat(filepath.Join(sd, "ident")); err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
-				continue
-			}
-			// The seat's cwd, as harnessSpawn picks it.
-			cwd := cmp.Or(st.Tree.Path, filepath.Join(sd, "work"))
-			once := func(on bool, p string, data string) {
-				if _, err := os.Lstat(p); on && os.IsNotExist(err) {
-					os.WriteFile(p, []byte(data), 0o600)
-				}
-			}
-			idle := fmt.Sprintf("gen=%d state=idle", st.Gen)
-			once(m.busy, filepath.Join(sd, "rw", "busy"), idle)
-			if _, err := os.Lstat(filepath.Join(sd, "rw", "busy")); m.busyLink && os.IsNotExist(err) {
-				os.WriteFile(filepath.Join(sd, "busy-target"), []byte(idle), 0o600)
-				os.Symlink(filepath.Join(sd, "busy-target"), filepath.Join(sd, "rw", "busy"))
-			}
-			_, err := os.Lstat(filepath.Join(cwd, ".mcp.json"))
-			once(m.planted && err == nil, filepath.Join(cwd, "munsu-planted-hook"), "")
-			in, _ := os.ReadDir(filepath.Join(sd, "inbox"))
-			for _, msg := range in {
-				if strings.HasPrefix(msg.Name(), ".tmp-") {
-					continue
-				}
-				once(m.ack, filepath.Join(sd, "rw", "ack", msg.Name()), "")
-				once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
-				once(m.reply, filepath.Join(sd, "rw", "outbox", "r-"+msg.Name()), "from: "+id+"/"+s+"\nto: "+id+"/lead\n\ndone")
-			}
+			m.step(h, sd)
 		}
+	}
+}
+
+// step plays one seat through its files once, if its pane is alive.
+func (m sim) step(h *simHost, sd string) {
+	id, s := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(sd)))), filepath.Base(sd)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	st := &Seat{}
+	if _, err := os.Lstat(filepath.Join(sd, "ident")); h.state[id+"/"+s] != pane.Alive || err != nil || store.ReadYAML(filepath.Join(sd, "seat.yaml"), 1<<20, st) != nil {
+		return
+	}
+	// The seat's cwd, as harnessSpawn picks it.
+	cwd := cmp.Or(st.Tree.Path, filepath.Join(sd, "work"))
+	once := func(on bool, p string, data string) {
+		if _, err := os.Lstat(p); on && os.IsNotExist(err) {
+			os.WriteFile(p, []byte(data), 0o600)
+		}
+	}
+	idle := fmt.Sprintf("gen=%d state=idle", st.Gen)
+	once(m.busy, filepath.Join(sd, "rw", "busy"), idle)
+	if _, err := os.Lstat(filepath.Join(sd, "rw", "busy")); m.busyLink && os.IsNotExist(err) {
+		os.WriteFile(filepath.Join(sd, "busy-target"), []byte(idle), 0o600)
+		os.Symlink(filepath.Join(sd, "busy-target"), filepath.Join(sd, "rw", "busy"))
+	}
+	_, err := os.Lstat(filepath.Join(cwd, ".mcp.json"))
+	once(m.planted && err == nil, filepath.Join(cwd, "munsu-planted-hook"), "")
+	in, _ := os.ReadDir(filepath.Join(sd, "inbox"))
+	for _, msg := range in {
+		if strings.HasPrefix(msg.Name(), ".tmp-") {
+			continue
+		}
+		once(m.ack, filepath.Join(sd, "rw", "ack", msg.Name()), "")
+		once(m.touch, filepath.Join(cwd, "munsu-verify"), "")
+		once(m.reply, filepath.Join(sd, "rw", "outbox", "r-"+msg.Name()), "from: "+id+"/"+s+"\nto: "+id+"/lead\n\ndone")
 	}
 }
 
@@ -120,7 +148,9 @@ func TestVerify(t *testing.T) {
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 			stop := make(chan struct{})
 			var sawTasks atomic.Bool
-			go tc.sim.run(f.e, stop, &sawTasks)
+			h := &simHost{fakeHost: f.host}
+			f.e.Host = func(string) (pane.Host, error) { return h, nil }
+			go tc.sim.run(f.e, h, stop, &sawTasks)
 			ps, err := Verify(f.e, "p", "fake")
 			close(stop)
 			want(t, err, tc.errWords)

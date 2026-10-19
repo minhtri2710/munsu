@@ -29,7 +29,8 @@ func (f *fixture) crew(limits string) {
 
 // TestSpawnRefusals holds one blocking row and its nearest valid row per §4 Dynamic spawning
 // limit. A refusal records and spawns nothing. With by "restart", the row restarts role (a
-// seat) instead: a retired dynamic seat comes back only if it fits max_seats again.
+// seat) instead: a retired dynamic seat comes back only if it fits max_seats again, and a
+// live one restarts even when full.
 func TestSpawnRefusals(t *testing.T) {
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
 	spawnAs := func(f *fixture, by string) {
@@ -65,6 +66,7 @@ func TestSpawnRefusals(t *testing.T) {
 		{"three-link chain records depth 3", "limits: {max_seats: 9, max_depth: 3}\n", func(f *fixture) { spawnWorker(f); spawnAs(f, "worker-2") }, "worker-3", "worker", "", "worker-4", 3},
 		{"restart of a retired seat when full", fit, func(f *fixture) { retire(f); spawnWorker(f) }, "restart", "worker-2", "4 seats fill max_seats 4", "", 0},
 		{"restart of a retired seat after a slot frees", fit, retire, "restart", "worker-2", "", "worker-2", 1},
+		{"restart of a live seat when full", fit, spawnWorker, "restart", "worker-2", "", "worker-2", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
