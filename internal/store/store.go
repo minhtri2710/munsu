@@ -2,6 +2,7 @@ package store
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -43,16 +44,9 @@ func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
 			os.Remove(f.Name())
 		}
 	}()
-	if _, err = f.Write(data); err != nil {
-		return err
-	}
-	if err = f.Chmod(perm); err != nil {
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
+	// Every step runs; on any error the deferred cleanup removes the temp file.
+	_, err = f.Write(data)
+	if err = cmp.Or(err, f.Chmod(perm), f.Sync(), f.Close()); err != nil {
 		return err
 	}
 	crashPoint()
@@ -65,10 +59,8 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil {
-		return nil, err
-	} else if !fi.Mode().IsRegular() {
-		return nil, fmt.Errorf("%s is not a regular file", path)
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		return nil, cmp.Or(err, fmt.Errorf("%s is not a regular file", path))
 	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
@@ -143,9 +135,7 @@ func LoadConfig(h Home) (*Config, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(c); err != nil && err != io.EOF {
+	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("%s: %w", h.Path("config.yaml"), err)
 	}
 	if c.MaxTasks == 0 {
@@ -155,29 +145,52 @@ func LoadConfig(h Home) (*Config, error) {
 }
 
 func SaveConfig(h Home, c *Config) error {
-	data, err := yaml.Marshal(c)
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return err
 	}
-	return WriteFile(h.Path("config.yaml"), data, 0o600)
+	return WriteYAML(h.Path("config.yaml"), c)
+}
+
+// DecodeYAML decodes data into v, refusing unknown fields. Empty data returns io.EOF.
+func DecodeYAML(data []byte, v any) error {
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	return dec.Decode(v)
+}
+
+// ReadYAML decodes the regular file at path, read without following links, into v.
+func ReadYAML(path string, max int64, v any) error {
+	data, err := ReadNoFollow(path, max)
+	if err == nil {
+		err = DecodeYAML(data, v)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func WriteYAML(path string, v any) error {
+	data, err := yaml.Marshal(v)
+	if err != nil {
+		return err
+	}
+	return WriteFile(path, data, 0o600)
 }
 
 // FilteredPATH drops empty and relative entries and any entry under a seat-writable root (§8).
 func FilteredPATH(path string, seatRoots []string) string {
 	var keep []string
 	for _, p := range filepath.SplitList(path) {
-		if !filepath.IsAbs(p) || under(filepath.Clean(p), seatRoots) {
-			continue
+		if filepath.IsAbs(p) && !Under(filepath.Clean(p), seatRoots) {
+			keep = append(keep, p)
 		}
-		keep = append(keep, p)
 	}
 	return strings.Join(keep, string(filepath.ListSeparator))
 }
 
-func under(p string, roots []string) bool {
+// Under reports whether p is one of roots or inside one.
+func Under(p string, roots []string) bool {
 	for _, r := range roots {
 		if rel, err := filepath.Rel(filepath.Clean(r), p); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return true

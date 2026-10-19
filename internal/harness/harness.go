@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -16,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	"go.yaml.in/yaml/v3"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 //go:embed builtin
@@ -82,9 +81,7 @@ func Load(name, userDir string) (*Adapter, error) {
 		return nil, err
 	}
 	a := &Adapter{}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(a); err != nil {
+	if err := store.DecodeYAML(data, a); err != nil {
 		return nil, fmt.Errorf("harness %s: %w", name, err)
 	}
 	if a.Name != name {

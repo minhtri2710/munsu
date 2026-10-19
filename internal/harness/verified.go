@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -9,7 +8,6 @@ import (
 	"os"
 
 	"github.com/minhtri2710/munsu/internal/store"
-	"go.yaml.in/yaml/v3"
 )
 
 // VerifiedRow is one live pass (§5 verified.yaml).
@@ -25,9 +23,7 @@ func LoadVerified(h store.Home) (*Verified, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(v); err != nil && err != io.EOF {
+	if err := store.DecodeYAML(data, v); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("%s: %w", h.Path("verified.yaml"), err)
 	}
 	return v, nil
@@ -55,14 +51,10 @@ func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 			rows = append(rows, r)
 		}
 	}
-	data, err := yaml.Marshal(&Verified{Rows: rows})
-	if err != nil {
-		return err
-	}
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return err
 	}
-	if err := store.WriteFile(h.Path("verified.yaml"), data, 0o600); err != nil {
+	if err := store.WriteYAML(h.Path("verified.yaml"), &Verified{Rows: rows}); err != nil {
 		return err
 	}
 	v.Rows = rows

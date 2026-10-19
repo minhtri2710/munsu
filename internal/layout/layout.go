@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"bytes"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -85,9 +85,7 @@ var (
 
 func Parse(data []byte) (*Layout, error) {
 	l := &Layout{}
-	dec := yaml.NewDecoder(bytes.NewReader(data))
-	dec.KnownFields(true)
-	if err := dec.Decode(l); err != nil {
+	if err := store.DecodeYAML(data, l); err != nil {
 		return nil, err
 	}
 	if l.Watch.ReviewTimeout == 0 {
