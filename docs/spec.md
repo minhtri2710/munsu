@@ -48,8 +48,8 @@ Seats run agents on untrusted input, so the core treats every seat as untrusted.
 trusted code that runs unfenced as the Human when the watcher or the lead runs them (§9).
 
 **The core guarantees these on its own:**
-- munsu reads seat files with `O_NOFOLLOW` and writes into seat dirs only by CreateTemp plus
-  rename.
+- munsu reads seat files with `O_NOFOLLOW`, refuses any that is not a regular file, and
+  writes into seat dirs only by CreateTemp plus rename.
 - Every request is validated against `layout.yaml`. Nothing is spawned or started from a
   seat's own process.
 - The seat env is an allowlist (§6), so the Human's credentials and harness markers never
@@ -245,7 +245,7 @@ worker branches from the primary.
 write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - One consumer validates every request:
   - the filename is a UUID;
-  - the file is opened with `O_NOFOLLOW`;
+  - the file is opened with `O_NOFOLLOW` and refused unless it is a regular file;
   - it is at most 64 KiB;
   - `KnownFields` parses it into the kind's struct;
   - the requester's grant is checked against `layout.yaml`.
@@ -870,6 +870,7 @@ Core:
 - `Words: Human, typed, 2026-10-19: "phần này thêm concil xem" (council 3/3 keep solo, council-review, supervisor-workers, council, fleet; 2/3 add scout; 3/3 skip p2p, pair)`:
   the built-in layouts.
 - `Words: Human, typed, 2026-10-19: "Không chặn"`: process environments stay readable.
+- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
 
 Plugin-owned records live in `plugins/github.md` and `plugins/fence-darwin.md`.
 

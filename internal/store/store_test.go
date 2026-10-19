@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -46,6 +47,12 @@ func TestReadNoFollow(t *testing.T) {
 	os.WriteFile(file, []byte("PASS"), 0o600)
 	link := filepath.Join(dir, "link")
 	os.Symlink(file, link)
+	done := filepath.Join(dir, "done")
+	os.WriteFile(done, []byte("PASS"), 0o600)
+	fifo := filepath.Join(dir, "busy")
+	if err := syscall.Mkfifo(fifo, 0o600); err != nil {
+		t.Fatal(err)
+	}
 
 	for _, tc := range []struct {
 		name, path string
@@ -54,11 +61,21 @@ func TestReadNoFollow(t *testing.T) {
 	}{
 		{"symlink refused", link, 64, "too many levels of symbolic links"},
 		{"regular file read", file, 64, ""},
+		{"fifo refused", fifo, 64, fifo + " is not a regular file"},
+		{"regular seat file read", done, 64, ""},
 		{"over cap refused", file, 3, "is over 3 bytes"},
 		{"at cap read", file, 4, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			data, err := ReadNoFollow(tc.path, tc.max)
+			var data []byte
+			var err error
+			read := make(chan struct{})
+			go func() { data, err = ReadNoFollow(tc.path, tc.max); close(read) }()
+			select {
+			case <-read:
+			case <-time.After(2 * time.Second):
+				t.Fatal("ReadNoFollow blocked")
+			}
 			if tc.refuse == "" {
 				if err != nil || string(data) != "PASS" {
 					t.Fatalf("got %q, %v", data, err)
@@ -151,6 +168,47 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 	}
 }
 
+func TestLockTasksRefusesNonDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		refuse   []error
+	}{
+		// Linux reports ENOTDIR for a symlink opened with O_NOFOLLOW|O_DIRECTORY; darwin, ELOOP.
+		{"symlink task refused", "link", []error{syscall.ELOOP, syscall.ENOTDIR}},
+		{"file task refused", "file", []error{syscall.ENOTDIR}},
+		{"directory task locks", "leaf", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Home{Root: t.TempDir()}
+			os.MkdirAll(h.Path("tasks", "root"), 0o700)
+			os.MkdirAll(h.Path("tasks", "leaf"), 0o700)
+			os.MkdirAll(h.Path("elsewhere"), 0o700)
+			os.Symlink(h.Path("elsewhere"), h.Path("tasks", "link"))
+			os.WriteFile(h.Path("tasks", "file"), nil, 0o600)
+			l, err := LockTasks(h, []string{"root", tc.id})
+			if tc.refuse == nil {
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.Unlock()
+				return
+			}
+			if err == nil {
+				l.Unlock()
+				t.Fatalf("LockTasks(root, %s) locked, want refused", tc.id)
+			}
+			if !slices.ContainsFunc(tc.refuse, func(e error) bool { return errors.Is(err, e) }) {
+				t.Fatalf("err %v, want one of %v", err, tc.refuse)
+			}
+			f, ok := flockNB(t, h.Path("tasks", "root"))
+			if !ok {
+				t.Fatal("root still locked after refusal")
+			}
+			f.Close()
+		})
+	}
+}
+
 func TestConfig(t *testing.T) {
 	h := Home{Root: filepath.Join(t.TempDir(), ".munsu")}
 	c, err := LoadConfig(h)
@@ -203,6 +261,8 @@ func TestFilteredPATH(t *testing.T) {
 		{"/h/.munsu/tasks/t/seats/w/rw:/usr/bin", "/usr/bin"},
 		{"/h/.munsu/trees/t-w/../../../usr/bin", "/h/.munsu/trees/t-w/../../../usr/bin"},
 		{"/h/.munsu/trees/t-wx/bin", "/h/.munsu/trees/t-wx/bin"},
+		{"/h/.munsu/trees:/usr/bin", "/h/.munsu/trees:/usr/bin"},
+		{"/h/.munsu/trees/t-w/..bin:/usr/bin", "/usr/bin"},
 		{"/h/.munsu/bin:/opt/bin", "/h/.munsu/bin:/opt/bin"},
 	} {
 		if got := FilteredPATH(tc.in, roots); got != tc.want {
