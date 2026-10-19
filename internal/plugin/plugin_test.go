@@ -113,6 +113,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `unknown project "nope"`},
 		{name: "known project allowed", plugin: "a", project: "p"},
 		{name: "core command collision refused", plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
+		{name: "dashboard command collision refused", plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x`,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
