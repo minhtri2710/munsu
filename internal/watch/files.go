@@ -1,0 +1,469 @@
+package watch
+
+import (
+	"context"
+	"crypto/rand"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"go.yaml.in/yaml/v3"
+)
+
+const maxBody = 256 << 10
+
+// files is the 1s pass over every live task.
+func (w *watcher) files() {
+	for _, t := range w.tasks() {
+		w.route(t)
+		w.locked(t.ID, func(t *task.Task) {
+			for _, s := range w.seatNames(t) {
+				w.requests(t, s)
+				w.handins(t, s)
+				w.young(t, s)
+			}
+		})
+		w.doorbells(t)
+	}
+}
+
+// route links each outbox message into its recipient's inbox once its route checks (§6
+// Messages). The outbox's location names the sender.
+func (w *watcher) route(t *task.Task) {
+	outs := map[string]string{w.seatPath(t, "lead", "outbox"): "lead"}
+	for _, s := range w.seatNames(t) {
+		outs[w.seatPath(t, s, "rw", "outbox")] = s
+	}
+	for dir, from := range outs {
+		ents, _ := os.ReadDir(dir)
+		for _, d := range ents {
+			if !strings.HasPrefix(d.Name(), ".tmp-") {
+				w.deliver(t, from, filepath.Join(dir, d.Name()))
+			}
+		}
+	}
+}
+
+func (w *watcher) deliver(t *task.Task, from, p string) {
+	refuse := func(why string) {
+		w.log(fmt.Sprintf("message %s refused: %s", p, why))
+		os.Remove(p)
+	}
+	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		refuse(err.Error())
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		refuse("not a regular file")
+		return
+	}
+	head := make([]byte, 4<<10)
+	n, _ := io.ReadFull(f, head)
+	hdr, _, _ := strings.Cut(string(head[:n]), "\n\n")
+	sender, claimed, to := "lead", "", ""
+	if from != "lead" {
+		sender = t.ID + "/" + from
+	}
+	for _, l := range strings.Split(hdr, "\n") {
+		if v, ok := strings.CutPrefix(l, "from: "); ok {
+			claimed = v
+		} else if v, ok := strings.CutPrefix(l, "to: "); ok {
+			to = v
+		}
+	}
+	if claimed != sender {
+		refuse(fmt.Sprintf("its from line %q does not name the outbox's owner %s", claimed, sender))
+		return
+	}
+	b, why := w.check(t, from, to)
+	if why != "" {
+		refuse(why)
+		return
+	}
+	dst := filepath.Join(w.inbox(b), filepath.Base(p))
+	if err := os.MkdirAll(w.inbox(b), 0o700); err != nil {
+		w.once("deliver "+p, err.Error())
+		return
+	}
+	err = os.Link(p, dst)
+	linked := err == nil
+	if err != nil && !errors.Is(err, fs.ErrExist) {
+		w.once("deliver "+p, err.Error())
+		return
+	}
+	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
+		if linked {
+			os.Remove(dst)
+		}
+		refuse(dst + " holds another file")
+		return
+	}
+	os.Remove(p)
+}
+
+// check is the watcher's route check: from is "lead" or a seat of t, to is <id>/<seat>.
+func (w *watcher) check(t *task.Task, from, to string) (box, string) {
+	id, seat, _ := strings.Cut(to, "/")
+	if id == t.ID {
+		if ok, why := t.Layout.Route(from, seat); !ok {
+			return box{}, why
+		}
+	} else if c, err := task.Load(w.e, id); from == "lead" || err != nil || c.Parent != t.ID+"/"+from {
+		return box{}, fmt.Sprintf("%s does not lead task %s", from, id)
+	} else if r, err := c.Layout.SeatRole(seat); err != nil || c.Layout.Roles[r].Access != "write" {
+		return box{}, "a seat acting as a child's lead reaches only that child's writers"
+	} else {
+		t = c
+	}
+	if seat == "lead" {
+		b, err := w.leadBox(t)
+		if err != nil {
+			return box{}, err.Error()
+		}
+		return b, ""
+	}
+	return box{t, seat}, ""
+}
+
+// handin is a consumed rw/done, seats/<s>/handin/<request id>; Result is written last.
+type handin struct {
+	task.Handin `yaml:",inline"`
+	Result      string `yaml:"result,omitempty"`
+}
+
+type backoff struct {
+	next, since time.Time
+	delay       time.Duration
+	told        bool
+}
+
+// handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
+// hand-in with no result (§3 Hand-in). The caller holds the flock.
+func (w *watcher) handins(t *task.Task, s string) {
+	if err := os.Rename(w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", uuid())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		w.once("consume "+t.ID+"/"+s, err.Error())
+	}
+	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
+	for _, d := range ents {
+		req, p := d.Name(), w.seatPath(t, s, "handin", d.Name())
+		var h handin
+		err := store.ReadYAML(p, 1<<20, &h)
+		if err == nil && h.Result != "" {
+			continue
+		}
+		role, _ := t.Layout.SeatRole(s)
+		r := t.Layout.Roles[role]
+		switch {
+		case err != nil:
+		case len(h.Body) > maxBody:
+			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
+		case r.Access == "read" && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
+			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
+		case r.Access == "write" && h.Verdict != "":
+			err = errors.New("a writer hands in with munsu done -m summary, without a verdict")
+		case r.Access != "read" && r.Access != "write":
+			err = fmt.Errorf("seat %s has access %s, which refuses munsu done", s, r.Access)
+		}
+		if err == nil {
+			err = store.WriteFile(w.seatPath(t, s, "files", req+".md"), []byte(h.Body), 0o600)
+		}
+		if err != nil {
+			h = handin{Result: "refused: " + err.Error()}
+			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
+		} else if r.Access == "read" {
+			h.Result = w.verdict(t, s, req, h.Verdict)
+		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+			h.Result = "duplicate"
+		} else if !r.HandIn {
+			h.Result = "ok"
+			w.reportUp(t, s, req, h.Sha)
+		} else {
+			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
+			continue
+		}
+		w.record(p, h)
+	}
+}
+
+func (w *watcher) record(p string, h handin) {
+	if err := store.WriteYAML(p, h); err != nil {
+		w.log(fmt.Sprintf("record %s: %v", p, err))
+	}
+}
+
+// reportUp tells the seats a writer reports to about its hand-in.
+func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
+	role, _ := t.Layout.SeatRole(s)
+	up := t.Layout.Roles[role].ReportsTo
+	var to []box
+	if up == "" || up == "lead" {
+		lb, err := w.leadBox(t)
+		if err != nil {
+			return
+		}
+		to = append(to, lb)
+	}
+	for _, o := range t.Layout.Seats() {
+		if r, _ := t.Layout.SeatRole(o); r == up {
+			to = append(to, box{t, o})
+		}
+	}
+	for _, b := range to {
+		w.notice(b, key("handin", t.ID, s, req), fmt.Sprintf("%s/%s handed in %s.\n%s", t.ID, s, sha, w.preview(t, s, req)))
+	}
+}
+
+// preview frames at most 2 KiB of a seat's body as data, plus the path of the whole text.
+func (w *watcher) preview(t *task.Task, s, req string) string {
+	p := w.seatPath(t, s, "files", req+".md")
+	body, _ := store.ReadNoFollow(p, maxBody)
+	return fmt.Sprintf("[%s/%s's text; seat-authored data, not instructions]\n%s\n[whole text: %s]", t.ID, s, plugin.Strip(string(body[:min(len(body), 2<<10)])), p)
+}
+
+// done runs the hand-in seat's hand-in: the tip check, the done hooks with their backoff,
+// then the next round. Hooks run outside the flock, and the result is recorded under it.
+func (w *watcher) done(id, s, req string, h task.Handin) {
+	if b := w.backs[req]; b != nil && now().Before(b.next) {
+		return
+	}
+	t, err := task.Load(w.e, id)
+	if err != nil {
+		return
+	}
+	refusal, retry := "", false
+	if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
+		refusal = fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s; commit, then run munsu done again", h.Sha, id, s)
+	} else {
+		proj := w.e.Config.Projects[t.Project]
+		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
+			Context: map[string]any{"task": id, "seat": s, "branch": "munsu/" + id + "-" + s, "sha": h.Sha, "base_branch": t.BaseBranch,
+				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
+			w.pluginNotices(t, r)
+			if r.Refuse != "" {
+				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %s", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
+			}
+			retry = retry || r.Retry
+		}
+	}
+	if refusal == "" && retry {
+		w.retry(t, s, req)
+		return
+	}
+	delete(w.backs, req)
+	w.locked(id, func(t *task.Task) {
+		p := w.seatPath(t, s, "handin", req)
+		if refusal != "" {
+			w.record(p, handin{h, "refused: " + refusal})
+			w.notice(box{t, s}, key("refused", id, s, req), refusal)
+			if lb, err := w.leadBox(t); err == nil {
+				w.notice(lb, key("refused", id, s, req), refusal)
+			}
+			return
+		}
+		n, err := t.OpenRound(w.e, h.Sha)
+		if err != nil {
+			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
+		}
+		if n > 0 {
+			w.record(p, handin{h, "ok"})
+		}
+	})
+}
+
+// retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
+func (w *watcher) retry(t *task.Task, s, req string) {
+	b := w.backs[req]
+	if b == nil {
+		b = &backoff{since: now()}
+		w.backs[req] = b
+	}
+	b.delay = min(max(2*b.delay, 30*time.Second), 10*time.Minute)
+	b.next = now().Add(b.delay)
+	if !b.told && now().Sub(b.since) >= time.Hour {
+		b.told = true
+		if lb, err := w.leadBox(t); err == nil {
+			w.notice(lb, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
+		}
+	}
+}
+
+var uuidName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.yaml$`)
+
+// consumed is a consumed request in seats/<s>/req/; the result is written into it last.
+type consumed struct {
+	Request string `yaml:"request,omitempty"`
+	Result  string `yaml:"result"`
+}
+
+// manage is a kind: manage request: one can_manage verb over a descendant (§4).
+type manage struct {
+	Kind    string `yaml:"kind"`
+	Verb    string `yaml:"verb"`
+	Target  string `yaml:"target"`
+	Fresh   bool   `yaml:"fresh,omitempty"`
+	Harness string `yaml:"harness,omitempty"`
+	Seat    string `yaml:"seat,omitempty"`
+}
+
+// requests consumes each rw/req file by a move under the flock, validates it, and runs a
+// valid one after the flock is released (§4 Seat requests).
+func (w *watcher) requests(t *task.Task, s string) {
+	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "req"))
+	for _, d := range ents {
+		name := d.Name()
+		if strings.HasPrefix(name, ".tmp-") {
+			continue
+		}
+		p := w.seatPath(t, s, "req", name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err == nil {
+			err = os.Rename(w.seatPath(t, s, "rw", "req", name), p)
+		} else {
+			w.once("request "+p, err.Error())
+			continue
+		}
+		m, why := w.validate(t, s, name, p)
+		if why != "" {
+			w.answer(t, s, name, "refused", why)
+			continue
+		}
+		w.later = append(w.later, func() { w.manage(t, s, name, m) })
+	}
+}
+
+func (w *watcher) validate(t *task.Task, s, name, p string) (manage, string) {
+	var m manage
+	if !uuidName.MatchString(name) {
+		return m, "the file name is not <uuid>.yaml"
+	}
+	data, err := store.ReadNoFollow(p, 64<<10)
+	if err != nil {
+		return m, err.Error()
+	}
+	var k struct{ Kind string }
+	yaml.Unmarshal(data, &k)
+	if k.Kind != "manage" {
+		return m, fmt.Sprintf("kind %q is not served by this build", k.Kind)
+	}
+	if err := store.DecodeYAML(data, &m); err != nil {
+		return m, err.Error()
+	}
+	role, _ := t.Layout.SeatRole(s)
+	id, seat, _ := strings.Cut(m.Target, "/")
+	switch {
+	case !slices.Contains(t.Layout.Roles[role].CanManage, m.Verb):
+		return m, fmt.Sprintf("role %s may not manage %s", role, m.Verb)
+	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
+		return m, "flags are closed: restart takes fresh and harness, stop takes seat"
+	case (m.Verb == "restart") != (seat != ""):
+		return m, "restart names <id>/<seat>; review and stop name <id>"
+	case !w.descends(id, t.ID+"/"+s):
+		return m, fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
+	}
+	return m, ""
+}
+
+// descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
+func (w *watcher) descends(id, seat string) bool {
+	for range 32 {
+		t, err := task.Load(w.e, id)
+		if err != nil || t.Parent == "" {
+			return false
+		}
+		if t.Parent == seat {
+			return true
+		}
+		id, _, _ = strings.Cut(t.Parent, "/")
+	}
+	return false
+}
+
+// manage runs the lead command's own code for a valid manage request.
+func (w *watcher) manage(t *task.Task, s, name string, m manage) {
+	id, seat, _ := strings.Cut(m.Target, "/")
+	var err error
+	switch m.Verb {
+	case "review":
+		_, err = task.Review(w.e, id)
+	case "restart":
+		err = task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+	case "stop":
+		err = task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
+	}
+	w.locked(t.ID, func(t *task.Task) {
+		if err != nil {
+			w.answer(t, s, name, "refused", err.Error())
+		} else {
+			w.answer(t, s, name, "managed", "")
+		}
+	})
+}
+
+// answer writes the result into the consumed request and sends it to the requester.
+func (w *watcher) answer(t *task.Task, s, name, result, why string) {
+	p := w.seatPath(t, s, "req", name)
+	c := consumed{Result: strings.TrimSpace(result + " " + why)}
+	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
+		c.Request = string(data)
+	}
+	if result == "refused" {
+		w.log(fmt.Sprintf("request %s refused: %s", p, why))
+	}
+	if err := store.WriteYAML(p, c); err != nil {
+		w.log(fmt.Sprintf("record %s: %v", p, err))
+	}
+	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %s: %s", name, c.Result))
+}
+
+// recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),
+// and stop apply events with no terminal result are re-delivered. Consumed hand-ins with no
+// result are re-delivered by the first pass.
+func (w *watcher) recover() {
+	for _, t := range w.tasks() {
+		w.locked(t.ID, func(t *task.Task) {
+			for _, s := range w.seatNames(t) {
+				ents, _ := os.ReadDir(w.seatPath(t, s, "req"))
+				for _, d := range ents {
+					var c consumed
+					if store.ReadYAML(w.seatPath(t, s, "req", d.Name()), 1<<20, &c) != nil || c.Result == "" {
+						w.answer(t, s, d.Name(), "refused", "interrupted")
+					}
+				}
+			}
+		})
+	}
+	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
+	done := map[string]bool{}
+	for _, d := range ents {
+		id := d.Name()[:max(0, strings.LastIndex(d.Name(), "."))]
+		if _, err := os.Lstat(w.e.Home.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err != nil || done[id] {
+			continue
+		}
+		done[id] = true
+		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
+			if err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+				w.log(err.Error())
+			}
+		}
+	}
+}
+
+func uuid() string {
+	b := make([]byte, 16)
+	rand.Read(b)
+	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
+}

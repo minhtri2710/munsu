@@ -61,7 +61,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
 		return nil, err
 	}
-	ctx, g := context.Background(), e.git(proj.Path, proj.CacheEnv)
+	ctx, g := context.Background(), e.Git(proj.Path, proj.CacheEnv)
 	if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
 			return nil, err
@@ -206,7 +206,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 		role, _, _ := t.role(seat)
 		name = t.defaultProvider(e, role)
 	}
-	if p, ok := worktree.Core(name, e.git("", proj.CacheEnv)); ok {
+	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
 		return name, p, nil
 	}
 	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {

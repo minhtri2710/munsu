@@ -113,7 +113,7 @@ func Stop(e Env, id string, o StopOpts) error {
 // reports it merged. A failed or quarantined check reads as not known merged.
 func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
-	g := e.git(proj.Path, proj.CacheEnv)
+	g := e.Git(proj.Path, proj.CacheEnv)
 	var open []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
@@ -123,7 +123,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		var tip string
 		_, err := os.Lstat(s.Tree.Path)
 		if s.Tree.Path != "" && err == nil {
-			tip, err = e.git(s.Tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+			tip, err = e.Git(s.Tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
 		} else if tip, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err != nil {
 			continue // the tree and the branch are both gone: no work is left
 		}
@@ -150,7 +150,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 	var trees []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
-		if err := t.kill(host, name); err != nil {
+		if err := t.Kill(host, name); err != nil {
 			return err
 		}
 		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && err == nil {
@@ -161,7 +161,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 		return err
 	}
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
-	g := e.git(proj.Path, proj.CacheEnv)
+	g := e.Git(proj.Path, proj.CacheEnv)
 	for name, s := range ss {
 		if _, err := os.Lstat(s.Tree.Path); s.Tree.Path != "" && err == nil {
 			_, p, err := t.provider(e, s.Provider, name)
@@ -298,10 +298,10 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err != nil {
 		return fmt.Errorf("pane host missing: %w", err)
 	}
-	if err := t.kill(host, name); err != nil {
+	if err := t.Kill(host, name); err != nil {
 		return err
 	}
-	s.Harness, s.Attention = cmp.Or(harn, s.Harness), ""
+	s.Harness, s.Attention, s.Retries = cmp.Or(harn, s.Harness), "", 0
 	if fresh {
 		s.Session = ""
 	}
