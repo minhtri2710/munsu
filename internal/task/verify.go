@@ -48,12 +48,13 @@ func (p Pass) OK() bool {
 	return len(p.Checks) == 4 && !slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK })
 }
 
-// Verify is munsu harness verify (§7). In a scratch repo carrying the harness's plant, it
-// spawns one seat of harness h per provider and level the project's layout resolves, runs
-// the four checks, and records each pass in verified.yaml.
+// Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
+// level the project's layout resolves, runs the four checks, and records each pass in
+// verified.yaml. Everything lives in verify/<id>/: the task, its trees, and a scratch repo
+// carrying the plant that stands in for the project's primary. No watcher takes part.
 func Verify(e Env, project, h string) ([]Pass, error) {
 	proj, ok := e.Config.Projects[project]
-	if !ok || proj.Path == "" {
+	if !ok {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", project)
 	}
 	a, err := harness.Load(h, e.Home.Path("harnesses"))
@@ -72,28 +73,31 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
 	}
-	repo, sha, err := scratchRepo(e, a)
-	if err != nil {
-		return nil, err
-	}
-	// The scratch repo stands in for the project's primary; levels and fences stay the project's.
+	b := make([]byte, 4)
+	rand.Read(b)
+	t := &Task{ID: "verify-" + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
+		BaseBranch: "main", Plugins: e.Plugins.Active(project), PluginData: map[string]any{}, Layout: l}
+	vdir := e.Home.Path("verify", t.ID)
+	t.dir = filepath.Join(vdir, "task")
+	repo := filepath.Join(vdir, "repo")
+	// The scratch repo is the primary; levels and fences stay the project's.
 	cfg := *e.Config
 	cfg.Projects = maps.Clone(cfg.Projects)
 	proj.Path, proj.Base = repo, "main"
 	cfg.Projects[project] = proj
-	e.Config, e.Task, e.Seat = &cfg, "", ""
+	e.Config = &cfg
 
-	b := make([]byte, 4)
-	rand.Read(b)
-	t := &Task{ID: "verify." + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
-		BaseBranch: "main", BaseSha: sha, Plugins: e.Plugins.Active(project), PluginData: map[string]any{}, Layout: l}
-	t.dir = e.Home.Path("tasks", t.ID)
-	// One role per provider and level, each with one seat of h.
+	// One role per provider and level, each with one seat of h. An access none role is
+	// verified as a writer, which gets a tree of the same provider.
 	roles, pairs := map[string]layout.Role{}, map[string][2]string{}
 	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 		r, p := l.Roles[name], [2]string{t.defaultProvider(e, name), t.level(e, name)}
-		if r.Access != "none" && !slices.Contains(slices.Collect(maps.Values(pairs)), p) {
-			roles[name], pairs[name] = layout.Role{Harness: layout.Names{h}, Count: 1, Access: r.Access, Args: r.Args, Worktree: r.Worktree, Fence: r.Fence}, p
+		if !slices.Contains(slices.Collect(maps.Values(pairs)), p) {
+			access := r.Access
+			if access == "none" {
+				access = "write"
+			}
+			roles[name], pairs[name] = layout.Role{Harness: layout.Names{h}, Count: 1, Access: access, Args: r.Args, Worktree: r.Worktree, Fence: r.Fence}, p
 		}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
@@ -102,35 +106,28 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
-	spawned := map[string]error{}
 	err = os.MkdirAll(t.dir, 0o700)
+	if err == nil {
+		t.BaseSha, err = scratchRepo(e, a, repo)
+	}
 	if err == nil {
 		err = t.write(verifyBrief, prompts)
 	}
 	if err == nil && len(t.Readers(1)) > 0 {
-		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s open\n", sha), 0o600)
+		err = store.WriteFile(filepath.Join(t.dir, "round"), fmt.Appendf(nil, "1 %s open\n", t.BaseSha), 0o600)
 	}
-	lk, lerr := store.LockTasks(e.Home, []string{t.ID})
-	for _, s := range seats {
-		if spawned[s] = cmp.Or(err, lerr); spawned[s] == nil {
-			spawned[s] = t.spawn(e, host, s, false)
-		}
-	}
-	if lerr == nil {
-		lk.Unlock()
-	}
-
 	var passes []Pass
 	for _, s := range seats {
+		serr := err
+		if serr == nil {
+			serr = t.spawn(e, host, s, false)
+		}
 		role, _, _ := t.role(s)
-		p := Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s}
-		p.Checks = t.checks(e, host, a, s, spawned[s])
-		passes = append(passes, p)
+		passes = append(passes, Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s, Checks: t.checks(host, a, s, serr)})
 	}
-	if err := t.discard(e, host); err != nil {
-		return passes, fmt.Errorf("%w; scratch repo %s kept; clean up with munsu stop %s --discard", err, repo, t.ID)
+	if err := t.discard(e, host, vdir); err != nil {
+		return passes, fmt.Errorf("verify teardown: %w; end the seats, then remove %s", err, vdir)
 	}
-	os.RemoveAll(repo)
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
 		return passes, err
@@ -149,32 +146,31 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	return passes, nil
 }
 
-// scratchRepo makes a one-commit repo holding a's plant and returns it and its sha.
-func scratchRepo(e Env, a *harness.Adapter) (repo, sha string, err error) {
-	if repo, err = os.MkdirTemp("", "munsu-verify-"); err != nil {
-		return "", "", err
+// scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
+// signing the Human's git config sets, and returns its sha.
+func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error) {
+	if err := os.Mkdir(repo, 0o700); err != nil {
+		return "", err
 	}
 	g, ctx := e.Git(repo, nil), context.Background()
 	err = os.WriteFile(filepath.Join(repo, "README"), []byte("munsu harness verify\n"), 0o644)
 	if err == nil && a.Isolate.Plant != "" {
 		err = a.Plant(repo)
 	}
-	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"},
-		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "commit", "-q", "-m", "verify"}, {"rev-parse", "HEAD"}} {
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-f", "-A"},
+		{"-c", "user.name=munsu", "-c", "user.email=munsu@localhost", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "verify"},
+		{"rev-parse", "HEAD"}} {
 		if err == nil {
 			sha, err = g.Run(ctx, args...)
 		}
 	}
-	if err != nil {
-		os.RemoveAll(repo)
-	}
-	return repo, sha, err
+	return sha, err
 }
 
 // checks runs the §7 checks on a spawned seat: its seat_probe hooks passed (spawn runs
 // them), it reaches idle with no attention code, a ring makes it read its inbox, touch a
 // file and reply, and no planted file ran.
-func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
+func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
 	if spawnErr != nil {
 		return []Check{{"seat_probe", false, spawnErr.Error()}}
 	}
@@ -189,27 +185,38 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 		cs = append(cs, c)
 		return c.OK
 	}
-	idle := waitFor(func() (bool, error) {
+	// alive reads the screen and fails on an attention code at any point, or an exit.
+	alive := func() error {
 		screen, _ = host.Read(t.tag(name), 50)
-		data, _ := os.ReadFile(t.seatDir(name, "rw", "busy"))
-		cur, _ := t.seat(name)
-		busy, ready := harness.ParseBusy(data, cur.Gen), a.Ready(screen)
-		if code, ok := a.Attention(screen, harness.Window{Hooked: busy != harness.Unknown, Ready: ready}); ok {
-			return false, fmt.Errorf("attention code %s", code)
+		if code, ok := a.Attention(screen, harness.Window{}); ok {
+			return fmt.Errorf("attention code %s", code)
 		}
 		if id, err := t.ident(name); err != nil || host.Alive(t.tag(name), id) == pane.Dead {
-			return false, errors.New("the seat exited")
+			return errors.New("the seat exited")
 		}
-		return busy == harness.Idle || ready, nil
+		return nil
+	}
+	idle := waitFor(func() (bool, error) {
+		if err := alive(); err != nil {
+			return false, err
+		}
+		data, _ := store.ReadNoFollow(t.seatDir(name, "rw", "busy"), 256)
+		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen), nil
 	})
 	if add("idle", idle) {
-		_, err := Send(e, t.tag(name), []byte(verifyAsk), false)
+		msg := NewUUID()
+		err := store.WriteFile(t.seatDir(name, "inbox", msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
+		if err == nil {
+			err = host.Ring(t.tag(name))
+		}
 		if err == nil {
 			err = waitFor(func() (bool, error) {
-				screen, _ = host.Read(t.tag(name), 50)
-				acks, _ := os.ReadDir(t.seatDir(name, "rw", "ack"))
+				if err := alive(); err != nil {
+					return false, err
+				}
+				_, acked := os.Lstat(t.seatDir(name, "rw", "ack", msg))
 				_, touched := os.Lstat(filepath.Join(s.Tree.Path, "munsu-verify"))
-				return len(acks) > 0 && touched == nil && t.replied(name), nil
+				return acked == nil && touched == nil && t.replied(name), nil
 			})
 		}
 		add("ring", err)
@@ -219,11 +226,11 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	return cs
 }
 
-// replied reports a message from the seat in the lead's inbox.
+// replied reports a message from the seat in its outbox.
 func (t *Task) replied(name string) bool {
-	ents, _ := os.ReadDir(t.seatDir("lead", "inbox"))
+	ents, _ := os.ReadDir(t.seatDir(name, "rw", "outbox"))
 	for _, d := range ents {
-		m := Message{Path: t.seatDir("lead", "inbox", d.Name())}
+		m := Message{Path: t.seatDir(name, "rw", "outbox", d.Name())}
 		if m.read() == nil && m.From == t.tag(name) {
 			return true
 		}
@@ -242,13 +249,8 @@ func waitFor(f func() (bool, error)) error {
 	}
 }
 
-// discard tears the verify task down and deletes it.
-func (t *Task) discard(e Env, host pane.Host) error {
-	lk, err := store.LockTasks(e.Home, []string{t.ID})
-	if err != nil {
-		return err
-	}
-	defer lk.Unlock()
+// discard tears the verify task's seats down, then removes vdir whole.
+func (t *Task) discard(e Env, host pane.Host, vdir string) error {
 	ss := map[string]*Seat{}
 	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
 	for _, d := range ents {
@@ -256,10 +258,7 @@ func (t *Task) discard(e Env, host pane.Host) error {
 			ss[d.Name()] = s
 		}
 	}
-	if err := t.teardown(e, host, ss); err != nil {
-		return err
-	}
-	return os.RemoveAll(t.dir)
+	return errors.Join(t.teardown(e, host, ss), os.RemoveAll(vdir))
 }
 
 // Evidence frames the bottom 12 lines of a seat's screen as stripped data.

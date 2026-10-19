@@ -76,13 +76,17 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		rand.Read(b)
 		s.Tmp = e.Home.Path("t", hex.EncodeToString(b))
 	}
-	for _, d := range []string{s.Tmp, t.seatDir(name, "rw", "outbox"), t.seatDir(name, "rw", "ack"), t.seatDir(name, "rw", "req"),
+	for _, d := range []string{t.seatDir(name, "rw", "outbox"), t.seatDir(name, "rw", "ack"), t.seatDir(name, "rw", "req"),
 		t.seatDir(name, "inbox"), t.seatDir(name, "handin"), t.seatDir(name, "req"), t.seatDir(name, "files"), t.seatDir("lead", "inbox")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return err
 		}
 	}
 	if err := t.tree(e, name, s); err != nil {
+		return err
+	}
+	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves none.
+	if err := os.MkdirAll(s.Tmp, 0o700); err != nil {
 		return err
 	}
 	if s.Resume = ran && s.Session != ""; !s.Resume {
@@ -117,6 +121,8 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		ic.WriteRoots = append(ic.WriteRoots, env[k])
 	}
 	others, _ := filepath.Glob(e.Home.Path("tasks", "*", "seats", "*"))
+	vs, _ := filepath.Glob(e.Home.Path("verify", "*", "task", "seats", "*"))
+	others = append(others, vs...)
 	for _, o := range t.seats() {
 		if d := t.seatDir(o); !slices.Contains(others, d) {
 			others = append(others, d)
@@ -187,7 +193,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 func (t *Task) tree(e Env, name string, s *Seat) error {
 	_, r, _ := t.role(name)
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
-	dest := e.Home.Path("trees", t.ID, name)
+	dest := filepath.Join(t.treesDir(e), name)
 	if r.Access == "none" {
 		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
 	}

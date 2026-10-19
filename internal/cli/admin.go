@@ -105,9 +105,9 @@ func (a *app) harnessCmd() *cobra.Command {
 
 func (a *app) verifyCmd() *cobra.Command {
 	var project string
-	c := &cobra.Command{Use: "verify <name> --project P", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
-		if err := a.ensure(a.e); err != nil {
-			return err
+	c := &cobra.Command{Use: "verify <name> [--project P]", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		if project == "" {
+			project, _, _ = a.repoProject()
 		}
 		ps, err := task.Verify(a.e, project, as[0])
 		if ps == nil {

@@ -183,7 +183,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 		os.RemoveAll(e.Home.Path("cache", t.ID, name))
 	}
 	os.Remove(e.Home.Path("cache", t.ID))
-	os.Remove(e.Home.Path("trees", t.ID))
+	os.Remove(t.treesDir(e))
 	return nil
 }
 

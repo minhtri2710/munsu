@@ -26,11 +26,16 @@ type fakeHost struct {
 	pid     int
 	lead    string
 	screen  []string
+	// exits makes every spawned seat read as dead.
+	exits bool
 }
 
 func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
 	f.spawned = append(f.spawned, tag)
 	f.state[tag] = pane.Alive
+	if f.exits {
+		f.state[tag] = pane.Dead
+	}
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
 		return &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
 	}

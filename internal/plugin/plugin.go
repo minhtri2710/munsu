@@ -67,7 +67,7 @@ type Host struct {
 }
 
 func Open(h store.Home, c *store.Config) *Host {
-	roots := []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
+	roots := []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache"), h.Path("verify")}
 	return &Host{h: h, c: c, path: store.FilteredPATH(os.Getenv("PATH"), roots), cache: map[[5]int64]string{}}
 }
 
