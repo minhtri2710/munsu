@@ -8,6 +8,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -98,7 +99,36 @@ func (a *app) harnessCmd() *cobra.Command {
 				return err
 			}
 			return a.show(as[0], map[string]any{"adapter": ad, "verified": rows})
-		}})
+		}},
+		a.verifyCmd())
+}
+
+func (a *app) verifyCmd() *cobra.Command {
+	var project string
+	c := &cobra.Command{Use: "verify <name> --project P", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		if err := a.ensure(a.e); err != nil {
+			return err
+		}
+		ps, err := task.Verify(a.e, project, as[0])
+		if ps == nil {
+			return err
+		}
+		a.emit(ps, func(w io.Writer) {
+			for _, p := range ps {
+				fmt.Fprintf(w, "%s %s %s/%s %s\n", bold.Render(p.Harness), p.Version, p.Provider, p.Level, dim.Render(p.Seat))
+				for _, c := range p.Checks {
+					mark := good.Render("pass")
+					if !c.OK {
+						mark = bad.Render("fail") + " " + plugin.Strip(c.Why)
+					}
+					fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
+				}
+			}
+		})
+		return err
+	}}
+	c.Flags().StringVar(&project, "project", "", "project name from config.yaml")
+	return c
 }
 
 func (a *app) pluginCmd() *cobra.Command {
