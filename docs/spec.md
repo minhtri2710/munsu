@@ -837,7 +837,7 @@ the council.
 
 | cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total | dashboard |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 1700 | 1300 | 700 | 200 | 925 | 400 | 800 | 200 | 7225 | 700 |
+| 1000 | 2350 | 1300 | 670 | 190 | 800 | 380 | 800 | 200 | 7690 | 700 |
 
 Plugin budgets live in their own specs.
 
@@ -864,6 +864,9 @@ Core:
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL)`: the core budget
   is 7225, rebalanced from 6600 by measured size (task 1700, pane 700, worktree 200, harness
   925, plugin 800, store 200).
+- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL, M2)`: the core
+  budget is 7690, the per-package median of the three votes (task 2350, pane 670, worktree 190,
+  harness 800, layout 380); harness verify lives in task.
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
