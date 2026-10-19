@@ -26,6 +26,9 @@ func TaskLine(label func(string) string, t Task) string {
 	if t.Unacked > 0 {
 		lead += warn.Render(fmt.Sprintf(" (%d unacked)", t.Unacked))
 	}
+	if t.FenceFloor != "" {
+		lead += "  fence floor " + t.FenceFloor
+	}
 	return fmt.Sprintf("%s  %s  %s  %s", bold.Render(t.ID), t.Layout, dim.Render(t.Project), lead)
 }
 

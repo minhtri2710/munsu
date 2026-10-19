@@ -180,6 +180,7 @@ func TestLines(t *testing.T) {
 		{TaskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
 		{TaskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
 		{TaskLine(label, Task{ID: "a"}), "general has no pane"},
+		{TaskLine(label, Task{ID: "a", Parent: "b/captain-1", FenceFloor: "strict"}), "general b/captain-1  fence floor strict"},
 		{RoundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc  " + good.Render("PASS")},
 		{RoundLine(Round{N: 2, Outcome: "STALLED"}), bad.Render("STALLED")},
 		{RoundLine(Round{N: 2, Outcome: "open"}), warn.Render("open")},

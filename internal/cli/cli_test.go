@@ -284,6 +284,25 @@ func TestSeatRequests(t *testing.T) {
 	}
 }
 
+// TestStopChildrenFlag: the lead's munsu stop reaches the live-children check and passes
+// --children through to it.
+func TestStopChildrenFlag(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	d := filepath.Join(r.home, ".munsu", "tasks", "kid")
+	l, _ := layout.Load("solo", "")
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
+	write(t, filepath.Join(d, "layout.yaml"), l)
+	for args, want := range map[string]string{
+		"stop fix.login":                 "task fix.login has live children kid; stop them too with --children stop",
+		"stop fix.login --children keep": "--children takes stop or reparent, not \\\"keep\\\"",
+	} {
+		if code := r.run(strings.Fields(args)...); code != 1 || !strings.Contains(r.err.String(), want) {
+			t.Errorf("%s: exit %d %s", args, code, r.err.String())
+		}
+	}
+}
+
 // spawnHost writes the ident exec-seat would write, so a lead spawn completes.
 type spawnHost struct {
 	pane.Host

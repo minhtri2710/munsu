@@ -209,6 +209,26 @@ func TestSquad(t *testing.T) {
 	}
 }
 
+// TestFleet: the fleet built-in is the §4 standing template: one access none captain that
+// starts children of the listed layouts and manages review and restart.
+func TestFleet(t *testing.T) {
+	l, err := Load("fleet", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Validate(facts{}); err != nil {
+		t.Fatal(err)
+	}
+	c, ch := l.Roles["captain"], l.Children
+	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []string{"review", "restart"}) ||
+		ch == nil || !slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) || ch.Max != 4 || ch.Depth != 1 {
+		t.Fatalf("fleet %+v children %+v", l, ch)
+	}
+	if p, err := Prompt(c.Prompt, t.TempDir()); err != nil || len(p) == 0 {
+		t.Fatalf("prompt %s: %v", c.Prompt, err)
+	}
+}
+
 func TestLoadUserOverride(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "solo.yaml"), []byte("name: mine\n"), 0o600); err != nil {
