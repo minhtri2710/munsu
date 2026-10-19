@@ -795,8 +795,9 @@ Plugins add their own commands, for example a forge plugin's `merge`. `exec-seat
 `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
 
-Dependencies: `cobra`, `charm.land/lipgloss/v2`, `golang.org/x/term` and
-`go.yaml.in/yaml/v3`.
+Dependencies: `cobra`, `charm.land/lipgloss/v2`, `charm.land/huh/v2` (the `init` prompts on a
+TTY), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
+`Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`.
 
 The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
 `refuse` path in a first-party plugin, carries a `Words:` trailer.

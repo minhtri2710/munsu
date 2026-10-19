@@ -273,7 +273,12 @@ func del(l []string, s string) []string {
 	return slices.DeleteFunc(l, func(e string) bool { return e == s })
 }
 
-type Status struct{ Name, Project, State, Cause string }
+type Status struct {
+	Name    string `json:"name"`
+	Project string `json:"project"`
+	State   string `json:"state"`
+	Cause   string `json:"cause,omitempty"`
+}
 
 func (p *Host) List() []Status {
 	var out []Status

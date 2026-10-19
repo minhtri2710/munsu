@@ -1,0 +1,54 @@
+{
+  "tasks": [
+    {
+      "id": "fix.login",
+      "project": "app",
+      "layout": "solo",
+      "lead": "lead:%1",
+      "unacked": 1,
+      "seats": [
+        {
+          "name": "reviewer-1.r1",
+          "role": "reviewer",
+          "harness": "pi",
+          "state": "dead",
+          "unacked": 0,
+          "level": "off",
+          "fenced": false
+        },
+        {
+          "name": "soldier-1",
+          "role": "soldier",
+          "harness": "claude",
+          "state": "alive",
+          "unacked": 0,
+          "level": "off",
+          "fenced": false
+        }
+      ],
+      "rounds": [
+        {
+          "n": 1,
+          "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "outcome": "PASS",
+          "reasons": [
+            {
+              "seat": "reviewer-1.r1",
+              "verdict": "PASS",
+              "text": "looks good",
+              "path": "$HOME/.munsu/tasks/fix.login/seats/reviewer-1.r1/files/req1.md"
+            }
+          ]
+        }
+      ],
+      "plugins": [
+        {
+          "name": "acme",
+          "state": "not in config",
+          "drift": "not active now; the snapshot still runs it"
+        }
+      ]
+    }
+  ],
+  "unconfined": true
+}

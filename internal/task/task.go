@@ -40,14 +40,14 @@ func (e Env) warn(s string) {
 	}
 }
 
-// roots are the home dirs that hold seat-writable paths.
-func (e Env) roots() []string {
+// Roots are the home dirs that hold seat-writable paths.
+func (e Env) Roots() []string {
 	h := e.Home
 	return []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache")}
 }
 
 func (e Env) Git(dir string, strip []string) worktree.Git {
-	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.roots()}
+	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.Roots()}
 }
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
@@ -216,7 +216,7 @@ func (t *Task) seats() []string {
 	return s
 }
 
-func newUUID() string {
+func NewUUID() string {
 	b := make([]byte, 16)
 	rand.Read(b)
 	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80

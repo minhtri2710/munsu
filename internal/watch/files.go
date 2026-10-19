@@ -2,7 +2,6 @@ package watch
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -154,7 +153,7 @@ type backoff struct {
 // handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
 // hand-in with no result (§3 Hand-in). The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
-	if err := os.Rename(w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", uuid())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Rename(w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once("consume "+t.ID+"/"+s, err.Error())
 	}
 	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
@@ -459,11 +458,4 @@ func (w *watcher) recover() {
 			}
 		}
 	}
-}
-
-func uuid() string {
-	b := make([]byte, 16)
-	rand.Read(b)
-	b[6], b[8] = b[6]&0x0f|0x40, b[8]&0x3f|0x80
-	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
