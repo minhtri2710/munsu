@@ -278,14 +278,19 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
+	if rd, ok := t.openRound(); r.Access == "read" && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
+		return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
+	}
+	// Restart only respawns a recorded seat: never lead, an index past the role's count, or
+	// a seat that never spawned.
 	s, err := t.seat(name)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if !slices.Contains(t.seats(), name) || errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%s/%s is not a spawned seat; list the seats with munsu ls %s", id, name, id)
+	}
+	if err != nil {
 		return err
 	}
 	if r.Access == "read" {
-		if rd, ok := t.openRound(); !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
-			return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
-		}
 		v, err := store.ReadNoFollow(t.seatDir(name, "verdict"), 1<<10)
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
@@ -301,12 +306,9 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err := t.kill(host, name); err != nil {
 		return err
 	}
-	s.Harness, s.Attention = cmp.Or(harn, s.Harness), ""
+	s.Harness, s.Attention, s.Retired = cmp.Or(harn, s.Harness), "", false
 	if fresh {
 		s.Session = ""
-	}
-	if err := os.MkdirAll(t.seatDir(name), 0o700); err != nil {
-		return err
 	}
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
