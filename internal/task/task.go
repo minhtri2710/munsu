@@ -241,7 +241,7 @@ func (t *Task) seats() []string {
 	return s
 }
 
-// kids lists the live tasks whose parent is seat of t, or any seat of t when seat is "".
+// kids lists t's live children; with seat set, only that seat's.
 func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	ts, err := List(e)
 	var out []*Task
@@ -253,7 +253,6 @@ func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	return out, err
 }
 
-// ancestors returns t, its parent and so on up to the root task.
 func (t *Task) ancestors(e Env) ([]*Task, error) {
 	chain := []*Task{t}
 	for range 32 {

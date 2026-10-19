@@ -294,7 +294,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	for args, want := range map[string]string{
-		"stop fix.login":                 "task fix.login has live children kid; stop them too with --children stop",
+		"stop fix.login":                 "fix.login has live children kid; stop them too with --children stop",
 		"stop fix.login --children keep": "--children takes stop or reparent, not \\\"keep\\\"",
 	} {
 		if code := r.run(strings.Fields(args)...); code != 1 || !strings.Contains(r.err.String(), want) {

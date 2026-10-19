@@ -24,8 +24,7 @@ import (
 type StartOpts struct {
 	ID, Brief, Layout, Project string
 	DryRun                     bool
-	// parent and floor are set by Child: the requesting seat and its reported level.
-	parent, floor string
+	parent, floor              string // set by Child
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
@@ -172,8 +171,8 @@ func (t *Task) write(b string, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock. A standing task then resumes its live
-// children depth-first, each under its own flock, taken after this ancestor's.
+// resume is §5 Recovery 1-5 under the task flock; a standing task then resumes its children
+// depth-first, taking their flocks after its own.
 func resume(e Env, id string) (*Task, error) {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
@@ -211,11 +210,7 @@ func resume(e Env, id string) (*Task, error) {
 	return t, errors.Join(errs...)
 }
 
-// Child is a kind: start request from seat by ("<task>/<seat>") (§4 Starting a child). An
-// existing id that descends from by is resumed. Otherwise the requester's layout must list the
-// layout and project in children:, the root's tree must have room under children.max, the home
-// under max_tasks, and the new depth must not pass any ancestor's children.depth. The child
-// records by as its parent and the requester's level as its fence_floor (§9 Levels).
+// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -247,11 +242,11 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	}
 	depth := 0
 	for i, a := range chain {
-		if d := cmp.Or(a.children().Depth, 1); i == 0 || d < depth {
+		if d := cmp.Or(cmp.Or(a.Layout.Children, &layout.Children{}).Depth, 1); i == 0 || d < depth {
 			depth = d
 		}
 	}
-	ch := p.children()
+	ch := cmp.Or(p.Layout.Children, &layout.Children{})
 	o.Project = cmp.Or(o.Project, p.Project)
 	projects := ch.Projects
 	if len(projects) == 0 {
@@ -275,14 +270,6 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	}
 	o.parent, o.floor = by, s.Wrap.Level
 	return Start(e, o)
-}
-
-// children returns the layout's children: block, or the defaults when it has none.
-func (t *Task) children() layout.Children {
-	if t.Layout.Children == nil {
-		return layout.Children{}
-	}
-	return *t.Layout.Children
 }
 
 // adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then

@@ -14,8 +14,7 @@ import (
 )
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
-// there first from a clone tree. A managed review runs only after STALLED or once the head has
-// moved past the last round's sha, or the base sha before any round, so it never re-rolls a FAIL.
+// there first from a clone tree. A managed review never re-rolls a FAIL (§2).
 func Review(e Env, id string, managed bool) (int, error) {
 	if err := checkID(id); err != nil {
 		return 0, err

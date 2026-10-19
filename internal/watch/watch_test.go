@@ -587,7 +587,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, nil, ""},
 		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "field discard not found", false, nil, ""},
 		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "field children not found", false, nil, ""},
-		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "task kid has live children gk", false, nil, ""},
+		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
 		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "a managed review runs only after STALLED or a new hand-in commit", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},

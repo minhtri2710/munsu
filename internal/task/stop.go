@@ -21,10 +21,24 @@ import (
 )
 
 type StopOpts struct {
-	Seat    string
-	Discard bool
-	// Children is "stop" or "reparent"; a task or seat with live children needs one.
-	Children string
+	Seat     string
+	Discard  bool
+	Children string // stop or reparent
+}
+
+// reparent hands child task id to the root pane lead, keeping its plugin_data and fence_floor.
+func reparent(e Env, id, lead string) error {
+	lk, err := store.LockTasks(e.Home, []string{id})
+	if err != nil {
+		return err
+	}
+	defer lk.Unlock()
+	k, err := Load(e, id)
+	if err != nil {
+		return err
+	}
+	k.Parent, k.Lead = "", lead
+	return k.save()
 }
 
 // pendingApply is tasks/.done/<id>.<seconds>/pending-apply.yaml: the stop apply calls with
@@ -38,9 +52,8 @@ type pendingApply struct {
 var cwdWait = 5 * time.Second
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
-// retries only the apply, and stopping a stopped task does nothing. Every check, on the task
-// and with --children stop on each child, runs before anything is touched (§4 Stopping with
-// children).
+// retries only the apply, and stopping a stopped task does nothing. Every check, children's
+// included, runs before anything is touched (§4 Stopping with children).
 func Stop(e Env, id string, o StopOpts) error {
 	if err := checkID(id); err != nil {
 		return err
@@ -55,8 +68,7 @@ func Stop(e Env, id string, o StopOpts) error {
 	return p.run(e)
 }
 
-// stopping is one checked stop: kids are the live children in its scope, and stops their own
-// checked stops under --children stop.
+// stopping is one checked stop; lead is the root pane that --children reparent hands kids to.
 type stopping struct {
 	t     *Task
 	o     StopOpts
@@ -64,6 +76,7 @@ type stopping struct {
 	ss    map[string]*Seat
 	kids  []*Task
 	stops []*stopping
+	lead  string
 }
 
 func planStop(e Env, id string, o StopOpts) (*stopping, error) {
@@ -118,6 +131,11 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 			p.stops = append(p.stops, kp)
 		}
 	case "reparent":
+		chain, err := t.ancestors(e)
+		if err != nil {
+			return nil, err
+		}
+		p.lead = chain[len(chain)-1].Lead
 	default:
 		return nil, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
@@ -129,7 +147,6 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	return p, nil
 }
 
-// childless refuses while the stop's scope has live children.
 func (p *stopping) childless() error {
 	if len(p.kids) == 0 {
 		return nil
@@ -138,15 +155,11 @@ func (p *stopping) childless() error {
 	for _, k := range p.kids {
 		ids = append(ids, k.ID)
 	}
-	what := "task " + p.t.ID
-	if p.o.Seat != "" {
-		what = "seat " + p.t.ID + "/" + p.o.Seat
-	}
-	return fmt.Errorf("%s has live children %s; stop them too with --children stop, or hand them to the root pane with --children reparent", what, strings.Join(ids, ", "))
+	return fmt.Errorf("%s has live children %s; stop them too with --children stop, or hand them to the root pane with --children reparent",
+		strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", "))
 }
 
-// run stops or reparents the children, then stops the task under its flock, after checking
-// that no child started meanwhile.
+// run re-checks for children under the flock, since one may have started after the plan.
 func (p *stopping) run(e Env) error {
 	for _, k := range p.stops {
 		if err := k.run(e); err != nil {
@@ -155,7 +168,7 @@ func (p *stopping) run(e Env) error {
 	}
 	if p.o.Children == "reparent" {
 		for _, k := range p.kids {
-			if err := p.t.reparent(e, k.ID); err != nil {
+			if err := reparent(e, k.ID, p.lead); err != nil {
 				return err
 			}
 		}
@@ -170,7 +183,7 @@ func (p *stopping) run(e Env) error {
 		return err
 	}
 	if err := p.childless(); err != nil {
-		return fmt.Errorf("a child started during the stop: %w", err)
+		return err
 	}
 	if err := t.teardown(e, p.host, ss); err != nil {
 		return err
@@ -192,26 +205,6 @@ func (p *stopping) run(e Env) error {
 	}
 	lk.Unlock()
 	return apply(e, t, done, pa)
-}
-
-// reparent makes the root pane the lead of child task id (§4 Stopping with children). Its
-// plugin_data and fence_floor stay as written.
-func (t *Task) reparent(e Env, id string) error {
-	chain, err := t.ancestors(e)
-	if err != nil {
-		return err
-	}
-	lk, err := store.LockTasks(e.Home, []string{id})
-	if err != nil {
-		return err
-	}
-	defer lk.Unlock()
-	k, err := Load(e, id)
-	if err != nil {
-		return err
-	}
-	k.Parent, k.Lead = "", chain[len(chain)-1].Lead
-	return k.save()
 }
 
 // merged refuses while a writer's work is not in the base branch, unless a stop check hook

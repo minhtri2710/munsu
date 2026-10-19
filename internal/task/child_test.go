@@ -176,7 +176,7 @@ func TestStopChildren(t *testing.T) {
 		check func(f *fixture)
 	}{
 		{"live child without --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{} },
-			"task boss has live children kid; stop them too with --children stop, or hand them to the root pane with --children reparent", []string{"boss", "kid"}, nil},
+			"boss has live children kid; stop them too with --children stop, or hand them to the root pane with --children reparent", []string{"boss", "kid"}, nil},
 		{"no live child", func(f *fixture) (string, StopOpts) { return "kid", StopOpts{} }, "", []string{"boss"}, nil},
 		{"unknown --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{Children: "keep"} },
 			`--children takes stop or reparent, not "keep"`, []string{"boss", "kid"}, nil},
@@ -208,7 +208,7 @@ func TestStopChildren(t *testing.T) {
 			Spawn(f.e, "boss", "captain", "", "lead")
 			f.kid("boss/captain-2", "k2", "duo")
 			return "boss", StopOpts{Seat: "captain-2"}
-		}, "seat boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
+		}, "boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
 		{"--seat whose seat has no child", func(f *fixture) (string, StopOpts) {
 			Spawn(f.e, "boss", "captain", "", "lead")
 			return "boss", StopOpts{Seat: "captain-2"}
@@ -272,7 +272,7 @@ func TestStopRaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.kid("boss/captain-1", "kid", "duo")
-	want(t, p.run(f.e), "a child started during the stop: task boss has live children kid")
+	want(t, p.run(f.e), "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
 	}
