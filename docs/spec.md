@@ -214,7 +214,7 @@ roles:
   sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
   soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md,
              worktree: clone}
-  reviewer: {harness: [codex, pi, claude], count: 3, access: read, prompt: reviewer.md}
+  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
 limits: {max_seats: 8, max_depth: 1}
 watch: {silent_after: 20m, review_timeout: 45m}
 ```
@@ -297,7 +297,7 @@ Review on a hand-in always uses the majority rule.
 
 **Standing tasks and child tasks.** Captains are a template built from `standing`,
 `can_start`, `can_manage`, `reports_to` and `labels`. No code path knows the words general,
-captain or soldier.
+captain, sergeant or soldier.
 - **Standing tasks.** `standing: true` means no hand-in and no rounds, running until `stop`.
   An `access: none` seat runs in its own `work/` dir, needs an `isolate` harness, refuses
   `done`, and is exempt from `silent`.
@@ -329,7 +329,7 @@ captain or soldier.
   - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
 - **Labels.** `labels:` in config renames roles for display. `init` writes
   `labels: {lead: general}`, so every home shows one general: the pane lead. The built-in role
-  names carry the rest of the rank theme (captain, soldier), in YAML only.
+  names carry the rest of the rank theme (captain, sergeant, soldier), in YAML only.
 
 ```yaml
 name: fleet
