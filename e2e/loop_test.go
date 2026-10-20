@@ -32,9 +32,12 @@ func TestLocalLoop(t *testing.T) {
 		if tip := r.git(r.repo, "rev-parse", branch); o != "PASS" || sha != tip {
 			t.Fatalf("round 1 %s at %s, branch tip %s\n%s", o, sha, tip, r.evidence())
 		}
-		if inbox := r.must("inbox"); !strings.Contains(inbox, sha) {
-			t.Fatalf("the lead's inbox does not name %s:\n%s", sha, inbox)
-		}
+		// The decide notice lands after the outcome, and each read acks what it prints.
+		var inbox string
+		r.waitFor("a lead notice naming "+sha, 30*time.Second, func() bool {
+			inbox += r.must("inbox")
+			return strings.Contains(inbox, sha)
+		})
 		for _, tc := range []struct {
 			name           string
 			merge, refused bool

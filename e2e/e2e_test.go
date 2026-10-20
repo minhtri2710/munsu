@@ -5,18 +5,20 @@ package e2e
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // runs holds one root per test. A root holds the munsu home, the repo, its remote, the
@@ -44,16 +46,16 @@ func run(m *testing.M) (int, error) {
 		return 0, err
 	}
 	for _, e := range ents {
-		if err := end(filepath.Join(runs, e.Name()), false); err != nil {
-			return 0, err
+		if err := end(filepath.Join(runs, e.Name())); err != nil {
+			fmt.Fprintln(os.Stderr, "e2e: left alone:", err)
 		}
 	}
 	dir, err := os.MkdirTemp(runs, "bin")
 	if err != nil {
 		return 0, err
 	}
-	defer end(dir, true)
-	if err := own(dir); err != nil {
+	defer end(dir)
+	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
 		return 0, err
 	}
 	built = filepath.Join(dir, "munsu")
@@ -63,68 +65,144 @@ func run(m *testing.M) (int, error) {
 	return m.Run(), nil
 }
 
-// own records this test process as root's owner, so a concurrent run leaves root alone.
-func own(root string) error {
-	id, err := pane.Probe(os.Getpid())
+// identFormat marks the one ident record the e2e writes: owner, server.
+const identFormat = "munsu-e2e-ident/1"
+
+type identRecord struct {
+	Format  string    `yaml:"format"`
+	PID     int       `yaml:"pid"`
+	Start   time.Time `yaml:"start"`
+	Program string    `yaml:"program"`
+}
+
+// record writes pid's identity to path; readIdent is its one parser.
+func record(path string, pid int) error {
+	id, err := pane.Probe(pid)
 	if err != nil {
 		return err
 	}
-	data, _ := json.Marshal(id)
-	return os.WriteFile(filepath.Join(root, "owner"), data, 0o600)
+	data, err := yaml.Marshal(identRecord{identFormat, id.PID, id.Start, id.Program})
+	if err != nil {
+		return err
+	}
+	return store.WriteFile(path, data, 0o600)
 }
 
-func owned(root string) bool {
-	var id pane.Ident
-	data, err := os.ReadFile(filepath.Join(root, "owner"))
-	if err != nil || json.Unmarshal(data, &id) != nil {
-		return false
+// readIdent refuses any other format and any missing field: such a record proves nothing
+// about a process.
+func readIdent(path string) (pane.Ident, error) {
+	var r identRecord
+	data, err := os.ReadFile(path)
+	if err == nil {
+		if err = store.DecodeYAML(data, &r); err != nil {
+			err = fmt.Errorf("%s: %w", path, err)
+		}
+	}
+	if err == nil && (r.Format != identFormat || r.PID <= 0 || r.Start.IsZero() || r.Program == "") {
+		err = fmt.Errorf("%s is not a complete %s record", path, identFormat)
+	}
+	return pane.Ident{PID: r.PID, Start: r.Start, Program: r.Program}, err
+}
+
+// state is Dead only when the recorded process is proven gone: no such pid, or the pid now
+// belongs to a process with another start time.
+func state(id pane.Ident) pane.State {
+	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
+		return pane.Unknown
 	}
 	got, err := pane.Probe(id.PID)
-	return err == nil && got.Start.Equal(id.Start) && got.Program == id.Program
+	switch {
+	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.Start.Equal(id.Start):
+		return pane.Dead
+	case err != nil:
+		return pane.Unknown
+	}
+	tok, name := strings.Fields(got.Program), filepath.Base(id.Program)
+	if got.Program == id.Program || len(tok) > 0 && filepath.Base(tok[0]) == name || len(tok) > 1 && filepath.Base(tok[1]) == name {
+		return pane.Alive
+	}
+	return pane.Unknown
 }
 
-// end kills every process whose command line names root (the pane server, the watcher and
-// the seats run from root/bin), then removes root. Without force it leaves a root whose
-// owner still runs, and anything without an owner file, which no rig made.
-func end(root string, force bool) error {
-	if _, err := os.Lstat(filepath.Join(root, "owner")); err != nil || !force && owned(root) {
-		return nil
-	}
-	out, err := exec.Command("ps", "-ax", "-ww", "-o", "pid=,command=").Output()
+// end ends a root only once its owner record proves the root is this run's to end: the
+// owner is this test process, or is gone. It kills each recorded process that still runs
+// (the pane server, the watcher, the seats), waits until each is gone, and removes the
+// owner record last. Anything unproven is left alone and returned as an error.
+func end(root string) error {
+	owner, err := readIdent(filepath.Join(root, "owner"))
 	if err != nil {
 		return err
 	}
-	for _, l := range strings.Split(string(out), "\n") {
-		f := strings.Fields(l)
-		if len(f) > 1 && (strings.Contains(l, root+"/") || strings.Contains(l, "/private"+root+"/")) {
-			if pid, _ := strconv.Atoi(f[0]); pid != os.Getpid() {
-				syscall.Kill(pid, syscall.SIGKILL)
+	if owner.PID != os.Getpid() && state(owner) != pane.Dead {
+		return fmt.Errorf("%s: owner pid %d is not proven gone", root, owner.PID)
+	}
+	var ids []pane.Ident
+	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
+		ids = append(ids, id)
+	}
+	h := filepath.Join(root, "h", ".munsu")
+	var beat struct{ Ident pane.Ident }
+	if data, err := os.ReadFile(filepath.Join(h, "watch.beat")); err == nil && yaml.Unmarshal(data, &beat) == nil {
+		ids = append(ids, beat.Ident)
+	}
+	seats, _ := filepath.Glob(filepath.Join(h, "tasks", "*", "seats", "*", "ident"))
+	for _, p := range seats {
+		var id pane.Ident
+		if data, err := os.ReadFile(p); err == nil && yaml.Unmarshal(data, &id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	for _, id := range ids {
+		if state(id) == pane.Alive {
+			syscall.Kill(id.PID, syscall.SIGKILL)
+		}
+	}
+	for _, id := range ids {
+		for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(end) {
+				return fmt.Errorf("%s: pid %d did not exit", root, id.PID)
+			}
+		}
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Name() != "owner" {
+			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+				return err
 			}
 		}
 	}
 	return os.RemoveAll(root)
 }
 
-// hosts runs f once per pane host. A missing host is skipped as UNVERIFIED, never passed,
-// and fails the run when MUNSU_E2E_HOSTS names it.
+// hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
-	claimed := strings.Split(os.Getenv("MUNSU_E2E_HOSTS"), ",")
 	for _, h := range []string{"herdr", "tmux"} {
 		t.Run(h, func(t *testing.T) {
-			why := ""
-			if _, err := exec.LookPath(h); err != nil {
-				why = h + " is not on PATH"
-			} else if h == "tmux" {
-				why = "the e2e has no tmux rig yet"
-			}
-			if why != "" && slices.Contains(claimed, h) {
-				t.Fatalf("MUNSU_E2E_HOSTS names %s, but %s", h, why)
-			}
-			if why != "" {
-				t.Skipf("UNVERIFIED on %s: %s, so nothing here ran on %s", h, why, h)
-			}
+			present(t, h)
 			f(t, newRig(t))
 		})
+	}
+}
+
+// present skips the test as UNVERIFIED when host h is missing, never passing it, and fails
+// it instead where h is claimed: named in MUNSU_E2E_HOSTS, or HERDR_ENV=1 for herdr.
+func present(t *testing.T, h string) {
+	why := ""
+	if _, err := exec.LookPath(h); err != nil {
+		why = h + " is not on PATH"
+	} else if h == "tmux" {
+		why = "the e2e has no tmux rig yet"
+	}
+	claimed := slices.ContainsFunc(strings.Split(os.Getenv("MUNSU_E2E_HOSTS"), ","), func(c string) bool { return strings.TrimSpace(c) == h })
+	if why != "" && (claimed || h == "herdr" && os.Getenv("HERDR_ENV") == "1") {
+		t.Fatalf("%s is claimed, but %s", h, why)
+	}
+	if why != "" {
+		t.Skipf("UNVERIFIED on %s: %s, so nothing here ran on %s", h, why, h)
 	}
 }
 
@@ -134,38 +212,10 @@ type rig struct {
 	env              []string
 }
 
-// newRig makes a root holding a munsu home with the fake harness verified, project app on a
-// one-commit repo with a bare remote, and a private herdr server with a lead pane.
+// newRig makes a herdr rig whose munsu home has the fake harness verified and project app
+// on a one-commit repo with a bare remote.
 func newRig(t *testing.T) *rig {
-	root, err := os.MkdirTemp(runs, "")
-	if err == nil {
-		// Resolved, so the repo path matches the git toplevel munsu compares it with.
-		root, err = filepath.EvalSymlinks(root)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := own(root); err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if err := end(root, true); err != nil {
-			t.Errorf("end %s: %v", root, err)
-		}
-	})
-	r := &rig{t: t, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
-	bin := r.path("bin")
-	herdr, _ := exec.LookPath("herdr")
-	fake, err := os.ReadFile("testdata/fake")
-	for _, err := range []error{err, os.MkdirAll(bin, 0o700), os.MkdirAll(r.repo, 0o700), os.Link(built, filepath.Join(bin, "munsu")),
-		os.WriteFile(filepath.Join(bin, "fake"), fake, 0o755), os.Symlink(herdr, filepath.Join(bin, "herdr"))} {
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	r.env = []string{"HOME=" + r.home, "PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"),
-		"LOGNAME=" + os.Getenv("USER"), "SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8",
-		"HERDR_SOCKET_PATH=" + r.path("h", ".config", "herdr", "herdr.sock")}
+	r := herdrRig(t)
 	r.write("h/.gitconfig", "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
 	r.write("repo/README", "e2e\n")
 	r.git(r.root, "init", "-q", "--bare", "remote.git")
@@ -186,8 +236,42 @@ projects:
 		}
 		r.write("h/.munsu/"+f, string(data))
 	}
-	r.server()
 	r.must("harness", "verify", "fake", "--project", "app")
+	return r
+}
+
+// herdrRig makes a root holding the binaries and a private herdr server with a lead pane.
+func herdrRig(t *testing.T) *rig {
+	root, err := os.MkdirTemp(runs, "")
+	if err == nil {
+		// Resolved, so the repo path matches the git toplevel munsu compares it with.
+		root, err = filepath.EvalSymlinks(root)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := end(root); err != nil {
+			t.Errorf("end %s: %v", root, err)
+		}
+	})
+	r := &rig{t: t, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
+	bin := r.path("bin")
+	herdr, _ := exec.LookPath("herdr")
+	fake, err := os.ReadFile("testdata/fake")
+	for _, err := range []error{err, os.MkdirAll(bin, 0o700), os.MkdirAll(r.home, 0o700), os.MkdirAll(r.repo, 0o700), os.Link(built, filepath.Join(bin, "munsu")),
+		os.WriteFile(filepath.Join(bin, "fake"), fake, 0o755), os.Symlink(herdr, filepath.Join(bin, "herdr"))} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.env = []string{"HOME=" + r.home, "PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"),
+		"LOGNAME=" + os.Getenv("USER"), "SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8",
+		"HERDR_SOCKET_PATH=" + r.path("h", ".config", "herdr", "herdr.sock")}
+	r.server()
 	return r
 }
 
@@ -201,6 +285,9 @@ func (r *rig) server() {
 		r.t.Fatal(err)
 	}
 	go c.Wait()
+	if err := record(r.path("server"), c.Process.Pid); err != nil {
+		r.t.Fatal(err)
+	}
 	r.waitFor("the herdr server socket", 10*time.Second, func() bool {
 		_, err := os.Stat(r.path("h", ".config", "herdr", "herdr.sock"))
 		return err == nil
