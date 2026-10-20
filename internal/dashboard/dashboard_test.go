@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -14,6 +15,7 @@ import (
 	"unsafe"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -46,7 +48,7 @@ func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " +
 // newRig builds the model on snap and lands its first fetch, as Init does.
 func newRig(t *testing.T, snap Snapshot) *rig {
 	r := &rig{snap: snap}
-	r.m = &model{w: 80, h: 24, d: Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
+	r.m = newModel(Deps{Home: store.Home{Root: t.TempDir()}, Labels: map[string]string{"lead": "general"},
 		Snapshot: func(id, seat string) (Snapshot, error) {
 			s := r.snap
 			if seat != "" && r.screenErr {
@@ -63,13 +65,13 @@ func newRig(t *testing.T, snap Snapshot) *rig {
 				return errors.New(args[0] + " refused")
 			}
 			return nil
-		}}}
+		}})
 	r.m.Update(r.m.Init()())
 	return r
 }
 
-func key(s string) tea.KeyPressMsg {
-	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "backspace": tea.KeyBackspace, "down": tea.KeyDown, "up": tea.KeyUp}
+func keyMsg(s string) tea.KeyPressMsg {
+	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "backspace": tea.KeyBackspace, "down": tea.KeyDown, "up": tea.KeyUp, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown}
 	if c, ok := codes[s]; ok {
 		return tea.KeyPressMsg{Code: c}
 	}
@@ -83,7 +85,7 @@ func key(s string) tea.KeyPressMsg {
 // as the program would.
 func (r *rig) press(keys ...string) {
 	for _, k := range keys {
-		_, c := r.m.Update(key(k))
+		_, c := r.m.Update(keyMsg(k))
 		if c == nil {
 			continue
 		}
@@ -121,8 +123,8 @@ func TestUpdate(t *testing.T) {
 			runs: [][]string{{"attach", "fix.login/reviewer-1.r1"}}, note: "attach refused"},
 		{name: "r reviews the seat's task", keys: []string{"j", "r"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
 		{name: "R restarts and shows the refusal", keys: []string{"R"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
-		{name: "s sends the typed text", keys: []string{"s", "h", "i", "x", "backspace", " ", "q", "enter"}, sel: "fix.login/soldier-1",
-			runs: [][]string{{"send", "fix.login/soldier-1", "hi q"}}, note: "sent to fix.login/soldier-1"},
+		{name: "s sends the typed text", keys: []string{"s", "h", "i", "x", "backspace", " ", "q", "j", "e", "n", "enter"}, sel: "fix.login/soldier-1",
+			runs: [][]string{{"send", "fix.login/soldier-1", "hi qjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1: h"},
 		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "stop fix.login/soldier-1? y stops it"},
@@ -164,8 +166,8 @@ func TestUpdate(t *testing.T) {
 func TestStaleScreen(t *testing.T) {
 	r := newRig(t, fixture())
 	tick := r.m.fetch()
-	_, first := r.m.Update(key("j"))
-	_, second := r.m.Update(key("j"))
+	_, first := r.m.Update(keyMsg("j"))
+	_, second := r.m.Update(keyMsg("j"))
 	r.m.Update(second())
 	r.m.Update(first())
 	r.m.Update(tick())
@@ -181,9 +183,9 @@ func TestLines(t *testing.T) {
 		{TaskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
 		{TaskLine(label, Task{ID: "a"}), "general has no pane"},
 		{TaskLine(label, Task{ID: "a", Parent: "b/captain-1", FenceFloor: "strict"}), "general b/captain-1  fence floor strict"},
-		{RoundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc  " + good.Render("PASS")},
-		{RoundLine(Round{N: 2, Outcome: "STALLED"}), bad.Render("STALLED")},
-		{RoundLine(Round{N: 2, Outcome: "open"}), warn.Render("open")},
+		{RoundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc  " + Good.Render("PASS")},
+		{RoundLine(Round{N: 2, Outcome: "STALLED"}), Bad.Render("STALLED")},
+		{RoundLine(Round{N: 2, Outcome: "open"}), Warn.Render("open")},
 	} {
 		if !strings.HasSuffix(tc.got, tc.want) {
 			t.Errorf("%q does not end in %q", tc.got, tc.want)
@@ -216,7 +218,7 @@ func TestStopNeedsY(t *testing.T) {
 func TestQuitAndSnapshotError(t *testing.T) {
 	for _, k := range []string{"q", "ctrl+c"} {
 		r := newRig(t, fixture())
-		if _, c := r.m.Update(key(k)); c == nil {
+		if _, c := r.m.Update(keyMsg(k)); c == nil {
 			t.Errorf("%s does not quit", k)
 		} else if _, ok := c().(tea.QuitMsg); !ok {
 			t.Errorf("%s does not quit", k)
@@ -226,6 +228,62 @@ func TestQuitAndSnapshotError(t *testing.T) {
 	r.m.d.Snapshot = func(string, string) (Snapshot, error) { return Snapshot{}, errors.New("home unreadable") }
 	if _, c := r.m.Update(r.m.fetch()()); r.m.err == nil || c == nil {
 		t.Error("a snapshot error does not end the dashboard")
+	}
+}
+
+// TestScreenScroll: the screen follows its end, pgup holds its place across a refresh, and a new
+// selection or pgdn to the end follows again.
+func TestScreenScroll(t *testing.T) {
+	r := newRig(t, fixture())
+	long := []string{}
+	for i := range 50 {
+		long = append(long, fmt.Sprint("line ", i))
+	}
+	r.m.screen = long
+	if frame(t, r.m); !r.m.scr.AtBottom() {
+		t.Error("a new screen does not show its end")
+	}
+	r.press("pgup")
+	frame(t, r.m)
+	up := r.m.scr.YOffset()
+	r.m.screen = append(long, "line 50")
+	if frame(t, r.m); r.m.scr.YOffset() != up || r.m.scr.AtBottom() {
+		t.Errorf("a refresh moved the scrolled screen from %d to %d", up, r.m.scr.YOffset())
+	}
+	r.press("pgdown", "pgdown", "pgdown", "pgdown", "pgdown")
+	r.m.screen = append(long, "line 50", "line 51")
+	if frame(t, r.m); !r.m.scr.AtBottom() {
+		t.Error("pgdn to the end does not follow again")
+	}
+	r.press("pgup", "j")
+	r.m.screen = long
+	if frame(t, r.m); !r.m.scr.AtBottom() {
+		t.Error("a new selection does not show its screen's end")
+	}
+}
+
+// TestClip: a cut line ends in an ellipsis in every pane and the title, and keeps what needs the
+// Human; an uncut one is left alone.
+func TestClip(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		w    int
+		want string
+	}{{"abcdef", 6, "abcdef"}, {"abcdef", 5, "abcd…"}, {"abcdef", 1, "…"}, {"abcdef", 0, ""}, {Bad.Render("abcdef"), 4, "abc…"}} {
+		if got := plain(clip(c.in, c.w)); got != c.want {
+			t.Errorf("clip(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+	snap := fixture()
+	snap.Tasks[0].Seats[0].State = "retired"
+	r := newRig(t, snap)
+	r.m.screen = []string{strings.Repeat("w", 200), "\tx\ttab"}
+	r.m.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
+	got := frame(t, r.m)
+	for _, want := range []string{"needs you: per…", "w… │", "◌ soldier-1  retired"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("40x14 frame lacks %q:\n%s", want, got)
+		}
 	}
 }
 
@@ -253,7 +311,7 @@ var ansi = regexp.MustCompile("\x1b\\[[0-9;:]*m")
 
 func plain(s string) string { return ansi.ReplaceAllString(s, "") }
 
-// frame checks a render is at most h lines of exactly w cells, ending in the footer when h >= 2.
+// frame checks a render is at most h lines of at most w cells, ending in the footer when h >= 2.
 func frame(t *testing.T, m *model) string {
 	t.Helper()
 	got := plain(m.render())
@@ -265,12 +323,21 @@ func frame(t *testing.T, m *model) string {
 	}
 	lines := strings.Split(got, "\n")
 	for i, l := range lines {
-		if w := len([]rune(l)); w != max(m.w, 0) || i >= m.h {
+		if w := lipgloss.Width(l); w > max(m.w, 0) || i >= m.h {
 			t.Errorf("%dx%d: line %d is %d wide: %q", m.w, m.h, i, w, l)
 		}
+		// a pane spans the full width, so each of its lines starts and ends on its border
+		if r := []rune(l); len(r) > 0 && strings.ContainsRune("╭│╰┏┃┗", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯┓┃┛", r[len(r)-1])) {
+			t.Errorf("%dx%d: line %d does not span its pane: %q", m.w, m.h, i, l)
+		}
 	}
-	if m.h >= 2 && lines[len(lines)-1] != plain(fit(m.footer(), max(m.w, 0))) {
-		t.Errorf("%dx%d: the footer is not the last line:\n%s", m.w, m.h, got)
+	if m.h >= 2 && m.w > 0 {
+		foot := strings.Split(plain(m.footer()), "\n")
+		for i, f := range foot {
+			if l := strings.TrimRight(lines[len(lines)-len(foot)+i], " "); l == "" && f != "" || !strings.HasPrefix(f, l) {
+				t.Errorf("%dx%d: the footer is not the last line:\n%s", m.w, m.h, got)
+			}
+		}
 	}
 	return got
 }
@@ -279,10 +346,11 @@ func frame(t *testing.T, m *model) string {
 // last seat selected, and an empty one; every frame fits.
 func TestAnySize(t *testing.T) {
 	sizes := [][2]int{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {3, 3}, {4, 4}, {80, 3}, {80, 5}, {80, 11}, {80, 17},
-		{150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
+		{8, 9}, {9, 10}, {150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
 	for _, snap := range []Snapshot{fixture(), {Tasks: []Task{}}} {
 		r := newRig(t, snap)
 		r.press("e", "n", "j", "j")
+		r.m.screen, r.m.events = []string{"\tx\ttab", strings.Repeat("w", 300)}, []string{"\tx"}
 		for _, s := range sizes {
 			r.m.Update(tea.WindowSizeMsg{Width: s[0], Height: s[1]})
 			frame(t, r.m)

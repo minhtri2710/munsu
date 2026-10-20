@@ -1,15 +1,15 @@
-munsu  0 tasks · 0 seats alive · 0 unacked · needs you 0                        
-╭─ Seats ──────────────────────────────────────────────────────────────────────╮
-│ no tasks; start one with munsu start <id> -m TEXT                            │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+ munsu   needs you 0  0 tasks  ● 0 alive
+┏━ Seats ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ no tasks; start one with munsu start <id> -m TEXT                            ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ╭─ Screen ─────────────────────────────────────────────────────────────────────╮
 │                                                                              │
 │                                                                              │
@@ -21,4 +21,4 @@ munsu  0 tasks · 0 seats alive · 0 unacked · needs you 0
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-j/k move  ⏎ attach  s send  r review  R restart  x stop  e/n panes  q quit      
+j/k move  ⏎ attach  s send  r review  R restart  x stop  e/n panes  q quit

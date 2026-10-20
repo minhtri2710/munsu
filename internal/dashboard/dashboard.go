@@ -11,6 +11,10 @@ import (
 	"syscall"
 	"time"
 
+	"charm.land/bubbles/v2/help"
+	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -86,8 +90,10 @@ type model struct {
 	events, notices []string
 	sel             string // the selected seat, <id>/<seat>
 	showEv, showNo  bool
-	asking          string  // the seat x asked to stop, until the next key
-	input           *string // the text being typed for s, nil when not typing
+	asking          string // the seat x asked to stop, until the next key
+	ti              textinput.Model
+	list, scr       viewport.Model
+	help            help.Model
 	note            string
 	w, h            int
 	err             error
@@ -113,11 +119,22 @@ type ran struct{ note string }
 
 // Run shows the dashboard until q.
 func Run(d Deps) error {
-	m, err := tea.NewProgram(&model{d: d, w: 80, h: 24}).Run()
+	m, err := tea.NewProgram(newModel(d)).Run()
 	if err != nil {
 		return err
 	}
 	return m.(*model).err
+}
+
+func newModel(d Deps) *model {
+	m := &model{d: d, w: 80, h: 24, ti: textinput.New(), list: viewport.New(), scr: viewport.New(), help: help.New()}
+	st := m.ti.Styles()
+	st.Cursor.Blink = false
+	m.ti.SetStyles(st)
+	m.help.ShortSeparator = "  "
+	m.help.Styles.ShortKey, m.help.Styles.FullKey = Bold, Bold
+	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = Dim, Dim
+	return m
 }
 
 func (m *model) Init() tea.Cmd { return m.fetch() }
@@ -231,6 +248,10 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case ran:
 		m.note = msg.note
+	case tea.PasteMsg:
+		var c tea.Cmd
+		m.ti, c = m.ti.Update(msg)
+		return m, c
 	case tea.KeyPressMsg:
 		return m, m.key(msg)
 	}
@@ -238,25 +259,25 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
-	if m.input != nil {
-		switch k.String() {
-		case "enter":
-			text, to := *m.input, m.sel
-			m.input = nil
+	if m.ti.Focused() {
+		switch {
+		case key.Matches(k, keys.Submit):
+			text, to := m.ti.Value(), m.sel
+			m.ti.Blur()
+			m.ti.Reset()
 			return m.do("sent to "+to, "send", to, text)
-		case "esc":
-			m.input = nil
-		case "backspace":
-			r := []rune(*m.input)
-			*m.input = string(r[:max(0, len(r)-1)])
-		default:
-			*m.input += k.Text
+		case key.Matches(k, keys.Cancel):
+			m.ti.Blur()
+			m.ti.Reset()
+			return nil
 		}
-		return nil
+		var c tea.Cmd
+		m.ti, c = m.ti.Update(k)
+		return c
 	}
 	if ask := m.asking; ask != "" {
 		m.asking, m.note = "", ""
-		if k.String() == "y" {
+		if key.Matches(k, keys.Yes) {
 			id, seat, _ := strings.Cut(ask, "/")
 			return m.do(ask+" stopped", "stop", id, "--seat", seat)
 		}
@@ -264,23 +285,27 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	}
 	m.note = ""
 	id, _, _ := strings.Cut(m.sel, "/")
-	switch k.String() {
-	case "q", "ctrl+c":
+	switch {
+	case key.Matches(k, keys.Quit):
 		return tea.Quit
-	case "j", "down":
+	case key.Matches(k, keys.Down):
 		return m.move(1)
-	case "k", "up":
+	case key.Matches(k, keys.Up):
 		return m.move(-1)
-	case "e":
+	case key.Matches(k, keys.PageUp):
+		m.scr.PageUp()
+	case key.Matches(k, keys.PageDown):
+		m.scr.PageDown()
+	case key.Matches(k, keys.Events):
 		m.showEv = !m.showEv
-	case "n":
+	case key.Matches(k, keys.Notices):
 		m.showNo = !m.showNo
 	}
 	if m.sel == "" {
 		return nil
 	}
-	switch k.String() {
-	case "enter":
+	switch {
+	case key.Matches(k, keys.Attach):
 		sel := m.sel
 		return tea.Exec(execFn(func() error { return m.d.Run("attach", sel) }), func(err error) tea.Msg {
 			if err != nil {
@@ -288,13 +313,14 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			}
 			return ran{}
 		})
-	case "s":
-		m.input = new(string)
-	case "r":
+	case key.Matches(k, keys.Send):
+		m.ti.Prompt = "send to " + m.sel + ": "
+		return m.ti.Focus()
+	case key.Matches(k, keys.Review):
 		return m.do(id+" review opened", "review", id)
-	case "R":
+	case key.Matches(k, keys.Restart):
 		return m.do(m.sel+" restarted", "restart", m.sel)
-	case "x":
+	case key.Matches(k, keys.Stop):
 		m.asking = m.sel
 	}
 	return nil
@@ -302,13 +328,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 
 // seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
 func seatsOf(s Snapshot) []string {
-	var out []string
-	for _, r := range rows(s, func(r string) string { return r }) {
-		if r.seat != "" {
-			out = append(out, r.seat)
-		}
-	}
-	return out
+	_, seats, _ := grow(func(r string) string { return r }, s)
+	return seats
 }
 
 // move changes the selection and reads the new seat's screen at once.
@@ -320,6 +341,7 @@ func (m *model) move(d int) tea.Cmd {
 	}
 	sel := seats[min(max(i+d, 0), len(seats)-1)]
 	m.sel, m.screen = sel, nil
+	m.scr.GotoBottom()
 	return func() tea.Msg { return screened{sel, m.read(sel)} }
 }
 

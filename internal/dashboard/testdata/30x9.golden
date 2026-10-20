@@ -1,9 +1,9 @@
-munsu  2 tasks · 2 seats alive
-╭─ Seats ────────────────────╮
-│ ▌     soldier-1  soldier   │
-╰────────────────────────────╯
-╭─ Screen fix.child/soldier-1╮
+ munsu   needs you 1  unconfi…
+┏━ Seats 3/3 ━━━━━━━━━━━━━━━━┓
+┃     └── ✕ soldier-1  dead… ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+╭─ Screen fix.child/soldier…─╮
 │ $ go test ./...            │
 │ ok  fix.child/soldier-1    │
 ╰────────────────────────────╯
-j/k move  ⏎ attach  s send  r 
+j/k move  ⏎ attach  s send …

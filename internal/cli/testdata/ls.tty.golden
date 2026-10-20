@@ -1,6 +1,6 @@
 fix.login  solo  app  general lead:%1 (1 unacked)
-├── reviewer-1.r1  reviewer  pi  dead  fence off
-├── soldier-1  soldier  claude  alive  fence off unfenced
+├── ✕ reviewer-1.r1  dead  reviewer  pi  fence off
+├── ● soldier-1  unfenced  soldier  claude  fence off
 ├── round 1  aaaaaaaaaaaa  PASS
 │   └── reviewer-1.r1 PASS: looks good
 └── plugin acme not in config; not active now; the snapshot still runs it
