@@ -1,0 +1,21 @@
+name: omp
+version_cmd: [omp, --version]
+command: [omp]
+session_new: [--session-dir, "{dir:0}/sessions"]
+session_resume: [--session-dir, "{dir:0}/sessions", --continue]
+session_dir: "{dir:0}/sessions"
+approval: [--auto-approve]
+deny_tools: [--config, "{asset:omp-deny.yml}"]
+isolate:
+  argv: [--no-extensions, --no-skills, --no-rules, --config, "{asset:omp-isolate.yml}"]
+  plant: "{asset:omp-plant/}"
+args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
+prompt_arg: [--, "{prompt}"]
+env: {OMP_SKIP_SETUP: "1"}
+composer: {border: "", pending: []}
+attention:
+  session_not_found: ["not found."]
+  resume_menu: ["Move (re-root) it into the current directory?"]
+config_dir:
+  - {env: PI_CODING_AGENT_DIR, from: "~/.omp/agent",
+     link: [agent.db, config.yml, models.yml, AGENTS.md, extensions, skills]}

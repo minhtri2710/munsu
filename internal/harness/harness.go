@@ -34,6 +34,7 @@ type Adapter struct {
 	Command       []string
 	SessionNew    []string `yaml:"session_new"`
 	SessionResume []string `yaml:"session_resume"`
+	SessionDir    string   `yaml:"session_dir"`
 	Approval      []string
 	DenyTools     []string `yaml:"deny_tools"`
 	Isolate       Isolate

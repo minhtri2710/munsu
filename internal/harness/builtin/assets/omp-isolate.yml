@@ -1,0 +1,7 @@
+mcp:
+  enableProjectConfig: false
+startup:
+  checkUpdate: false
+disabledProviders: [native, claude, claude-md, claude-plugins, codex, cursor, gemini, opencode, github,
+                    windsurf, cline, vscode, mcp-json, agents, agents-md, agent-plugins, omp-plugins,
+                    skillshare, ssh-json, custom-context]

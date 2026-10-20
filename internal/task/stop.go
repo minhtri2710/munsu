@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -404,6 +405,17 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
 			return fmt.Errorf("reader %s is absent, and absence is final; open a new round with munsu review %s", name, id)
 		}
+	}
+	// A resume refusal comes before the kill.
+	sp := t.harnessSpawn(name, s)
+	_, ierr := t.ident(name)
+	sp.Resume = !fresh && ierr == nil && s.Session != ""
+	a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Path("harnesses"))
+	if err == nil {
+		err = a.Resumable(sp)
+	}
+	if err != nil {
+		return t.resumeErr(name, err)
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {

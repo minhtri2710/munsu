@@ -257,6 +257,19 @@ func TestRestartRefusals(t *testing.T) {
 		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
 			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
 		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
+		{"resume with no session file", "soldier-1", "", withSessionDir(""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"resume with a session file", "soldier-1", "", withSessionDir("s.jsonl"), ""},
+		{"seat with no session to resume, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
+			withSessionDir("")(f, tk)
+			s, _ := tk.seat("soldier-1")
+			s.Session = ""
+			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+		}, ""},
+		{"seat that never ran, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
+			withSessionDir("")(f, tk)
+			os.Remove(tk.seatDir("soldier-1", "ident"))
+			f.host.state["t1/soldier-1"] = pane.Dead
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -298,11 +311,17 @@ func TestRestartRefusals(t *testing.T) {
 }
 
 // TestRestartSession: a restart resumes the session with the restart line and clears
-// attention and the fresh-retry count; --fresh starts a new session.
+// attention and the fresh-retry count; --fresh starts a new session, with no session file.
 func TestRestartSession(t *testing.T) {
 	for _, fresh := range []bool{false, true} {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
+		// A resume needs the session file; --fresh never looks for one.
+		file := "s.jsonl"
+		if fresh {
+			file = ""
+		}
+		withSessionDir(file)(f, tk)
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.Retries = "trust_gate", 2
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
