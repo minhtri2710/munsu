@@ -917,7 +917,7 @@ Spec approval:
 **Standing rulings.**
 - **Council:**
   - a platform with no isolation plugin is unfenced by opt-in;
-  - merge is Human-only;
+  - merge is Human-only (amended for munsu's own PRs, below);
   - auto review runs on each new hand-in sha;
   - the repo stays private until M4.
 - **Human:**
@@ -927,7 +927,12 @@ Spec approval:
   - adapter files, pane and provider interfaces, and the file protocol (superseded by the
     architecture words);
   - per-seat caches with the GOPROXY seed;
-  - doorbell delivery.
+  - doorbell delivery;
+  - `Words: Human, typed, 2026-10-20: "Duyệt + cho tự merge sau này"`: the agent merges a
+    munsu PR itself once an independent reviewer has passed that exact head and the local lanes
+    pass. If either is missing, it asks. This amends the council's "merge is Human-only" for
+    munsu's own PRs; §3 Integrate is unchanged. Spec content, new refusals and scope stay with
+    the Human, who may revoke this at any time.
 - **Lead decision 2026-10-19:** built-in plugins carry no pin. It reverses the lead's rev 7
   pin; nothing is refused, so it needs no words.
 - **Where councils split, the safer side won:**
