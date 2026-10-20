@@ -866,13 +866,14 @@ the council.
 
 The 2026-10-20 cells hold the measured code, rounded up to ten:
 
-- **cli, 1000 to 1040.** M2's spawn, child-task and council commands and their `ls` columns.
-- **watch, 1300 to 1510.** M2's seat requests (spawn, start, manage) take about 170 lines
-  and synthesis councils about 90; the repeated code is removed.
-- **pane, 670 to 680.** The herdr workspace record (§8).
+- **cli, 1000 to 1040.** It was 1012 when M1 closed; M2's spawn and child tasks added 30.
+- **watch, 1300 to 1510.** It was 1434 when M1 closed. M2 added 139: councils 97, spawning 34,
+  council stop 19, less 11 from standing. The lead ring path (28) and repeated code (38) are
+  removed.
+- **pane, 670 to 680.** The herdr workspace record (§8) added 80.
 - **core total, 7690 to 7740.** The measured core, below the sum of its cells, so growth in
   one package is paid for in another.
-- **dashboard, 700 to 710.** The lipgloss drawing the Human asked for.
+- **dashboard, 700 to 710.** The lipgloss drawing the Human asked for added 142.
 
 `go test -run TestBudget -v .` prints the report and fails on an overrun of more than 25%.
 
