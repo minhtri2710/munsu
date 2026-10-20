@@ -53,8 +53,9 @@ type pendingApply struct {
 var cwdWait = 5 * time.Second
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
-// retries only the apply, and stopping a stopped task does nothing. Every check, children's
-// included, runs before anything is touched (§4 Stopping with children).
+// retries only the apply, and stopping a stopped task does nothing. The merged and identity
+// checks, children's included, run before anything is touched (§4 Stopping with children);
+// the cwd refusal follows the kills, per task, as §3 orders it.
 func Stop(e Env, id string, o StopOpts) error {
 	if err := checkID(id); err != nil {
 		return err
