@@ -8,11 +8,39 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"go.yaml.in/yaml/v3"
 )
 
-// TestEndProvesOwnership: end removes a root, killing the server it recorded, only when its
-// owner record proves the root is the run's to end. A record that is unreadable, in another
-// format or missing a field proves nothing, so the root and its server stay.
+// TestHostVerdict: a host that cannot run is UNVERIFIED, never a pass, and fails where it
+// is claimed.
+func TestHostVerdict(t *testing.T) {
+	for _, tc := range []struct {
+		name, host string
+		onPath     bool
+		hosts, env string
+		runs, fail bool
+	}{
+		{"herdr present", "herdr", true, "", "", true, false},
+		{"herdr missing, unclaimed", "herdr", false, "", "", false, false},
+		{"herdr missing, named", "herdr", false, "herdr", "", false, true},
+		{"herdr missing, named with spaces", "herdr", false, "tmux, herdr", "", false, true},
+		{"herdr missing, HERDR_ENV=1", "herdr", false, "", "1", false, true},
+		{"tmux present, no rig, unclaimed", "tmux", true, "", "", false, false},
+		{"tmux present, no rig, named", "tmux", true, "herdr,tmux", "", false, true},
+		{"tmux missing, HERDR_ENV=1 claims only herdr", "tmux", false, "", "1", false, false},
+	} {
+		why, fail := verdict(tc.host, tc.onPath, tc.hosts, tc.env)
+		if (why == "") != tc.runs || fail != tc.fail {
+			t.Errorf("%s: why %q, fail %v; want runs %v, fail %v", tc.name, why, fail, tc.runs, tc.fail)
+		}
+	}
+}
+
+// TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
+// recorded, only when its owner record proves the root is the run's to end. A record that
+// is unreadable, in another format or missing a field proves nothing, so all of it stays.
 func TestEndProvesOwnership(t *testing.T) {
 	sleep := func() (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
@@ -30,6 +58,24 @@ func TestEndProvesOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 		return read(p)
+	}
+	// munsuIdent writes pid the way munsu records it: a seat's ident names the harness, and
+	// watch.beat holds the full command line under ident.
+	munsuIdent := func(path string, pid int, beat bool) {
+		id, err := pane.Probe(pid)
+		var v any = pane.Ident{PID: id.PID, Start: id.Start, Program: "sleep"}
+		if beat {
+			v = map[string]any{"ident": id, "version": "e2e"}
+		}
+		data, merr := yaml.Marshal(v)
+		for _, err := range []error{err, merr, os.MkdirAll(filepath.Dir(path), 0o700)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	gone, exited := sleep()
 	goneRec := rec(gone.Process.Pid)
@@ -54,9 +100,13 @@ func TestEndProvesOwnership(t *testing.T) {
 	} {
 		root := t.TempDir()
 		srv, srvExited := sleep()
+		watcher, watcherExited := sleep()
+		seat, seatExited := sleep()
 		if err := record(filepath.Join(root, "server"), srv.Process.Pid); err != nil {
 			t.Fatal(err)
 		}
+		munsuIdent(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, true)
+		munsuIdent(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, false)
 		if tc.owner != "" {
 			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
 				t.Fatal(err)
@@ -68,14 +118,19 @@ func TestEndProvesOwnership(t *testing.T) {
 		if !tc.kept {
 			wait = 5 * time.Second
 		}
-		killed := false
-		select {
-		case <-srvExited:
-			killed = true
-		case <-time.After(wait):
-		}
-		if kept := err == nil; kept != tc.kept || killed == tc.kept {
-			t.Errorf("%s: root kept %v, server killed %v; want kept %v", tc.name, kept, killed, tc.kept)
+		for _, p := range []struct {
+			what   string
+			exited chan error
+		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}} {
+			killed := false
+			select {
+			case <-p.exited:
+				killed = true
+			case <-time.After(wait):
+			}
+			if kept := err == nil; kept != tc.kept || killed == tc.kept {
+				t.Errorf("%s: root kept %v, %s killed %v; want kept %v", tc.name, kept, p.what, killed, tc.kept)
+			}
 		}
 	}
 }
