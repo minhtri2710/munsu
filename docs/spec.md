@@ -101,6 +101,8 @@ Accepted exposures:
 - **Process environments.** Seats may read other processes' env through `ps`.
 - **Review.** It guards against honest error, not a hostile writer. A reader runs the
   writer's code, and isolation (§7) closes only the cheapest route.
+- **omp project plugins.** omp runs `<repo>/.omp/plugins` in every omp seat, readers
+  included, and nothing turns it off (§7).
 
 ## 3. Core loop
 
@@ -565,6 +567,9 @@ config_dir:
   false`); the live pass proves the tool is gone.
 - isolate adds `mcp.enableProjectConfig: false`, `disabledProviders` for the project-config
   discovery providers and `startup.checkUpdate: false`.
+- omp always loads the project's plugins (`<repo>/.omp/plugins`) and has no switch for it, so
+  a repo can run code in any omp seat, readers included. This is an accepted exposure (§2),
+  and the plant leaves that route out. (words: §12, "không cần siết")
 - busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes idle only when the agent will
   not continue.
 - attention: `session_not_found` "not found.", `resume_menu` "Move (re-root) it into the
@@ -937,6 +942,9 @@ Core:
   the 2026-10-20 cells in §11.
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt cả 3 mục, kể cả refusal resume"`:
   the omp adapter in §7, its resume refusal, the `session_dir` key, and the §11 cli reason.
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-20: "không cần siết"`
+  (asked about omp's project plugins, which load in every seat and cannot be turned off): omp
+  runs in reader seats, with that route an accepted exposure (§2, §7).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
