@@ -343,8 +343,7 @@ func (w *watcher) unacked(b box) int {
 	return n
 }
 
-// ring rings b's pane behind the ring guards (§6). The lead pane is rung only when its
-// composer is proven empty, re-read just before ringing, and gets Notify otherwise.
+// ring rings b's pane behind the ring guards (§6). The lead pane is never rung: it gets Notify.
 func (w *watcher) ring(b box) ringState {
 	t := b.t
 	host, err := w.e.Host(t.Host)
@@ -355,16 +354,7 @@ func (w *watcher) ring(b box) ringState {
 		if t.Lead == "" {
 			return wait
 		}
-		empty := func() bool {
-			screen, err := host.Read(t.Lead, 50)
-			return err == nil && w.leadEmpty(t, screen)
-		}
-		if empty() && empty() {
-			err = host.Ring(t.Lead)
-		} else {
-			err = host.Notify(t.Lead, "munsu: unread messages for task "+t.ID+"; run munsu inbox")
-		}
-		if err != nil {
+		if host.Notify(t.Lead, "munsu: unread messages for task "+t.ID+"; run munsu inbox") != nil {
 			return dead
 		}
 		return rang
@@ -395,29 +385,15 @@ func (w *watcher) ring(b box) ringState {
 	if _, ok := a.Attention(screen, harness.Window{}); ok {
 		return wait
 	}
-	if _, pending := composer(a, screen); pending || host.Ring(b.addr()) != nil {
+	if pending(a, screen) || host.Ring(b.addr()) != nil {
 		return wait
 	}
 	return rang
 }
 
-// leadEmpty proves the lead's composer empty against any harness the task's layout names.
-func (w *watcher) leadEmpty(t *task.Task, screen []string) bool {
-	for _, r := range t.Layout.Roles {
-		for _, h := range r.Harness {
-			if a, err := harness.Load(h, w.e.Home.Path("harnesses")); err == nil {
-				if empty, _ := composer(a, screen); empty {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
-// composer reads the composer region, the bottom 12 lines below the last border line, against
-// the adapter's markers. Empty is proven only by an empty marker with no pending one.
-func composer(a *harness.Adapter, screen []string) (empty, pending bool) {
+// pending reads the composer region, the bottom 12 lines below the last border line, for the
+// adapter's pending markers.
+func pending(a *harness.Adapter, screen []string) bool {
 	region := screen[max(0, len(screen)-12):]
 	if c := a.Composer.Border; c != "" {
 		for i := len(region) - 1; i >= 0; i-- {
@@ -427,18 +403,14 @@ func composer(a *harness.Adapter, screen []string) (empty, pending bool) {
 			}
 		}
 	}
-	has := func(ms []string) bool {
-		for _, l := range region {
-			for _, m := range ms {
-				if m != "" && strings.Contains(l, m) {
-					return true
-				}
+	for _, l := range region {
+		for _, m := range a.Composer.Pending {
+			if m != "" && strings.Contains(l, m) {
+				return true
 			}
 		}
-		return false
 	}
-	pending = has(a.Composer.Pending)
-	return !pending && has(a.Composer.Empty), pending
+	return false
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the

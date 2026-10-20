@@ -62,7 +62,7 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
 ready: [READY]
-composer: {border: "---", empty: [EMPTY], pending: [PENDING]}
+composer: {border: "---", pending: [PENDING]}
 attention:
   trust_gate: ["TRUST?"]
   session_not_found: [NOSESSION]
@@ -942,8 +942,7 @@ func TestPluginNotices(t *testing.T) {
 }
 
 // TestRingGuards: no ring before the first hook state or ready marker, while an attention
-// marker shows, or while the composer is pending; the lead is rung only when its composer is
-// proven empty, and gets Notify otherwise.
+// marker shows, or while the composer is pending; the lead is never rung and gets Notify.
 func TestRingGuards(t *testing.T) {
 	for _, tc := range []struct {
 		row, seat, busy string
@@ -957,10 +956,9 @@ func TestRingGuards(t *testing.T) {
 		{"ready marker", "soldier-1", "", []string{"READY"}, 1, 0, nil, false},
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false},
 		{"composer pending", "soldier-1", "gen=1 state=idle", []string{"---", "PENDING"}, 0, 0, nil, false},
-		{"composer pending above the border", "soldier-1", "gen=1 state=idle", []string{"PENDING", "---", "EMPTY"}, 1, 0, nil, false},
+		{"composer pending above the border", "soldier-1", "gen=1 state=idle", []string{"PENDING", "---", "> "}, 1, 0, nil, false},
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false},
-		{"lead composer not proven empty", "lead", "", []string{"---", "typing"}, 0, 1, nil, false},
-		{"lead composer empty", "lead", "", []string{"---", "EMPTY"}, 1, 0, nil, false},
+		{"lead with an idle screen gets Notify", "lead", "", []string{"---", "> "}, 0, 1, nil, false},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false},
 	} {
