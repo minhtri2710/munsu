@@ -2,12 +2,14 @@ package task
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -31,6 +33,14 @@ type fakeHost struct {
 }
 
 func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
+	lf, err := os.Open(f.e.Home.Path("spawn.lock"))
+	if err == nil {
+		defer lf.Close()
+		err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	}
+	if !errors.Is(err, syscall.EWOULDBLOCK) {
+		return fmt.Errorf("spawn of %s outside spawn.lock: %v", tag, err)
+	}
 	f.spawned = append(f.spawned, tag)
 	f.state[tag] = pane.Alive
 	if f.exits {

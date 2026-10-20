@@ -257,7 +257,8 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err := os.Remove(t.seatDir(name, "ident")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	// First-time tmux session creation races across tasks, so spawns take a home-wide lock.
+	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
+	// record race across tasks and processes.
 	lf, err := os.OpenFile(e.Home.Path("spawn.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return err

@@ -270,6 +270,19 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 
 func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
 
+// Pending reads the composer region, the bottom 12 lines below the last border line, for the
+// adapter's pending markers.
+func (a *Adapter) Pending(screen []string) bool {
+	region := bottom(screen)
+	for i := len(region) - 1; i >= 0 && a.Composer.Border != ""; i-- {
+		if strings.Contains(region[i], a.Composer.Border) {
+			region = region[i+1:]
+			break
+		}
+	}
+	return anyMarker(region, a.Composer.Pending)
+}
+
 type Busy int
 
 const (

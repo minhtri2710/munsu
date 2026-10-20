@@ -601,6 +601,8 @@ Every call resolves the tag to a pane id first.
   labelled `munsu` without the record is never used or touched. A record that does not parse
   refuses every seat call, since it cannot say which workspace is munsu's; the Human removes
   it once no munsu seat runs.
+  Only a spawn writes the record, and every spawn holds `~/.munsu/spawn.lock`, so the
+  record is safe only while spawns stay serialized under that lock.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
@@ -860,7 +862,19 @@ the council.
 
 | cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total | dashboard |
 |---|---|---|---|---|---|---|---|---|---|---|
-| 1000 | 2350 | 1300 | 670 | 190 | 800 | 380 | 800 | 200 | 7690 | 700 |
+| 1040 | 2350 | 1510 | 680 | 190 | 800 | 380 | 800 | 200 | 7740 | 710 |
+
+The 2026-10-20 cells hold the measured code, rounded up to ten:
+
+- **cli, 1000 to 1040.** M2's spawn, child-task and council commands and their `ls` columns.
+- **watch, 1300 to 1510.** M2's seat requests (spawn, start, manage) take about 170 lines
+  and synthesis councils about 90; the repeated code is removed.
+- **pane, 670 to 680.** The herdr workspace record (§8).
+- **core total, 7690 to 7740.** The measured core, below the sum of its cells, so growth in
+  one package is paid for in another.
+- **dashboard, 700 to 710.** The lipgloss drawing the Human asked for.
+
+`go test -run TestBudget -v .` prints the report and fails on an overrun of more than 25%.
 
 Plugin budgets live in their own specs.
 

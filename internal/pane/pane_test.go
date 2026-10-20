@@ -366,8 +366,12 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(f.calls, want) {
 				t.Fatalf("err %v, calls:\n got %q\nwant %q", err, f.calls, want)
 			}
-			if data, _ := os.ReadFile(record); !strings.Contains(string(data), "workspace: "+r.owned) || r.record == other && !strings.Contains(string(data), "/other.sock") {
-				t.Fatalf("record:\n%s", data)
+			owned := []ownedWorkspace{{"", r.owned}}
+			if r.record == other {
+				owned = append([]ownedWorkspace{{"/other.sock", "w9"}}, owned...)
+			}
+			if rec, err := h.owned(); err != nil || !reflect.DeepEqual(rec.Workspaces, owned) {
+				t.Fatalf("record %+v, %v; want %+v", rec.Workspaces, err, owned)
 			}
 		})
 	}
