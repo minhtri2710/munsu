@@ -63,7 +63,8 @@ type deps struct {
 	env   func(string) string
 }
 
-func New(name string) (Host, error) {
+// New opens host name. home is the munsu home, where herdr keeps its workspace record.
+func New(name, home string) (Host, error) {
 	if name != "tmux" && name != "herdr" {
 		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
 	}
@@ -74,7 +75,7 @@ func New(name string) (Host, error) {
 	if name == "tmux" {
 		return &tmux{d}, nil
 	}
-	return &herdr{d}, nil
+	return &herdr{d, filepath.Join(home, "herdr.yaml")}, nil
 }
 
 func Detect() string {

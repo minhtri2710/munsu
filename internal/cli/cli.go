@@ -28,7 +28,7 @@ type app struct {
 	tty bool
 	// prompt lets init ask on a TTY; accessible runs huh line by line (tests).
 	prompt, accessible bool
-	host               func(string) (pane.Host, error)
+	host               func(name, home string) (pane.Host, error)
 	ensure             func(task.Env) error
 }
 
@@ -92,7 +92,7 @@ func (a *app) open() error {
 	if err != nil {
 		return fmt.Errorf("%w; fix the file, then run munsu doctor", err)
 	}
-	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: a.host,
+	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },
 		Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
 	return os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots()))
 }

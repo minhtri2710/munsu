@@ -591,10 +591,16 @@ Every call resolves the tag to a pane id first.
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
 | tmux | private socket `tmux -L munsu`, one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
-| herdr | a munsu workspace (`pane split`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `workspace focus`, `pane zoom` |
+| herdr | the recorded munsu workspace (`pane split`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `workspace focus`, `pane zoom` |
 
 - **Choosing a host.** `init` picks herdr when it is present. `doctor` and `start` refuse a
   missing host binary.
+- **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
+  `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml` (format `munsu-herdr/1`), and puts seats
+  only there. Its `munsu` label is for readers: anyone can label a workspace, so a workspace
+  labelled `munsu` without the record is never used or touched. A record that does not parse
+  refuses every seat call, since it cannot say which workspace is munsu's; the Human removes
+  it once no munsu seat runs.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
