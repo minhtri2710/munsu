@@ -28,6 +28,9 @@ const runs = "/tmp/munsu-v2-e2e"
 var built string
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 2 && os.Args[1] == "hook" {
+		os.Exit(fakePlugin())
+	}
 	code, err := run(m)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
@@ -188,22 +191,31 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 	}
 }
 
-// present skips the test as UNVERIFIED when host h is missing, never passing it, and fails
-// it instead where h is claimed: named in MUNSU_E2E_HOSTS, or HERDR_ENV=1 for herdr.
+// present skips the test as UNVERIFIED when host h cannot run, and fails it instead when h
+// is claimed (see verdict).
 func present(t *testing.T, h string) {
-	why := ""
-	if _, err := exec.LookPath(h); err != nil {
-		why = h + " is not on PATH"
-	} else if h == "tmux" {
-		why = "the e2e has no tmux rig yet"
-	}
-	claimed := slices.ContainsFunc(strings.Split(os.Getenv("MUNSU_E2E_HOSTS"), ","), func(c string) bool { return strings.TrimSpace(c) == h })
-	if why != "" && (claimed || h == "herdr" && os.Getenv("HERDR_ENV") == "1") {
+	_, err := exec.LookPath(h)
+	why, fail := verdict(h, err == nil, os.Getenv("MUNSU_E2E_HOSTS"), os.Getenv("HERDR_ENV"))
+	if fail {
 		t.Fatalf("%s is claimed, but %s", h, why)
 	}
 	if why != "" {
 		t.Skipf("UNVERIFIED on %s: %s, so nothing here ran on %s", h, why, h)
 	}
+}
+
+// verdict says why host h cannot run, or "" when it can, and whether that is a failure: h is
+// claimed when hosts (MUNSU_E2E_HOSTS) names it, or for herdr when HERDR_ENV is 1.
+func verdict(h string, onPath bool, hosts, herdrEnv string) (why string, fail bool) {
+	switch {
+	case !onPath:
+		why = h + " is not on PATH"
+	case h == "tmux":
+		why = "the e2e has no tmux rig yet"
+	default:
+		return "", false
+	}
+	return why, slices.ContainsFunc(strings.Split(hosts, ","), func(c string) bool { return strings.TrimSpace(c) == h }) || h == "herdr" && herdrEnv == "1"
 }
 
 type rig struct {
@@ -387,10 +399,13 @@ func (r *rig) must(args ...string) string {
 	return out
 }
 
+type plugin struct{ Name, State, Status string }
+
 type task struct {
-	ID     string
-	Seats  []struct{ Name, State string }
-	Rounds []struct {
+	ID      string
+	Plugins []plugin
+	Seats   []struct{ Name, State string }
+	Rounds  []struct {
 		N            int
 		Sha, Outcome string
 	}
