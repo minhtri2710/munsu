@@ -441,12 +441,12 @@ body.
 attention marker shows, or while its composer is proven pending. The lead pane is rung only
 when its composer region is proven empty, re-read just before sending. Otherwise it gets
 `Notify`. The lead pane is never scanned for attention.
+*Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
 claude and pi carry no composer markers, so a claude or pi lead always gets `Notify` and is
 never typed into. This is a decision, not a gap (Human, 2026-10-20): composer markers are read
 off the screen, so a UI change breaks them, and a wrong reading types into the middle of a
 running turn. Do not add composer markers to these adapters.
-*Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
 | Notice | When | To |
 |---|---|---|
