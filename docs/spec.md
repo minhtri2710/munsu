@@ -441,6 +441,11 @@ body.
 attention marker shows, or while its composer is proven pending. The lead pane is rung only
 when its composer region is proven empty, re-read just before sending. Otherwise it gets
 `Notify`. The lead pane is never scanned for attention.
+
+claude and pi carry no composer markers, so a claude or pi lead always gets `Notify` and is
+never typed into. This is a decision, not a gap (Human, 2026-10-20): composer markers are read
+off the screen, so a UI change breaks them, and a wrong reading types into the middle of a
+running turn. Do not add composer markers to these adapters.
 *Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
 | Notice | When | To |
@@ -530,7 +535,7 @@ isolate:
 args: [--settings, "{asset:claude-busy.json}"]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
-composer: {border: "", empty: [], pending: []}          # measured at the live pass
+composer: {border: "", empty: [], pending: []}          # none: a lead gets Notify (§6)
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
