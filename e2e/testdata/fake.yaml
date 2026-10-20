@@ -1,0 +1,11 @@
+name: fake
+version_cmd: [fake, --version]
+command: [fake]
+session_new: [--session-id, "{session}"]
+session_resume: [--resume, "{session}"]
+isolate: {argv: [--isolated]}
+prompt_arg: [--, "{prompt}"]
+ready: ["fake ready"]
+composer: {border: "", empty: [], pending: []}
+config_dir:
+  - {env: FAKE_DIR, from: "~"}
