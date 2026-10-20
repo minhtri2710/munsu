@@ -37,6 +37,7 @@ func (w *watcher) files() {
 			w.chair(t)
 		})
 		w.doorbells(t)
+		w.retire(t)
 	}
 }
 

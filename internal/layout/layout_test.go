@@ -210,7 +210,7 @@ func TestSquad(t *testing.T) {
 }
 
 // TestFleet: the fleet built-in is the §4 standing template: one access none captain that
-// starts children of the listed layouts and manages review and restart.
+// starts children of the listed layouts and manages review, restart and stop.
 func TestFleet(t *testing.T) {
 	l, err := Load("fleet", t.TempDir())
 	if err != nil {
@@ -220,7 +220,7 @@ func TestFleet(t *testing.T) {
 		t.Fatal(err)
 	}
 	c, ch := l.Roles["captain"], l.Children
-	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []string{"review", "restart"}) ||
+	if !l.Standing || len(l.Roles) != 1 || c.Access != "none" || !c.CanStart || c.ReportsTo != "lead" || !slices.Equal(c.CanManage, []string{"review", "restart", "stop"}) ||
 		ch == nil || !slices.Equal(ch.Layouts, []string{"solo", "council-review", "squad", "scout"}) || ch.Max != 4 || ch.Depth != 1 {
 		t.Fatalf("fleet %+v children %+v", l, ch)
 	}
