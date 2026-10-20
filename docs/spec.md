@@ -286,8 +286,12 @@ role lists `<role>` in `can_spawn`.
 - `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
   modes:
   - `vote`: the majority goes to the lead;
-  - `synthesis`: a chair weighs every text, does not vote, and sends one text.
+  - `synthesis`: a chair weighs every text, does not vote, and sends one text. A chair that
+    does not start is absent, so the lead gets every advisor's text instead.
   *Borrowed from piggery `manifests/prompts/council/chair.md`.*
+
+  The watcher runs the `stop` once the lead acks the `council` notice, so the result is read
+  before the task moves to `tasks/.done`. A refused stop is logged and tried again.
 - `scout`: `council` in `vote` mode with one `scout` reader and no writer, so no hand-in and
   no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
@@ -336,7 +340,7 @@ name: fleet
 standing: true
 roles:
   captain: {harness: claude, count: 1, access: none, prompt: captain.md, reports_to: lead,
-            can_start: true, can_manage: [review, restart]}
+            can_start: true, can_manage: [review, restart, stop]}
 children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ```
 
@@ -896,6 +900,10 @@ Core:
 - `Words: Human, typed, 2026-10-19: "phần này thêm concil xem" (council 3/3 keep solo, council-review, supervisor-workers, council, fleet; 2/3 add scout; 3/3 skip p2p, pair)`:
   the built-in layouts, with `supervisor-workers` since replaced by `squad` (below).
 - `Words: Human, typed, 2026-10-19: "Không chặn"`: process environments stay readable.
+- `Words: Human, typed, 2026-10-20: "C + A"` (picked from the manager's options: the watcher
+  stops a concluded council or scout itself, as "then `stop`" in §4 says, with no new grant;
+  and the fleet captain may stop a child to free a merged writer's slot): the council `stop`
+  in §4 and `stop` in the fleet captain's `can_manage`.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
 
 Plugin-owned records live in `plugins/github.md` and `plugins/fence-darwin.md`.

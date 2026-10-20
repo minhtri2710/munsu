@@ -2,5 +2,5 @@ name: fleet
 standing: true
 roles:
   captain: {harness: claude, count: 1, access: none, prompt: captain.md, reports_to: lead,
-            can_start: true, can_manage: [review, restart]}
+            can_start: true, can_manage: [review, restart, stop]}
 children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}

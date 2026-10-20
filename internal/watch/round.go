@@ -129,7 +129,24 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 }
 
 func concluded(t *task.Task) string {
-	return fmt.Sprintf("\n\nThe council has concluded; run munsu stop %s.", t.ID)
+	return fmt.Sprintf("\n\nThe council has concluded; munsu stops %s once this notice is read.", t.ID)
+}
+
+// retire stops a council once its council notice is acked: a council ends with stop (§4), and
+// its result must reach the lead before the task moves to tasks/.done. A refused stop is
+// logged once and tried again on the next pass.
+func (w *watcher) retire(t *task.Task) {
+	rs, _ := t.Rounds()
+	lb, err := w.leadBox(t)
+	if t.Layout.Council == nil || len(rs) == 0 || err != nil {
+		return
+	}
+	if _, err := os.Lstat(filepath.Join(w.acks(lb), key("council", t.ID, rs[0].N))); err != nil {
+		return
+	}
+	if err := task.Stop(w.e, t.ID, task.StopOpts{}); err != nil {
+		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
+	}
 }
 
 func (w *watcher) kill(t *task.Task, seats ...string) {
@@ -168,8 +185,8 @@ func (w *watcher) count(t *task.Task, readers []string) (pass, fail, in int, rea
 }
 
 // chair spawns a synthesis council's chair once the advisors' round has ended. One notice in
-// its own inbox carries every verdict with its whole text, or why the advisor is absent.
-// The caller holds the flock.
+// its own inbox carries every verdict with its whole text, or why the advisor is absent. A
+// chair that does not start is absent, which concludes the council. The caller holds the flock.
 func (w *watcher) chair(t *task.Task) {
 	c := t.Layout.ChairSeat()
 	if c == "" {
@@ -197,9 +214,7 @@ func (w *watcher) chair(t *task.Task) {
 		w.notice(box{t, c}, k, strings.Join(texts, "\n\n"))
 	}
 	if err := t.OpenChair(w.e); err != nil {
-		if lb, lerr := w.leadBox(t); lerr == nil && !exists(filepath.Join(w.inbox(lb), key("chair", t.ID))) {
-			w.notice(lb, key("chair", t.ID), fmt.Sprintf("task %s: the chair did not start: %v; run munsu start %s", t.ID, err, t.ID))
-		}
+		w.conclude(t, c, "ABSENT the chair did not start: "+err.Error())
 	}
 }
 
