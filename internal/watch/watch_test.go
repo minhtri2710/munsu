@@ -616,6 +616,13 @@ func TestRequestRefusals(t *testing.T) {
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
+		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
+		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+		}, ""},
+		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; stop the whole task with munsu stop kid", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -659,7 +666,7 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatalf("result %q spawned %v gone %s: %v", c.Result, f.host.spawned[spawned:], tc.gone, goneErr)
 			}
 			if kind == "started" {
-				if c2, err := task.Load(f.e, "c2"); err != nil || c2.Parent != captain || c2.Lead != "" {
+				if c2, err := task.Load(f.e, "c2"); err != nil || c2.Parent != tc.from || c2.Lead != "" {
 					t.Fatalf("child c2 %+v: %v", c2, err)
 				}
 			}
@@ -704,6 +711,21 @@ func TestSpawnRequest(t *testing.T) {
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
 	if !strings.HasPrefix(c.Result, "spawned boss/captain-2: ") || !strings.Contains(c.Result, "resume with munsu start boss") {
 		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
+	}
+}
+
+// TestStartRequest: a child that is recorded but whose seat fails to spawn answers started
+// with the error, since its seats respawn on resume.
+func TestStartRequest(t *testing.T) {
+	f := newFixture(t)
+	f.start("boss", "stand")
+	f.host.fail = "c2/soldier-1"
+	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+	f.w.files()
+	var c consumed
+	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
+	if !strings.HasPrefix(c.Result, "started c2: ") || !strings.Contains(c.Result, "spawn of c2/soldier-1 failed") {
+		t.Fatalf("a recorded start that failed answered %q", c.Result)
 	}
 }
 

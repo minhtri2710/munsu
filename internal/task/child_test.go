@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -233,6 +234,22 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("grandchild parent %q", g.Parent)
 			}
 		}},
+		{"reparent from a nested task", func(f *fixture) (string, StopOpts) {
+			f.kid("boss/captain-1", "k1", "post")
+			f.kid("k1/captain-1", "gk", "duo")
+			return "k1", StopOpts{Children: "reparent"}
+		}, "", []string{"boss", "gk", "kid"}, func(f *fixture) {
+			if g, _ := Load(f.e, "gk"); g.Parent != "" || g.Lead != "lead:%1" {
+				f.t.Errorf("grandchild %+v, want the root pane as lead", g)
+			}
+		}},
+		{"a task whose id extends the parent's", func(f *fixture) (string, StopOpts) {
+			if _, err := Start(f.e, StartOpts{ID: "boss2", Brief: "x", Project: f.project, Layout: "post"}); err != nil {
+				f.t.Fatal(err)
+			}
+			f.kid("boss2/captain-1", "k9", "duo")
+			return "boss", StopOpts{Children: "stop"}
+		}, "", []string{"boss2", "k9"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -255,7 +272,7 @@ func must[T any](v T, _ error) T { return v }
 
 // TestStopRaces: a child written while its parent stops is never orphaned. A child whose
 // parent was moved away under the flock is not written, and a stop that finds a child started
-// after its checks refuses before it touches the task.
+// after its checks refuses before it touches the task. A child start waits for its parent's flock.
 func TestStopRaces(t *testing.T) {
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
@@ -275,6 +292,25 @@ func TestStopRaces(t *testing.T) {
 	want(t, p.run(f.e), "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
+	}
+
+	lk, err := store.LockTasks(f.e.Home, []string{"boss"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	started := make(chan error, 1)
+	go func() {
+		_, err := Child(f.e, "boss/captain-1", StartOpts{ID: "k2", Brief: "x", Layout: "duo"})
+		started <- err
+	}()
+	select {
+	case err := <-started:
+		t.Fatalf("a child started under its parent's flock: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	lk.Unlock()
+	if err := <-started; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -342,5 +378,38 @@ func TestResumeFleet(t *testing.T) {
 	}
 	if want := []string{"boss/captain-1", "k1/captain-1", "gk/soldier-1", "k2/soldier-1"}; !slices.Equal(f.host.spawned, want) {
 		t.Fatalf("resume spawned %v, want %v", f.host.spawned, want)
+	}
+}
+
+// TestCouncilChild: a council child convenes on resume like a root council, and --children
+// stop releases its chair's tree with the rest.
+func TestCouncilChild(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+	p := f.e.Config.Projects["p"]
+	p.FenceRoles = map[string]string{"advisor": "off", "chair": "off"}
+	f.e.Config.Projects["p"] = p
+	f.boss("children: {layouts: [board]}\n")
+	c := f.kid("boss/captain-1", "c1", "board")
+	for _, d := range []string{filepath.Join(c.dir, "round"), filepath.Join(c.dir, "seats"), f.e.Home.Path("trees", "c1")} {
+		os.RemoveAll(d)
+	}
+	for tag := range f.host.state {
+		f.host.state[tag] = pane.Dead
+	}
+	n := len(f.host.spawned)
+	if _, err := Start(f.e, StartOpts{ID: "boss"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"boss/captain-1", "c1/advisor-1.r1", "c1/advisor-2.r1"}; !slices.Equal(f.host.spawned[n:], want) {
+		t.Fatalf("resume spawned %v, want %v", f.host.spawned[n:], want)
+	}
+	conclude(t, f, c, "SYNTHESIS x\n")
+	chair := must(must(Load(f.e, "c1")).seat("chair-1.r1")).Tree.Path
+	if err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(chair); chair == "" || !os.IsNotExist(err) || len(f.live()) != 0 {
+		t.Fatalf("chair tree %q: %v, live %v", chair, err, f.live())
 	}
 }
