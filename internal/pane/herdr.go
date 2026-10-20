@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -62,10 +61,10 @@ func call[T any](h *herdr, args ...string) (T, error) {
 // owned reads the record. No record owns nothing. A record that does not parse proves
 // nothing, so every herdr call fails rather than guess.
 func (h *herdr) owned() (herdrRecord, error) {
-	r := herdrRecord{Format: herdrFormat}
-	data, err := os.ReadFile(h.record)
+	var r herdrRecord
+	data, err := store.ReadNoFollow(h.record, 64<<10)
 	if errors.Is(err, fs.ErrNotExist) {
-		return r, nil
+		return herdrRecord{Format: herdrFormat}, nil
 	}
 	if err == nil {
 		err = store.DecodeYAML(data, &r)
@@ -73,10 +72,12 @@ func (h *herdr) owned() (herdrRecord, error) {
 	if err == nil && r.Format != herdrFormat {
 		err = fmt.Errorf("format %q, want %s", r.Format, herdrFormat)
 	}
+	seen := map[string]bool{}
 	for _, w := range r.Workspaces {
-		if err == nil && w.Workspace == "" {
-			err = errors.New("an entry names no workspace")
+		if err == nil && (w.Workspace == "" || seen[w.Socket]) {
+			err = fmt.Errorf("the entry for socket %q is empty or repeated", w.Socket)
 		}
+		seen[w.Socket] = true
 	}
 	if err != nil {
 		return r, fmt.Errorf("%s does not say which herdr workspace is munsu's: %v; once no munsu seat runs, remove it", h.record, err)

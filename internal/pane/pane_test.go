@@ -301,22 +301,38 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 	create := [][]string{{"herdr", "workspace", "create", "--label", "munsu", "--cwd", "/w", "--no-focus"}}
 	split := [][]string{{"herdr", "pane", "list", "--workspace", "w9"},
 		{"herdr", "pane", "split", "--pane", "w9:p3", "--direction", "right", "--cwd", "/w", "--no-focus"}}
+	other := "format: munsu-herdr/1\nworkspaces: [{socket: /other.sock, workspace: w9}]\n"
 	for _, r := range []struct {
 		name, record, refusal string
 		calls                 [][]string
 		pane, owned           string
 	}{
 		{"the recorded workspace is used", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "", append(list, split...), "w9:p4", "w9"},
+		{"another server's workspace is not used, and its entry is kept", other, "", create, "w5:p1", "w5"},
+		{"a record that cannot be written closes the new workspace", "", "permission denied", nil, "", ""},
 		{"a munsu-labelled workspace without a record is not used", "", "", create, "w5:p1", "w5"},
 		{"a recorded workspace the server lost is replaced", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w7}]\n", "", append(list, create...), "w5:p1", "w5"},
 		{"an unreadable record refuses", "\x00{", "does not say which herdr workspace is munsu's", nil, "", ""},
 		{"a record in another format refuses", "format: other\n", "does not say which herdr workspace is munsu's", nil, "", ""},
 		{"a record entry without a workspace refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\"}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record without the format refuses", "workspaces: [{socket: \"\", workspace: w9}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record naming one socket twice refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}, {socket: \"\", workspace: w5}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record that is a symlink refuses", "symlink", "does not say which herdr workspace is munsu's", nil, "", ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
-			record := filepath.Join(t.TempDir(), "herdr.yaml")
-			if r.record != "" {
+			dir := t.TempDir()
+			record := filepath.Join(dir, "herdr.yaml")
+			switch r.record {
+			case "":
+			case "symlink":
+				os.WriteFile(filepath.Join(dir, "real.yaml"), []byte("format: munsu-herdr/1\nworkspaces: []\n"), 0o600)
+				os.Symlink(filepath.Join(dir, "real.yaml"), record)
+			default:
 				os.WriteFile(record, []byte(r.record), 0o600)
+			}
+			if r.refusal == "permission denied" {
+				os.Chmod(dir, 0o500)
+				t.Cleanup(func() { os.Chmod(dir, 0o700) })
 			}
 			f := &fake{reply: func(a []string) (string, error) {
 				switch strings.Join(a[1:3], " ") {
@@ -333,6 +349,12 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 			}}
 			h := &herdr{deps{run: f.run, env: func(string) string { return "" }}, record}
 			err := h.Spawn(seatTag, "/w", argv)
+			if r.refusal == "permission denied" {
+				if want := append(slices.Clone(create), []string{"herdr", "workspace", "close", "w5"}); err == nil || !strings.Contains(err.Error(), r.refusal) || !reflect.DeepEqual(f.calls, want) {
+					t.Fatalf("err %v, calls %q", err, f.calls)
+				}
+				return
+			}
 			if r.refusal != "" {
 				if err == nil || !strings.Contains(err.Error(), r.refusal) || len(f.calls) != 0 {
 					t.Fatalf("err %v, calls %q", err, f.calls)
@@ -344,7 +366,7 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 			if err != nil || !reflect.DeepEqual(f.calls, want) {
 				t.Fatalf("err %v, calls:\n got %q\nwant %q", err, f.calls, want)
 			}
-			if data, _ := os.ReadFile(record); !strings.Contains(string(data), "workspace: "+r.owned) {
+			if data, _ := os.ReadFile(record); !strings.Contains(string(data), "workspace: "+r.owned) || r.record == other && !strings.Contains(string(data), "/other.sock") {
 				t.Fatalf("record:\n%s", data)
 			}
 		})
