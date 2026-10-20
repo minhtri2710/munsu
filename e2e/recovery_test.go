@@ -24,7 +24,7 @@ func (r *rig) uuid(id string) string {
 // calls returns the fake plugin's logged calls that start with prefix.
 func (r *rig) calls(prefix string) []string {
 	var out []string
-	for _, l := range strings.Split(read(r.path("h", ".munsu", "plugins", "fake", "calls.log")), "\n") {
+	for _, l := range strings.Split(read(r.path("h", ".munsu", "plugins", "calls.log")), "\n") {
 		if strings.HasPrefix(l, prefix) {
 			out = append(out, l)
 		}
@@ -79,7 +79,7 @@ func TestStopApplyRetry(t *testing.T) {
 		} {
 			r.must("start", tc.id, "-m", "no steps")
 			uuid := r.uuid(tc.id)
-			r.write("h/.munsu/plugins/fake/fail-apply-once", "")
+			r.write("h/.munsu/plugins/fake/fail.stop.apply.once", "")
 			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
 				t.Fatalf("%s: the failed apply: %v", tc.name, err)
 			}

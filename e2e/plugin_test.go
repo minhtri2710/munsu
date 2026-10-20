@@ -20,9 +20,14 @@ import (
 var fakeHooks = []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "stop", "doctor"}
 
 // fakePlugin is the e2e plugin, run by TestMain when munsu calls this binary as
-// "<exec> hook <name>". It logs each call to calls.log in its dir and answers ok. Its done
-// pushes the hand-in to the remote in its config, and its stop check reports the work
-// merged once that remote's main holds every branch.
+// "<exec> hook <name>". Its name is its dir's. It logs each call to the shared
+// plugins/calls.log as "<hook> <event> <phase> <plugin>" and answers ok. Its done pushes the
+// hand-in to the remote in its config, and its stop check reports the work merged once
+// that remote's main holds every branch. Files in its dir change one call:
+//   - fail.<hook> (fail.stop.<phase> for stop) exits 1, and fail.<...>.once does so once;
+//   - retry.done.once answers retry once;
+//   - env.<KEY> adds KEY to the spawn_wrap env;
+//   - kill-watcher-at-done kills the watcher once, before done answers.
 func fakePlugin() int {
 	var in struct {
 		Hook, Event string
@@ -30,17 +35,29 @@ func fakePlugin() int {
 		Config      map[string]string
 		GitArgv     []string `json:"git_argv"`
 	}
-	if err := json.NewDecoder(os.Stdin).Decode(&in); err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
+	dir, err := os.Getwd()
+	if err == nil {
+		err = json.NewDecoder(os.Stdin).Decode(&in)
 	}
-	f, err := os.OpenFile("calls.log", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	var f *os.File
+	if err == nil {
+		f, err = os.OpenFile(filepath.Join(filepath.Dir(dir), "calls.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	}
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	fmt.Fprintf(f, "%s %s %v\n", in.Hook, in.Event, in.Context["phase"])
+	name := filepath.Base(dir)
+	fmt.Fprintf(f, "%s %s %v %s\n", in.Hook, in.Event, in.Context["phase"], name)
 	f.Close()
+	key := in.Hook
+	if p, ok := in.Context["phase"].(string); ok {
+		key += "." + p
+	}
+	if _, err := os.Lstat("fail." + key); err == nil || os.Remove("fail."+key+".once") == nil {
+		fmt.Fprintln(os.Stderr, "fail."+key)
+		return 1
+	}
 	git := func(args ...string) error {
 		out, err := exec.Command("git", append(slices.Clone(in.GitArgv), args...)...).CombinedOutput()
 		if err != nil {
@@ -51,11 +68,20 @@ func fakePlugin() int {
 	out := map[string]any{"ok": true}
 	switch in.Hook {
 	case "start":
-		out["plugin_data"] = map[string]any{"fake": in.Context["task"]}
+		out["plugin_data"] = map[string]any{name: in.Context["task"]}
 	case "spawn_wrap":
-		out["env"] = map[string]string{"FAKE_PLUGIN": "1"}
-		out["gitconfig"] = []map[string]string{{"key": "fake.plugin", "value": "1"}}
+		env := map[string]string{strings.ToUpper(name) + "_PLUGIN": "1"}
+		extra, _ := filepath.Glob("env.*")
+		for _, e := range extra {
+			env[strings.TrimPrefix(e, "env.")] = "1"
+		}
+		out["env"] = env
+		out["gitconfig"] = []map[string]string{{"key": name + ".plugin", "value": "1"}}
 	case "done":
+		if os.Remove("retry.done.once") == nil {
+			out = map[string]any{"retry": true}
+			break
+		}
 		sha, _ := in.Context["sha"].(string)
 		branch, _ := in.Context["branch"].(string)
 		primary, _ := in.Context["primary"].(string)
@@ -63,7 +89,7 @@ func fakePlugin() int {
 			fmt.Fprintln(os.Stderr, err)
 			return 1
 		}
-		out["notices"] = []map[string]string{{"kind": "pushed", "to": "lead", "text": "pushed " + sha}}
+		out["notices"] = []map[string]string{{"kind": "pushed", "to": "lead", "text": name + " pushed " + sha}}
 		if os.Remove("kill-watcher-at-done") == nil {
 			if err := killWatcher(os.Getenv("HOME")); err != nil {
 				fmt.Fprintln(os.Stderr, err)
@@ -71,12 +97,8 @@ func fakePlugin() int {
 			}
 		}
 	case "tick":
-		out["status"] = "fake ok"
+		out["status"] = name + " ok"
 	case "stop":
-		if in.Context["phase"] == "apply" && os.Remove("fail-apply-once") == nil {
-			fmt.Fprintln(os.Stderr, "the apply fails once")
-			return 1
-		}
 		if in.Context["phase"] == "check" {
 			bs, _ := in.Context["branches"].([]any)
 			merged := len(bs) > 0
@@ -86,7 +108,7 @@ func fakePlugin() int {
 			out["merged"] = merged
 		}
 	case "doctor":
-		out["checks"] = []string{"fake ok"}
+		out["checks"] = []string{name + " ok"}
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
 	return 0
@@ -118,9 +140,8 @@ func killWatcher(home string) error {
 	return err
 }
 
-// plugin installs the fake plugin, a copy of this test binary, and enables it with the
-// rig's bare remote as its config.
-func (r *rig) plugin() {
+// install puts the fake plugin, a copy of this test binary, in plugins/<name>/.
+func (r *rig) install(name string) {
 	r.t.Helper()
 	self, err := os.Executable()
 	if err != nil {
@@ -131,10 +152,9 @@ func (r *rig) plugin() {
 		r.t.Fatal(err)
 	}
 	defer src.Close()
-	dir := r.path("h", ".munsu", "plugins", "fake")
-	r.write("h/.munsu/plugins/fake/plugin.yaml", fmt.Sprintf("name: fake\nversion: 1\nexec: fake\nhooks: [%s]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
-		strings.Join(fakeHooks, ", ")))
-	dst, err := os.OpenFile(filepath.Join(dir, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
+	r.write("h/.munsu/plugins/"+name+"/plugin.yaml", fmt.Sprintf("name: %s\nversion: 1\nexec: fake\nhooks: [%s]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
+		name, strings.Join(fakeHooks, ", ")))
+	dst, err := os.OpenFile(r.path("h", ".munsu", "plugins", name, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
 	if err == nil {
 		_, err = io.Copy(dst, src)
 	}
@@ -144,9 +164,12 @@ func (r *rig) plugin() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	cfg := read(r.path("h", ".munsu", "config.yaml"))
-	r.write("h/.munsu/config.yaml", strings.Replace(cfg, `fence_roles: {reviewer: "off"}}`,
-		fmt.Sprintf(`fence_roles: {reviewer: "off"}, plugin_keys: {fake: {remote: %s}}}`, r.path("remote.git")), 1))
+}
+
+// plugin installs the fake plugin and enables it for every project.
+func (r *rig) plugin() {
+	r.t.Helper()
+	r.install("fake")
 	r.must("plugin", "enable", "fake")
 }
 
@@ -200,7 +223,7 @@ func TestFullLoop(t *testing.T) {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
 		}
-		calls := read(r.path("h", ".munsu", "plugins", "fake", "calls.log"))
+		calls := read(r.path("h", ".munsu", "plugins", "calls.log"))
 		for _, want := range []string{"start " + uuid + "/start/create <nil>", "spawn_wrap " + uuid + "/spawn_wrap/soldier-1.1 <nil>",
 			"seat_probe " + uuid + "/seat_probe/soldier-1.1 <nil>", "done " + uuid + "/done/", "tick " + uuid + "/tick/",
 			"stop " + uuid + "/stop/check check", "stop " + uuid + "/stop/apply apply"} {

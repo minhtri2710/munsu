@@ -239,8 +239,9 @@ func newRig(t *testing.T) *rig {
 	r.write("h/.munsu/config.yaml", fmt.Sprintf(`defaults: {host: herdr, worktree: git-worktree, layout: solo}
 labels: {lead: general}
 projects:
-  app: {path: %s, fence: "off", fence_roles: {reviewer: "off"}}
-`, r.repo))
+  app: {path: %s, fence: "off", fence_roles: {reviewer: "off"},
+        plugin_keys: {fake: {remote: %s}, fake2: {remote: %[2]s}}}
+`, r.repo, r.path("remote.git")))
 	for _, f := range []string{"layouts/solo.yaml", "harnesses/fake.yaml"} {
 		data, err := os.ReadFile(filepath.Join("testdata", filepath.Base(f)))
 		if err != nil {
