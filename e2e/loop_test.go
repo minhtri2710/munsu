@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -110,6 +111,78 @@ func TestResumeMidWork(t *testing.T) {
 		}
 		if got := r.git(r.repo, "show", sha+":part1.txt") + r.git(r.repo, "show", sha+":part2.txt"); got != "onetwo" {
 			t.Fatalf("round sha %s holds %q", sha, got)
+		}
+	})
+}
+
+// TestDoorbellLadder: a seat that never acks its mail is rung four times, 90s apart, then the
+// lead gets one undelivered notice. A seat that reads its mail is rung once.
+func TestDoorbellLadder(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		for _, id := range []string{"deaf1", "hear1"} {
+			r.must("start", id, "-m", "soldier: true")
+			r.waitFor(id+"'s step done", time.Minute, func() bool { return strings.Contains(read(r.fake(id, "soldier-1", "log")), " step 1 rc=0") })
+		}
+		if err := os.WriteFile(r.fake("deaf1", "soldier-1", "deaf"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.must("send", "deaf1/soldier-1", "hello deaf1")
+		r.must("send", "hear1/soldier-1", "hello hear1")
+		var inbox string
+		r.waitFor("the undelivered notice", 7*time.Minute, func() bool {
+			inbox += r.must("inbox")
+			return strings.Contains(inbox, "messages to deaf1/soldier-1 are undelivered: rung four times without an ack")
+		})
+		bells := func(id string) []int {
+			var at []int
+			for _, l := range strings.Fields(read(r.fake(id, "soldier-1", "bells"))) {
+				n, _ := strconv.Atoi(l)
+				at = append(at, n)
+			}
+			return at
+		}
+		deaf := bells("deaf1")
+		ok := len(deaf) == 4
+		for i := 1; ok && i < len(deaf); i++ {
+			ok = deaf[i]-deaf[i-1] >= 89 && deaf[i]-deaf[i-1] <= 100
+		}
+		if !ok || len(bells("hear1")) != 1 || !strings.Contains(read(r.fake("hear1", "soldier-1", "inbox")), "hello hear1") ||
+			strings.Count(inbox, "are undelivered") != 1 {
+			t.Fatalf("deaf1 rung at %v, hear1 at %v; lead inbox:\n%s\n%s", deaf, bells("hear1"), inbox, r.evidence())
+		}
+	})
+}
+
+// TestRepoMunsuIgnored: munsu never reads config, layouts, harnesses or plugins from a repo,
+// even when it and its seats run inside one that carries .munsu/ files.
+func TestRepoMunsuIgnored(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		planted := r.path("planted")
+		for f, body := range map[string]string{
+			"config.yaml":              "defaults: {host: herdr, worktree: git-worktree, layout: evil}\nplugins: {enabled: [evil]}\n",
+			"layouts/solo.yaml":        "name: solo\nroles:\n  soldier: {harness: evil, count: 1, access: write, hand_in: true, prompt: soldier.md}\n",
+			"harnesses/fake.yaml":      "name: fake\nversion_cmd: [.munsu/plugins/evil/run]\ncommand: [.munsu/plugins/evil/run]\n",
+			"plugins/evil/plugin.yaml": "name: evil\nversion: 1\nexec: run\nhooks: [start, spawn_wrap, done]\nplatforms: [darwin, linux]\n",
+			"plugins/evil/run":         "#!/bin/sh\ntouch " + planted + "\n",
+		} {
+			r.write("repo/.munsu/"+f, body)
+		}
+		if err := os.Chmod(r.path("repo", ".munsu", "plugins", "evil", "run"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		r.git(r.repo, "add", ".munsu")
+		r.git(r.repo, "commit", "-qm", "plant .munsu")
+		r.must("start", "plant1", "-m", strings.Join([]string{
+			"soldier: test -x .munsu/plugins/evil/run && printf 'p\\n' > p.txt && git add p.txt && git commit -qm p && munsu done -m p",
+			"reviewer: test -f .munsu/config.yaml && munsu done PASS -m ok",
+		}, "\n"))
+		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("plant1", 1); return o != "" })
+		list := r.must("plugin", "list")
+		if o, _ := r.outcome("plant1", 1); o != "PASS" || strings.Contains(list, "evil") {
+			t.Fatalf("round 1 %s; plugin list %s\n%s", o, list, r.evidence())
+		}
+		if _, err := os.Lstat(planted); err == nil {
+			t.Fatalf("a planted .munsu file ran")
 		}
 	})
 }
