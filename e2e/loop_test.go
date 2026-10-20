@@ -133,6 +133,9 @@ func TestDoorbellLadder(t *testing.T) {
 			inbox += r.must("inbox")
 			return strings.Contains(inbox, "messages to deaf1/soldier-1 are undelivered: rung four times without an ack")
 		})
+		for end := time.Now().Add(3 * time.Second); time.Now().Before(end); time.Sleep(time.Second) {
+			inbox += r.must("inbox")
+		}
 		bells := func(id string) []int {
 			var at []int
 			for _, l := range strings.Fields(read(r.fake(id, "soldier-1", "bells"))) {
@@ -154,35 +157,34 @@ func TestDoorbellLadder(t *testing.T) {
 }
 
 // TestRepoMunsuIgnored: munsu never reads config, layouts, harnesses or plugins from a repo,
-// even when it and its seats run inside one that carries .munsu/ files.
+// even when it and its seats run inside one that carries .munsu/ files. The planted plugin
+// has the name of the enabled home one, and its exec marks any run.
 func TestRepoMunsuIgnored(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
+		r.plugin()
 		planted := r.path("planted")
 		for f, body := range map[string]string{
-			"config.yaml":              "defaults: {host: herdr, worktree: git-worktree, layout: evil}\nplugins: {enabled: [evil]}\n",
+			"config.yaml":              "defaults: {host: herdr, worktree: git-worktree, layout: evil}\nplugins: {enabled: [fake]}\n",
 			"layouts/solo.yaml":        "name: solo\nroles:\n  soldier: {harness: evil, count: 1, access: write, hand_in: true, prompt: soldier.md}\n",
-			"harnesses/fake.yaml":      "name: fake\nversion_cmd: [.munsu/plugins/evil/run]\ncommand: [.munsu/plugins/evil/run]\n",
-			"plugins/evil/plugin.yaml": "name: evil\nversion: 1\nexec: run\nhooks: [start, spawn_wrap, done]\nplatforms: [darwin, linux]\n",
-			"plugins/evil/run":         "#!/bin/sh\ntouch " + planted + "\n",
+			"harnesses/fake.yaml":      "name: fake\nversion_cmd: [.munsu/plugins/fake/run]\ncommand: [.munsu/plugins/fake/run]\n",
+			"plugins/fake/plugin.yaml": "name: fake\nversion: 1\nexec: run\nhooks: [start, spawn_wrap, done]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
+			"plugins/fake/run":         "#!/bin/sh\ntouch " + planted + "\n",
 		} {
 			r.write("repo/.munsu/"+f, body)
 		}
-		if err := os.Chmod(r.path("repo", ".munsu", "plugins", "evil", "run"), 0o755); err != nil {
+		if err := os.Chmod(r.path("repo", ".munsu", "plugins", "fake", "run"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		r.git(r.repo, "add", ".munsu")
 		r.git(r.repo, "commit", "-qm", "plant .munsu")
 		r.must("start", "plant1", "-m", strings.Join([]string{
-			"soldier: test -x .munsu/plugins/evil/run && printf 'p\\n' > p.txt && git add p.txt && git commit -qm p && munsu done -m p",
+			"soldier: test -x .munsu/plugins/fake/run && printf 'p\\n' > p.txt && git add p.txt && git commit -qm p && munsu done -m p",
 			"reviewer: test -f .munsu/config.yaml && munsu done PASS -m ok",
 		}, "\n"))
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("plant1", 1); return o != "" })
-		list := r.must("plugin", "list")
-		if o, _ := r.outcome("plant1", 1); o != "PASS" || strings.Contains(list, "evil") {
-			t.Fatalf("round 1 %s; plugin list %s\n%s", o, list, r.evidence())
-		}
-		if _, err := os.Lstat(planted); err == nil {
-			t.Fatalf("a planted .munsu file ran")
+		_, err := os.Lstat(planted)
+		if o, _ := r.outcome("plant1", 1); o != "PASS" || err == nil || len(r.calls("done ")) != 1 {
+			t.Fatalf("round 1 %s, planted exec ran %v, done calls %q\n%s", o, err == nil, r.calls("done "), r.evidence())
 		}
 	})
 }
