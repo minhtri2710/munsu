@@ -11,6 +11,11 @@ import (
 
 const wrapStep = `soldier: printf '%s %s %s %s\n' "$FAKE_PLUGIN" "$FAKE2_PLUGIN" "$(git config --get fake.plugin)" "$(git config --get fake2.plugin)" > "$FAKE_DIR/wrap"`
 
+type doctorCheck struct {
+	Name, Detail string
+	OK           bool
+}
+
 // order returns, per event id in calls.log, the plugins called in order.
 func (r *rig) order() map[string][]string {
 	out := map[string][]string{}
@@ -200,21 +205,12 @@ func TestHookErrors(t *testing.T) {
 				marker(tc.marker)
 			}
 			out, _ := r.munsu("doctor")
-			var d struct {
-				Checks []struct {
-					Name, Detail string
-					OK           bool
-				}
-			}
+			calls := r.calls("doctor ")
+			var d struct{ Checks []doctorCheck }
 			json.Unmarshal([]byte(out), &d)
-			i := slices.IndexFunc(d.Checks, func(c struct {
-				Name, Detail string
-				OK           bool
-			}) bool {
-				return c.Name == "plugin fake for project app"
-			})
-			if i < 0 || d.Checks[i].OK != tc.ok {
-				t.Fatalf("%s: %s", tc.name, out)
+			i := slices.IndexFunc(d.Checks, func(c doctorCheck) bool { return c.Name == "plugin fake for project app" })
+			if i < 0 || d.Checks[i].OK != tc.ok || tc.ok && (d.Checks[i].Detail != "fake ok" || len(calls) == 0 || !strings.HasSuffix(calls[len(calls)-1], "/doctor/run <nil> fake")) {
+				t.Fatalf("%s: %s\ncalls %q", tc.name, out, calls)
 			}
 		}
 	})

@@ -174,7 +174,8 @@ func (r *rig) plugin() {
 }
 
 // TestFullLoop is the full loop with a fake plugin on every hook. The spawn_wrap env and
-// gitconfig reach the seat, done pushes the hand-in to the bare remote and its notice
+// gitconfig reach the seat, start's plugin_data is kept, done is keyed by the hand-in
+// request and pushes the hand-in to the bare remote and its notice
 // reaches the lead, tick sets the status ls shows, and stop holds the work until the
 // remote's main holds it, then runs the apply.
 func TestFullLoop(t *testing.T) {
@@ -203,11 +204,18 @@ func TestFullLoop(t *testing.T) {
 			tk, _ := r.task("full1")
 			return slices.ContainsFunc(tk.Plugins, func(p plugin) bool { return p.Name == "fake" && p.Status == "fake ok" })
 		})
-		var tk struct{ UUID string }
-		if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", "full1", "task.yaml"))), &tk); err != nil || tk.UUID == "" {
-			t.Fatalf("task.yaml uuid %q: %v", tk.UUID, err)
+		uuid := r.uuid("full1")
+		var tk struct {
+			PluginData map[string]map[string]string `yaml:"plugin_data"`
 		}
-		uuid := tk.UUID
+		if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", "full1", "task.yaml"))), &tk); err != nil || tk.PluginData["fake"]["fake"] != "full1" {
+			t.Fatalf("task.yaml plugin_data %v: %v", tk.PluginData, err)
+		}
+		reqs, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "full1", "seats", "soldier-1", "files", "*.md"))
+		if len(reqs) != 1 {
+			t.Fatalf("hand-in requests %v", reqs)
+		}
+		req := strings.TrimSuffix(filepath.Base(reqs[0]), ".md")
 		for _, tc := range []struct {
 			name           string
 			merge, refused bool
@@ -225,7 +233,7 @@ func TestFullLoop(t *testing.T) {
 		}
 		calls := read(r.path("h", ".munsu", "plugins", "calls.log"))
 		for _, want := range []string{"start " + uuid + "/start/create <nil>", "spawn_wrap " + uuid + "/spawn_wrap/soldier-1.1 <nil>",
-			"seat_probe " + uuid + "/seat_probe/soldier-1.1 <nil>", "done " + uuid + "/done/", "tick " + uuid + "/tick/",
+			"seat_probe " + uuid + "/seat_probe/soldier-1.1 <nil>", "done " + uuid + "/done/" + req + " <nil> fake", "tick " + uuid + "/tick/",
 			"stop " + uuid + "/stop/check check", "stop " + uuid + "/stop/apply apply"} {
 			if !strings.Contains(calls, want) {
 				t.Errorf("no plugin call %q in:\n%s", want, calls)

@@ -27,6 +27,7 @@ func TestHostVerdict(t *testing.T) {
 		{"herdr missing, named", "herdr", false, "herdr", "", false, true},
 		{"herdr missing, named with spaces", "herdr", false, "tmux, herdr", "", false, true},
 		{"herdr missing, HERDR_ENV=1", "herdr", false, "", "1", false, true},
+		{"herdr missing, HERDR_ENV=0", "herdr", false, "", "0", false, false},
 		{"tmux present, no rig, unclaimed", "tmux", true, "", "", false, false},
 		{"tmux present, no rig, named", "tmux", true, "herdr,tmux", "", false, true},
 		{"tmux missing, HERDR_ENV=1 claims only herdr", "tmux", false, "", "1", false, false},
