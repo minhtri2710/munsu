@@ -69,7 +69,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
-	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent,
+	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor,
 		Unacked: unacked(dir("seats", "lead", "inbox"), dir("seats", "lead", "ack")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
 	host, herr := a.e.Host(t.Host)
 	ents, _ := os.ReadDir(dir("seats"))

@@ -22,8 +22,24 @@ import (
 )
 
 type StopOpts struct {
-	Seat    string
-	Discard bool
+	Seat     string
+	Discard  bool
+	Children string // stop or reparent
+}
+
+// reparent hands child task id to the root pane lead, keeping its plugin_data and fence_floor.
+func reparent(e Env, id, lead string) error {
+	lk, err := store.LockTasks(e.Home, []string{id})
+	if err != nil {
+		return err
+	}
+	defer lk.Unlock()
+	k, err := Load(e, id)
+	if err != nil {
+		return err
+	}
+	k.Parent, k.Lead = "", lead
+	return k.save()
 }
 
 // pendingApply is tasks/.done/<id>.<seconds>/pending-apply.yaml: the stop apply calls with
@@ -37,7 +53,9 @@ type pendingApply struct {
 var cwdWait = 5 * time.Second
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
-// retries only the apply, and stopping a stopped task does nothing.
+// retries only the apply, and stopping a stopped task does nothing. The merged and identity
+// checks, children's included, run before anything is touched (§4 Stopping with children);
+// the cwd refusal follows the kills, per task, as §3 orders it.
 func Stop(e Env, id string, o StopOpts) error {
 	if err := checkID(id); err != nil {
 		return err
@@ -45,13 +63,32 @@ func Stop(e Env, id string, o StopOpts) error {
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
 		return retryApply(e, id)
 	}
-	t, err := Load(e, id)
+	p, err := planStop(e, id, o)
 	if err != nil {
 		return err
 	}
+	return p.run(e)
+}
+
+// stopping is one checked stop; lead is the root pane that --children reparent hands kids to.
+type stopping struct {
+	t     *Task
+	o     StopOpts
+	host  pane.Host
+	ss    map[string]*Seat
+	kids  []*Task
+	stops []*stopping
+	lead  string
+}
+
+func planStop(e Env, id string, o StopOpts) (*stopping, error) {
+	t, err := Load(e, id)
+	if err != nil {
+		return nil, err
+	}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
 	}
 	seats := []string{o.Seat}
 	if o.Seat == "" {
@@ -63,43 +100,105 @@ func Stop(e Env, id string, o StopOpts) error {
 			}
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
-		return cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, id))
+		return nil, cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, id))
 	}
-	ss := map[string]*Seat{}
+	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}}
 	for _, name := range seats {
-		if ss[name], err = t.seat(name); err != nil {
-			return err
+		if p.ss[name], err = t.seat(name); err != nil {
+			return nil, err
 		}
 		id, err := t.ident(name)
 		if err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return fmt.Errorf("seat %s/%s: %v; nothing stopped or deleted; check it with munsu attach %s/%s", t.ID, name, err, t.ID, name)
+			return nil, fmt.Errorf("seat %s/%s: %v; nothing stopped or deleted; check it with munsu attach %s/%s", t.ID, name, err, t.ID, name)
 		}
 	}
+	if p.kids, err = t.kids(e, o.Seat); err != nil {
+		return nil, err
+	}
+	switch o.Children {
+	case "":
+		if err := p.childless(); err != nil {
+			return nil, err
+		}
+	case "stop":
+		// --discard never propagates.
+		for _, k := range p.kids {
+			kp, err := planStop(e, k.ID, StopOpts{Children: "stop"})
+			if err != nil {
+				return nil, fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)
+			}
+			p.stops = append(p.stops, kp)
+		}
+	case "reparent":
+		chain, err := t.ancestors(e)
+		if err != nil {
+			return nil, err
+		}
+		p.lead = chain[len(chain)-1].Lead
+	default:
+		return nil, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
+	}
 	if !o.Discard {
-		if err := t.merged(e, ss); err != nil {
+		if err := t.merged(e, p.ss); err != nil {
+			return nil, err
+		}
+	}
+	return p, nil
+}
+
+func (p *stopping) childless() error {
+	if len(p.kids) == 0 {
+		return nil
+	}
+	var ids []string
+	for _, k := range p.kids {
+		ids = append(ids, k.ID)
+	}
+	return fmt.Errorf("%s has live children %s; stop them too with --children stop, or hand them to the root pane with --children reparent",
+		strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", "))
+}
+
+// run re-checks for children under the flock, since one may have started after the plan.
+func (p *stopping) run(e Env) error {
+	for _, k := range p.stops {
+		if err := k.run(e); err != nil {
 			return err
 		}
 	}
+	if p.o.Children == "reparent" {
+		for _, k := range p.kids {
+			if err := reparent(e, k.ID, p.lead); err != nil {
+				return err
+			}
+		}
+	}
+	t, o, ss := p.t, p.o, p.ss
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
 		return err
 	}
 	defer lk.Unlock()
-	if err := t.teardown(e, host, ss); err != nil {
+	if p.kids, err = t.kids(e, o.Seat); err != nil {
+		return err
+	}
+	if err := p.childless(); err != nil {
+		return err
+	}
+	if err := t.teardown(e, p.host, ss); err != nil {
 		return err
 	}
 	if o.Seat != "" {
 		ss[o.Seat].Retired, ss[o.Seat].Tree, ss[o.Seat].Branch = true, worktree.Tree{}, ""
 		return store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
 	}
-	p := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
-	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), p); err != nil {
+	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
+	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
 		return err
 	}
-	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", id, time.Now().UTC().Unix()))
+	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, time.Now().UTC().Unix()))
 	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
 		return err
 	}
@@ -107,7 +206,7 @@ func Stop(e Env, id string, o StopOpts) error {
 		return err
 	}
 	lk.Unlock()
-	return apply(e, t, done, p)
+	return apply(e, t, done, pa)
 }
 
 // merged refuses while a writer's work is not in the base branch, unless a stop check hook

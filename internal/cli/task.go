@@ -29,7 +29,11 @@ func (a *app) startCmd() *cobra.Command {
 				o.Brief = string(b)
 			}
 			if a.e.Seat != "" {
-				return a.request(map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "brief": o.Brief, "project": o.Project})
+				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project}
+				if o.DryRun {
+					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
+				}
+				return a.request(req)
 			}
 			if o.Project == "" {
 				o.Project, _, _ = a.repoProject()
@@ -178,7 +182,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
 			}
-			n, err := task.Review(a.e, as[0])
+			n, err := task.Review(a.e, as[0], false)
 			if n > 0 {
 				err = cmp.Or(err, a.ensureLead())
 			}
@@ -218,12 +222,16 @@ func (a *app) restartCmd() *cobra.Command {
 
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
-	c := &cobra.Command{Use: "stop <id> [--seat S] [--discard]", Short: "Retire a seat or a task", Args: args(1, 1),
+	c := &cobra.Command{Use: "stop <id> [--seat S] [--discard] [--children stop|reparent]", Short: "Retire a seat or a task", Args: args(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
 				req := map[string]any{"kind": "manage", "verb": "stop", "target": as[0], "seat": o.Seat}
+				// Never manageable: the watcher's strict decode refuses both.
 				if o.Discard {
-					req["discard"] = true // never manageable: the watcher's strict decode refuses it
+					req["discard"] = true
+				}
+				if o.Children != "" {
+					req["children"] = o.Children
 				}
 				return a.request(req)
 			}
@@ -239,6 +247,7 @@ func (a *app) stopCmd() *cobra.Command {
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work")
+	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root pane")
 	return c
 }
 

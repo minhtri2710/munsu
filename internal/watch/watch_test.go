@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"os/exec"
@@ -75,8 +76,9 @@ roles:
 const stand = `name: stand
 standing: true
 roles:
-  captain: {harness: fake, count: 1, access: none, prompt: soldier.md, can_start: true, can_spawn: [captain], can_manage: [restart, stop]}
+  captain: {harness: fake, count: 1, access: none, prompt: soldier.md, can_start: true, can_spawn: [captain], can_manage: [review, restart, stop]}
 limits: {max_seats: 2, max_depth: 1}
+children: {layouts: [duo]}
 `
 
 const trio = `name: trio
@@ -148,7 +150,7 @@ func newFixture(t *testing.T) *fixture {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
-	c := &store.Config{Defaults: store.Defaults{Host: "fake", Layout: "duo"},
+	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off", "advisor": "off", "chair": "off"}}}}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}}
@@ -567,42 +569,61 @@ func (f *fixture) child() {
 
 const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 
-// TestRequestRefusals: one blocking and one nearest valid row per request check (§4). A
-// refusal restarts, stops or spawns nothing and answers refused, logged once; a valid manage
-// request is managed, a valid spawn spawned; a granted start stays unconsumed in rw/req.
+// TestRequestRefusals: one blocking and one nearest valid row per request check (§4), and per
+// manage flag. A refusal restarts, stops, starts or spawns nothing and answers refused, logged
+// once; a valid manage request is managed, a valid spawn spawned, a valid start started.
 func TestRequestRefusals(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	captain, soldier := "boss/captain-1", "kid/soldier-1"
+	moved := func(f *fixture) {
+		tree := f.seat("gk", "soldier-1").Tree.Path
+		os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
+		git(f.t, tree, "add", "b.txt")
+		git(f.t, tree, "commit", "-q", "-m", "b")
+	}
 	for _, tc := range []struct {
 		row, from, file, body, why string
-		link, kept                 bool
+		link                       bool
+		setup                      func(f *fixture)
+		gone                       string // the task a valid request stops
 	}{
-		{"non-UUID name", captain, "restart.yaml", validReq, "the file name is not <uuid>.yaml", false, false},
-		{"UUID name", captain, name, validReq, "", false, false},
-		{"symlink", captain, name, validReq, "too many levels of symbolic links", true, false},
-		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, false},
-		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, false},
-		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, false},
-		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, false},
-		{"missing grant", captain, name, "kind: manage\nverb: review\ntarget: kid\n", "role captain may not manage review", false, false},
-		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "", false, false},
-		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, false},
-		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, false},
-		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: kid\nfresh: true\n", "flags are closed", false, false},
-		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, false},
-		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, false},
-		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, false},
-		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, false},
-		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, false},
-		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, false},
-		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: solo\n", "role soldier may not start tasks", false, false},
-		{"start granted", captain, name, "kind: start\nid: c2\nlayout: solo\n", "", false, true},
-		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: solo\nbogus: 1\n", "field bogus not found", false, false},
+		{"non-UUID name", captain, "restart.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
+		{"UUID name", captain, name, validReq, "", false, nil, ""},
+		{"symlink", captain, name, validReq, "too many levels of symbolic links", true, nil, ""},
+		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
+		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
+		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
+		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
+		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop", false, nil, ""},
+		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
+		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge", false, nil, ""},
+		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
+		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
+		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},
+		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, nil, ""},
+		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "field discard not found", false, nil, ""},
+		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "field children not found", false, nil, ""},
+		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk", false, nil, ""},
+		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
+		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "a managed review runs only after STALLED or a new hand-in commit", false, nil, ""},
+		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
+		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
+		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
+		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
+		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
+		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
+		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
+		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
+		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
+		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
 			f.start("other", "")
+			if tc.setup != nil {
+				tc.setup(f)
+			}
 			id, s, _ := strings.Cut(tc.from, "/")
 			dir := f.path(id, "seats", s, "rw", "req")
 			p := filepath.Join(dir, tc.file)
@@ -615,31 +636,32 @@ func TestRequestRefusals(t *testing.T) {
 			spawned := len(f.host.spawned)
 			f.w.files()
 			f.w.files()
-			if tc.kept {
-				if data, err := os.ReadFile(p); err != nil || string(data) != tc.body || len(f.inbox(id, s)) != 0 || len(f.logs) != 0 {
-					t.Fatalf("granted %s request: %v inbox %v logs %v", tc.row, err, f.inbox(id, s), f.logs)
-				}
-				if _, err := os.Lstat(f.path(id, "seats", s, "req", tc.file)); err == nil {
-					t.Fatal("a granted start was consumed")
-				}
-				return
-			}
 			var c consumed
 			if err := store.ReadYAML(f.path(id, "seats", s, "req", tc.file), 1<<20, &c); err != nil {
 				t.Fatal(err)
 			}
-			_, kidErr := os.Stat(f.path("kid"))
 			kind, result := "managed", "managed"
-			if strings.HasPrefix(tc.body, "kind: spawn") {
+			switch {
+			case strings.HasPrefix(tc.body, "kind: spawn"):
 				kind, result = "spawned", "spawned boss/captain-2"
+			case strings.HasPrefix(tc.body, "kind: start"):
+				kind, result = "started", "started c2"
 			}
+			_, kidErr := os.Stat(f.path("kid"))
+			_, gkErr := os.Stat(f.path("gk"))
+			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
-				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || len(f.logs) != 1 {
-					t.Fatalf("result %q spawned %v kid %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, f.logs)
+				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
+					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
 				}
-			} else if c.Result != result || (len(f.host.spawned) == spawned) == (kidErr == nil) {
-				t.Fatalf("result %q spawned %v kid %v", c.Result, f.host.spawned[spawned:], kidErr)
+			} else if _, goneErr := os.Stat(f.path(cmp.Or(tc.gone, "kid"))); c.Result != result || (tc.gone != "") != (goneErr != nil) || tc.gone == "" && len(f.host.spawned) == spawned {
+				t.Fatalf("result %q spawned %v gone %s: %v", c.Result, f.host.spawned[spawned:], tc.gone, goneErr)
+			}
+			if kind == "started" {
+				if c2, err := task.Load(f.e, "c2"); err != nil || c2.Parent != captain || c2.Lead != "" {
+					t.Fatalf("child c2 %+v: %v", c2, err)
+				}
 			}
 			if n := f.inbox(id, s); len(n) != 1 || !strings.HasPrefix(n[0], kind+"_"+id+"_"+s+"_") {
 				t.Fatalf("requester inbox %v", n)

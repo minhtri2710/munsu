@@ -24,6 +24,7 @@ import (
 type StartOpts struct {
 	ID, Brief, Layout, Project string
 	DryRun                     bool
+	parent, floor              string // set by Child
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
@@ -52,8 +53,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if !ok || proj.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", o.Project)
 	}
-	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
-		Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
+	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
+		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
@@ -126,7 +127,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			t.PluginData[r.Plugin] = r.PluginData
 		}
 	}
-	if t.Lead, err = adopt(host); err != nil {
+	chain := []string{t.ID}
+	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
+		chain = []string{pid, t.ID}
+	} else if t.Lead, err = adopt(host); err != nil {
 		return nil, err
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
@@ -135,8 +139,17 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := os.Mkdir(t.dir, 0o700); err != nil {
 		return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
 	}
-	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	// A child is written under its parent's flock too, so a racing stop of the parent either
+	// sees the child or wins.
+	lk, err := store.LockTasks(e.Home, chain)
+	if err == nil && len(chain) > 1 {
+		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
+			lk.Unlock()
+			err = fmt.Errorf("parent task %s is gone", chain[0])
+		}
+	}
 	if err != nil {
+		os.Remove(t.dir)
 		return nil, err
 	}
 	defer lk.Unlock()
@@ -167,7 +180,8 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock.
+// resume is §5 Recovery 1-5 under the task flock; a standing task then resumes its children
+// depth-first, taking their flocks after its own.
 func resume(e Env, id string) (*Task, error) {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
@@ -194,7 +208,78 @@ func resume(e Env, id string) (*Task, error) {
 	for _, s := range t.seats() {
 		errs = append(errs, t.spawn(e, host, s, true))
 	}
-	return t, errors.Join(append(errs, t.convene(e))...)
+	errs = append(errs, t.convene(e))
+	if t.Layout.Standing {
+		kids, err := t.kids(e, "")
+		errs = append(errs, err)
+		for _, k := range kids {
+			_, err := resume(e, k.ID)
+			errs = append(errs, err)
+		}
+	}
+	return t, errors.Join(errs...)
+}
+
+// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
+func Child(e Env, by string, o StartOpts) (*Task, error) {
+	if err := checkID(o.ID); err != nil {
+		return nil, err
+	}
+	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
+		if !Descends(e, o.ID, by) {
+			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
+		}
+		return resume(e, o.ID)
+	}
+	pid, seat, _ := strings.Cut(by, "/")
+	p, err := Load(e, pid)
+	if err != nil {
+		return nil, err
+	}
+	chain, err := p.ancestors(e)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := List(e)
+	if err != nil {
+		return nil, err
+	}
+	live := 0
+	for _, t := range ts {
+		if a, err := t.ancestors(e); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
+			live++
+		}
+	}
+	depth := 0
+	for i, a := range chain {
+		if d := cmp.Or(cmp.Or(a.Layout.Children, &layout.Children{}).Depth, 1); i == 0 || d < depth {
+			depth = d
+		}
+	}
+	ch := cmp.Or(p.Layout.Children, &layout.Children{})
+	o.Project = cmp.Or(o.Project, p.Project)
+	projects := ch.Projects
+	if len(projects) == 0 {
+		projects = []string{p.Project}
+	}
+	switch {
+	case !slices.Contains(ch.Layouts, o.Layout):
+		return nil, fmt.Errorf("layout %q is not in layout %s's children.layouts %v; start one of those", o.Layout, p.Layout.Name, ch.Layouts)
+	case !slices.Contains(projects, o.Project):
+		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
+	case live >= cmp.Or(ch.Max, 4):
+		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; ask the lead to stop one", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4))
+	case len(ts) >= e.Config.MaxTasks:
+		return nil, fmt.Errorf("%d tasks fill max_tasks %d; ask the lead to stop one", len(ts), e.Config.MaxTasks)
+	case len(chain) > depth:
+		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
+	}
+	s, err := p.seat(seat)
+	if err != nil {
+		return nil, err
+	}
+	o.parent, o.floor = by, s.Wrap.Level
+	return Start(e, o)
 }
 
 // adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then

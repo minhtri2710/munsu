@@ -24,15 +24,16 @@ type Snapshot struct {
 }
 
 type Task struct {
-	ID      string   `json:"id"`
-	Project string   `json:"project"`
-	Layout  string   `json:"layout"`
-	Lead    string   `json:"lead"`
-	Parent  string   `json:"parent,omitempty"`
-	Unacked int      `json:"unacked"`
-	Seats   []Seat   `json:"seats"`
-	Rounds  []Round  `json:"rounds"`
-	Plugins []Plugin `json:"plugins"`
+	ID         string   `json:"id"`
+	Project    string   `json:"project"`
+	Layout     string   `json:"layout"`
+	Lead       string   `json:"lead"`
+	Parent     string   `json:"parent,omitempty"`
+	FenceFloor string   `json:"fence_floor,omitempty"`
+	Unacked    int      `json:"unacked"`
+	Seats      []Seat   `json:"seats"`
+	Rounds     []Round  `json:"rounds"`
+	Plugins    []Plugin `json:"plugins"`
 }
 
 type Seat struct {

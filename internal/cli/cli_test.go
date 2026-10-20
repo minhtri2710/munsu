@@ -167,8 +167,8 @@ func TestInitPrompting(t *testing.T) {
 		args   []string
 		layout string
 	}{
-		// Accessible huh: project name, host, provider, layout (4 = solo after council, council-review, scout).
-		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n4\n")), nil, "solo"},
+		// Accessible huh: project name, host, provider, layout (5 = solo after council, council-review, fleet, scout).
+		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n5\n")), nil, "solo"},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review"},
 		{"--json never prompts", true, nil, []string{"--json"}, "solo"},
 	} {
@@ -247,11 +247,13 @@ func TestSeatRequests(t *testing.T) {
 		args []string
 		want map[string]any
 	}{
-		{[]string{"start", "child", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "brief": "go", "project": ""}},
+		{[]string{"start", "child", "--layout", "solo", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": "go", "project": ""}},
+		{[]string{"start", "child", "--dry-run", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "go", "project": "", "dry_run": true}},
 		{[]string{"spawn", "fix.login", "soldier", "-m", "parser"}, map[string]any{"kind": "spawn", "id": "fix.login", "role": "soldier", "text": "parser"}},
 		{[]string{"review", "child"}, map[string]any{"kind": "manage", "verb": "review", "target": "child"}},
 		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
 		{[]string{"stop", "child", "--discard"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "discard": true}},
+		{[]string{"stop", "child", "--children", "stop"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "children": "stop"}},
 	} {
 		dir := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
 		ents, _ := os.ReadDir(dir)
@@ -279,6 +281,25 @@ func TestSeatRequests(t *testing.T) {
 	}
 	if r.ensured != 0 {
 		t.Errorf("a seat started the watcher %d times", r.ensured)
+	}
+}
+
+// TestStopChildrenFlag: the lead's munsu stop reaches the live-children check and passes
+// --children through to it.
+func TestStopChildrenFlag(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	d := filepath.Join(r.home, ".munsu", "tasks", "kid")
+	l, _ := layout.Load("solo", "")
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
+	write(t, filepath.Join(d, "layout.yaml"), l)
+	for args, want := range map[string]string{
+		"stop fix.login":                 "fix.login has live children kid; stop them too with --children stop",
+		"stop fix.login --children keep": "--children takes stop or reparent, not \\\"keep\\\"",
+	} {
+		if code := r.run(strings.Fields(args)...); code != 1 || !strings.Contains(r.err.String(), want) {
+			t.Errorf("%s: exit %d %s", args, code, r.err.String())
+		}
 	}
 }
 
