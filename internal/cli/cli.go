@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -32,13 +33,7 @@ type app struct {
 	ensure             func(task.Env) error
 }
 
-var (
-	bold = lipgloss.NewStyle().Bold(true)
-	dim  = lipgloss.NewStyle().Faint(true)
-	good = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	warn = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	bad  = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-)
+var bold, dim, good, warn, bad = dashboard.Bold, dashboard.Dim, dashboard.Good, dashboard.Warn, dashboard.Bad
 
 func Execute() int {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))

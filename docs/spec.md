@@ -790,7 +790,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
 | `munsu ls [<id>[/<seat>]] [--json]` | task tree, rounds, unacked, attention, fence, plugin status; a seat's screen |
 | `munsu attach <id>/<seat>` | take over a seat |
-| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`) |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup`, `pgdn` and the wheel scroll the screen |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify` | adapters and live passes |
@@ -802,7 +802,10 @@ resets the fresh-retry count and refuses readers of an ended round and absent re
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
-`ls`.
+`ls`. It draws the same tree as `ls`, the selected seat's row reversed, and marks each seat
+`●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name unless alive; a seat
+that needs the Human or runs unfenced says so first, in reverse. Pane titles show the scroll
+position, and the footer lists the keys, in groups on a wide screen.
 
 Plugins add their own commands, for example a forge plugin's `merge`. `exec-seat` and
 `plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
@@ -810,8 +813,10 @@ Plugins add their own commands, for example a forge plugin's `merge`. `exec-seat
 next command to run.
 
 Dependencies: `cobra`, `charm.land/lipgloss/v2`, `charm.land/huh/v2` (the `init` prompts on a
-TTY), `charm.land/bubbletea/v2` (`dashboard`), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
-`Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`.
+TTY), `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
+scrolling panes, `send` input and key help), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
+`Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
+`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`.
 
 The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
 `refuse` path in a first-party plugin, carries a `Words:` trailer.
