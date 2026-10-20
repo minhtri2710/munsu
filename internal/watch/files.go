@@ -65,7 +65,7 @@ func (w *watcher) deliver(t *task.Task, from, p string) {
 			delete(w.logged, "message "+p)
 		}
 	}
-	if !uuidMsg.MatchString(filepath.Base(p)) {
+	if !uuid.MatchString(filepath.Base(p)) {
 		refuse("its name is not a uuid, so it could take a notice's key")
 		return
 	}
@@ -196,7 +196,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		} else if s == t.Layout.ChairSeat() {
 			h.Result = w.conclude(t, s, "SYNTHESIS "+req)
 		} else if r.Access == "read" {
-			h.Result = w.verdict(t, s, req, h.Verdict)
+			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
 		} else if !r.HandIn {
@@ -309,9 +309,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		if refusal != "" {
 			w.record(p, handin{h, "refused: " + refusal})
 			w.notice(box{t, s}, key("refused", id, s, req), refusal)
-			if lb, err := w.leadBox(t); err == nil {
-				w.notice(lb, key("refused", id, s, req), refusal)
-			}
+			w.toLead(t, key("refused", id, s, req), refusal)
 			return
 		}
 		n, err := t.OpenRound(w.e, h.Sha)
@@ -335,15 +333,12 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 	b.next = now().Add(b.delay)
 	if !b.told && now().Sub(b.since) >= time.Hour {
 		b.told = true
-		if lb, err := w.leadBox(t); err == nil {
-			w.notice(lb, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
-		}
+		w.toLead(t, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
 }
 
 var (
-	uuidMsg  = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-	uuidName = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.yaml$`)
+	uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 )
 
 // consumed is a consumed request in seats/<s>/req/; the result is written into it last.
@@ -415,7 +410,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 // validate checks a request's name, file, fields and grant, and returns the action a valid
 // one runs after the flock is released.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if !uuidName.MatchString(name) {
+	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !uuid.MatchString(n) {
 		return nil, nil, "the file name is not <uuid>.yaml"
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)

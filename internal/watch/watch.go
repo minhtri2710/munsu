@@ -280,6 +280,13 @@ func (w *watcher) leadBox(t *task.Task) (box, error) {
 	return box{p, s}, err
 }
 
+// toLead sends a notice to t's lead; a lead that does not load gets none.
+func (w *watcher) toLead(t *task.Task, k, text string) {
+	if lb, err := w.leadBox(t); err == nil {
+		w.notice(lb, k, text)
+	}
+}
+
 func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
 
 func (w *watcher) acks(b box) string {

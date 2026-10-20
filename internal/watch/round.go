@@ -51,14 +51,14 @@ func roundOf(seat string) int {
 	return n
 }
 
-// verdict records a reader's verdict in the open round. A verdict for an ended round, or
-// after the reader's absence, is late and ignored.
-func (w *watcher) verdict(t *task.Task, s, req, v string) string {
+// mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
+// open round. A line for an ended round, or after the reader's first line, is late and ignored.
+func (w *watcher) mark(t *task.Task, s, line string) string {
 	rd, open := current(t)
-	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); !open || roundOf(s) != rd.N || !errors.Is(err, fs.ErrNotExist) {
+	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) {
 		return "late"
 	}
-	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(v+" "+req+"\n"), 0o600); err != nil {
+	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
 		w.log(err.Error())
 		return ""
 	}
@@ -73,15 +73,7 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 		w.conclude(t, s, "ABSENT "+why)
 		return
 	}
-	rd, open := current(t)
-	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); !open || roundOf(s) != rd.N || !errors.Is(err, fs.ErrNotExist) {
-		return
-	}
-	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte("ABSENT "+why+"\n"), 0o600); err != nil {
-		w.log(err.Error())
-		return
-	}
-	w.tally(t, rd)
+	w.mark(t, s, "ABSENT "+why)
 }
 
 // tally ends the round on its first outcome: the line is written once, the readers are
@@ -120,9 +112,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if t.Layout.Council != nil {
 		kind, msg = "council", msg+concluded(t)
 	}
-	if lb, err := w.leadBox(t); err == nil {
-		w.notice(lb, key(kind, t.ID, rd.N), msg)
-	}
+	w.toLead(t, key(kind, t.ID, rd.N), msg)
 	if out == Fail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}
@@ -231,7 +221,7 @@ func exists(p string) bool {
 // absent. The caller holds the flock.
 func (w *watcher) conclude(t *task.Task, s, line string) string {
 	rs, _ := t.Rounds()
-	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); len(rs) == 0 || rs[0].Outcome == "" || !errors.Is(err, fs.ErrNotExist) {
+	if len(rs) == 0 || rs[0].Outcome == "" || exists(w.seatPath(t, s, "verdict")) {
 		return "late"
 	}
 	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
@@ -246,8 +236,6 @@ func (w *watcher) conclude(t *task.Task, s, line string) string {
 	} else {
 		msg += "The chair's synthesis:\n" + w.preview(t, s, strings.TrimPrefix(line, "SYNTHESIS "))
 	}
-	if lb, err := w.leadBox(t); err == nil {
-		w.notice(lb, key("council", t.ID, rs[0].N), msg+concluded(t))
-	}
+	w.toLead(t, key("council", t.ID, rs[0].N), msg+concluded(t))
 	return "ok"
 }

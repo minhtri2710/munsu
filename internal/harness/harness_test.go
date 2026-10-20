@@ -218,6 +218,21 @@ func TestAttention(t *testing.T) {
 	if !a.Ready(screen("READY>", 11, 5)) || a.Ready(screen("READY>", 12, 0)) {
 		t.Fatal("ready markers must match in the bottom 12 lines only")
 	}
+	for _, r := range []struct {
+		row, border string
+		screen      []string
+		want        bool
+	}{
+		{"below the border", "---", []string{"---", "PENDING"}, true},
+		{"on the border line", "---", []string{"--- PENDING", "> "}, false},
+		{"above the last border", "---", []string{"---", "PENDING", "---", "> "}, false},
+		{"no border", "", []string{"PENDING", "> "}, true},
+	} {
+		a.Composer = Composer{Border: r.border, Pending: []string{"PENDING"}}
+		if got := a.Pending(r.screen); got != r.want {
+			t.Errorf("%s: pending %v, want %v", r.row, got, r.want)
+		}
+	}
 }
 
 func TestParseBusy(t *testing.T) {

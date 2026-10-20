@@ -122,9 +122,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):
 		w.absent(t, s, "review_timeout")
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
-		if lb, err := w.leadBox(t); err == nil {
-			w.notice(lb, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
-		}
+		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
 	}
 }
 
@@ -156,9 +154,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		w.absent(t, s, "exited without a verdict")
 		return
 	}
-	if lb, err := w.leadBox(t); err == nil {
-		w.notice(lb, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
-	}
+	w.toLead(t, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
 }
 
 // fresh respawns a seat in a new session after the flock is released, and counts the retry.
@@ -186,9 +182,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	}
 	st.Attention = code
 	w.saveSeat(t, s, st)
-	if lb, err := w.leadBox(t); err == nil {
-		w.notice(lb, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s needs you: %s.\n%s\nTake it over with munsu attach %s/%s, then run munsu restart %s/%s", t.ID, s, code, task.Evidence(screen), t.ID, s, t.ID, s))
-	}
+	w.toLead(t, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s needs you: %s.\n%s\nTake it over with munsu attach %s/%s, then run munsu restart %s/%s", t.ID, s, code, task.Evidence(screen), t.ID, s, t.ID, s))
 	if t.Layout.Roles[st.Role].Access == "read" {
 		w.absent(t, s, "attention_required "+code)
 	}
@@ -385,32 +379,10 @@ func (w *watcher) ring(b box) ringState {
 	if _, ok := a.Attention(screen, harness.Window{}); ok {
 		return wait
 	}
-	if pending(a, screen) || host.Ring(b.addr()) != nil {
+	if a.Pending(screen) || host.Ring(b.addr()) != nil {
 		return wait
 	}
 	return rang
-}
-
-// pending reads the composer region, the bottom 12 lines below the last border line, for the
-// adapter's pending markers.
-func pending(a *harness.Adapter, screen []string) bool {
-	region := screen[max(0, len(screen)-12):]
-	if c := a.Composer.Border; c != "" {
-		for i := len(region) - 1; i >= 0; i-- {
-			if strings.Contains(region[i], c) {
-				region = region[i+1:]
-				break
-			}
-		}
-	}
-	for _, l := range region {
-		for _, m := range a.Composer.Pending {
-			if m != "" && strings.Contains(l, m) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
