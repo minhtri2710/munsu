@@ -907,6 +907,9 @@ Core:
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL, M2)`: the core
   budget is 7690, the per-package median of the three votes (task 2350, pane 670, worktree 190,
   harness 800, layout 380); harness verify lives in task.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt ô mới"` (asked
+  whether to raise the §11 cells to cli 1040, watch 1510, pane 680, core 7740, dashboard 710):
+  the 2026-10-20 cells in §11.
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
