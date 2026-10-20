@@ -64,7 +64,7 @@ func fakeHost(kind string, panePID int, listErr error, env map[string]string, pr
 		case "pane process-info":
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"w9:p2","shell_pid":%d}}}`, panePID), nil
 		case "pane read":
-			return `{"result":{"read":{"text":"a\nb\nc\nd\n\n\n"}}}`, nil
+			return "\na\nb\nc\nd\n\n\n", nil
 		}
 		return `{"id":"1","result":{}}`, nil
 	}

@@ -161,15 +161,12 @@ func (h *herdr) Read(tag string, lines int) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	r, err := call[struct {
-		Read struct {
-			Text string `json:"text"`
-		} `json:"read"`
-	}](h, "pane", "read", p.PaneID, "--source", "recent", "--lines", strconv.Itoa(lines))
+	// pane read prints the screen text, not JSON.
+	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "recent", "--lines", strconv.Itoa(lines))
 	if err != nil {
 		return nil, err
 	}
-	return lastLines(r.Read.Text, lines), nil
+	return lastLines(string(out), lines), nil
 }
 
 // Ring uses `pane run`, which sends the text and Enter in one call.
