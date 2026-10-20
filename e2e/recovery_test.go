@@ -127,12 +127,7 @@ children: {layouts: [solo], max: 4, depth: 1}
 
 		r.killWatcher()
 		for _, tag := range []string{"fleet1/captain-1", "kid1/soldier-1"} {
-			p := r.paneOf(tag)
-			if p == "" {
-				t.Fatalf("no pane labelled %s\n%s", tag, r.evidence())
-			}
-			r.herdr(nil, "pane", "close", p)
-			r.waitFor(tag+"'s pane gone", 10*time.Second, func() bool { return r.paneOf(tag) == "" })
+			r.closePane(tag)
 		}
 
 		r.must("start", "fleet1")

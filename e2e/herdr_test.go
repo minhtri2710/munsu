@@ -15,7 +15,7 @@ import (
 // program, and a closed pane's id is never reused.
 func TestHerdrLive(t *testing.T) {
 	present(t, "herdr")
-	r := herdrRig(t)
+	r := hostRig(t, "herdr")
 	t.Setenv("PATH", r.path("bin")+":"+os.Getenv("PATH"))
 	t.Setenv("HERDR_SOCKET_PATH", r.path("h", ".config", "herdr", "herdr.sock"))
 	host, err := pane.New("herdr")
