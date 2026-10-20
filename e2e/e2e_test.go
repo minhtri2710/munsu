@@ -183,6 +183,7 @@ func end(root string) error {
 
 // hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
+	t.Parallel()
 	for _, h := range []string{"herdr", "tmux"} {
 		t.Run(h, func(t *testing.T) {
 			present(t, h)
