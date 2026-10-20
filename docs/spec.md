@@ -443,6 +443,11 @@ when its composer region is proven empty, re-read just before sending. Otherwise
 `Notify`. The lead pane is never scanned for attention.
 *Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
+claude and pi carry no composer markers, so a claude or pi lead always gets `Notify` and is
+never typed into. This is a decision, not a gap (Human, 2026-10-20): composer markers are read
+off the screen, so a UI change breaks them, and a wrong reading types into the middle of a
+running turn. Do not add composer markers to these adapters.
+
 | Notice | When | To |
 |---|---|---|
 | `exit`, `attention`, `silent` | a seat exits on its own, hits a code, or goes quiet | lead |
@@ -530,7 +535,7 @@ isolate:
 args: [--settings, "{asset:claude-busy.json}"]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
-composer: {border: "", empty: [], pending: []}          # measured at the live pass
+composer: {border: "", empty: [], pending: []}          # none: a lead gets Notify (§6)
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
