@@ -1001,7 +1001,7 @@ func conclude(t *testing.T, f *fixture, tk *Task, verdict string) {
 	t.Helper()
 	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
 	os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "1 %s PASS\n", tk.BaseSha), 0o600)
-	tk, _ = Load(f.e, "t1")
+	tk, _ = Load(f.e, tk.ID)
 	if err := tk.OpenChair(f.e); err != nil {
 		t.Fatal(err)
 	}

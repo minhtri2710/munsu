@@ -315,6 +315,26 @@ func (h spawnHost) Spawn(tag, _ string, _ []string) error {
 }
 func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
 
+// TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
+// passes the managed check and reaches the round's reader opt-in.
+func TestLeadReviewRerolls(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	repo := t.TempDir()
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "a"}, {"branch", "munsu/fix.login-soldier-1"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, a...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+	sha := strings.TrimSpace(string(out))
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
+	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "reader role reviewer would run unfenced") {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+}
+
 // TestSpawnLead: munsu spawn from the lead spawns the next worker seat with the -m text in its
 // brief, prints it, and starts the watcher.
 func TestSpawnLead(t *testing.T) {
