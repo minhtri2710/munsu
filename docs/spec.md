@@ -550,7 +550,8 @@ config_dir:
 - isolate `--no-approve --no-mcp`;
 - busy state from `-e {asset:pi-busy.ts}`;
 - `config_dir` `PI_CODING_AGENT_DIR` (probe `pi-agent`), linking `auth.json`, `models.json`,
-  `extensions`, `skills`, `npm` and `AGENTS.md`.
+  `extensions`, `skills`, `npm`, `git` and `AGENTS.md`. `git` holds pi's package checkouts,
+  so a seat never downloads them again.
 
 **Go probes** run only where a file cannot express the step:
 - `claude-config` writes a private `.claude.json` with the account keys and trust entries. It
@@ -569,6 +570,9 @@ as `login_required`.
 | opencode | `OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}`, `--prompt` | none yet | write-only |
 | grok | `--always-approve` | none yet | write-only |
 | cursor-agent | `--trust --yolo --workspace {cwd}` (never `-w`) | none yet | write-only |
+
+The codex, gemini, opencode, grok and cursor-agent rows are open work, deferred past M3 (Human,
+2026-10-20): none of them ships a file yet.
 
 ## 8. Pane hosts and worktree providers
 
@@ -859,7 +863,9 @@ Plugin budgets live in their own specs.
 
   M1 is accepted on a live kill-and-resume and a harness verify.
 - **M2.** `squad`, the councils, `scout`, `fleet` and dynamic spawning.
-- **M3.** The remaining harnesses, each with a live pass, plus linux.
+- **M3.** omp with a live pass, and pi's `git` link (Human, 2026-10-20). codex, gemini,
+  opencode, grok, cursor-agent and linux are deferred and stay open, so `squad` keeps refusing
+  until a codex adapter lands.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
 - **M5.** First-party plugins, built from `plugins/github.md`, `plugins/fence-darwin.md` and
   `plugins/treehouse.md`.

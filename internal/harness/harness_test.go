@@ -413,6 +413,7 @@ func TestPreparePi(t *testing.T) {
 	human := filepath.Join(home, "pi-home")
 	t.Setenv("PI_CODING_AGENT_DIR", human)
 	os.MkdirAll(filepath.Join(human, "extensions"), 0o700)
+	os.MkdirAll(filepath.Join(human, "git"), 0o700)
 	os.WriteFile(filepath.Join(human, "auth.json"), []byte("{}"), 0o600)
 	os.WriteFile(filepath.Join(human, "settings.json"), []byte(`{"theme":"dark",
 		"packages":["npm:foo","./local-pkg",{"source":"git:github.com/x/y"},{"source":"../shared"}],
@@ -425,8 +426,10 @@ func TestPreparePi(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR")
-	if l, _ := os.Readlink(filepath.Join(dir, "auth.json")); l != filepath.Join(human, "auth.json") {
-		t.Fatalf("auth.json link = %q", l)
+	for _, name := range []string{"auth.json", "git"} {
+		if l, _ := os.Readlink(filepath.Join(dir, name)); l != filepath.Join(human, name) {
+			t.Fatalf("%s link = %q", name, l)
+		}
 	}
 	if fi, err := os.Lstat(filepath.Join(cfg, "pi-busy.ts")); err != nil || !fi.Mode().IsRegular() {
 		t.Fatalf("pi-busy.ts: %v", err)
