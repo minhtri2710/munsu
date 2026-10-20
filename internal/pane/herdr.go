@@ -4,15 +4,39 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
-// herdr runs seats in a workspace labelled "munsu", each pane tagged by its label. The lead's
-// tag is "lead:<pane id>": herdr never reuses pane ids, and the Human's pane keeps its label.
-type herdr struct{ deps }
+// herdr runs seats in the workspace munsu created on this herdr server, each pane tagged by
+// its label. Only the record proves which workspace that is; its "munsu" label is for readers.
+// The lead's tag is "lead:<pane id>": herdr never reuses pane ids.
+type herdr struct {
+	deps
+	record string
+}
 
-const herdrWorkspace = "munsu"
+const (
+	herdrWorkspace = "munsu"
+	herdrFormat    = "munsu-herdr/1"
+)
+
+type herdrRecord struct {
+	Format     string           `yaml:"format"`
+	Workspaces []ownedWorkspace `yaml:"workspaces"`
+}
+
+// ownedWorkspace is the workspace munsu created on the server at Socket, the
+// HERDR_SOCKET_PATH it ran with ("" for the default server).
+type ownedWorkspace struct {
+	Socket    string `yaml:"socket"`
+	Workspace string `yaml:"workspace"`
+}
 
 type hpane struct {
 	PaneID      string `json:"pane_id"`
@@ -34,19 +58,70 @@ func call[T any](h *herdr, args ...string) (T, error) {
 	return r.Result, nil
 }
 
+// owned reads the record. No record owns nothing. A record that does not parse proves
+// nothing, so every herdr call fails rather than guess.
+func (h *herdr) owned() (herdrRecord, error) {
+	var r herdrRecord
+	data, err := store.ReadNoFollow(h.record, 64<<10)
+	if errors.Is(err, fs.ErrNotExist) {
+		return herdrRecord{Format: herdrFormat}, nil
+	}
+	if err == nil {
+		err = store.DecodeYAML(data, &r)
+	}
+	if err == nil && r.Format != herdrFormat {
+		err = fmt.Errorf("format %q, want %s", r.Format, herdrFormat)
+	}
+	seen := map[string]bool{}
+	for _, w := range r.Workspaces {
+		if err == nil && (w.Workspace == "" || seen[w.Socket]) {
+			err = fmt.Errorf("the entry for socket %q is empty or repeated", w.Socket)
+		}
+		seen[w.Socket] = true
+	}
+	if err != nil {
+		return r, fmt.Errorf("%s does not say which herdr workspace is munsu's: %v; once no munsu seat runs, remove it", h.record, err)
+	}
+	return r, nil
+}
+
+// workspace returns this server's recorded workspace, or "" when there is none or the server
+// no longer lists it. A workspace's label never makes it munsu's.
 func (h *herdr) workspace() (string, error) {
+	rec, err := h.owned()
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(rec.Workspaces, func(w ownedWorkspace) bool { return w.Socket == h.env("HERDR_SOCKET_PATH") })
+	if i < 0 {
+		return "", nil
+	}
 	r, err := call[struct {
 		Workspaces []struct {
 			WorkspaceID string `json:"workspace_id"`
-			Label       string `json:"label"`
 		} `json:"workspaces"`
 	}](h, "workspace", "list")
 	for _, w := range r.Workspaces {
-		if w.Label == herdrWorkspace {
+		if w.WorkspaceID == rec.Workspaces[i].Workspace {
 			return w.WorkspaceID, nil
 		}
 	}
 	return "", err
+}
+
+// own records ws as this server's workspace, replacing a gone one.
+func (h *herdr) own(ws string) error {
+	rec, err := h.owned()
+	if err != nil {
+		return err
+	}
+	sock := h.env("HERDR_SOCKET_PATH")
+	rec.Workspaces = append(slices.DeleteFunc(rec.Workspaces, func(w ownedWorkspace) bool { return w.Socket == sock }), ownedWorkspace{sock, ws})
+	data, err := yaml.Marshal(rec)
+	if err == nil {
+		err = store.WriteFile(h.record, data, 0o600)
+	}
+	return err
 }
 
 func (h *herdr) panes(ws string) ([]hpane, error) {
@@ -113,6 +188,10 @@ func (h *herdr) Spawn(tag, cwd string, argv []string) error {
 			RootPane hpane `json:"root_pane"`
 		}](h, "workspace", "create", "--label", herdrWorkspace, "--cwd", cwd, "--no-focus")
 		if err != nil {
+			return err
+		}
+		if err := h.own(r.RootPane.WorkspaceID); err != nil {
+			h.run(false, "herdr", "workspace", "close", r.RootPane.WorkspaceID)
 			return err
 		}
 		id = r.RootPane.PaneID

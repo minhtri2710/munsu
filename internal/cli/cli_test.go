@@ -56,7 +56,7 @@ func newRig(t *testing.T, tty bool) *rig {
 	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive},
 		screen: []string{"working \x1b[31mred\x1b[0m", "\x1b]0;title\x07done"}}
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,
-		host: func(name string) (pane.Host, error) {
+		host: func(name, _ string) (pane.Host, error) {
 			if name != "tmux" {
 				return nil, errors.New("pane host " + name + " is not installed")
 			}
@@ -360,7 +360,7 @@ func TestSpawnLead(t *testing.T) {
 	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
 	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
 	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree"})
-	r.a.host = func(string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+	r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}

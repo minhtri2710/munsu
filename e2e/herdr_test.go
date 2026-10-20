@@ -12,16 +12,26 @@ import (
 
 // TestHerdrLive is the §8 herdr live check, on a private herdr server: a pane's label
 // survives the pane's own OSC title writes, Alive and Kill accept only the recorded
-// program, and a closed pane's id is never reused.
+// program, a closed pane's id is never reused, and a workspace merely labelled munsu is
+// never used or touched.
 func TestHerdrLive(t *testing.T) {
 	present(t, "herdr")
 	r := hostRig(t, "herdr")
 	t.Setenv("PATH", r.path("bin")+":"+os.Getenv("PATH"))
 	t.Setenv("HERDR_SOCKET_PATH", r.path("h", ".config", "herdr", "herdr.sock"))
-	host, err := pane.New("herdr")
+	host, err := pane.New("herdr", r.path("h", ".munsu"))
+	if err == nil {
+		err = os.MkdirAll(r.path("h", ".munsu"), 0o700)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
+	var decoy struct {
+		RootPane struct {
+			WorkspaceID string `json:"workspace_id"`
+		} `json:"root_pane"`
+	}
+	r.herdr(&decoy, "workspace", "create", "--label", "munsu", "--cwd", r.root, "--no-focus")
 	const a, b = "live/a", "live/b"
 	spawn := func(tag, script string) pane.Ident {
 		t.Helper()
@@ -72,5 +82,15 @@ func TestHerdrLive(t *testing.T) {
 	spawn(b, "true")
 	if pb := r.paneOf(b); pb == "" || pb == pa {
 		t.Fatalf("pane %q after %s closed", pb, pa)
+	}
+	var ps struct {
+		Panes []struct {
+			PaneID string `json:"pane_id"`
+			Label  *string
+		}
+	}
+	r.herdr(&ps, "pane", "list", "--workspace", decoy.RootPane.WorkspaceID)
+	if len(ps.Panes) != 1 || ps.Panes[0].Label != nil || strings.HasPrefix(pa, decoy.RootPane.WorkspaceID+":") {
+		t.Fatalf("the unrecorded munsu workspace %s was used: %+v, seat pane %s", decoy.RootPane.WorkspaceID, ps.Panes, pa)
 	}
 }

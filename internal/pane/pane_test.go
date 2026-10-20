@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -38,9 +39,18 @@ const seatTag = "t1/soldier-1"
 
 var start = time.Date(2026, 10, 19, 9, 0, 0, 0, time.Local)
 
+// owns writes a herdr record that makes ws munsu's workspace on the default server.
+func owns(t *testing.T, ws string) string {
+	p := filepath.Join(t.TempDir(), "herdr.yaml")
+	if err := os.WriteFile(p, []byte("format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: "+ws+"}]\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 // fakeHost answers the read-only calls of either host: the seat pane has pid panePID, and
 // listErr fails the pane listing as a host error would. Each host also lists an untagged pane.
-func fakeHost(kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
+func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
 	f := &fake{}
 	d := deps{f.run, probe, func(k string) string { return env[k] }}
 	if kind == "tmux" {
@@ -68,7 +78,7 @@ func fakeHost(kind string, panePID int, listErr error, env map[string]string, pr
 		}
 		return `{"id":"1","result":{}}`, nil
 	}
-	return &herdr{d}, f
+	return &herdr{d, owns(t, "w9")}, f
 }
 
 func TestAliveAndKill(t *testing.T) {
@@ -101,11 +111,11 @@ func TestAliveAndKill(t *testing.T) {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-L", "munsu", "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"}}[kind]
 		for _, r := range rows {
 			t.Run(kind+"/"+r.name, func(t *testing.T) {
-				h, _ := fakeHost(kind, r.panePID, r.listErr, nil, r.probe)
+				h, _ := fakeHost(t, kind, r.panePID, r.listErr, nil, r.probe)
 				if got := h.Alive(r.tag, rec); got != r.state {
 					t.Fatalf("Alive = %v, want %v", got, r.state)
 				}
-				h, f := fakeHost(kind, r.panePID, r.listErr, nil, r.probe)
+				h, f := fakeHost(t, kind, r.panePID, r.listErr, nil, r.probe)
 				err := h.Kill(r.tag, rec)
 				closed := reflect.DeepEqual(f.last(), closeCmd)
 				switch r.killErr {
@@ -166,13 +176,18 @@ func TestHostStates(t *testing.T) {
 		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to /tmp/tmux-501/munsu (Permission denied)"), Unknown},
 		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 1 \n"), Unknown},
 		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 1 ab12\n"), Unknown},
-		{"herdr without the munsu workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
+		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
 		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, Unknown},
+		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, Dead},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (Ident, error) { return live, nil }, nil}
-		h := map[string]Host{"tmux": &tmux{d}, "herdr": &herdr{d}}[r.kind]
+		d := deps{f.run, func(int) (Ident, error) { return live, nil }, func(string) string { return "" }}
+		record := owns(t, "w9")
+		if strings.Contains(r.name, "unrecorded") {
+			record = filepath.Join(t.TempDir(), "herdr.yaml")
+		}
+		h := map[string]Host{"tmux": &tmux{d}, "herdr": &herdr{d, record}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
@@ -216,7 +231,7 @@ func TestCommands(t *testing.T) {
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 	}
 	for i, r := range rows {
-		h, f := fakeHost(r.kind, 4242, nil, nil, nil)
+		h, f := fakeHost(t, r.kind, 4242, nil, nil, nil)
 		if r.kind == "tmux" && strings.HasPrefix(r.want[0][2], "/") {
 			f.reply = func(a []string) (string, error) { return "%1 11 zz\n%7 4242 ab12\n", nil }
 		}
@@ -238,7 +253,7 @@ func TestCommands(t *testing.T) {
 
 func TestRead(t *testing.T) {
 	for _, kind := range []string{"tmux", "herdr"} {
-		h, _ := fakeHost(kind, 1, nil, nil, nil)
+		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
 		got, err := h.Read(seatTag, 3)
 		if err != nil || !reflect.DeepEqual(got, []string{"b", "c", "d"}) {
 			t.Errorf("%s Read = %q, %v; want the last 3 non-blank-tail lines", kind, got, err)
@@ -276,39 +291,85 @@ func TestSpawn(t *testing.T) {
 			t.Errorf("tmux %s calls:\n got %q\nwant %q", r.name, f.calls, r.want)
 		}
 	}
-	for _, hasWS := range []bool{false, true} {
-		f := &fake{reply: func(a []string) (string, error) {
-			switch strings.Join(a[1:3], " ") {
-			case "workspace list":
-				if hasWS {
-					return `{"result":{"workspaces":[{"workspace_id":"w9","label":"munsu"}]}}`, nil
-				}
-				return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"}]}}`, nil
-			case "workspace create":
-				return `{"result":{"root_pane":{"pane_id":"w9:p1"}}}`, nil
-			case "pane list":
-				return `{"result":{"panes":[{"pane_id":"w9:p1"},{"pane_id":"w9:p3"}]}}`, nil
-			case "pane split":
-				return `{"result":{"pane":{"pane_id":"w9:p4"}}}`, nil
+}
+
+// TestHerdrWorkspaceOwner: seats go only into the workspace munsu's record names. A workspace
+// labelled munsu without that record is never used, and a record that does not parse refuses.
+func TestHerdrWorkspaceOwner(t *testing.T) {
+	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
+	list := [][]string{{"herdr", "workspace", "list"}}
+	create := [][]string{{"herdr", "workspace", "create", "--label", "munsu", "--cwd", "/w", "--no-focus"}}
+	split := [][]string{{"herdr", "pane", "list", "--workspace", "w9"},
+		{"herdr", "pane", "split", "--pane", "w9:p3", "--direction", "right", "--cwd", "/w", "--no-focus"}}
+	other := "format: munsu-herdr/1\nworkspaces: [{socket: /other.sock, workspace: w9}]\n"
+	for _, r := range []struct {
+		name, record, refusal string
+		calls                 [][]string
+		pane, owned           string
+	}{
+		{"the recorded workspace is used", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "", append(list, split...), "w9:p4", "w9"},
+		{"another server's workspace is not used, and its entry is kept", other, "", create, "w5:p1", "w5"},
+		{"a record that cannot be written closes the new workspace", "", "permission denied", nil, "", ""},
+		{"a munsu-labelled workspace without a record is not used", "", "", create, "w5:p1", "w5"},
+		{"a recorded workspace the server lost is replaced", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w7}]\n", "", append(list, create...), "w5:p1", "w5"},
+		{"an unreadable record refuses", "\x00{", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record in another format refuses", "format: other\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record entry without a workspace refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\"}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record without the format refuses", "workspaces: [{socket: \"\", workspace: w9}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record naming one socket twice refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}, {socket: \"\", workspace: w5}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"a record that is a symlink refuses", "symlink", "does not say which herdr workspace is munsu's", nil, "", ""},
+	} {
+		t.Run(r.name, func(t *testing.T) {
+			dir := t.TempDir()
+			record := filepath.Join(dir, "herdr.yaml")
+			switch r.record {
+			case "":
+			case "symlink":
+				os.WriteFile(filepath.Join(dir, "real.yaml"), []byte("format: munsu-herdr/1\nworkspaces: []\n"), 0o600)
+				os.Symlink(filepath.Join(dir, "real.yaml"), record)
+			default:
+				os.WriteFile(record, []byte(r.record), 0o600)
 			}
-			return `{}`, nil
-		}}
-		if err := (&herdr{deps{run: f.run}}).Spawn(seatTag, "/w", argv); err != nil {
-			t.Fatal(err)
-		}
-		want := [][]string{{"herdr", "workspace", "list"},
-			{"herdr", "workspace", "create", "--label", "munsu", "--cwd", "/w", "--no-focus"}}
-		id := "w9:p1"
-		if hasWS {
-			want = [][]string{want[0], {"herdr", "pane", "list", "--workspace", "w9"},
-				{"herdr", "pane", "split", "--pane", "w9:p3", "--direction", "right", "--cwd", "/w", "--no-focus"}}
-			id = "w9:p4"
-		}
-		want = append(want, []string{"herdr", "pane", "rename", id, seatTag},
-			[]string{"herdr", "pane", "run", id, "exec '/opt/my bin/munsu' exec-seat t1 soldier-1"})
-		if !reflect.DeepEqual(f.calls, want) {
-			t.Errorf("herdr workspace=%v calls:\n got %q\nwant %q", hasWS, f.calls, want)
-		}
+			if r.refusal == "permission denied" {
+				os.Chmod(dir, 0o500)
+				t.Cleanup(func() { os.Chmod(dir, 0o700) })
+			}
+			f := &fake{reply: func(a []string) (string, error) {
+				switch strings.Join(a[1:3], " ") {
+				case "workspace list":
+					return `{"result":{"workspaces":[{"workspace_id":"w1","label":"main"},{"workspace_id":"w9","label":"munsu"}]}}`, nil
+				case "workspace create":
+					return `{"result":{"root_pane":{"pane_id":"w5:p1","workspace_id":"w5"}}}`, nil
+				case "pane list":
+					return `{"result":{"panes":[{"pane_id":"w9:p1"},{"pane_id":"w9:p3"}]}}`, nil
+				case "pane split":
+					return `{"result":{"pane":{"pane_id":"w9:p4"}}}`, nil
+				}
+				return `{}`, nil
+			}}
+			h := &herdr{deps{run: f.run, env: func(string) string { return "" }}, record}
+			err := h.Spawn(seatTag, "/w", argv)
+			if r.refusal == "permission denied" {
+				if want := append(slices.Clone(create), []string{"herdr", "workspace", "close", "w5"}); err == nil || !strings.Contains(err.Error(), r.refusal) || !reflect.DeepEqual(f.calls, want) {
+					t.Fatalf("err %v, calls %q", err, f.calls)
+				}
+				return
+			}
+			if r.refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), r.refusal) || len(f.calls) != 0 {
+					t.Fatalf("err %v, calls %q", err, f.calls)
+				}
+				return
+			}
+			want := append(slices.Clone(r.calls), []string{"herdr", "pane", "rename", r.pane, seatTag},
+				[]string{"herdr", "pane", "run", r.pane, "exec '/opt/my bin/munsu' exec-seat t1 soldier-1"})
+			if err != nil || !reflect.DeepEqual(f.calls, want) {
+				t.Fatalf("err %v, calls:\n got %q\nwant %q", err, f.calls, want)
+			}
+			if data, _ := os.ReadFile(record); !strings.Contains(string(data), "workspace: "+r.owned) || r.record == other && !strings.Contains(string(data), "/other.sock") {
+				t.Fatalf("record:\n%s", data)
+			}
+		})
 	}
 }
 
@@ -335,13 +396,13 @@ func TestAdopt(t *testing.T) {
 			t.Errorf("existing %q: last call %q", existing, set)
 		}
 	}
-	h := &herdr{deps{env: func(k string) string { return map[string]string{"HERDR_PANE_ID": "w1:p4"}[k] }}}
+	h := &herdr{deps: deps{env: func(k string) string { return map[string]string{"HERDR_PANE_ID": "w1:p4"}[k] }}}
 	if tag, err := h.Adopt(); tag != "lead:w1:p4" || err != nil {
 		t.Errorf("herdr Adopt = %q, %v", tag, err)
 	}
 	for _, env := range []map[string]string{{}, {"TMUX_PANE": "%3"}, {"TMUX": sock + ",123,0"}} {
 		d := deps{env: func(k string) string { return env[k] }}
-		for _, h := range []Host{&tmux{d}, &herdr{d}} {
+		for _, h := range []Host{&tmux{d}, &herdr{deps: d}} {
 			if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
 				t.Errorf("%T Adopt with env %v = %v, want ErrNoPane", h, env, err)
 			}
@@ -374,7 +435,7 @@ func TestNewRefusesMissingHost(t *testing.T) {
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			t.Setenv("PATH", r.path)
-			h, err := New(r.host)
+			h, err := New(r.host, t.TempDir())
 			if r.refusal == "" && (err != nil || reflect.TypeOf(h) != reflect.TypeOf(r.want)) ||
 				r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
 				t.Fatalf("New(%q) = %T, %v; want %T, %q", r.host, h, err, r.want, r.refusal)
