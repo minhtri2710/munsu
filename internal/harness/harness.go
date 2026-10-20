@@ -56,8 +56,8 @@ type Isolate struct {
 }
 
 type Composer struct {
-	Border         string
-	Empty, Pending []string
+	Border  string
+	Pending []string
 }
 
 type ConfigDir struct {
