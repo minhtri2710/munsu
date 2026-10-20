@@ -480,6 +480,8 @@ the same name. Every file needs a live pass on this machine before use.
 
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{dir:n}` and `{asset:f}`; assets
 are written into `cfg/`. The floor is a fresh spawn with the brief plus a restart line.
+`session_dir` is a path template that must hold a session file before a resume; only omp sets
+it.
 *Borrowed from openrig `domain/agent-app-presets.ts:44-53`.*
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
@@ -553,6 +555,28 @@ config_dir:
   `extensions`, `skills`, `npm`, `git` and `AGENTS.md`. `git` holds pi's package checkouts,
   so a seat never downloads them again.
 
+**omp** has the same shape as pi:
+- sessions live in the seat's own dir: `session_new` is `--session-dir {dir:0}/sessions`, and
+  `session_resume` adds `--continue`. A seat's resume is refused, before omp runs, when that
+  dir is missing or holds no session file: `continue` would start an empty session and drop
+  the seat's history silently. The refusal prints `munsu restart <id>/<seat> --fresh`.
+  (words: §12, "Duyệt cả 3 mục, kể cả refusal resume")
+- the ask tool is denied in every seat by `--config {asset:omp-deny.yml}` (`ask.enabled:
+  false`); the live pass proves the tool is gone.
+- isolate adds `mcp.enableProjectConfig: false`, `disabledProviders` for the project-config
+  discovery providers and `startup.checkUpdate: false`.
+- busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes idle only when the agent will
+  not continue.
+- attention: `session_not_found` "not found.", `resume_menu` "Move (re-root) it into the
+  current directory?".
+- `config_dir` `PI_CODING_AGENT_DIR` from `~/.omp/agent` only, never from the variable: omp
+  reads the same name as pi, so a Human's pi setting would point omp at pi's dir. It links
+  `agent.db`, `config.yml`, `models.yml`, `AGENTS.md`, `extensions` and `skills`.
+- if the live pass shows two omp seats contending on the linked `agent.db` (database is
+  locked, a broken WAL, lost auth), each seat gets a copy taken at spawn instead. Then a
+  login or token refresh inside a seat stays in that seat, and a Human re-login reaches a
+  seat only at its next spawn. munsu adds no lock for it.
+
 **Go probes** run only where a file cannot express the step:
 - `claude-config` writes a private `.claude.json` with the account keys and trust entries. It
   sets `CLAUDE_SECURESTORAGE_CONFIG_DIR` so the harness finds its stored login.
@@ -564,7 +588,7 @@ as `login_required`.
 
 | Harness | Key argv and env | Isolate | Readers |
 |---|---|---|---|
-| omp | `--auto-approve --cwd {cwd}`, `OMP_SKIP_SETUP=1` | `--no-extensions --no-skills --no-rules --config {asset}` | after a plant pass |
+| omp | `--auto-approve --cwd {cwd}`, `OMP_SKIP_SETUP=1` | `--no-extensions --no-skills --no-rules --config {asset:omp-isolate.yml}` | after a plant pass |
 | gemini | `-y`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH={asset}` | `--skip-trust` | after a plant pass |
 | codex | `--dangerously-bypass-approvals-and-sandbox --disable hooks -c notify=[…]` | none yet | write-only |
 | opencode | `OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}`, `--prompt` | none yet | write-only |
@@ -866,7 +890,8 @@ the council.
 
 The 2026-10-20 cells hold the measured code, rounded up to ten:
 
-- **cli, 1000 to 1040.** It was 1012 when M1 closed; M2's spawn and child tasks added 30.
+- **cli, 1000 to 1040.** It was 1012 when M1 closed; M2's spawn and child tasks added 30, and the dashboard
+  split took 5.
 - **watch, 1300 to 1510.** It was 1434 when M1 closed. M2 added 139: councils 97, spawning 34,
   council stop 19, less 11 from standing. The lead ring path (28) and repeated code (38) are
   removed.
@@ -910,6 +935,8 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt ô mới"` (asked
   whether to raise the §11 cells to cli 1040, watch 1510, pane 680, core 7740, dashboard 710):
   the 2026-10-20 cells in §11.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt cả 3 mục, kể cả refusal resume"`:
+  the omp adapter in §7, its resume refusal, the `session_dir` key, and the §11 cli reason.
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
