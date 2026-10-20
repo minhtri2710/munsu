@@ -167,6 +167,9 @@ func end(root string) error {
 			}
 		}
 	}
+	if err := endTmux(root); err != nil {
+		return err
+	}
 	ents, err := os.ReadDir(root)
 	if err != nil {
 		return err
@@ -181,13 +184,35 @@ func end(root string) error {
 	return os.RemoveAll(root)
 }
 
+// endTmux ends the root's tmux sessions, the lead's and munsu's seat session, by their exact
+// names on the root's own sockets. A server with no session left exits.
+func endTmux(root string) error {
+	for sock, name := range map[string]string{
+		filepath.Join(root, "tmux", "lead"):                                       leadSession(root),
+		filepath.Join(root, "tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"): "munsu",
+	} {
+		if _, err := os.Lstat(sock); err != nil {
+			continue
+		}
+		out, err := exec.Command(filepath.Join(root, "bin", "tmux"), "-S", sock, "kill-session", "-t", "="+name).CombinedOutput()
+		if err != nil && !strings.Contains(string(out), "no server running") && !strings.Contains(string(out), "error connecting") &&
+			!strings.Contains(string(out), "can't find session") {
+			return fmt.Errorf("%s: kill-session %s: %v: %s", root, name, err, out)
+		}
+	}
+	return nil
+}
+
+func leadSession(root string) string { return "munsu-e2e-" + filepath.Base(root) }
+
 // hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
 	t.Parallel()
 	for _, h := range []string{"herdr", "tmux"} {
 		t.Run(h, func(t *testing.T) {
+			t.Parallel()
 			present(t, h)
-			f(t, newRig(t))
+			f(t, newRig(t, h))
 		})
 	}
 }
@@ -196,7 +221,7 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 // is claimed (see verdict).
 func present(t *testing.T, h string) {
 	_, err := exec.LookPath(h)
-	why, fail := verdict(h, err == nil, os.Getenv("MUNSU_E2E_HOSTS"), os.Getenv("HERDR_ENV"))
+	why, fail := verdict(h, err == nil, os.Getenv("E2E_HOSTS"), os.Getenv("HERDR_ENV"))
 	if fail {
 		t.Fatalf("%s is claimed, but %s", h, why)
 	}
@@ -206,13 +231,11 @@ func present(t *testing.T, h string) {
 }
 
 // verdict says why host h cannot run, or "" when it can, and whether that is a failure: h is
-// claimed when hosts (MUNSU_E2E_HOSTS) names it, or for herdr when HERDR_ENV is 1.
+// claimed when hosts (E2E_HOSTS) names it, or for herdr when HERDR_ENV is 1.
 func verdict(h string, onPath bool, hosts, herdrEnv string) (why string, fail bool) {
 	switch {
 	case !onPath:
 		why = h + " is not on PATH"
-	case h == "tmux":
-		why = "the e2e has no tmux rig yet"
 	default:
 		return "", false
 	}
@@ -220,15 +243,15 @@ func verdict(h string, onPath bool, hosts, herdrEnv string) (why string, fail bo
 }
 
 type rig struct {
-	t                *testing.T
-	root, home, repo string
-	env              []string
+	t                      *testing.T
+	host, root, home, repo string
+	env                    []string
 }
 
-// newRig makes a herdr rig whose munsu home has the fake harness verified and project app
+// newRig makes a rig on host whose munsu home has the fake harness verified and project app
 // on a one-commit repo with a bare remote.
-func newRig(t *testing.T) *rig {
-	r := herdrRig(t)
+func newRig(t *testing.T, host string) *rig {
+	r := hostRig(t, host)
 	r.write("h/.gitconfig", "[user]\n\tname = e2e\n\temail = e2e@localhost\n[init]\n\tdefaultBranch = main\n")
 	r.write("repo/README", "e2e\n")
 	r.git(r.root, "init", "-q", "--bare", "remote.git")
@@ -237,12 +260,12 @@ func newRig(t *testing.T) *rig {
 	r.git(r.repo, "commit", "-qm", "init")
 	r.git(r.repo, "remote", "add", "origin", r.path("remote.git"))
 	r.git(r.repo, "push", "-q", "origin", "main")
-	r.write("h/.munsu/config.yaml", fmt.Sprintf(`defaults: {host: herdr, worktree: git-worktree, layout: solo}
+	r.write("h/.munsu/config.yaml", fmt.Sprintf(`defaults: {host: %s, worktree: git-worktree, layout: solo}
 labels: {lead: general}
 projects:
   app: {path: %s, fence: "off", fence_roles: {reviewer: "off"},
-        plugin_keys: {fake: {remote: %s}, fake2: {remote: %[2]s}}}
-`, r.repo, r.path("remote.git")))
+        plugin_keys: {fake: {remote: %s}, fake2: {remote: %[3]s}}}
+`, host, r.repo, r.path("remote.git")))
 	for _, f := range []string{"layouts/solo.yaml", "harnesses/fake.yaml"} {
 		data, err := os.ReadFile(filepath.Join("testdata", filepath.Base(f)))
 		if err != nil {
@@ -254,8 +277,8 @@ projects:
 	return r
 }
 
-// herdrRig makes a root holding the binaries and a private herdr server with a lead pane.
-func herdrRig(t *testing.T) *rig {
+// hostRig makes a root holding the binaries and a private server of host with a lead pane.
+func hostRig(t *testing.T, host string) *rig {
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
 		// Resolved, so the repo path matches the git toplevel munsu compares it with.
@@ -272,21 +295,51 @@ func herdrRig(t *testing.T) *rig {
 			t.Errorf("end %s: %v", root, err)
 		}
 	})
-	r := &rig{t: t, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
+	r := &rig{t: t, host: host, root: root, home: filepath.Join(root, "h"), repo: filepath.Join(root, "repo")}
 	bin := r.path("bin")
-	herdr, _ := exec.LookPath("herdr")
+	hostBin, _ := exec.LookPath(host)
 	fake, err := os.ReadFile("testdata/fake")
 	for _, err := range []error{err, os.MkdirAll(bin, 0o700), os.MkdirAll(r.home, 0o700), os.MkdirAll(r.repo, 0o700), os.Link(built, filepath.Join(bin, "munsu")),
-		os.WriteFile(filepath.Join(bin, "fake"), fake, 0o755), os.Symlink(herdr, filepath.Join(bin, "herdr"))} {
+		os.WriteFile(filepath.Join(bin, "fake"), fake, 0o755), os.Symlink(hostBin, filepath.Join(bin, host))} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.env = []string{"HOME=" + r.home, "PATH=" + bin + ":/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"),
-		"LOGNAME=" + os.Getenv("USER"), "SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8",
-		"HERDR_SOCKET_PATH=" + r.path("h", ".config", "herdr", "herdr.sock")}
-	r.server()
+		"LOGNAME=" + os.Getenv("USER"), "SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8"}
+	if host == "tmux" {
+		r.tmuxLead()
+	} else {
+		r.env = append(r.env, "HERDR_SOCKET_PATH="+r.path("h", ".config", "herdr", "herdr.sock"))
+		r.server()
+	}
 	return r
+}
+
+// tmuxLead starts a lead pane on a private tmux server, in a session named after the root.
+// TMUX_TMPDIR puts munsu's own seat server (tmux -L munsu) in the root too.
+func (r *rig) tmuxLead() {
+	if err := os.MkdirAll(r.path("tmux"), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	r.env = append(r.env, "TMUX_TMPDIR="+r.path("tmux"))
+	sock := r.path("tmux", "lead")
+	f := strings.Fields(r.tmux("-S", sock, "new-session", "-d", "-s", leadSession(r.root), "-c", r.repo, "-P", "-F", "#{pane_id} #{pid} #{session_id}"))
+	if len(f) != 3 {
+		r.t.Fatalf("tmux lead pane %q", f)
+	}
+	r.env = append(r.env, "TMUX="+sock+","+f[1]+","+strings.TrimPrefix(f[2], "$"), "TMUX_PANE="+f[0])
+}
+
+func (r *rig) tmux(args ...string) string {
+	r.t.Helper()
+	c := exec.Command(r.path("bin", "tmux"), args...)
+	c.Env = r.env
+	out, err := c.CombinedOutput()
+	if err != nil {
+		r.t.Fatalf("tmux %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return string(out)
 }
 
 // server starts a private herdr server and a lead pane in it. Every herdr call names this
@@ -337,9 +390,20 @@ func (r *rig) herdr(v any, args ...string) {
 	}
 }
 
-// paneOf returns the herdr pane labelled tag, or "".
+// paneOf returns the pane labelled tag, or "".
 func (r *rig) paneOf(tag string) string {
 	r.t.Helper()
+	if r.host == "tmux" {
+		c := exec.Command(r.path("bin", "tmux"), "-L", "munsu", "list-panes", "-a", "-F", "#{pane_id} #{@munsu_seat}")
+		c.Env = r.env
+		out, _ := c.Output()
+		for _, l := range strings.Split(string(out), "\n") {
+			if id, label, _ := strings.Cut(l, " "); label == tag {
+				return id
+			}
+		}
+		return ""
+	}
 	var ps struct {
 		Panes []struct {
 			PaneID string `json:"pane_id"`
@@ -353,6 +417,21 @@ func (r *rig) paneOf(tag string) string {
 		}
 	}
 	return ""
+}
+
+// closePane closes the pane labelled tag and waits until it is gone.
+func (r *rig) closePane(tag string) {
+	r.t.Helper()
+	p := r.paneOf(tag)
+	if p == "" {
+		r.t.Fatalf("no pane labelled %s\n%s", tag, r.evidence())
+	}
+	if r.host == "tmux" {
+		r.tmux("-L", "munsu", "kill-pane", "-t", p)
+	} else {
+		r.herdr(nil, "pane", "close", p)
+	}
+	r.waitFor(tag+"'s pane gone", 10*time.Second, func() bool { return r.paneOf(tag) == "" })
 }
 
 func (r *rig) path(elem ...string) string { return filepath.Join(append([]string{r.root}, elem...)...) }

@@ -84,12 +84,7 @@ func TestResumeMidWork(t *testing.T) {
 
 		// No munsu call runs until start, since a lead call would restart the watcher.
 		r.killWatcher()
-		p := r.paneOf("resume1/soldier-1")
-		if p == "" {
-			t.Fatalf("no pane labelled resume1/soldier-1\n%s", r.evidence())
-		}
-		r.herdr(nil, "pane", "close", p)
-		r.waitFor("the soldier's pane gone", 10*time.Second, func() bool { return r.paneOf("resume1/soldier-1") == "" })
+		r.closePane("resume1/soldier-1")
 
 		r.must("start", "resume1")
 		r.waitFor("the soldier's restart", time.Minute, func() bool { return strings.Count(read(log), " start ") == 2 })

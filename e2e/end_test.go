@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -28,8 +29,8 @@ func TestHostVerdict(t *testing.T) {
 		{"herdr missing, named with spaces", "herdr", false, "tmux, herdr", "", false, true},
 		{"herdr missing, HERDR_ENV=1", "herdr", false, "", "1", false, true},
 		{"herdr missing, HERDR_ENV=0", "herdr", false, "", "0", false, false},
-		{"tmux present, no rig, unclaimed", "tmux", true, "", "", false, false},
-		{"tmux present, no rig, named", "tmux", true, "herdr,tmux", "", false, true},
+		{"tmux present", "tmux", true, "", "", true, false},
+		{"tmux missing, named", "tmux", false, "herdr,tmux", "", false, true},
 		{"tmux missing, HERDR_ENV=1 claims only herdr", "tmux", false, "", "1", false, false},
 	} {
 		why, fail := verdict(tc.host, tc.onPath, tc.hosts, tc.env)
@@ -40,7 +41,7 @@ func TestHostVerdict(t *testing.T) {
 }
 
 // TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
-// recorded, only when its owner record proves the root is the run's to end. A record that
+// recorded and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
 // is unreadable, in another format or missing a field proves nothing, so all of it stays.
 func TestEndProvesOwnership(t *testing.T) {
 	sleep := func() (*exec.Cmd, chan error) {
@@ -78,6 +79,10 @@ func TestEndProvesOwnership(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	tmuxBin, tmuxErr := exec.LookPath("tmux")
+	if tmuxErr != nil {
+		t.Log("UNVERIFIED: tmux is not on PATH, so no row checks the tmux session")
+	}
 	gone, exited := sleep()
 	goneRec := rec(gone.Process.Pid)
 	gone.Process.Kill()
@@ -99,7 +104,17 @@ func TestEndProvesOwnership(t *testing.T) {
 		{"an owner that is gone", goneRec, false},
 		{"this process as owner", rec(os.Getpid()), false},
 	} {
-		root := t.TempDir()
+		// Short, since a tmux socket path is capped near 104 bytes.
+		root, err := os.MkdirTemp("", "end")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		var tmuxSrvs []pane.Ident
+		if tmuxErr == nil {
+			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
+				tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")}
+		}
 		srv, srvExited := sleep()
 		watcher, watcherExited := sleep()
 		seat, seatExited := sleep()
@@ -114,10 +129,17 @@ func TestEndProvesOwnership(t *testing.T) {
 			}
 		}
 		end(root)
-		_, err := os.Lstat(root)
+		_, err = os.Lstat(root)
 		wait := 200 * time.Millisecond
 		if !tc.kept {
 			wait = 5 * time.Second
+		}
+		for _, id := range tmuxSrvs {
+			for end := time.Now().Add(wait); state(id) == pane.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+			}
+			if live := state(id) == pane.Alive; live != tc.kept {
+				t.Errorf("%s: tmux server %d live %v; want %v", tc.name, id.PID, live, tc.kept)
+			}
 		}
 		for _, p := range []struct {
 			what   string
@@ -133,5 +155,64 @@ func TestEndProvesOwnership(t *testing.T) {
 				t.Errorf("%s: root kept %v, %s killed %v; want kept %v", tc.name, kept, p.what, killed, tc.kept)
 			}
 		}
+	}
+}
+
+// tmuxSession starts session name on the tmux socket at rel under root, with root/bin/tmux
+// linked to tmuxBin as a rig has it, and returns the server's identity.
+func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
+	t.Helper()
+	sock := filepath.Join(root, rel)
+	tm := func(args ...string) ([]byte, error) {
+		return exec.Command(tmuxBin, append([]string{"-S", sock}, args...)...).Output()
+	}
+	bin := filepath.Join(root, "bin", "tmux")
+	for _, err := range []error{os.MkdirAll(filepath.Dir(bin), 0o700), os.MkdirAll(filepath.Dir(sock), 0o700)} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := os.Lstat(bin); err != nil {
+		if err := os.Symlink(tmuxBin, bin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := tm("-f", "/dev/null", "new-session", "-d", "-s", name, "sleep 60"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tm("kill-session", "-t", "="+name) })
+	out, err := tm("display-message", "-p", "-t", "="+name+":", "#{pid}")
+	var id pane.Ident
+	if err == nil {
+		var n int
+		if n, err = strconv.Atoi(strings.TrimSpace(string(out))); err == nil {
+			id, err = pane.Probe(n)
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// TestEndKeepsUnendedTmux: a root whose tmux session end cannot end stays, with its server.
+func TestEndKeepsUnendedTmux(t *testing.T) {
+	present(t, "tmux")
+	tmuxBin, _ := exec.LookPath("tmux")
+	root, err := os.MkdirTemp("", "end")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	srv := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
+	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "bin", "tmux")); err != nil {
+		t.Fatal(err)
+	}
+	err = end(root)
+	if _, lerr := os.Lstat(root); err == nil || lerr != nil || state(srv) != pane.Alive {
+		t.Fatalf("end: %v; root kept %v, tmux server live %v", err, lerr == nil, state(srv) == pane.Alive)
 	}
 }
