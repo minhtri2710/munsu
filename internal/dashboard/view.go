@@ -81,9 +81,10 @@ func TaskLine(label func(string) string, t Task) string {
 // SeatLine is a seat's line in ls and the dashboard: its state mark and name, then what needs
 // the Human, so a cut line keeps it.
 func SeatLine(label func(string) string, s Seat) string {
-	line := map[string]string{"alive": Good.Render("●"), "unknown": Warn.Render("○"), "dead": Bad.Render("✕")}[s.State] + " " + s.Name
+	mark := cmp.Or(map[string]string{"alive": Good.Render("●"), "unknown": Warn.Render("○"), "dead": Bad.Render("✕")}[s.State], Dim.Render("◌"))
+	line := mark + " " + s.Name
 	if s.State != "alive" {
-		line = cmp.Or(line, Dim.Render("◌")+" "+s.Name) + "  " + Dim.Render(s.State)
+		line += "  " + Dim.Render(s.State)
 	}
 	if s.Attention != "" {
 		line += "  " + alarm.Render("needs you: "+s.Attention)
@@ -228,6 +229,10 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 		return nil
 	}
 	follow := at < 0 && v.AtBottom()
+	lines = slices.Clone(lines)
+	for i := range lines {
+		lines[i] = clip(lines[i], w-4)
+	}
 	v.SetWidth(w - 4)
 	v.SetHeight(h - 2)
 	v.SetContentLines(lines)
@@ -244,7 +249,7 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 		box, head = edge.BorderForeground(lit), Bold.Foreground(lit)
 	}
 	return []*lipgloss.Layer{lipgloss.NewLayer(box.Render(v.View())).X(x).Y(y),
-		lipgloss.NewLayer(head.MaxWidth(w - 4).Render(" " + title + " ")).X(x + 2).Y(y)}
+		lipgloss.NewLayer(head.Render(clip(" "+title+" ", w-4))).X(x + 2).Y(y)}
 }
 
 // seatRows is the tree's lines for a pane w wide, the selected seat's row reversed across it,
@@ -262,7 +267,7 @@ func (m *model) seatRows(w int) ([]string, int) {
 	if i < 0 {
 		return lines, 0
 	}
-	lines[at[i]] = chosen.Width(max(w-4, 0)).MaxWidth(max(w-4, 0)).Render(plugin.Strip(lines[at[i]]))
+	lines[at[i]] = chosen.Width(max(w-4, 0)).Render(clip(plugin.Strip(lines[at[i]]), w-4))
 	return lines, at[i]
 }
 
@@ -316,15 +321,34 @@ func (m *model) header() string {
 	if unacked > 0 {
 		parts = append(parts, Warn.Render(fmt.Sprintf("%d unacked", unacked)))
 	}
-	return strings.Join(parts, "  ")
+	return clip(strings.Join(parts, "  "), m.w)
+}
+
+// clip cuts s to w cells and marks the cut with an ellipsis. Rendering first turns tabs into
+// spaces, which Width does not count.
+func clip(s string, w int) string {
+	s = lipgloss.NewStyle().Render(s)
+	switch {
+	case w <= 0:
+		return ""
+	case lipgloss.Width(s) <= w:
+		return s
+	case w == 1:
+		return "…"
+	}
+	return lipgloss.NewStyle().MaxWidth(w-1).Render(s) + "…"
 }
 
 func (m *model) footer() string {
 	switch {
 	case m.ti.Focused():
-		hint := m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Cancel})
-		m.ti.SetWidth(max(1, m.w-lipgloss.Width(m.ti.Prompt)-lipgloss.Width(hint)-3))
-		return m.ti.View() + "  " + hint
+		hint := "  " + m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Cancel})
+		room := m.w - lipgloss.Width(m.ti.Prompt) - 1
+		if room < lipgloss.Width(hint)+8 {
+			hint = ""
+		}
+		m.ti.SetWidth(max(1, room-lipgloss.Width(hint)))
+		return clip(m.ti.View()+hint, m.w)
 	case m.asking != "":
 		return Warn.Render("stop " + m.asking + "? y stops it, any other key cancels")
 	case m.note != "":
@@ -332,5 +356,5 @@ func (m *model) footer() string {
 	}
 	m.help.ShowAll = m.w >= 120 && m.h >= 30
 	m.help.SetWidth(max(m.w, 0))
-	return m.help.View(keys)
+	return clip(m.help.View(keys), m.w)
 }

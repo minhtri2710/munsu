@@ -123,8 +123,8 @@ func TestUpdate(t *testing.T) {
 			runs: [][]string{{"attach", "fix.login/reviewer-1.r1"}}, note: "attach refused"},
 		{name: "r reviews the seat's task", keys: []string{"j", "r"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
 		{name: "R restarts and shows the refusal", keys: []string{"R"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
-		{name: "s sends the typed text", keys: []string{"s", "h", "i", "x", "backspace", " ", "q", "enter"}, sel: "fix.login/soldier-1",
-			runs: [][]string{{"send", "fix.login/soldier-1", "hi q"}}, note: "sent to fix.login/soldier-1"},
+		{name: "s sends the typed text", keys: []string{"s", "h", "i", "x", "backspace", " ", "q", "j", "e", "n", "enter"}, sel: "fix.login/soldier-1",
+			runs: [][]string{{"send", "fix.login/soldier-1", "hi qjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1: h"},
 		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "stop fix.login/soldier-1? y stops it"},
@@ -262,6 +262,31 @@ func TestScreenScroll(t *testing.T) {
 	}
 }
 
+// TestClip: a cut line ends in an ellipsis in every pane and the title, and keeps what needs the
+// Human; an uncut one is left alone.
+func TestClip(t *testing.T) {
+	for _, c := range []struct {
+		in   string
+		w    int
+		want string
+	}{{"abcdef", 6, "abcdef"}, {"abcdef", 5, "abcd…"}, {"abcdef", 1, "…"}, {"abcdef", 0, ""}, {Bad.Render("abcdef"), 4, "abc…"}} {
+		if got := plain(clip(c.in, c.w)); got != c.want {
+			t.Errorf("clip(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
+		}
+	}
+	snap := fixture()
+	snap.Tasks[0].Seats[0].State = "retired"
+	r := newRig(t, snap)
+	r.m.screen = []string{strings.Repeat("w", 200), "\tx\ttab"}
+	r.m.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
+	got := frame(t, r.m)
+	for _, want := range []string{"needs you: per…", "w… │", "◌ soldier-1  retired"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("40x14 frame lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestTail(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "small"), "a\nb\n")
@@ -301,6 +326,10 @@ func frame(t *testing.T, m *model) string {
 		if w := lipgloss.Width(l); w > max(m.w, 0) || i >= m.h {
 			t.Errorf("%dx%d: line %d is %d wide: %q", m.w, m.h, i, w, l)
 		}
+		// a pane spans the full width, so each of its lines starts and ends on its border
+		if r := []rune(l); len(r) > 0 && strings.ContainsRune("╭│╰", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯", r[len(r)-1])) {
+			t.Errorf("%dx%d: line %d does not span its pane: %q", m.w, m.h, i, l)
+		}
 	}
 	if m.h >= 2 && m.w > 0 {
 		foot := strings.Split(plain(m.footer()), "\n")
@@ -317,10 +346,11 @@ func frame(t *testing.T, m *model) string {
 // last seat selected, and an empty one; every frame fits.
 func TestAnySize(t *testing.T) {
 	sizes := [][2]int{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {3, 3}, {4, 4}, {80, 3}, {80, 5}, {80, 11}, {80, 17},
-		{150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
+		{8, 9}, {9, 10}, {150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
 	for _, snap := range []Snapshot{fixture(), {Tasks: []Task{}}} {
 		r := newRig(t, snap)
 		r.press("e", "n", "j", "j")
+		r.m.screen, r.m.events = []string{"\tx\ttab", strings.Repeat("w", 300)}, []string{"\tx"}
 		for _, s := range sizes {
 			r.m.Update(tea.WindowSizeMsg{Width: s[0], Height: s[1]})
 			frame(t, r.m)

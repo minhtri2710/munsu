@@ -2,7 +2,7 @@
 ╭─ Seats 1/3 ────────────────────────────────────────────────────────────────────╮╭─ Screen fix.login/soldier-1 ─────────────────────────────────────╮
 │ fix.login  solo  munsu  general lead:%1 (1 unacked)                            ││ $ go test ./...                                                  │
 │ ├── ● soldier-1  soldier  claude  fence strict                                 ││ ok  fix.login/soldier-1                                          │
-│ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  fen ││                                                                  │
+│ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  fe… ││                                                                  │
 │ ├── round 1  0123456789ab  FAIL                                                ││                                                                  │
 │ │   └── reviewer-1.r1 FAIL: tests missing                                      ││                                                                  │
 │ ├── plugin fence enabled; fenced 1/2                                           ││                                                                  │
