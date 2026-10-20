@@ -438,15 +438,14 @@ body.
 - A dead endpoint escalates at once. Only a pane lead gets `Notify`.
 
 **Ring guards.** No pane is rung before its first hook state or ready marker, while an
-attention marker shows, or while its composer is proven pending. The lead pane is rung only
-when its composer region is proven empty, re-read just before sending. Otherwise it gets
-`Notify`. The lead pane is never scanned for attention.
+attention marker shows, or while its composer is proven pending. The lead pane is never rung:
+it always gets `Notify`, whatever the adapters. The lead pane is never scanned for attention.
 *Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
-claude and pi carry no composer markers, so a claude or pi lead always gets `Notify` and is
-never typed into. This is a decision, not a gap (Human, 2026-10-20): composer markers are read
-off the screen, so a UI change breaks them, and a wrong reading types into the middle of a
-running turn. Do not add composer markers to these adapters.
+This is a design choice, not a gap (Human, 2026-10-20). munsu does not know which harness runs
+in the lead pane, so it can never prove the lead's composer empty, and a user adapter's
+composer markers would get a claude lead typed into mid-turn. Composer markers are also read
+off the screen, so a UI change breaks them.
 
 | Notice | When | To |
 |---|---|---|
@@ -535,7 +534,7 @@ isolate:
 args: [--settings, "{asset:claude-busy.json}"]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
-composer: {border: "", empty: [], pending: []}          # none: a lead gets Notify (§6)
+composer: {border: "", pending: []}
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
