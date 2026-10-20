@@ -75,6 +75,24 @@ func (t *Task) Tip(e Env, seat string) (string, error) {
 	return g.Run(ctx, "rev-parse", "--verify", ref)
 }
 
+// convene opens a council's one round on the base sha, once (§4 council).
+func (t *Task) convene(e Env) error {
+	if rs, err := t.Rounds(); err != nil || t.Layout.Council == nil || len(rs) > 0 {
+		return err
+	}
+	_, err := t.OpenRound(e, t.BaseSha)
+	return err
+}
+
+// OpenChair spawns a synthesis council's chair. The caller holds the task flock.
+func (t *Task) OpenChair(e Env) error {
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return fmt.Errorf("pane host missing: %w", err)
+	}
+	return t.spawn(e, host, t.Layout.ChairSeat(), false)
+}
+
 // OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, kills
 // the previous readers and releases their clones, and spawns each reader in a fresh clone.
 // The caller holds the task flock.

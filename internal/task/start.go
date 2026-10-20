@@ -83,10 +83,16 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			}
 		}
 	}
-	if err := t.verify(e); err != nil {
+	if err := t.Layout.Validate(facts{e}); err != nil {
 		return nil, err
 	}
-	if err := t.Layout.Validate(facts{e}); err != nil {
+	// layout.yaml never holds the chair: Load adds it in memory, and verify gates it too.
+	ly, err := yaml.Marshal(t.Layout)
+	if err != nil {
+		return nil, err
+	}
+	t.Layout.AddChair()
+	if err := t.verify(e); err != nil {
 		return nil, err
 	}
 	prompts := map[string][]byte{}
@@ -96,7 +102,14 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	iso, _ := t.isolation(e)
-	for _, s := range t.Layout.Seats() {
+	seats := t.Layout.Seats()
+	if t.Layout.Council != nil {
+		seats = append(seats, t.Readers(1)...)
+	}
+	if c := t.Layout.ChairSeat(); c != "" {
+		seats = append(seats, c)
+	}
+	for _, s := range seats {
 		role, _, _ := t.role(s)
 		if err := t.optIn(e, role); iso == "" && err != nil {
 			return nil, err
@@ -140,7 +153,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	if err := t.write(o.Brief, prompts); err != nil {
+	if err := t.write(o.Brief, ly, prompts); err != nil {
 		os.RemoveAll(t.dir)
 		return nil, err
 	}
@@ -148,17 +161,13 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, t.spawn(e, host, s, false))
 	}
-	if err := errors.Join(errs...); err != nil {
+	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
 		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
 	}
 	return t, nil
 }
 
-func (t *Task) write(b string, prompts map[string][]byte) error {
-	ly, err := yaml.Marshal(t.Layout)
-	if err != nil {
-		return err
-	}
+func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 	if err := os.MkdirAll(filepath.Join(t.dir, "roles"), 0o700); err != nil {
 		return err
 	}
@@ -199,6 +208,7 @@ func resume(e Env, id string) (*Task, error) {
 	for _, s := range t.seats() {
 		errs = append(errs, t.spawn(e, host, s, true))
 	}
+	errs = append(errs, t.convene(e))
 	if t.Layout.Standing {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
@@ -367,7 +377,7 @@ func (t *Task) verify(e Env) error {
 	return nil
 }
 
-// facts answers layout validation after verify has refused every unverified harness.
+// facts answers layout validation; verify then refuses every unverified harness.
 type facts struct{ e Env }
 
 func (facts) Verified(string) bool { return true }

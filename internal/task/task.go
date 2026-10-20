@@ -157,6 +157,9 @@ func Load(e Env, id string) (*Task, error) {
 	if err == nil {
 		t.Layout, err = layout.Parse(data)
 	}
+	if err == nil {
+		t.Layout.AddChair()
+	}
 	return t, err
 }
 
@@ -224,19 +227,24 @@ func (t *Task) openRound() (Round, bool) {
 func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
-		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
+		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read" && name != layout.Chair; i++ {
 			s = append(s, fmt.Sprintf("%s-%d.r%d", name, i, n))
 		}
 	}
 	return s
 }
 
-// seats is the recovery seat set: the layout's seats, the dynamic seats and the open round's
-// readers.
+// seats is the recovery seat set: the layout's seats, the dynamic seats, the open round's
+// readers, and a chair the watcher spawned.
 func (t *Task) seats() []string {
 	s := append(t.Layout.Seats(), slices.Sorted(maps.Keys(t.Dynamic))...)
 	if r, ok := t.openRound(); ok {
 		s = append(s, t.Readers(r.N)...)
+	}
+	if c := t.Layout.ChairSeat(); c != "" {
+		if _, err := os.Lstat(t.seatDir(c, "seat.yaml")); err == nil {
+			s = append(s, c)
+		}
 	}
 	return s
 }

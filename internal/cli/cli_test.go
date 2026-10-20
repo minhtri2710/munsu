@@ -167,8 +167,8 @@ func TestInitPrompting(t *testing.T) {
 		args   []string
 		layout string
 	}{
-		// Accessible huh: project name, host, provider, layout (3 = solo after council-review, fleet).
-		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n3\n")), nil, "solo"},
+		// Accessible huh: project name, host, provider, layout (5 = solo after council, council-review, fleet, scout).
+		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n5\n")), nil, "solo"},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review"},
 		{"--json never prompts", true, nil, []string{"--json"}, "solo"},
 	} {
