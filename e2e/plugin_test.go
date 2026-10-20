@@ -9,9 +9,11 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -62,9 +64,19 @@ func fakePlugin() int {
 			return 1
 		}
 		out["notices"] = []map[string]string{{"kind": "pushed", "to": "lead", "text": "pushed " + sha}}
+		if os.Remove("kill-watcher-at-done") == nil {
+			if err := killWatcher(os.Getenv("HOME")); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
 	case "tick":
 		out["status"] = "fake ok"
 	case "stop":
+		if in.Context["phase"] == "apply" && os.Remove("fail-apply-once") == nil {
+			fmt.Fprintln(os.Stderr, "the apply fails once")
+			return 1
+		}
 		if in.Context["phase"] == "check" {
 			bs, _ := in.Context["branches"].([]any)
 			merged := len(bs) > 0
@@ -78,6 +90,32 @@ func fakePlugin() int {
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
 	return 0
+}
+
+// watcher returns the watcher of the munsu home under home, once its beat proves it runs.
+func watcher(home string) (pane.Ident, error) {
+	var beat struct{ Ident pane.Ident }
+	data, err := os.ReadFile(filepath.Join(home, ".munsu", "watch.beat"))
+	if err == nil {
+		err = yaml.Unmarshal(data, &beat)
+	}
+	if err == nil && state(beat.Ident) != pane.Alive {
+		err = fmt.Errorf("watcher pid %d is not proven to run", beat.Ident.PID)
+	}
+	return beat.Ident, err
+}
+
+// killWatcher kills the proven watcher of the munsu home under home and waits until it is
+// gone.
+func killWatcher(home string) error {
+	id, err := watcher(home)
+	if err == nil {
+		err = syscall.Kill(id.PID, syscall.SIGKILL)
+	}
+	for err == nil && state(id) == pane.Alive {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return err
 }
 
 // plugin installs the fake plugin, a copy of this test binary, and enables it with the

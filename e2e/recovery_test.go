@@ -1,0 +1,169 @@
+package e2e
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"go.yaml.in/yaml/v3"
+)
+
+// uuid reads task id's uuid from its task.yaml.
+func (r *rig) uuid(id string) string {
+	r.t.Helper()
+	var tk struct{ UUID string }
+	if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", id, "task.yaml"))), &tk); err != nil || tk.UUID == "" {
+		r.t.Fatalf("task %s uuid %q: %v", id, tk.UUID, err)
+	}
+	return tk.UUID
+}
+
+// calls returns the fake plugin's logged calls that start with prefix.
+func (r *rig) calls(prefix string) []string {
+	var out []string
+	for _, l := range strings.Split(read(r.path("h", ".munsu", "plugins", "fake", "calls.log")), "\n") {
+		if strings.HasPrefix(l, prefix) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// TestDoneReplay kills the watcher inside the done hook, after the plugin's work and
+// before munsu records its result. The next watcher re-delivers the same done event, and
+// the round opens once.
+func TestDoneReplay(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.plugin()
+		marker := r.path("h", ".munsu", "plugins", "fake", "kill-watcher-at-done")
+		r.write("h/.munsu/plugins/fake/kill-watcher-at-done", "")
+		r.must("start", "replay1", "-m", strings.Join([]string{
+			"soldier: printf 'r\\n' > r.txt && git add r.txt && git commit -qm r && munsu done -m r",
+			"reviewer: munsu done PASS -m ok",
+		}, "\n"))
+		uuid := r.uuid("replay1")
+		r.waitFor("the watcher killed in the done hook", time.Minute, func() bool {
+			_, err := os.Lstat(marker)
+			_, werr := watcher(r.home)
+			return err != nil && werr != nil
+		})
+		if tk, _ := r.task("replay1"); len(tk.Rounds) != 0 || len(r.calls("done ")) != 1 {
+			t.Fatalf("before the replay: rounds %v, done calls %q", tk.Rounds, r.calls("done "))
+		}
+		r.must("start", "replay1")
+		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("replay1", 1); return o != "" })
+		done := r.calls("done " + uuid + "/done/")
+		opens := strings.Count(read(r.path("h", ".munsu", "tasks", "replay1", "round")), " open\n")
+		if o, _ := r.outcome("replay1", 1); o != "PASS" || len(done) != 2 || done[0] != done[1] || opens != 1 {
+			t.Fatalf("round 1 %s, opened %d times; done calls %q\n%s", o, opens, done, r.evidence())
+		}
+	})
+}
+
+// TestStopApplyRetry fails the stop apply once. The task still moves to tasks/.done with a
+// pending-apply record, and the retry runs only the apply, with the same event id: through
+// munsu stop, or through a restarted watcher.
+func TestStopApplyRetry(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.plugin()
+		r.must("start", "live1", "-m", "a task whose start restarts the watcher")
+		for _, tc := range []struct {
+			name, id  string
+			byWatcher bool
+		}{
+			{"munsu stop retries the apply", "apply1", false},
+			{"a restarted watcher re-delivers the apply", "apply2", true},
+		} {
+			r.must("start", tc.id, "-m", "no steps")
+			uuid := r.uuid(tc.id)
+			r.write("h/.munsu/plugins/fake/fail-apply-once", "")
+			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
+				t.Fatalf("%s: the failed apply: %v", tc.name, err)
+			}
+			pending, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", tc.id+".*", "pending-apply.yaml"))
+			if len(pending) != 1 {
+				t.Fatalf("%s: pending-apply records %v", tc.name, pending)
+			}
+			if tc.byWatcher {
+				r.killWatcher()
+				r.must("start", "live1")
+			} else {
+				r.must("stop", tc.id)
+			}
+			r.waitFor(tc.name, 30*time.Second, func() bool { _, err := os.Lstat(pending[0]); return err != nil })
+			apply := r.calls("stop " + uuid + "/stop/apply ")
+			if len(apply) != 2 || apply[0] != apply[1] || len(r.calls("stop "+uuid+"/stop/check")) != 0 {
+				t.Fatalf("%s: stop calls %q", tc.name, r.calls("stop "+uuid))
+			}
+		}
+	})
+}
+
+// TestFleetRecovery kills a fleet mid-work: the watcher, the captain's pane and its child's
+// soldier pane. munsu start on the fleet resumes the captain, then the child, each in its
+// own session. The captain does not start the child again, the child's unfinished work
+// passes, and its result reaches the captain.
+func TestFleetRecovery(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.write("h/.munsu/layouts/fleet.yaml", `name: fleet
+standing: true
+roles:
+  captain: {harness: fake, count: 1, access: none, prompt: captain.md, reports_to: lead,
+            can_start: true, can_manage: [review, restart, stop]}
+children: {layouts: [solo], max: 4, depth: 1}
+`)
+		r.write("kid.md", strings.Join([]string{
+			"soldier: printf 'one\\n' > part1.txt",
+			`soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`,
+			"soldier: printf 'two\\n' > part2.txt && git add part1.txt part2.txt && git commit -qm parts && munsu done -m parts",
+			"reviewer: munsu done PASS -m both",
+		}, "\n")+"\n")
+		r.must("start", "fleet1", "--layout", "fleet", "-m", "captain: munsu start kid1 --layout solo --brief "+r.path("kid.md"))
+		captain, soldier := r.fake("fleet1", "captain-1", "log"), r.fake("kid1", "soldier-1", "log")
+		r.waitFor("the child's step 2 under way", 2*time.Minute, func() bool { return strings.Contains(read(soldier), " step 2 begin") })
+
+		r.killWatcher()
+		for _, tag := range []string{"fleet1/captain-1", "kid1/soldier-1"} {
+			p := r.paneOf(tag)
+			if p == "" {
+				t.Fatalf("no pane labelled %s\n%s", tag, r.evidence())
+			}
+			r.herdr(nil, "pane", "close", p)
+			r.waitFor(tag+"'s pane gone", 10*time.Second, func() bool { return r.paneOf(tag) == "" })
+		}
+
+		r.must("start", "fleet1")
+		r.waitFor("both restarts", time.Minute, func() bool {
+			return strings.Count(read(captain), " start ") == 2 && strings.Count(read(soldier), " start ") == 2
+		})
+		if err := os.WriteFile(r.fake("kid1", "soldier-1", "release"), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		r.waitFor("kid1 round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("kid1", 1); return o != "" })
+		o, sha := r.outcome("kid1", 1)
+		r.waitFor("the child's result in the captain's inbox", time.Minute, func() bool {
+			return strings.Contains(read(r.fake("fleet1", "captain-1", "inbox")), sha)
+		})
+		for _, c := range []struct {
+			log   string
+			steps []string
+		}{
+			{captain, []string{"start new", "step 1 begin", "step 1 rc=0", "start resume"}},
+			{soldier, []string{"start new", "step 1 begin", "step 1 rc=0", "step 2 begin",
+				"start resume", "step 2 begin", "step 2 rc=0", "step 3 begin", "step 3 rc=0"}},
+		} {
+			lines := strings.Split(strings.TrimSpace(read(c.log)), "\n")
+			s, _, _ := strings.Cut(lines[0], " ")
+			var want []string
+			for _, l := range c.steps {
+				want = append(want, s+" "+l)
+			}
+			if !slices.Equal(lines, want) || o != "PASS" {
+				t.Fatalf("kid1 round 1 %s; %s:\n%s\nwant:\n%s\n%s", o, c.log, read(c.log), strings.Join(want, "\n"), r.evidence())
+			}
+		}
+	})
+}

@@ -4,14 +4,16 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
-
-	"github.com/minhtri2710/munsu/internal/pane"
 )
+
+// killWatcher kills the rig's watcher by its proven identity, once one runs.
+func (r *rig) killWatcher() {
+	r.t.Helper()
+	r.waitFor("a watcher to kill", 10*time.Second, func() bool { return killWatcher(r.home) == nil })
+}
 
 func read(p string) string {
 	data, _ := os.ReadFile(p)
@@ -80,26 +82,13 @@ func TestResumeMidWork(t *testing.T) {
 		r.waitFor("step 2 under way", time.Minute, func() bool { return strings.Contains(read(log), " step 2 begin") })
 
 		// No munsu call runs until start, since a lead call would restart the watcher.
-		var pid int
-		r.waitFor("watch.pid", 10*time.Second, func() bool {
-			pid, _ = strconv.Atoi(strings.TrimSpace(read(r.path("h", ".munsu", "watch.pid"))))
-			return pid > 0
-		})
-		if id, err := pane.Probe(pid); err != nil || !strings.Contains(id.Program, r.root) {
-			t.Fatalf("watch.pid %d is not this rig's watcher: %v %q", pid, err, id.Program)
-		}
-		if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
-			t.Fatal(err)
-		}
+		r.killWatcher()
 		p := r.paneOf("resume1/soldier-1")
 		if p == "" {
 			t.Fatalf("no pane labelled resume1/soldier-1\n%s", r.evidence())
 		}
 		r.herdr(nil, "pane", "close", p)
-		r.waitFor("the watcher and soldier gone", 10*time.Second, func() bool {
-			_, err := pane.Probe(pid)
-			return err != nil && r.paneOf("resume1/soldier-1") == ""
-		})
+		r.waitFor("the soldier's pane gone", 10*time.Second, func() bool { return r.paneOf("resume1/soldier-1") == "" })
 
 		r.must("start", "resume1")
 		r.waitFor("the soldier's restart", time.Minute, func() bool { return strings.Count(read(log), " start ") == 2 })
