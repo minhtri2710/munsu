@@ -1,6 +1,7 @@
 package task
 
 import (
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // crew has 3 slots of its own (hand-in, worker, reader), so max_seats 4 leaves one dynamic seat.
@@ -131,5 +133,37 @@ func TestSpawnedSeat(t *testing.T) {
 	f.host.spawned = nil
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
+	}
+}
+
+// TestSpawnCouncilSlots: a loaded synthesis council counts its chair once, so 2 advisors, an
+// aide and the chair fill max_seats 4, and max_seats 5 leaves room for one aide.
+func TestSpawnCouncilSlots(t *testing.T) {
+	const board = `name: board
+roles:
+  advisor: {harness: fake, count: 2, access: read, prompt: reviewer.md}
+  aide:    {harness: fake, count: 1, access: none, prompt: soldier.md}
+council: {mode: synthesis}
+`
+	for _, tc := range []struct {
+		max       int
+		err, seat string
+	}{
+		{4, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat S", ""},
+		{5, "", "aide-2"},
+	} {
+		t.Run(fmt.Sprint("max_seats ", tc.max), func(t *testing.T) {
+			f := newFixture(t)
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board+fmt.Sprintf("limits: {max_seats: %d, max_depth: 1}\n", tc.max)), 0o600)
+			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
+				t.Fatal(err)
+			}
+			seat, err := Spawn(f.e, "t1", "aide", "", "lead")
+			want(t, err, tc.err)
+			if seat != tc.seat {
+				t.Fatalf("spawned %q, want %q", seat, tc.seat)
+			}
+		})
 	}
 }

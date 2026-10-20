@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -30,7 +31,7 @@ func Done(e Env, verdict string, body []byte) error {
 	if err != nil {
 		return err
 	}
-	_, r, err := t.role(e.Seat)
+	role, r, err := t.role(e.Seat)
 	if err != nil {
 		return err
 	}
@@ -38,7 +39,7 @@ func Done(e Env, verdict string, body []byte) error {
 	switch {
 	case r.Access == "none":
 		return fmt.Errorf("seat %s has access none, which refuses munsu done; report with munsu send lead", e.Seat)
-	case r.Access == "read" && !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, verdict):
+	case r.Access == "read" && role != layout.Chair && !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, verdict):
 		return errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 	case r.Access != "read" && verdict != "":
 		return errors.New("a writer hands in with munsu done -m summary, without a verdict")
