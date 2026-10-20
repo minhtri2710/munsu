@@ -315,8 +315,6 @@ func (h spawnHost) Spawn(tag, _ string, _ []string) error {
 }
 func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
 
-// TestSpawnLead: munsu spawn from the lead spawns the next worker seat with the -m text in its
-// brief, prints it, and starts the watcher.
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check and reaches the round's reader opt-in.
 func TestLeadReviewRerolls(t *testing.T) {
@@ -337,6 +335,8 @@ func TestLeadReviewRerolls(t *testing.T) {
 	}
 }
 
+// TestSpawnLead: munsu spawn from the lead spawns the next worker seat with the -m text in its
+// brief, prints it, and starts the watcher.
 func TestSpawnLead(t *testing.T) {
 	r := newRig(t, false)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))
