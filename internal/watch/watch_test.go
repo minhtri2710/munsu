@@ -2,6 +2,7 @@ package watch
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -1532,14 +1533,17 @@ func TestCouncilSynthesis(t *testing.T) {
 // absent, so the council concludes once with every advisor's text and the chair never starts
 // later.
 func TestChairSpawnFails(t *testing.T) {
-	harness := func(f *fixture) string { return f.e.Home.Path("harnesses", "fake.yaml") }
+	var host func(string) (pane.Host, error)
 	for _, tc := range []struct {
 		name         string
 		break_, heal func(f *fixture)
 		why          string
 	}{
-		{"pane spawn fails", func(f *fixture) { f.host.fail = "t1/chair-1.r1" }, func(f *fixture) { f.host.fail = "" }, "spawn of t1/chair-1.r1 failed"},
-		{"harness file gone", func(f *fixture) { os.Remove(harness(f)) }, func(f *fixture) { os.WriteFile(harness(f), []byte(fakeHarness), 0o600) }, "fake"},
+		{"pane spawn fails after seat.yaml", func(f *fixture) { f.host.fail = "t1/chair-1.r1" }, func(f *fixture) { f.host.fail = "" }, "spawn of t1/chair-1.r1 failed"},
+		{"pane host fails before seat.yaml", func(f *fixture) {
+			host = f.w.e.Host
+			f.w.e.Host = func(string) (pane.Host, error) { return nil, errors.New("down") }
+		}, func(f *fixture) { f.w.e.Host = host }, "pane host missing: down"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -1562,6 +1566,9 @@ func TestChairSpawnFails(t *testing.T) {
 			}
 			if v := f.read("t1", "seats", "chair-1.r1", "verdict"); !strings.HasPrefix(v, "ABSENT the chair did not start") {
 				t.Fatalf("chair verdict %q", v)
+			}
+			if _, err := os.Lstat(f.path("t1", "seats", "chair-1.r1", "seat.yaml")); (err == nil) != strings.HasSuffix(tc.name, "after seat.yaml") {
+				t.Fatalf("chair seat.yaml: %v", err)
 			}
 			tc.heal(f)
 			f.w.files()

@@ -136,9 +136,12 @@ func concluded(t *task.Task) string {
 // its result must reach the lead before the task moves to tasks/.done. A refused stop is
 // logged once and tried again on the next pass.
 func (w *watcher) retire(t *task.Task) {
+	if t.Layout.Council == nil {
+		return
+	}
 	rs, _ := t.Rounds()
 	lb, err := w.leadBox(t)
-	if t.Layout.Council == nil || len(rs) == 0 || err != nil {
+	if len(rs) == 0 || err != nil {
 		return
 	}
 	if _, err := os.Lstat(filepath.Join(w.acks(lb), key("council", t.ID, rs[0].N))); err != nil {
@@ -196,7 +199,7 @@ func (w *watcher) chair(t *task.Task) {
 	if len(rs) == 0 || rs[0].Outcome == "" {
 		return
 	}
-	if exists(w.seatPath(t, c, "seat.yaml")) {
+	if exists(w.seatPath(t, c, "seat.yaml")) || exists(w.seatPath(t, c, "verdict")) {
 		return
 	}
 	if k := key("council", t.ID, c); !exists(filepath.Join(w.inbox(box{t, c}), k)) {
