@@ -171,7 +171,6 @@ func grow(label func(string) string, snap Snapshot) (roots []*tree.Tree, seats [
 func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
-	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
@@ -246,7 +245,7 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 	}
 	box, head := edge.BorderForeground(unlit), Dim
 	if on {
-		box, head = edge.BorderForeground(lit), Bold.Foreground(lit)
+		box, head = edge.Border(lipgloss.ThickBorder()).BorderForeground(lit), Bold.Foreground(lit)
 	}
 	return []*lipgloss.Layer{lipgloss.NewLayer(box.Render(v.View())).X(x).Y(y),
 		lipgloss.NewLayer(head.Render(clip(" "+title+" ", w-4))).X(x + 2).Y(y)}

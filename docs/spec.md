@@ -790,7 +790,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
 | `munsu ls [<id>[/<seat>]] [--json]` | task tree, rounds, unacked, attention, fence, plugin status; a seat's screen |
 | `munsu attach <id>/<seat>` | take over a seat |
-| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup`, `pgdn` and the wheel scroll the screen |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup` and `pgdn` scroll the screen |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify` | adapters and live passes |

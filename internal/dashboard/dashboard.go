@@ -248,8 +248,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case ran:
 		m.note = msg.note
-	case tea.MouseWheelMsg:
-		m.scr, _ = m.scr.Update(msg)
 	case tea.PasteMsg:
 		var c tea.Cmd
 		m.ti, c = m.ti.Update(msg)

@@ -1,7 +1,7 @@
  munsu   needs you 1  unconfi…
-╭─ Seats 3/3 ────────────────╮
-│     └── ✕ soldier-1  dead… │
-╰────────────────────────────╯
+┏━ Seats 3/3 ━━━━━━━━━━━━━━━━┓
+┃     └── ✕ soldier-1  dead… ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ╭─ Screen fix.child/soldier…─╮
 │ $ go test ./...            │
 │ ok  fix.child/soldier-1    │

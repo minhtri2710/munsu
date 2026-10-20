@@ -327,7 +327,7 @@ func frame(t *testing.T, m *model) string {
 			t.Errorf("%dx%d: line %d is %d wide: %q", m.w, m.h, i, w, l)
 		}
 		// a pane spans the full width, so each of its lines starts and ends on its border
-		if r := []rune(l); len(r) > 0 && strings.ContainsRune("╭│╰", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯", r[len(r)-1])) {
+		if r := []rune(l); len(r) > 0 && strings.ContainsRune("╭│╰┏┃┗", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯┓┃┛", r[len(r)-1])) {
 			t.Errorf("%dx%d: line %d does not span its pane: %q", m.w, m.h, i, l)
 		}
 	}

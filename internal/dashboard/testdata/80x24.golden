@@ -1,15 +1,15 @@
  munsu   needs you 1  unconfined seat  2 tasks  ● 2 alive  ✕ 1 dead  3 unacked
-╭─ Seats 2/3 ──────────────────────────────────────────────────────────────────╮
-│ fix.login  solo  munsu  general lead:%1 (1 unacked)                          │
-│ ├── ● soldier-1  soldier  claude  fence strict                               │
-│ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  … │
-│ ├── round 1  0123456789ab  FAIL                                              │
-│ │   └── reviewer-1.r1 FAIL: tests missing                                    │
-│ ├── plugin fence enabled; fenced 1/2                                         │
-│ └── fix.child  solo  munsu  general fix.login/soldier-1                      │
-│     └── ✕ soldier-1  dead  soldier  claude  fence strict                     │
-│                                                                              │
-╰──────────────────────────────────────────────────────────────────────────────╯
+┏━ Seats 2/3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ fix.login  solo  munsu  general lead:%1 (1 unacked)                          ┃
+┃ ├── ● soldier-1  soldier  claude  fence strict                               ┃
+┃ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  … ┃
+┃ ├── round 1  0123456789ab  FAIL                                              ┃
+┃ │   └── reviewer-1.r1 FAIL: tests missing                                    ┃
+┃ ├── plugin fence enabled; fenced 1/2                                         ┃
+┃ └── fix.child  solo  munsu  general fix.login/soldier-1                      ┃
+┃     └── ✕ soldier-1  dead  soldier  claude  fence strict                     ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
 ╭─ Screen fix.login/reviewer-1.r1 ─────────────────────────────────────────────╮
 │ $ go test ./...                                                              │
 │ ok  fix.login/reviewer-1.r1                                                  │
