@@ -161,7 +161,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string) {
 	st.Attention = code
 	w.saveSeat(t, s, st)
-	w.toLead(t, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s needs you: %s.\n%s\nTake it over with munsu attach %s/%s, then run munsu restart %s/%s", t.ID, s, code, task.Evidence(screen), t.ID, s, t.ID, s))
+	w.toLead(t, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s is blocked: %s shows %s.\n%s\nJump to it with munsu attach %s/%s, then run munsu restart %s/%s once it is answered.", t.ID, s, st.Harness, code, task.Evidence(screen), t.ID, s, t.ID, s))
 	if t.Layout.Roles[st.Role].Access == "read" {
 		w.absent(t, s, "attention_required "+code)
 	}

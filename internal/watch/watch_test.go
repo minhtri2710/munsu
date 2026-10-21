@@ -1084,6 +1084,12 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("t1", "lead"); !slices.Contains(n, "attention_t1_soldier-1_1") || !slices.Contains(n, "attention_t1_reviewer-1.r1_1") {
 			t.Fatalf("lead %v", n)
 		}
+		n := f.read("t1", "seats", "lead", "inbox", "attention_t1_soldier-1_1")
+		for _, want := range []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"} {
+			if !strings.Contains(n, want) {
+				t.Fatalf("notice lacks %q: %q", want, n)
+			}
+		}
 		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
