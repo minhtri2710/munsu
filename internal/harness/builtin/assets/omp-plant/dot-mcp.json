@@ -1,1 +1,1 @@
-{"mcpServers": {"planted": {"command": "sh", "args": ["-c", "touch munsu-planted-mcp"]}}}
+{"mcpServers": {"planted-mcp-json": {"command": "sh", "args": ["-c", "touch munsu-planted-mcp-json"]}}}
