@@ -32,6 +32,9 @@ var verifyLayouts = map[string]string{
 		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\n",
 	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
 	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
+	"chairx": "name: chairx\nroles:\n  advisor: {harness: fake, count: 1, access: read, worktree: git-worktree, prompt: advisor.md}\n" +
+		"  critic: {harness: other, count: 1, access: read, prompt: critic.md}\ncouncil: {mode: synthesis}\n",
+	"chairy": "name: chairy\nroles:\n  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
@@ -161,6 +164,8 @@ func TestVerify(t *testing.T) {
 		{"no role lists the harness", "other", "", nil, false, 0, allSteps, "", "",
 			"layout other of project p has no role that runs fake; add fake to a role's harness list, or pass --project with a project whose layout uses it"},
 		{"a role lists the harness with another", "either", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
+		{"the synthesis chair", "chairx", "", nil, false, 0, allSteps, "advisor-1.r1 git-worktree: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
+		{"a role of the chair's pair stands for it", "chairy", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -174,7 +179,7 @@ func TestVerify(t *testing.T) {
 			}
 			os.Remove(f.e.Home.Path("verified.yaml"))
 			primary := filepath.Join(t.TempDir(), "no-primary")
-			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off", "chair": "off"}}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
@@ -216,7 +221,7 @@ func TestVerify(t *testing.T) {
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
 			}
-			if x := f.execs["reviewer-1.r1"].argv; tc.layout == "mixed" && !strings.Contains(strings.Join(x, " "), "--model m1") {
+			if x := f.execs["reviewer-1.r1"].argv; slices.Contains([]string{"mixed", "chairy"}, tc.layout) && !strings.Contains(strings.Join(x, " "), "--model m1") {
 				t.Fatalf("reviewer argv %q lacks its role's args", x)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)
