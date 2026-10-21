@@ -105,7 +105,11 @@ func TestStopRefusals(t *testing.T) {
 		{"--seat on a static seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-1"} },
 			"seat worker-1 is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a missing seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-3"} },
-			"no such seat worker-3 in task t1; list the seats with munsu ls t1"},
+			"t1/worker-3 is not a spawned seat; list the seats with munsu ls t1"},
+		{"--seat on a seat whose spawn never finished", func(f *fixture, w *Seat) StopOpts {
+			f.halfSpawn("worker-3")
+			return StopOpts{Seat: "worker-3"}
+		}, "t1/worker-3 never finished spawning; resume it with munsu start t1"},
 		{"--seat on the lead", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "lead"} },
 			"seat lead is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
@@ -188,6 +192,18 @@ func (f *fixture) sleepIn(dir string) {
 		f.t.Fatal(err)
 	}
 	f.t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+}
+
+// halfSpawn records seat in t1's Dynamic with no seat.yaml, as a spawn that failed between the two writes.
+func (f *fixture) halfSpawn(seat string) {
+	tk, err := Load(f.e, "t1")
+	if err == nil {
+		tk.Dynamic = map[string]int{seat: 1}
+		err = tk.save()
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 func TestStopSeatRetires(t *testing.T) {
@@ -328,6 +344,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"resume on a harness that fails to expand", "soldier-1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{cfg:x}\"\n"), 0o600)
 		}, "harness fake: {cfg:x}: unknown placeholder"},
+		{"dynamic seat whose spawn never finished", "soldier-2", "", func(f *fixture, tk *Task) { f.halfSpawn("soldier-2") },
+			"t1/soldier-2 never finished spawning; resume it with munsu start t1"},
 		{"dynamic seat whose first spawn failed at the tree", "worker-2", "", func(f *fixture, tk *Task) {
 			r := tk.Layout.Roles["soldier"]
 			r.HandIn, r.Harness = false, []string{"fake"}
