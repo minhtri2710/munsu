@@ -596,11 +596,13 @@ func TestResume(t *testing.T) {
 	}
 }
 
-// withSessionDir gives the fake harness a session_dir and makes soldier-1's session dir,
-// holding file unless file is empty.
-func withSessionDir(file string) func(f *fixture, tk *Task) {
+// withSessionDir gives harness a session_dir and makes soldier-1's session dir, holding
+// file unless file is empty.
+func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 	return func(f *fixture, tk *Task) {
-		os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{dir:0}/sessions\"\nconfig_dir: [{env: FAKE_DIR, from: /}]\n"), 0o600)
+		p := f.e.Home.Path("harnesses", harness+".yaml")
+		y, _ := os.ReadFile(p)
+		os.WriteFile(p, append(y, "session_dir: \"{dir:0}/sessions\"\nconfig_dir: [{env: FAKE_DIR, from: /}]\n"...), 0o600)
 		dir := tk.seatDir("soldier-1", "cfg", "FAKE_DIR", "sessions")
 		os.MkdirAll(dir, 0o700)
 		if file != "" {
@@ -622,8 +624,8 @@ func TestResumeRefusals(t *testing.T) {
 			os.MkdirAll(filepath.Join(f.primary, ".git", "objects"), 0o755)
 		}, "tree failed adoption"},
 		{"intact tree", func(*fixture, *Task) {}, ""},
-		{"session dir with no session file", withSessionDir(""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
-		{"session dir with a session file", withSessionDir("s.jsonl"), ""},
+		{"session dir with no session file", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"session dir with a session file", withSessionDir("fake", "s.jsonl"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

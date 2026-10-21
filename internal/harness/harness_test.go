@@ -513,20 +513,16 @@ func TestPlant(t *testing.T) {
 	for name, want := range map[string][]string{
 		"claude": {".claude/settings.json", ".mcp.json", ".claude/skills/planted/SKILL.md"},
 		"pi":     {".pi/extensions/planted.ts", ".pi/mcp.json", ".pi/skills/planted/SKILL.md"},
-		"omp": {".omp/extensions/planted.ts", ".omp/hooks/pre/planted.ts", ".omp/tools/planted.ts", ".claude/tools/planted.ts",
-			".omp/skills/planted/SKILL.md", ".omp/RULES.md", ".omp/mcp.json", ".mcp.json",
-			".omp/config.yml", ".omp/munsu-planted-bash.sh", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
+		"omp": {".omp/extensions/planted.ts", ".omp/hooks/pre/planted.ts", ".omp/tools/planted.ts", ".claude/tools/claude-planted.ts",
+			".omp/RULES.md", ".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
 	} {
 		dst := t.TempDir()
 		if err := load(t, name).Plant(dst); err != nil {
 			t.Fatal(err)
 		}
 		for _, f := range want {
-			fi, err := os.Stat(filepath.Join(dst, f))
-			if err != nil {
+			if _, err := os.Stat(filepath.Join(dst, f)); err != nil {
 				t.Errorf("%s plant: %v", name, err)
-			} else if exec := fi.Mode()&0o111 != 0; exec != strings.HasSuffix(f, ".sh") {
-				t.Errorf("%s plant: %s mode %v", name, f, fi.Mode())
 			}
 		}
 	}

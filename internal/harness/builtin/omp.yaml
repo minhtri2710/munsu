@@ -13,9 +13,6 @@ args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
 prompt_arg: [--, "{prompt}"]
 env: {OMP_SKIP_SETUP: "1"}
 composer: {border: "", pending: []}
-attention:
-  session_not_found: ["not found."]
-  resume_menu: ["Move (re-root) it into the current directory?"]
 config_dir:
   - {env: PI_CODING_AGENT_DIR, from: "~/.omp/agent",
      link: [agent.db, config.yml, models.yml, AGENTS.md, extensions, skills]}

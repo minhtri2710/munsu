@@ -410,12 +410,14 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	sp := t.harnessSpawn(name, s)
 	_, ierr := t.ident(name)
 	sp.Resume = !fresh && ierr == nil && s.Session != ""
-	a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Path("harnesses"))
-	if err == nil {
-		err = a.Resumable(sp)
-	}
-	if err != nil {
-		return t.resumeErr(name, err)
+	if sp.Resume {
+		a, err := harness.Load(cmp.Or(harn, s.Harness), e.Home.Path("harnesses"))
+		if err == nil {
+			err = a.Resumable(sp)
+		}
+		if err != nil {
+			return t.resumeErr(name, err)
+		}
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {

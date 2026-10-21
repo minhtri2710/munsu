@@ -128,11 +128,7 @@ func writeTree(fsys fs.FS, root, dst string) error {
 		if err != nil {
 			return err
 		}
-		mode := fs.FileMode(0o644)
-		if strings.HasSuffix(p, ".sh") {
-			mode = 0o755
-		}
-		return store.WriteFile(out, data, mode)
+		return store.WriteFile(out, data, 0o644)
 	})
 }
 

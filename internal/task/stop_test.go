@@ -1,7 +1,9 @@
 package task
 
 import (
+	"bytes"
 	"cmp"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
@@ -257,18 +261,35 @@ func TestRestartRefusals(t *testing.T) {
 		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
 			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
 		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
-		{"resume with no session file", "soldier-1", "", withSessionDir(""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
-		{"resume with a session file", "soldier-1", "", withSessionDir("s.jsonl"), ""},
+		{"resume with no session file", "soldier-1", "", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"resume with a session file", "soldier-1", "", withSessionDir("fake", "s.jsonl"), ""},
 		{"seat with no session to resume, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
-			withSessionDir("")(f, tk)
+			withSessionDir("fake", "")(f, tk)
 			s, _ := tk.seat("soldier-1")
 			s.Session = ""
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 		}, ""},
 		{"seat that never ran, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
-			withSessionDir("")(f, tk)
+			withSessionDir("fake", "")(f, tk)
 			os.Remove(tk.seatDir("soldier-1", "ident"))
 			f.host.state["t1/soldier-1"] = pane.Dead
+		}, ""},
+		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"resume on --harness with a session file", "soldier-1", "plain", withSessionDir("plain", "s.jsonl"), ""},
+		{"resume on a harness that fails to expand", "soldier-1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{dir:1}\"\n"), 0o600)
+		}, "harness fake: {dir:1}: no such config_dir entry"},
+		{"dynamic seat whose first spawn failed at the tree", "worker-2", "", func(f *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.HandIn, r.Harness = false, []string{"fake"}
+			tk.Layout.Roles["worker"], tk.Layout.Limits = r, layout.Limits{MaxSeats: 9, MaxDepth: 1}
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			git(f.t, f.primary, "branch", "munsu/t1-worker-2")
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err == nil {
+				f.t.Fatal("worker-2 spawned onto a taken branch")
+			}
+			git(f.t, f.primary, "branch", "-D", "munsu/t1-worker-2")
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -289,13 +310,18 @@ func TestRestartRefusals(t *testing.T) {
 				tc.setup(f, tk)
 			}
 			before, _ := tk.seat(tc.seat)
+			yb, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
 			alive := f.host.state["t1/"+tc.seat] == pane.Alive
 			f.host.spawned, f.host.killed = nil, nil
 			err := Restart(f.e, "t1", tc.seat, false, tc.harness)
 			want(t, err, tc.err)
 			if tc.err != "" {
-				if len(f.host.killed)+len(f.host.spawned) != 0 {
-					t.Fatalf("refusal killed %v spawned %v", f.host.killed, f.host.spawned)
+				ya, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
+				if len(f.host.killed)+len(f.host.spawned) != 0 || !bytes.Equal(ya, yb) {
+					t.Fatalf("refusal killed %v spawned %v, seat.yaml %q -> %q", f.host.killed, f.host.spawned, yb, ya)
+				}
+				if strings.Contains(err.Error(), "--fresh") != errors.Is(err, harness.ErrNoSession) {
+					t.Fatalf("fresh advice on %v", err)
 				}
 				return
 			}
@@ -303,7 +329,7 @@ func TestRestartRefusals(t *testing.T) {
 			if alive != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
 				t.Fatalf("alive %v, killed %v", alive, f.host.killed)
 			}
-			if !slices.Equal(f.host.spawned, []string{"t1/" + tc.seat}) || s.Gen != before.Gen+1 || s.Harness != cmp.Or(tc.harness, before.Harness) {
+			if !slices.Equal(f.host.spawned, []string{"t1/" + tc.seat}) || s.Gen != before.Gen+1 || s.Harness != cmp.Or(tc.harness, before.Harness, "fake") {
 				t.Fatalf("restart spawned %v, seat %+v", f.host.spawned, s)
 			}
 		})
@@ -321,7 +347,7 @@ func TestRestartSession(t *testing.T) {
 		if fresh {
 			file = ""
 		}
-		withSessionDir(file)(f, tk)
+		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.Retries = "trust_gate", 2
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
