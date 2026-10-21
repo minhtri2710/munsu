@@ -105,8 +105,6 @@ type Seat struct {
 	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
 	Retired   bool          `yaml:"retired,omitempty"`
-	// Brief is a spawned seat's own brief, when munsu spawn gave it text.
-	Brief string `yaml:"brief,omitempty"`
 }
 
 var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)
