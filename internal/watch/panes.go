@@ -272,6 +272,7 @@ const (
 	rang
 	busy
 	dead
+	retired
 )
 
 // bells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring ladder).
@@ -300,7 +301,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		if bl.rings == rings {
 			_, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack", s != pane.Dead)
+			w.undelivered(b, "rung four times without an ack", s == pane.Alive)
 			bl.rings++
 			continue
 		}
@@ -310,6 +311,9 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(reRing)
 		case dead:
 			w.undelivered(b, "its pane is gone", false)
+			bl.rings = rings + 1
+		case retired:
+			w.undelivered(b, "it is retired", false)
 			bl.rings = rings + 1
 		case busy:
 			if now().Sub(bl.first) >= silentAfter(t) {
@@ -349,10 +353,12 @@ func (w *watcher) ring(b box) ringState {
 		return rang
 	}
 	host, st, s := w.alive(b)
-	switch s {
-	case pane.Dead:
+	switch {
+	case st != nil && st.Retired:
+		return retired
+	case s == pane.Dead:
 		return dead
-	case pane.Unknown:
+	case s == pane.Unknown:
 		return wait
 	}
 	bz := w.busy(t, b.seat, st.Gen)

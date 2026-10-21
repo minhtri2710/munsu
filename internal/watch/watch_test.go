@@ -1062,23 +1062,91 @@ func TestLadder(t *testing.T) {
 	}
 }
 
-// TestRungFourDead: a pane that dies in the gap after the fourth ring escalates without the
-// attach hint.
-func TestRungFourDead(t *testing.T) {
-	f := newFixture(t)
-	f.start("t1", "")
-	f.host.screen["t1/soldier-1"] = []string{"READY"}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
-	for range 4 {
-		f.w.files()
-		f.clock = f.clock.Add(reRing)
+// TestRungFour: a pane not proven alive in the gap after the fourth ring escalates without
+// the attach hint.
+func TestRungFour(t *testing.T) {
+	for _, tc := range []struct {
+		row  string
+		gone func(f *fixture)
+	}{
+		{"dead", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
+		{"unknown", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }},
+		{"retired", func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.Retired = true
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}},
+		{"ident unreadable", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }},
+		{"host error", func(f *fixture) {
+			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
+		}},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			for range 4 {
+				f.w.files()
+				f.clock = f.clock.Add(reRing)
+			}
+			tc.gone(f)
+			f.w.files()
+			if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
+				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack."}, []string{"munsu attach"})
+		})
 	}
-	f.host.state["t1/soldier-1"] = pane.Dead
-	f.w.files()
-	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
-		t.Fatalf("lead %v rings %v", n, f.host.rings)
+}
+
+// TestRetiredSeat: a retired seat is a dead endpoint, so its mail escalates at once, at most
+// once per seat per hour; a live seat's mail is rung.
+func TestRetiredSeat(t *testing.T) {
+	for _, tc := range []struct {
+		row         string
+		retire      bool
+		rings, lead int
+	}{
+		{"retired", true, 0, 1},
+		{"live", false, 1, 0},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("boss", "stand")
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			f.host.screen["boss/captain-2"] = []string{"READY"}
+			if tc.retire {
+				if err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mail := func(m string) {
+				os.WriteFile(f.path("boss", "seats", "captain-2", "inbox", m), []byte("from: lead\n\nx"), 0o600)
+				f.w.files()
+			}
+			mail("m1")
+			if n := f.inbox("boss", "lead"); len(n) != tc.lead || len(f.host.rings) != tc.rings {
+				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			if !tc.retire {
+				return
+			}
+			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, []string{"munsu attach"})
+			f.clock = f.clock.Add(59 * time.Minute)
+			mail("m2")
+			if n := f.inbox("boss", "lead"); len(n) != 1 {
+				t.Fatalf("second undelivered within the hour: lead %v", n)
+			}
+			f.clock = f.clock.Add(time.Minute)
+			mail("m3")
+			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
+				t.Fatalf("after the hour: lead %v rings %v", n, f.host.rings)
+			}
+		})
 	}
-	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack."}, []string{"munsu attach"})
 }
 
 // TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
