@@ -103,7 +103,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
 		return nil, cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, id))
 	} else if _, err := os.Lstat(t.seatDir(o.Seat, "seat.yaml")); errors.Is(err, fs.ErrNotExist) && o.Seat != "lead" {
-		return nil, fmt.Errorf("no such seat %s in task %s; list the seats with munsu ls %s", o.Seat, id, id)
+		return nil, t.unspawned(o.Seat)
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
@@ -358,6 +358,15 @@ func retryApply(e Env, id string) error {
 	return apply(e, t, dir, p)
 }
 
+// unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
+// failed before writing it, and start resumes it.
+func (t *Task) unspawned(name string) error {
+	if _, dyn := t.Dynamic[name]; dyn {
+		return fmt.Errorf("%s/%s never finished spawning; resume it with munsu start %s", t.ID, name, t.ID)
+	}
+	return fmt.Errorf("%s/%s is not a spawned seat; list the seats with munsu ls %s", t.ID, name, t.ID)
+}
+
 // Restart kills and respawns one seat (§10 restart). --fresh starts a new harness session,
 // and --harness picks another harness from the role's list.
 func Restart(e Env, id, name string, fresh bool, harn string) error {
@@ -393,7 +402,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	// a seat that never spawned.
 	s, err := t.seat(name)
 	if !slices.Contains(t.seats(), name) || errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("%s/%s is not a spawned seat; list the seats with munsu ls %s", id, name, id)
+		return t.unspawned(name)
 	}
 	if err != nil {
 		return err
