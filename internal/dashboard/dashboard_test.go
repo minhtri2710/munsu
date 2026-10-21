@@ -25,7 +25,7 @@ func fixture() Snapshot {
 	return Snapshot{Unconfined: true, Tasks: []Task{
 		{ID: "fix.login", Project: "munsu", Layout: "solo", Lead: "lead:%1", Unacked: 1,
 			Seats: []Seat{
-				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true},
+				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true, Dynamic: true},
 				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Level: "off", Attention: "permission prompt", Unacked: 2},
 			},
 			Rounds:  []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}}},
@@ -193,24 +193,34 @@ func TestLines(t *testing.T) {
 	}
 }
 
-// TestStopNeedsY: x only asks; y alone, or any other answer, never stops.
+// TestStopNeedsY: x only asks, and only on a spawned seat; y alone, or any other answer, never
+// stops.
 func TestStopNeedsY(t *testing.T) {
 	for _, tc := range []struct {
 		keys []string
 		runs [][]string
+		note string
 	}{
+		{keys: []string{"j", "j", "x", "y"}, note: "only a spawned seat can be stopped; stop the whole task with munsu stop fix.child"},
 		{keys: []string{"x", "n"}},
 		{keys: []string{"x", "esc"}},
 		{keys: []string{"x", "x"}},
 		{keys: []string{"x", "enter"}},
 		{keys: []string{"y"}},
 		{keys: []string{"x", "q", "y"}},
-		{keys: []string{"x", "y"}, runs: [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}},
+		{keys: []string{"x", "y"}, runs: [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, note: "fix.login/soldier-1 stopped"},
 	} {
 		r := newRig(t, fixture())
-		r.press(tc.keys...)
+		var notes []string
+		for _, k := range tc.keys {
+			r.press(k)
+			notes = append(notes, r.m.note)
+		}
 		if !reflect.DeepEqual(r.runs, tc.runs) {
 			t.Errorf("%q ran %q", tc.keys, r.runs)
+		}
+		if tc.note != "" && !slices.Contains(notes, tc.note) {
+			t.Errorf("%q noted %q", tc.keys, notes)
 		}
 	}
 }

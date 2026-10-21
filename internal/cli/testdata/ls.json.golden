@@ -14,7 +14,8 @@
           "state": "dead",
           "unacked": 0,
           "level": "off",
-          "fenced": false
+          "fenced": false,
+          "dynamic": false
         },
         {
           "name": "soldier-1",
@@ -23,7 +24,18 @@
           "state": "alive",
           "unacked": 0,
           "level": "off",
-          "fenced": false
+          "fenced": false,
+          "dynamic": false
+        },
+        {
+          "name": "soldier-2",
+          "role": "soldier",
+          "harness": "claude",
+          "state": "dead",
+          "unacked": 0,
+          "level": "off",
+          "fenced": false,
+          "dynamic": true
         }
       ],
       "rounds": [

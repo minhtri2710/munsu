@@ -104,6 +104,8 @@ func TestStopRefusals(t *testing.T) {
 			"seat soldier-1 is the hand-in seat; stop the whole task with munsu stop t1"},
 		{"--seat on a static seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-1"} },
 			"seat worker-1 is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
+		{"--seat on a missing seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-3"} },
+			"no such seat worker-3 in task t1; list the seats with munsu ls t1"},
 		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -200,6 +202,9 @@ func TestStopSeatRetires(t *testing.T) {
 	got, _ := tk.seat("worker-2")
 	if _, err := os.Lstat(w.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/worker-2"}) {
 		t.Fatalf("retired seat %+v, tree %v, killed %v", got, err, f.host.killed)
+	}
+	if b := git(t, f.primary, "branch", "--list", w.Branch); w.Branch == "" || got.Branch != "" || b != "" {
+		t.Fatalf("retired writer branch %q: seat keeps %q, git lists %q", w.Branch, got.Branch, b)
 	}
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/worker-1": pane.Alive, "t1/worker-2": pane.Dead}
 	f.host.spawned = nil
