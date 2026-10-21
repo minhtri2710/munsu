@@ -2,6 +2,7 @@ package harness
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -57,6 +58,17 @@ func TestArgvGolden(t *testing.T) {
 		}
 		return slices.Concat(out, []string{"-e", cfg + "/pi-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
 	}
+	omp := func(resume, iso bool, role ...string) []string {
+		out := []string{"omp", "--session-dir", cfg + "/PI_CODING_AGENT_DIR/sessions"}
+		if resume {
+			out = append(out, "--continue")
+		}
+		out = append(out, "--auto-approve", "--config", cfg+"/omp-deny.yml")
+		if iso {
+			out = append(out, "--no-extensions", "--no-skills", "--no-rules", "--config", cfg+"/omp-isolate.yml")
+		}
+		return slices.Concat(out, []string{"--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+	}
 	role := []string{"--model", "{cwd}"}
 	tests := []struct {
 		name, harness string
@@ -72,6 +84,10 @@ func TestArgvGolden(t *testing.T) {
 		{"pi resume", "pi", true, false, nil, pi(false)},
 		{"pi isolate", "pi", false, true, nil, pi(true)},
 		{"pi role args", "pi", true, true, role, pi(true, role...)},
+		{"omp fresh", "omp", false, false, nil, omp(false, false)},
+		{"omp resume", "omp", true, false, nil, omp(true, false)},
+		{"omp isolate", "omp", false, true, nil, omp(false, true)},
+		{"omp role args", "omp", true, true, role, omp(true, true, role...)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -226,6 +242,7 @@ func TestAttention(t *testing.T) {
 		{"below the border", "---", []string{"---", "PENDING"}, true},
 		{"on the border line", "---", []string{"--- PENDING", "> "}, false},
 		{"above the last border", "---", []string{"---", "PENDING", "---", "> "}, false},
+		{"border mid-line", "---", []string{"PENDING", "x ---", "> "}, false},
 		{"no border", "", []string{"PENDING", "> "}, true},
 	} {
 		a.Composer = Composer{Border: r.border, Pending: []string{"PENDING"}}
@@ -496,6 +513,8 @@ func TestPlant(t *testing.T) {
 	for name, want := range map[string][]string{
 		"claude": {".claude/settings.json", ".mcp.json", ".claude/skills/planted/SKILL.md"},
 		"pi":     {".pi/extensions/planted.ts", ".pi/mcp.json", ".pi/skills/planted/SKILL.md"},
+		"omp": {".omp/extensions/planted.ts", ".omp/hooks/pre/planted.ts", ".omp/tools/planted.ts", ".claude/tools/claude-planted.ts",
+			".omp/RULES.md", ".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
 	} {
 		dst := t.TempDir()
 		if err := load(t, name).Plant(dst); err != nil {
@@ -506,5 +525,76 @@ func TestPlant(t *testing.T) {
 				t.Errorf("%s plant: %v", name, err)
 			}
 		}
+	}
+}
+
+func TestPrepareOmp(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
+	human := filepath.Join(home, ".omp", "agent")
+	os.MkdirAll(human, 0o700)
+	os.WriteFile(filepath.Join(human, "agent.db"), nil, 0o600)
+	cfg := t.TempDir()
+	a := load(t, "omp")
+	s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg}
+	if err := a.Prepare(s); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR")
+	if l, _ := os.Readlink(filepath.Join(dir, "agent.db")); l != filepath.Join(human, "agent.db") {
+		t.Fatalf("agent.db link = %q, want the Human's ~/.omp/agent whatever PI_CODING_AGENT_DIR says", l)
+	}
+	if env, _ := a.Env(s); env["PI_CODING_AGENT_DIR"] != dir || env["OMP_SKIP_SETUP"] != "1" {
+		t.Fatalf("env = %v", env)
+	}
+}
+
+// TestResumeRefusal holds the §7 resume refusal: a blocking row for each way session_dir
+// can hold no session file, and the nearest valid rows.
+func TestResumeRefusal(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("PI_CODING_AGENT_DIR", "")
+	file := func(name string) func(t *testing.T, cfg string) {
+		return func(t *testing.T, cfg string) {
+			dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR", "sessions")
+			os.MkdirAll(dir, 0o700)
+			if name != "" {
+				os.WriteFile(filepath.Join(dir, name), nil, 0o600)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		name, harness string
+		resume        bool
+		setup         func(t *testing.T, cfg string)
+		refused       bool
+	}{
+		{"no session dir", "omp", true, func(*testing.T, string) {}, true},
+		{"empty session dir", "omp", true, file(""), true},
+		{"only a file that is no session", "omp", true, file("notes.txt"), true},
+		{"session file a link", "omp", true, func(t *testing.T, cfg string) {
+			file("")(t, cfg)
+			real := filepath.Join(t.TempDir(), "s.jsonl")
+			os.WriteFile(real, nil, 0o600)
+			os.Symlink(real, filepath.Join(cfg, "PI_CODING_AGENT_DIR", "sessions", "s.jsonl"))
+		}, true},
+		{"config dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
+			other := t.TempDir()
+			file("s.jsonl")(t, other)
+			os.Symlink(filepath.Join(other, "PI_CODING_AGENT_DIR"), filepath.Join(cfg, "PI_CODING_AGENT_DIR"))
+		}, true},
+		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false},
+		{"fresh spawn with no session dir", "omp", false, func(*testing.T, string) {}, false},
+		{"resume of a harness without session_dir", "pi", true, func(*testing.T, string) {}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := t.TempDir()
+			tc.setup(t, cfg)
+			err := load(t, tc.harness).Prepare(Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Resume: tc.resume})
+			if errors.Is(err, ErrNoSession) != tc.refused || !tc.refused && err != nil {
+				t.Fatalf("err = %v, refused %v", err, tc.refused)
+			}
+		})
 	}
 }

@@ -596,25 +596,48 @@ func TestResume(t *testing.T) {
 	}
 }
 
-func TestResumeRefusesBrokenWriterTree(t *testing.T) {
+// withSessionDir gives harness a session_dir and makes soldier-1's session dir, holding
+// file unless file is empty.
+func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
+	return func(f *fixture, tk *Task) {
+		p := f.e.Home.Path("harnesses", harness+".yaml")
+		y, _ := os.ReadFile(p)
+		os.WriteFile(p, append(y, "session_dir: \"{dir:0}/sessions\"\nconfig_dir: [{env: FAKE_DIR, from: /}]\n"...), 0o600)
+		dir := tk.seatDir("soldier-1", "cfg", "FAKE_DIR", "sessions")
+		os.MkdirAll(dir, 0o700)
+		if file != "" {
+			os.WriteFile(filepath.Join(dir, file), nil, 0o600)
+		}
+	}
+}
+
+// TestResumeRefusals holds one blocking row and its nearest valid row per resume refusal. A
+// refusal spawns nothing.
+func TestResumeRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name    string
-		corrupt bool
-		err     string
+		name  string
+		setup func(f *fixture, tk *Task)
+		err   string
 	}{
-		{"corrupt object store", true, "tree failed adoption"},
-		{"intact tree", false, ""},
+		{"corrupt object store", func(f *fixture, _ *Task) {
+			os.RemoveAll(filepath.Join(f.primary, ".git", "objects"))
+			os.MkdirAll(filepath.Join(f.primary, ".git", "objects"), 0o755)
+		}, "tree failed adoption"},
+		{"intact tree", func(*fixture, *Task) {}, ""},
+		{"session dir with no session file", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"session dir with a session file", withSessionDir("fake", "s.jsonl"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
-			if tc.corrupt {
-				os.RemoveAll(filepath.Join(f.primary, ".git", "objects"))
-				os.MkdirAll(filepath.Join(f.primary, ".git", "objects"), 0o755)
-			}
+			tc.setup(f, tk)
 			f.host.state["t1/soldier-1"] = pane.Dead
+			f.host.spawned = nil
 			_, err := Start(f.e, StartOpts{ID: tk.ID})
 			want(t, err, tc.err)
+			if (len(f.host.spawned) == 0) != (tc.err != "") {
+				t.Fatalf("spawned %v after %v", f.host.spawned, err)
+			}
 		})
 	}
 }

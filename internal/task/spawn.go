@@ -190,7 +190,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	sp := t.harnessSpawn(name, s)
 	if err := a.Prepare(sp); err != nil {
-		return err
+		return t.resumeErr(name, err)
 	}
 	env, err := t.seatEnv(e, name, s, a, sp)
 	if err != nil {
@@ -347,6 +347,14 @@ func (t *Task) harnessSpawn(name string, s *Seat) harness.Spawn {
 	_, r, _ := t.role(name)
 	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.seatDir(name, "work")), Prompt: s.Prompt,
 		CfgDir: t.seatDir(name, "cfg"), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args}
+}
+
+// resumeErr names the seat in a resume refusal and gives the fresh restart.
+func (t *Task) resumeErr(name string, err error) error {
+	if errors.Is(err, harness.ErrNoSession) {
+		return fmt.Errorf("seat %s/%s: %w; start it fresh with munsu restart %s/%s --fresh", t.ID, name, err, t.ID, name)
+	}
+	return err
 }
 
 var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
