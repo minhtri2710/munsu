@@ -299,7 +299,8 @@ func (w *watcher) doorbells(t *task.Task) {
 			continue
 		}
 		if bl.rings == rings {
-			w.undelivered(b, "rung four times without an ack", true)
+			_, _, s := w.alive(b)
+			w.undelivered(b, "rung four times without an ack", s != pane.Dead)
 			bl.rings++
 			continue
 		}
@@ -337,12 +338,9 @@ func (w *watcher) unacked(b box) int {
 // ring rings b's pane behind the ring guards (§6). The lead pane is never rung: it gets Notify.
 func (w *watcher) ring(b box) ringState {
 	t := b.t
-	host, err := w.e.Host(t.Host)
-	if err != nil {
-		return wait
-	}
 	if b.seat == "lead" {
-		if t.Lead == "" {
+		host, err := w.e.Host(t.Host)
+		if err != nil || t.Lead == "" {
 			return wait
 		}
 		if host.Notify(t.Lead, "munsu: unread messages for task "+t.ID+"; run munsu inbox") != nil {
@@ -350,11 +348,8 @@ func (w *watcher) ring(b box) ringState {
 		}
 		return rang
 	}
-	st, id, err := w.seat(t, b.seat)
-	if err != nil || st.Retired {
-		return wait
-	}
-	switch host.Alive(b.addr(), id) {
+	host, st, s := w.alive(b)
+	switch s {
 	case pane.Dead:
 		return dead
 	case pane.Unknown:
@@ -380,6 +375,20 @@ func (w *watcher) ring(b box) ringState {
 		return wait
 	}
 	return rang
+}
+
+// alive is the state of seat b's pane; Unknown when its host or seat cannot be read, or the
+// seat is retired.
+func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.State) {
+	host, err := w.e.Host(b.t.Host)
+	if err != nil {
+		return nil, nil, pane.Unknown
+	}
+	st, id, err := w.seat(b.t, b.seat)
+	if err != nil || st.Retired {
+		return host, st, pane.Unknown
+	}
+	return host, st, host.Alive(b.addr(), id)
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
