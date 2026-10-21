@@ -102,6 +102,14 @@ func TestStopRefusals(t *testing.T) {
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
 		{"--seat on the hand-in seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "soldier-1"} },
 			"seat soldier-1 is the hand-in seat; stop the whole task with munsu stop t1"},
+		{"--seat on a static seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-1"} },
+			"seat worker-1 is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
+		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{Seat: "worker-2"}
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -112,6 +120,10 @@ func TestStopRefusals(t *testing.T) {
 				p := f.e.Config.Projects["p"]
 				p.Worktree = "clone"
 				f.e.Config.Projects["p"] = p
+			}
+			if strings.HasPrefix(tc.name, "--seat") {
+				os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
+				f.e.Config.Defaults.Layout = "crew"
 			}
 			if strings.HasPrefix(tc.name, "stop check") {
 				f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"ok":true,"merged":true}`})
@@ -137,6 +149,12 @@ func TestStopRefusals(t *testing.T) {
 				}
 				if terr != nil || wterr != nil || len(branch) == 0 || killed || len(f.stopped("t1")) != 0 {
 					t.Fatalf("refusal deleted something: task %v tree %v branch %q killed %v", terr, wterr, branch, f.host.killed)
+				}
+				return
+			}
+			if o.Seat != "" {
+				if s, _ := tk.seat(o.Seat); !s.Retired || terr != nil || !slices.Equal(f.host.killed, []string{"t1/" + o.Seat}) {
+					t.Fatalf("retired seat %+v, task %v, killed %v", s, terr, f.host.killed)
 				}
 				return
 			}
@@ -170,28 +188,29 @@ func (f *fixture) sleepIn(dir string) {
 
 func TestStopSeatRetires(t *testing.T) {
 	f := newFixture(t)
-	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	f.crew("limits: {max_seats: 4, max_depth: 1}\n")
+	tk, _ := Load(f.e, "t1")
+	if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 		t.Fatal(err)
 	}
-	r, _ := tk.seat("reviewer-1.r1")
-	if err := Stop(f.e, "t1", StopOpts{Seat: "reviewer-1.r1"}); err != nil {
+	w, _ := tk.seat("worker-2")
+	if err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := tk.seat("reviewer-1.r1")
-	if _, err := os.Lstat(r.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1"}) {
+	got, _ := tk.seat("worker-2")
+	if _, err := os.Lstat(w.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/worker-2"}) {
 		t.Fatalf("retired seat %+v, tree %v, killed %v", got, err, f.host.killed)
 	}
-	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Alive}
+	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/worker-1": pane.Alive, "t1/worker-2": pane.Dead}
 	f.host.spawned = nil
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
 	// A restart brings a retired seat back.
-	if err := Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+	if err := Restart(f.e, "t1", "worker-2", false, ""); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := tk.seat("reviewer-1.r1"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/reviewer-1.r1"}) {
+	if got, _ := tk.seat("worker-2"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
 		t.Fatalf("restarted seat %+v, spawned %v", got, f.host.spawned)
 	}
 }
