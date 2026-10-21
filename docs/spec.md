@@ -503,9 +503,10 @@ it.
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
-asset seeds project hooks, MCP servers, extensions and skills, and the live pass proves none
-of them run. Claude may still read project prompt files, which is prompt influence and is
-reported.
+asset seeds project hooks, MCP servers, extensions and tools, the things that run code, and
+the live pass proves none of them run. Skills and rules are content a model may read; the live
+pass cannot prove them inert, so they are prompt influence and reported, like Claude's project
+prompt files (words: §12, "P-A: xóa các vector đó (Recommended)").
 *Borrowed from piggery `internal/driver/local/claude.go:171-185`.*
 
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
@@ -996,6 +997,8 @@ Core:
   a tmux seat's dead pane is kept until the `exit` notice has read its screen (§5).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "T1: ghi yêu cầu vào spec (Recommended)"`:
   tmux 3.3 or later, with no version check (§8).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P-A: xóa các vector đó (Recommended)"`:
+  the plant seeds only what runs code; skills and rules are prompt influence (§7).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
