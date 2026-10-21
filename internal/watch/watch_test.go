@@ -1062,6 +1062,25 @@ func TestLadder(t *testing.T) {
 	}
 }
 
+// TestRungFourDead: a pane that dies in the gap after the fourth ring escalates without the
+// attach hint.
+func TestRungFourDead(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	f.host.screen["t1/soldier-1"] = []string{"READY"}
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+	for range 4 {
+		f.w.files()
+		f.clock = f.clock.Add(reRing)
+	}
+	f.host.state["t1/soldier-1"] = pane.Dead
+	f.w.files()
+	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
+		t.Fatalf("lead %v rings %v", n, f.host.rings)
+	}
+	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack."}, []string{"munsu attach"})
+}
+
 // TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
 func TestBusyHold(t *testing.T) {
 	f := newFixture(t)
@@ -1079,6 +1098,7 @@ func TestBusyHold(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 0 {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
+	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu attach t1/soldier-1"}, nil)
 }
 
 // TestPanes: attention sets seat.yaml and tells the lead; a reader at attention, past
@@ -1188,7 +1208,11 @@ func TestPanes(t *testing.T) {
 				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
 			}
 			if tc.want != nil {
-				f.notice("t1", tc.notice, tc.want, []string{"is blocked", "munsu attach", "once it is answered"})
+				not := []string{"is blocked", "munsu attach", "once it is answered"}
+				if tc.seat != "soldier-1" {
+					not = append(not, "munsu restart")
+				}
+				f.notice("t1", tc.notice, tc.want, not)
 			}
 			if !slices.Equal(f.host.killed, []string{tag}) {
 				t.Fatalf("the exited pane was not closed: killed %v", f.host.killed)

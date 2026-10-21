@@ -111,9 +111,9 @@ Accepted exposures:
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
   `.claude/settings.json`, for example `shellPath`). Nothing turns these off (§7).
-- **Prompt influence.** The live pass proves isolation (§7) only for what runs code. A seat's
-  model may still read the repo's skills, rules and project prompt files, such as
-  `CLAUDE.md`, and follow them. munsu neither blocks nor reports them.
+- **Prompt influence.** The live pass proves isolation (§7) only for the planted vectors, the
+  things that run code. A seat's model may still read the repo's skills, rules and project
+  prompt files, such as `CLAUDE.md`, and follow them. munsu neither blocks nor reports them.
 
 ## 3. Core loop
 
@@ -1006,6 +1006,8 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)"`:
   skills, rules and project prompt files are an accepted exposure, neither blocked nor reported
   (§2, §7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Làm nốt một PR rồi dừng (Recommended)"`:
+  the live pass proves isolation only for the planted vectors (§2).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
