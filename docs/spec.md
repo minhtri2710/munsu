@@ -500,7 +500,8 @@ reported.
 `model_unavailable`.
 - Markers match only in the bottom 12 lines. They match only from spawn until the first hook
   state, ready match or ack, and once more at exit.
-- `session_not_found`, or an exit within 30s, retries fresh, at most twice in a row.
+- `session_not_found` retries fresh, at most twice in a row. An exit within 30s is not retried:
+  the lead gets the `exit` notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)").
 - Every other code is `attention_required`: the lead gets the evidence, and the Human runs
   `attach`, then `restart`.
 - munsu never sends bare keys. Modals are disabled in config.
@@ -588,19 +589,17 @@ config_dir:
 - `config_dir` `PI_CODING_AGENT_DIR` from `~/.omp/agent` only, never from the variable: omp
   reads the same name as pi, so a Human's pi setting would point omp at pi's dir. It links
   `agent.db`, `config.yml`, `models.yml`, `AGENTS.md`, `extensions` and `skills`.
-- if the live pass shows two omp seats contending on the linked `agent.db` (database is
-  locked, a broken WAL, lost auth), each seat gets a copy taken at spawn instead. Then a
-  login or token refresh inside a seat stays in that seat, and a Human re-login reaches a
-  seat only at its next spawn. munsu adds no lock for it.
 
 **Go probes** run only where a file cannot express the step:
-- `claude-config` writes a private `.claude.json` with the account keys and trust entries. It
-  sets `CLAUDE_SECURESTORAGE_CONFIG_DIR` so the harness finds its stored login.
+- `claude-config` writes a private `.claude.json` that holds only trust for the path and its
+  realpath.
 - `pi-agent` writes a private `settings.json` with absolute paths.
 - `codex-trust` writes trust for the path and its realpath, and turns the update check off.
 
-OAuth refresh through linked auth files is measured at each pass, and a failed refresh shows
-as `login_required`.
+**Login.** munsu never logs a harness in and never handles its auth. It runs the harness by its
+config, with `config_dir` linking the Human's files as they are, and a login failure shows as
+`login_required` or an exit, which the lead gets (words: §12, "harness không quan tâm tới
+login, gọi theo config và chạy, nếu nó fail thì báo").
 
 | Harness | Key argv and env | Isolate | Readers |
 |---|---|---|---|
@@ -962,6 +961,12 @@ Core:
   a repo's `.lsp.json` language servers run in omp seats, an accepted exposure (§2, §7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Ghi là phơi nhiễm (Recommended)"`:
   a repo's project settings apply in omp seats, an accepted exposure (§2, §7).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "harness không quan tâm tới login, gọi theo config và chạy, nếu nó fail thì báo"`,
+  with `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ cả hai (Recommended)"`
+  (the omp agent.db copy and the OAuth refresh check) and `"Bỏ"` (the claude-config account keys
+  and `CLAUDE_SECURESTORAGE_CONFIG_DIR`): munsu never handles a harness's login (§7 Login).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ retry, thoát sớm là báo luôn (Recommended)"`:
+  an exit within 30s goes to the lead at once, with no fresh retry (§7).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
