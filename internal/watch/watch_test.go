@@ -720,8 +720,8 @@ func TestSpawnRequest(t *testing.T) {
 	if results[m1] != "spawned boss/captain-2" || !strings.HasPrefix(results[m2], "refused 2 seats fill max_seats 2") {
 		t.Fatalf("results %v", results)
 	}
-	if b := f.seat("boss", "captain-2").Brief; !strings.HasSuffix(f.read("boss", "seats", "captain-2", "brief.md"), "watch the docs\n") || b != f.path("boss", "seats", "captain-2", "brief.md") {
-		t.Fatalf("captain-2 brief %s", b)
+	if b := f.read("boss", "seats", "captain-2", "brief.md"); !strings.HasSuffix(b, "watch the docs\n") {
+		t.Fatalf("captain-2 brief %q", b)
 	}
 	f = newFixture(t)
 	f.start("boss", "stand")

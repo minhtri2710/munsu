@@ -103,10 +103,12 @@ func TestSpawnRefusals(t *testing.T) {
 }
 
 // TestSpawnedSeat: a spawned worker's branch forks from the hand-in seat's tip, its -m text
-// reaches only its own brief, and a dead spawned seat respawns on resume.
+// reaches only its own brief, and a dead spawned seat respawns on resume, as does one whose
+// spawn stopped before its seat.yaml, still with its own brief. A spawn without -m never takes
+// the brief an unrecorded spawn left.
 func TestSpawnedSeat(t *testing.T) {
 	f := newFixture(t)
-	f.crew("limits: {max_seats: 4, max_depth: 1}\n")
+	f.crew("limits: {max_seats: 6, max_depth: 1}\n")
 	tk, _ := Load(f.e, "t1")
 	hand, _ := tk.seat("soldier-1")
 	os.WriteFile(filepath.Join(hand.Tree.Path, "h.txt"), []byte("h\n"), 0o644)
@@ -129,10 +131,23 @@ func TestSpawnedSeat(t *testing.T) {
 	if !strings.HasPrefix(string(brief), string(shared)) || !strings.HasSuffix(string(brief), "take the parser\n") || strings.Contains(string(shared), "parser") {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
+	os.MkdirAll(tk.seatDir("worker-3", "seat.yaml"), 0o700)
+	if _, err := Spawn(f.e, "t1", "worker", "take the lexer", "lead"); err == nil {
+		t.Fatal("worker-3 spawned over a seat.yaml directory")
+	}
+	os.Remove(tk.seatDir("worker-3", "seat.yaml"))
 	f.host.state["t1/worker-2"] = pane.Dead
 	f.host.spawned = nil
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2", "t1/worker-3"}) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
+	}
+	if b := f.execs["worker-3"].env["MUNSU_BRIEF"]; b != tk.seatDir("worker-3", "brief.md") {
+		t.Fatalf("half-spawned worker-3 runs with brief %s", b)
+	}
+	os.MkdirAll(tk.seatDir("worker-4"), 0o700)
+	os.WriteFile(tk.seatDir("worker-4", "brief.md"), []byte("stale\n"), 0o600)
+	if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
+		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
 }
 

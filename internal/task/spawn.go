@@ -82,11 +82,14 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	if err := os.MkdirAll(t.seatDir(seat), 0o700); err != nil {
 		return "", err
 	}
+	// A spawn that wrote the brief and was never recorded leaves it for this seat name.
+	if err := os.Remove(t.seatDir(seat, "brief.md")); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
 	if text != "" {
 		brief, err := os.ReadFile(filepath.Join(t.dir, "brief.md"))
 		if err == nil {
-			s.Brief = t.seatDir(seat, "brief.md")
-			err = store.WriteFile(s.Brief, append(brief, "\n"+text+"\n"...), 0o600)
+			err = store.WriteFile(t.seatDir(seat, "brief.md"), append(brief, "\n"+text+"\n"...), 0o600)
 		}
 		if err != nil {
 			return "", err
@@ -386,7 +389,12 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		env[k] = v
 	}
 	env["MUNSU_TASK"], env["MUNSU_SEAT"], env["MUNSU_GEN"] = t.ID, name, strconv.Itoa(s.Gen)
-	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = cmp.Or(s.Brief, filepath.Join(t.dir, "brief.md")), filepath.Join(t.dir, "roles", s.Role+".md")
+	env["MUNSU_BRIEF"], env["MUNSU_ROLE"] = t.seatDir(name, "brief.md"), filepath.Join(t.dir, "roles", s.Role+".md")
+	if _, err := os.Lstat(env["MUNSU_BRIEF"]); errors.Is(err, fs.ErrNotExist) {
+		env["MUNSU_BRIEF"] = filepath.Join(t.dir, "brief.md")
+	} else if err != nil {
+		return nil, err
+	}
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
