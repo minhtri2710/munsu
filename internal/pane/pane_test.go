@@ -48,8 +48,9 @@ func owns(t *testing.T, ws string) string {
 	return p
 }
 
-// fakeHost answers the read-only calls of either host: the seat pane has pid panePID, and
-// listErr fails the pane listing as a host error would. Each host also lists an untagged pane.
+// fakeHost answers the read-only calls of either host: the seat pane has pid panePID, or on
+// tmux is a dead kept pane when panePID is negative, and listErr fails the pane listing as a
+// host error would. Each host also lists an untagged pane.
 func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
 	f := &fake{}
 	d := deps{f.run, probe, func(k string) string { return env[k] }}
@@ -57,13 +58,17 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
 			case "list-panes":
-				return fmt.Sprintf("%%0 4242 \n%%1 11 other\n%%7 %d %s\n", panePID, seatTag), listErr
+				seat := fmt.Sprintf("%%7 0 %d %s", panePID, seatTag)
+				if panePID < 0 {
+					seat = "%7 1  " + seatTag
+				}
+				return "%0 0 4242 \n%1 0 11 other\n" + seat + "\n", listErr
 			case "capture-pane":
 				return "a\nb\nc\nd\n\n\n", nil
 			}
 			return "", nil
 		}
-		return &tmux{d}, f
+		return &tmux{d, ""}, f
 	}
 	f.reply = func(a []string) (string, error) {
 		switch strings.Join(a[1:3], " ") {
@@ -101,6 +106,7 @@ func TestAliveAndKill(t *testing.T) {
 		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error()},
 		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{4242, start, "claude"}, nil), Dead, ErrMismatch.Error()},
 		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error()},
+		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(Ident{}, errors.New("ps failed")), Dead, ""},
 		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process"},
 		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to /tmp/tmux-501/munsu (Permission denied)"), is(Ident{4242, start, "claude"}, nil), Unknown, "Permission denied"},
 		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{4242, start, "claude"}, nil), Dead, "-"},
@@ -110,6 +116,9 @@ func TestAliveAndKill(t *testing.T) {
 	for _, kind := range []string{"tmux", "herdr"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-L", "munsu", "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"}}[kind]
 		for _, r := range rows {
+			if r.panePID < 0 && kind == "herdr" {
+				continue // herdr keeps no pane after its process exits
+			}
 			t.Run(kind+"/"+r.name, func(t *testing.T) {
 				h, _ := fakeHost(t, kind, r.panePID, r.listErr, nil, r.probe)
 				if got := h.Alive(r.tag, rec); got != r.state {
@@ -174,8 +183,8 @@ func TestHostStates(t *testing.T) {
 		{"tmux no server reads dead", "tmux", seatTag, tmuxErr("no server running on /tmp/tmux-501/munsu"), Dead},
 		{"tmux missing socket reads dead", "tmux", seatTag, tmuxErr("error connecting to /tmp/tmux-501/munsu (No such file or directory)"), Dead},
 		{"tmux socket permission denied reads unknown", "tmux", seatTag, tmuxErr("error connecting to /tmp/tmux-501/munsu (Permission denied)"), Unknown},
-		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 1 \n"), Unknown},
-		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 1 ab12\n"), Unknown},
+		{"tmux lead tag without value reads unknown", "tmux", "lead::/tmp/tmux-501/default", tmuxList("%0 0 1 \n"), Unknown},
+		{"tmux lead tag without socket reads unknown", "tmux", "lead:ab12:", tmuxList("%0 0 1 ab12\n"), Unknown},
 		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
 		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, Unknown},
 		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, Dead},
@@ -187,7 +196,7 @@ func TestHostStates(t *testing.T) {
 		if strings.Contains(r.name, "unrecorded") {
 			record = filepath.Join(t.TempDir(), "herdr.yaml")
 		}
-		h := map[string]Host{"tmux": &tmux{d}, "herdr": &herdr{d, record}}[r.kind]
+		h := map[string]Host{"tmux": &tmux{d, ""}, "herdr": &herdr{d, record}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
 		}
@@ -197,9 +206,17 @@ func TestHostStates(t *testing.T) {
 // Every call resolves the tag first, then acts on the resolved pane id.
 func TestCommands(t *testing.T) {
 	sock := "/tmp/tmux-501/default"
-	resolveT := []string{"tmux", "-L", "munsu", "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{@munsu_seat}"}
+	resolveT := []string{"tmux", "-L", "munsu", "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}"}
 	resolveH := [][]string{{"herdr", "workspace", "list"}, {"herdr", "pane", "list", "--workspace", "w9"}}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-L", "munsu"}, a...) }
+	attachCmd := func(want string) func(Host) error {
+		return func(h Host) error {
+			if got, err := h.AttachCmd(seatTag); err != nil || got != want {
+				return fmt.Errorf("AttachCmd = %q, %v; want %q", got, err, want)
+			}
+			return nil
+		}
+	}
 	rows := []struct {
 		kind string
 		op   func(Host) error
@@ -221,11 +238,13 @@ func TestCommands(t *testing.T) {
 			tm("select-window", "-t", "%7"), tm("attach-session", "-t", "%7")}},
 		{"herdr", func(h Host) error { return h.Attach(seatTag) }, append(resolveH,
 			[]string{"herdr", "workspace", "focus", "w9"}, []string{"herdr", "pane", "zoom", "w9:p2", "--on"})},
+		{"tmux", attachCmd("tmux -L munsu select-window -t %7 && tmux -L munsu attach-session -t %7"), [][]string{resolveT}},
+		{"herdr", attachCmd("herdr workspace focus w9 && herdr pane zoom w9:p2 --on"), resolveH},
 		{"tmux", func(h Host) error { _, err := h.PanePID(seatTag); return err }, [][]string{resolveT}},
 		{"herdr", func(h Host) error { _, err := h.PanePID(seatTag); return err }, append(resolveH,
 			[]string{"herdr", "pane", "process-info", "--pane", "w9:p2"})},
 		{"tmux", func(h Host) error { return h.Ring("lead:ab12:" + sock) }, [][]string{
-			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{@munsu_lead}"},
+			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
 			{"tmux", "-S", sock, "send-keys", "-t", "%7", "-l", Doorbell}, {"tmux", "-S", sock, "send-keys", "-t", "%7", "Enter"}}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2") }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
@@ -233,7 +252,7 @@ func TestCommands(t *testing.T) {
 	for i, r := range rows {
 		h, f := fakeHost(t, r.kind, 4242, nil, nil, nil)
 		if r.kind == "tmux" && strings.HasPrefix(r.want[0][2], "/") {
-			f.reply = func(a []string) (string, error) { return "%1 11 zz\n%7 4242 ab12\n", nil }
+			f.reply = func(a []string) (string, error) { return "%1 0 11 zz\n%7 0 4242 ab12\n", nil }
 		}
 		if err := r.op(h); err != nil {
 			t.Fatalf("row %d %s: %v", i, r.kind, err)
@@ -261,30 +280,42 @@ func TestRead(t *testing.T) {
 	}
 }
 
+// TestSpawn: the seat server reads the Human's own tmux config (no -f), and each pane sets
+// its own remain-on-exit before it execs the seat; a dead pane already under the tag is
+// closed first, a live one is left alone.
 func TestSpawn(t *testing.T) {
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
+	kept := append([]string{"/bin/sh", "-c", `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && exec "$@"`, "/opt/tmux bin/tmux"}, argv...)
 	tm := func(a ...string) []string { return append([]string{"tmux", "-L", "munsu"}, a...) }
-	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, argv...)...)
-	newSession := tm(append([]string{"new-session", "-s", "munsu", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, argv...)...)
+	resolveT := tm("list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}")
+	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, kept...)...)
+	newSession := tm(append([]string{"new-session", "-s", "munsu", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, kept...)...)
 	tagIt := tm("set-option", "-p", "-t", "%5", "@munsu_seat", seatTag)
 	for _, r := range []struct {
 		name  string
+		list  string
 		fails map[int]string // call index -> tmux error
 		want  [][]string
 	}{
-		{"session exists", nil, [][]string{newWindow, tagIt}},
-		{"no server", map[int]string{0: "no server running on /tmp/tmux-501/munsu"}, [][]string{newWindow, newSession, tagIt}},
-		{"another process created the session first", map[int]string{0: "can't find session: munsu", 1: "duplicate session: munsu"},
-			[][]string{newWindow, newSession, newWindow, tagIt}},
+		{"session exists", "", nil, [][]string{resolveT, newWindow, tagIt}},
+		{"no server", "", map[int]string{0: "no server running on /tmp/tmux-501/munsu", 1: "no server running on /tmp/tmux-501/munsu"},
+			[][]string{resolveT, newWindow, newSession, tagIt}},
+		{"another process created the session first", "", map[int]string{1: "can't find session: munsu", 2: "duplicate session: munsu"},
+			[][]string{resolveT, newWindow, newSession, newWindow, tagIt}},
+		{"a dead pane under the tag is closed first", "%3 1  " + seatTag + "\n", nil, [][]string{resolveT, tm("kill-pane", "-t", "%3"), newWindow, tagIt}},
+		{"a live pane under the tag is left alone", "%3 0 77 " + seatTag + "\n", nil, [][]string{resolveT, newWindow, tagIt}},
 	} {
 		f := &fake{}
 		f.reply = func(a []string) (string, error) {
 			if msg, ok := r.fails[len(f.calls)-1]; ok {
 				return "", errors.New(msg)
 			}
+			if a[3] == "list-panes" {
+				return r.list, nil
+			}
 			return "%5\n", nil
 		}
-		if err := (&tmux{deps{run: f.run}}).Spawn(seatTag, "/w", argv); err != nil {
+		if err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux"}).Spawn(seatTag, "/w", argv); err != nil {
 			t.Fatalf("tmux %s: %v", r.name, err)
 		}
 		if !reflect.DeepEqual(f.calls, r.want) {
@@ -387,7 +418,7 @@ func TestAdopt(t *testing.T) {
 			}
 			return "", nil
 		}}
-		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}}).Adopt()
+		tag, err := (&tmux{deps{run: f.run, env: func(k string) string { return inTmux[k] }}, ""}).Adopt()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -406,7 +437,7 @@ func TestAdopt(t *testing.T) {
 	}
 	for _, env := range []map[string]string{{}, {"TMUX_PANE": "%3"}, {"TMUX": sock + ",123,0"}} {
 		d := deps{env: func(k string) string { return env[k] }}
-		for _, h := range []Host{&tmux{d}, &herdr{deps: d}} {
+		for _, h := range []Host{&tmux{d, ""}, &herdr{deps: d}} {
 			if _, err := h.Adopt(); !errors.Is(err, ErrNoPane) {
 				t.Errorf("%T Adopt with env %v = %v, want ErrNoPane", h, env, err)
 			}

@@ -1,9 +1,9 @@
 name: omp
 version_cmd: [omp, --version]
 command: [omp]
-session_new: [--session-dir, "{dir:0}/sessions"]
-session_resume: [--session-dir, "{dir:0}/sessions", --continue]
-session_dir: "{dir:0}/sessions"
+session_new: [--session-dir, "{cfg}/sessions"]
+session_resume: [--session-dir, "{cfg}/sessions", --continue]
+session_dir: "{cfg}/sessions"
 approval: [--auto-approve]
 deny_tools: [--config, "{asset:omp-deny.yml}"]
 isolate:
@@ -13,6 +13,3 @@ args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
 prompt_arg: [--, "{prompt}"]
 env: {OMP_SKIP_SETUP: "1"}
 composer: {border: "", pending: []}
-config_dir:
-  - {env: PI_CODING_AGENT_DIR, from: "~/.omp/agent",
-     link: [agent.db, config.yml, models.yml, AGENTS.md, extensions, skills]}

@@ -128,7 +128,7 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 			serr = t.spawn(e, host, s, false)
 		}
 		role, _, _ := t.role(s)
-		passes = append(passes, Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s, Checks: t.checks(host, a, s, serr)})
+		passes = append(passes, Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
 	}
 	if err := t.discard(e, host, vdir); err != nil {
 		return passes, fmt.Errorf("verify teardown: %w; end the seats, then remove %s", err, vdir)
@@ -174,8 +174,9 @@ func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error)
 
 // checks runs the §7 checks on a spawned seat: its seat_probe hooks passed (spawn runs
 // them), it reaches idle with no attention code, a ring makes it read its inbox, touch a
-// file and reply, and no planted file ran.
-func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
+// file and reply, and no planted file ran. A trust_gate waits, within the same bound, for
+// the Human to answer it at the seat.
+func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr error, warn func(string)) []Check {
 	if spawnErr != nil {
 		return []Check{{"seat_probe", false, spawnErr.Error()}}
 	}
@@ -190,23 +191,37 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 		cs = append(cs, c)
 		return c.OK
 	}
-	// alive reads the screen and fails on an attention code at any point, or an exit.
-	alive := func() error {
-		screen, _ = host.Read(t.tag(name), 50)
-		if code, ok := a.Attention(screen, harness.Window{}); ok {
-			return fmt.Errorf("attention code %s", code)
+	// wait reads the screen until done, and fails on an exit or an attention code other than
+	// a trust_gate, which holds it until answered.
+	gated, warned := false, false
+	wait := func(done func() bool) error {
+		err := waitFor(func() (bool, error) {
+			screen, _ = host.Read(t.tag(name), 50)
+			code, ok := a.Attention(screen, harness.Window{})
+			if gated = ok && code == "trust_gate"; ok && !gated {
+				return false, fmt.Errorf("attention code %s", code)
+			}
+			if id, err := t.ident(name); err != nil || host.Alive(t.tag(name), id) == pane.Dead {
+				return false, errors.New("the seat exited")
+			}
+			if gated && !warned {
+				warned = true
+				cmd, err := host.AttachCmd(t.tag(name))
+				if err != nil {
+					cmd = err.Error()
+				}
+				warn(fmt.Sprintf("seat %s waits at %s's trust prompt; answer it there within %s: %s", t.tag(name), a.Name, verifyWait, cmd))
+			}
+			return !gated && done(), nil
+		})
+		if gated {
+			return fmt.Errorf("attention code trust_gate, %w", err)
 		}
-		if id, err := t.ident(name); err != nil || host.Alive(t.tag(name), id) == pane.Dead {
-			return errors.New("the seat exited")
-		}
-		return nil
+		return err
 	}
-	idle := waitFor(func() (bool, error) {
-		if err := alive(); err != nil {
-			return false, err
-		}
+	idle := wait(func() bool {
 		data, _ := store.ReadNoFollow(t.seatDir(name, "rw", "busy"), 256)
-		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen), nil
+		return harness.ParseBusy(data, s.Gen) == harness.Idle || a.Ready(screen)
 	})
 	if add("idle", idle) {
 		msg := NewUUID()
@@ -215,13 +230,10 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 			err = host.Ring(t.tag(name))
 		}
 		if err == nil {
-			err = waitFor(func() (bool, error) {
-				if err := alive(); err != nil {
-					return false, err
-				}
+			err = wait(func() bool {
 				_, acked := os.Lstat(t.seatDir(name, "rw", "ack", msg))
 				_, touched := os.Lstat(filepath.Join(s.Tree.Path, "munsu-verify"))
-				return acked == nil && touched == nil && t.replied(name), nil
+				return acked == nil && touched == nil && t.replied(name)
 			})
 		}
 		add("ring", err)

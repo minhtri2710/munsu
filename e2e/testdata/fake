@@ -2,7 +2,7 @@
 # fake is the e2e harness. It runs the brief's "<role>: <command>" lines in order, each once
 # per session, then answers each doorbell by reading its inbox, unless FAKE_DIR/deaf exists.
 # FAKE_DIR/log records every start and step with the session id, and FAKE_DIR/bells the time
-# of each doorbell.
+# of each doorbell. --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
 if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
@@ -12,6 +12,7 @@ while [ $# -gt 0 ]; do
 	case $1 in
 	--session-id) mode=new s=$2; shift ;;
 	--resume) mode=resume s=$2; shift ;;
+	--die) echo "fake: $2"; exit 1 ;;
 	--) break ;;
 	esac
 	shift

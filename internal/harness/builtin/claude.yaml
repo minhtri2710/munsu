@@ -19,6 +19,3 @@ attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
   session_not_found: ["No conversation found"]
-config_dir:
-  - {env: CLAUDE_CONFIG_DIR, from: "${CLAUDE_CONFIG_DIR:-~/.claude}", probe: claude-config,
-     link: [settings.json, CLAUDE.md, rules, skills, agents, commands, output-styles, hooks, plugins]}

@@ -104,9 +104,7 @@ type Seat struct {
 	Wrap      plugin.Wrap   `yaml:"wrap"`
 	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
-	// Retries counts the watcher's fresh retries in a row (§7); restart resets it.
-	Retries int  `yaml:"retries,omitempty"`
-	Retired bool `yaml:"retired,omitempty"`
+	Retired   bool          `yaml:"retired,omitempty"`
 	// Brief is a spawned seat's own brief, when munsu spawn gave it text.
 	Brief string `yaml:"brief,omitempty"`
 }

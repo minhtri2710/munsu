@@ -88,6 +88,15 @@ func TestStopRefusals(t *testing.T) {
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
+		{"no ident, pane kept dead", func(f *fixture, w *Seat) StopOpts {
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			f.host.state["t1/soldier-1"] = pane.Dead
+			return StopOpts{}
+		}, ""},
+		{"no ident, pane alive", func(f *fixture, w *Seat) StopOpts {
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			return StopOpts{}
+		}, ""},
 		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
 			"a process has its cwd in a tree (pid "},
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
@@ -110,7 +119,10 @@ func TestStopRefusals(t *testing.T) {
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			o := tc.setup(f, w)
-			alive := f.host.state["t1/soldier-1"] == pane.Alive
+			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
+			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
+			st := f.host.state["t1/soldier-1"]
+			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			err := Stop(f.e, "t1", o)
 			want(t, err, tc.err)
 			_, terr := os.Lstat(tk.dir)
@@ -137,7 +149,7 @@ func TestStopRefusals(t *testing.T) {
 			if _, err := os.Lstat(w.Tmp); err == nil {
 				t.Fatalf("TMPDIR %s kept", w.Tmp)
 			}
-			if alive != slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			if ran != slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
 			want(t, Stop(f.e, "t1", StopOpts{}), "")
@@ -277,8 +289,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"resume on --harness with a session file", "soldier-1", "plain", withSessionDir("plain", "s.jsonl"), ""},
 		{"resume on a harness that fails to expand", "soldier-1", "", func(f *fixture, tk *Task) {
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{dir:1}\"\n"), 0o600)
-		}, "harness fake: {dir:1}: no such config_dir entry"},
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{cfg:x}\"\n"), 0o600)
+		}, "harness fake: {cfg:x}: unknown placeholder"},
 		{"dynamic seat whose first spawn failed at the tree", "worker-2", "", func(f *fixture, tk *Task) {
 			r := tk.Layout.Roles["soldier"]
 			r.HandIn, r.Harness = false, []string{"fake"}
@@ -311,7 +323,9 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			before, _ := tk.seat(tc.seat)
 			yb, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
-			alive := f.host.state["t1/"+tc.seat] == pane.Alive
+			_, ierr := os.Lstat(tk.seatDir(tc.seat, "ident"))
+			st := f.host.state["t1/"+tc.seat]
+			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			f.host.spawned, f.host.killed = nil, nil
 			err := Restart(f.e, "t1", tc.seat, false, tc.harness)
 			want(t, err, tc.err)
@@ -326,8 +340,8 @@ func TestRestartRefusals(t *testing.T) {
 				return
 			}
 			s, _ := tk.seat(tc.seat)
-			if alive != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
-				t.Fatalf("alive %v, killed %v", alive, f.host.killed)
+			if ran != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
+				t.Fatalf("ran %v, killed %v", ran, f.host.killed)
 			}
 			if !slices.Equal(f.host.spawned, []string{"t1/" + tc.seat}) || s.Gen != before.Gen+1 || s.Harness != cmp.Or(tc.harness, before.Harness, "fake") {
 				t.Fatalf("restart spawned %v, seat %+v", f.host.spawned, s)
@@ -337,7 +351,7 @@ func TestRestartRefusals(t *testing.T) {
 }
 
 // TestRestartSession: a restart resumes the session with the restart line and clears
-// attention and the fresh-retry count; --fresh starts a new session, with no session file.
+// attention; --fresh starts a new session, with no session file.
 func TestRestartSession(t *testing.T) {
 	for _, fresh := range []bool{false, true} {
 		f := newFixture(t)
@@ -349,7 +363,7 @@ func TestRestartSession(t *testing.T) {
 		}
 		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
-		w.Attention, w.Retries = "trust_gate", 2
+		w.Attention = "trust_gate"
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
 		if err := Restart(f.e, "t1", "soldier-1", fresh, ""); err != nil {
 			t.Fatal(err)
@@ -359,7 +373,7 @@ func TestRestartSession(t *testing.T) {
 		if fresh {
 			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
 		}
-		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || s.Retries != 0 || fresh == (s.Session == w.Session) ||
+		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || fresh == (s.Session == w.Session) ||
 			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
 		}

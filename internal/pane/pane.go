@@ -38,6 +38,8 @@ type Host interface {
 	Notify(tag, text string) error
 	Kill(tag string, id Ident) error
 	Attach(tag string) error
+	// AttachCmd is the shell line that does what Attach does.
+	AttachCmd(tag string) (string, error)
 	Adopt() (tag string, err error)
 }
 
@@ -68,12 +70,13 @@ func New(name, home string) (Host, error) {
 	if name != "tmux" && name != "herdr" {
 		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
 	}
-	if _, err := exec.LookPath(name); err != nil {
+	bin, err := exec.LookPath(name)
+	if err != nil {
 		return nil, fmt.Errorf("pane host %s is not installed: %w", name, err)
 	}
 	d := deps{execRun, Probe, os.Getenv}
 	if name == "tmux" {
-		return &tmux{d}, nil
+		return &tmux{d, bin}, nil
 	}
 	return &herdr{d, filepath.Join(home, "herdr.yaml")}, nil
 }
@@ -178,6 +181,14 @@ func killable(panePID int, id Ident, probe func(int) (Ident, error)) error {
 		return errors.New("cannot read the seat process; not signalled")
 	}
 	return ErrMismatch
+}
+
+func shellLine(cmds [][]string, err error) (string, error) {
+	var l []string
+	for _, c := range cmds {
+		l = append(l, strings.Join(c, " "))
+	}
+	return strings.Join(l, " && "), err
 }
 
 func lastLines(text string, n int) []string {

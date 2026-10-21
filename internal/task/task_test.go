@@ -59,10 +59,15 @@ func (f *fakeHost) Read(string, int) ([]string, error) {
 	}
 	return []string{"last screen"}, nil
 }
-func (f *fakeHost) Ring(string) error           { return nil }
-func (f *fakeHost) Notify(string, string) error { return nil }
-func (f *fakeHost) Attach(string) error         { return nil }
-func (f *fakeHost) Kill(tag string, _ pane.Ident) error {
+func (f *fakeHost) Ring(string) error                    { return nil }
+func (f *fakeHost) Notify(string, string) error          { return nil }
+func (f *fakeHost) Attach(string) error                  { return nil }
+func (f *fakeHost) AttachCmd(tag string) (string, error) { return "fake-attach " + tag, nil }
+func (f *fakeHost) Kill(tag string, id pane.Ident) error {
+	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.
+	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == pane.Alive) {
+		return map[bool]error{true: pane.ErrMismatch, false: nil}[ok]
+	}
 	f.killed = append(f.killed, tag)
 	f.state[tag] = pane.Dead
 	return nil
@@ -469,18 +474,30 @@ func TestExecSeatRefusals(t *testing.T) {
 	}
 }
 
+// TestSpawnChecksIdentAgainstPanePID: a pane pid other than the ident's refuses while that
+// process lives; once it has exited (a dead pane reads pid 0) the spawn stands, for the
+// watcher to report the exit.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		pid  int
+		gone bool
 		err  string
 	}{
-		{"pane pid differs", 1, "ident pid"},
-		{"pane pid matches", os.Getpid(), ""},
+		{"pane pid differs", 1, false, "ident pid"},
+		{"pane pid matches", os.Getpid(), false, ""},
+		{"seat process exited before the check", 0, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.host.pid = tc.pid
+			if tc.gone {
+				exec := execve
+				execve = func(bin string, argv, env []string) error {
+					probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+					return exec(bin, argv, env)
+				}
+			}
 			_, err := f.start("t1")
 			want(t, err, tc.err)
 		})
@@ -602,8 +619,8 @@ func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 	return func(f *fixture, tk *Task) {
 		p := f.e.Home.Path("harnesses", harness+".yaml")
 		y, _ := os.ReadFile(p)
-		os.WriteFile(p, append(y, "session_dir: \"{dir:0}/sessions\"\nconfig_dir: [{env: FAKE_DIR, from: /}]\n"...), 0o600)
-		dir := tk.seatDir("soldier-1", "cfg", "FAKE_DIR", "sessions")
+		os.WriteFile(p, append(y, "session_dir: \"{cfg}/sessions\"\n"...), 0o600)
+		dir := tk.seatDir("soldier-1", "cfg", "sessions")
 		os.MkdirAll(dir, 0o700)
 		if file != "" {
 			os.WriteFile(filepath.Join(dir, file), nil, 0o600)
