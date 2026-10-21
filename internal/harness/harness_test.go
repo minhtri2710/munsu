@@ -2,6 +2,7 @@ package harness
 
 import (
 	"errors"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
@@ -430,10 +431,18 @@ func TestPlant(t *testing.T) {
 		if err := load(t, name).Plant(dst); err != nil {
 			t.Fatal(err)
 		}
-		for _, f := range want {
-			if _, err := os.Stat(filepath.Join(dst, f)); err != nil {
-				t.Errorf("%s plant: %v", name, err)
+		var got []string
+		err := filepath.WalkDir(dst, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsRegular() {
+				rel, _ := filepath.Rel(dst, p)
+				got = append(got, rel)
 			}
+			return err
+		})
+		slices.Sort(got)
+		slices.Sort(want)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s plant: %v (%v), want %v", name, got, err, want)
 		}
 	}
 }

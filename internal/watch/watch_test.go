@@ -1036,6 +1036,7 @@ func TestLadder(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], "undelivered_t1_soldier-1_") || len(f.host.rings) != 4 {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
+	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack. Look with munsu attach t1/soldier-1"}, nil)
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
@@ -1051,6 +1052,7 @@ func TestLadder(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 2 {
 		t.Fatalf("dead endpoint: lead %v", n)
 	}
+	f.notice("t1", f.inbox("t1", "lead")[1], []string{"messages to t1/soldier-1 are undelivered: its pane is gone."}, []string{"munsu attach"})
 	for _, m := range []string{"m1", "m2", "m3"} {
 		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", m), nil, 0o600)
 	}
@@ -1151,30 +1153,36 @@ func TestPanes(t *testing.T) {
 	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen. None
 	// restarts, and the pane is closed once.
 	for _, tc := range []struct {
-		row, screen, attention, notice string
-		age                            time.Duration
-		want                           []string
+		row, seat, screen, attention, notice string
+		age                                  time.Duration
+		want                                 []string
 	}{
-		{"attention at a slow exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
-		{"attention at a quick exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
-		{"session_not_found at a quick exit", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}},
-		{"plain quick exit", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second, nil},
-		{"plain slow exit", "bye", "", "exit_t1_soldier-1_1", time.Minute, nil},
+		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
+		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
+		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}},
+		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention_t1_reviewer-1.r1_1", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}},
+		{"plain quick exit", "soldier-1", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second, nil},
+		{"plain slow exit", "soldier-1", "bye", "", "exit_t1_soldier-1_1", time.Minute, nil},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.host.start = f.clock
 			f.start("t1", "")
-			f.host.screen["t1/soldier-1"] = []string{tc.screen}
-			f.host.state["t1/soldier-1"] = pane.Dead
+			if tc.seat != "soldier-1" {
+				f.handIn("t1")
+				f.w.files()
+			}
+			spawned, tag := len(f.host.spawned), "t1/"+tc.seat
+			f.host.screen[tag] = []string{tc.screen}
+			f.host.state[tag] = pane.Dead
 			f.clock = f.clock.Add(tc.age)
 			f.w.files()
 			if tc.age >= quick {
 				f.w.panes()
 			}
-			s, n := f.seat("t1", "soldier-1"), f.inbox("t1", "lead")
-			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != 1 || f.read("t1", "seats", "soldier-1", "last.txt") != tc.screen+"\n" {
-				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", "soldier-1", "last.txt"))
+			s, n := f.seat("t1", tc.seat), f.inbox("t1", "lead")
+			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read("t1", "seats", tc.seat, "last.txt") != tc.screen+"\n" {
+				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", tc.seat, "last.txt"))
 			}
 			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read("t1", "seats", "lead", "inbox", tc.notice), tc.screen) {
 				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
@@ -1182,7 +1190,7 @@ func TestPanes(t *testing.T) {
 			if tc.want != nil {
 				f.notice("t1", tc.notice, tc.want, []string{"is blocked", "munsu attach", "once it is answered"})
 			}
-			if !slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			if !slices.Equal(f.host.killed, []string{tag}) {
 				t.Fatalf("the exited pane was not closed: killed %v", f.host.killed)
 			}
 		})

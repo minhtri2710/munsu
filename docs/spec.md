@@ -111,6 +111,9 @@ Accepted exposures:
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
   `.claude/settings.json`, for example `shellPath`). Nothing turns these off (§7).
+- **Prompt influence.** The live pass proves isolation (§7) only for what runs code. A seat's
+  model may still read the repo's skills, rules and project prompt files, such as
+  `CLAUDE.md`, and follow them. munsu neither blocks nor reports them.
 
 ## 3. Core loop
 
@@ -504,9 +507,10 @@ it.
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
 asset seeds project hooks, MCP servers, extensions and tools, the things that run code, and
-the live pass proves none of them run. Skills and rules are content a model may read; the live
-pass cannot prove them inert, so they are prompt influence and reported, like Claude's project
-prompt files (words: §12, "P-A: xóa các vector đó (Recommended)").
+the live pass proves none of them run. Skills, rules and Claude's project prompt files are
+content a model may read; the live pass cannot prove them inert, so they are an accepted
+exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
+"Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)").
 *Borrowed from piggery `internal/driver/local/claude.go:171-185`.*
 
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
@@ -998,7 +1002,10 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "T1: ghi yêu cầu vào spec (Recommended)"`:
   tmux 3.3 or later, with no version check (§8).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P-A: xóa các vector đó (Recommended)"`:
-  the plant seeds only what runs code; skills and rules are prompt influence (§7).
+  the plant seeds only what runs code; skills and rules are not planted (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)"`:
+  skills, rules and project prompt files are an accepted exposure, neither blocked nor reported
+  (§2, §7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own

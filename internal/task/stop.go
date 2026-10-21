@@ -380,6 +380,9 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
 	if rd, ok := t.openRound(); r.Access == "read" && roleName != layout.Chair && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
+		if t.HandinSeat() == "" {
+			return fmt.Errorf("reader %s belongs to an ended round", name)
+		}
 		return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
 	}
 	// Restart only respawns a recorded seat: never lead, an index past the role's count, or
@@ -403,7 +406,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 			return err
 		}
 		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
-			return fmt.Errorf("reader %s is absent, and absence is final; open a new round with munsu review %s", name, id)
+			return fmt.Errorf("reader %s is absent, and absence is final", name)
 		}
 	}
 	// A resume refusal comes before the kill.
