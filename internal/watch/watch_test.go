@@ -1100,6 +1100,55 @@ func TestRungFour(t *testing.T) {
 	}
 }
 
+// TestRetiredSeat: a retired seat is a dead endpoint, so its mail escalates at once, at most
+// once per seat per hour; a live seat's mail is rung.
+func TestRetiredSeat(t *testing.T) {
+	for _, tc := range []struct {
+		row         string
+		retire      bool
+		rings, lead int
+	}{
+		{"retired", true, 0, 1},
+		{"live", false, 1, 0},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("boss", "stand")
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			f.host.screen["boss/captain-2"] = []string{"READY"}
+			if tc.retire {
+				if err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mail := func(m string) {
+				os.WriteFile(f.path("boss", "seats", "captain-2", "inbox", m), []byte("from: lead\n\nx"), 0o600)
+				f.w.files()
+			}
+			mail("m1")
+			if n := f.inbox("boss", "lead"); len(n) != tc.lead || len(f.host.rings) != tc.rings {
+				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			if !tc.retire {
+				return
+			}
+			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, []string{"munsu attach"})
+			f.clock = f.clock.Add(59 * time.Minute)
+			mail("m2")
+			if n := f.inbox("boss", "lead"); len(n) != 1 {
+				t.Fatalf("second undelivered within the hour: lead %v", n)
+			}
+			f.clock = f.clock.Add(time.Minute)
+			mail("m3")
+			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
+				t.Fatalf("after the hour: lead %v rings %v", n, f.host.rings)
+			}
+		})
+	}
+}
+
 // TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
 func TestBusyHold(t *testing.T) {
 	f := newFixture(t)

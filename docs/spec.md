@@ -455,7 +455,7 @@ body.
 - Then `undelivered` goes to the recipient's own task lead, up the tree to the root pane. It
   never goes back to the same seat, and at most once per seat per hour.
 - A busy hold escalates after `silent_after`.
-- A dead endpoint escalates at once. Only a pane lead gets `Notify`.
+- A dead endpoint, including a retired seat, escalates at once. Only a pane lead gets `Notify`.
 
 **Ring guards.** No pane is rung before its first hook state or ready marker, while an
 attention marker shows, or while its composer is proven pending. The lead pane is never rung:
@@ -1008,6 +1008,8 @@ Core:
   (§2, §7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Làm nốt một PR rồi dừng (Recommended)"`:
   the live pass proves isolation only for the planted vectors (§2).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: có, báo lead ngay (Recommended)"`:
+  a retired seat is a dead endpoint; its unacked mail escalates at once (§6).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
