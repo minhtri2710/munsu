@@ -848,9 +848,9 @@ enabled list. A plugin on both lists runs once, at its global position.
 
 | Command | Does |
 |---|---|
-| `munsu init` | config, project, host, provider, layout, plugins; idempotent |
+| `munsu init [--project NAME] [--host tmux\|herdr] [--worktree P] [--layout L] [--plugin NAME]...` | config, project, host, provider, layout, plugins; idempotent |
 | `munsu start <id> ...` | create or resume a task (`--dry-run` validates); in a seat, request a child |
-| `munsu spawn <id> <role>` | add a seat |
+| `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all]` | print and ack messages |
 | `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis |
@@ -862,8 +862,8 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup` and `pgdn` scroll the screen |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
-| `munsu harness list\|show\|verify [--layout L]` | adapters and live passes |
-| `munsu plugin list\|enable\|disable\|doctor` | plugins |
+| `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
+| `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
 | `munsu doctor` | tools, host, provider, then every plugin's `doctor` |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
@@ -1015,6 +1015,9 @@ Core:
   `harness verify` tries a harness only in the roles that list it (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Thêm --layout cho harness verify (Recommended)"`:
   `harness verify` takes `--layout`, default the project's layout (§7, §10).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
+  the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
+  and `init`'s flags.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
