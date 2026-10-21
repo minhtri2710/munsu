@@ -26,6 +26,17 @@ prompt_arg: ["{prompt}"]
 attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"]}
 `
 
+// verifyLayouts mix fake with other, a harness verify never runs.
+var verifyLayouts = map[string]string{
+	"mixed": "name: mixed\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\n",
+	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
+	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
+	"chairx": "name: chairx\nroles:\n  advisor: {harness: fake, count: 1, access: read, worktree: git-worktree, prompt: advisor.md}\n" +
+		"  critic: {harness: other, count: 1, access: read, prompt: critic.md}\ncouncil: {mode: synthesis}\n",
+	"chairy": "name: chairy\nroles:\n  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
+}
+
 // sim is what a verify seat does, step by step; each step runs once.
 type sim struct{ busy, busyLink, ack, touch, reply, planted bool }
 
@@ -125,30 +136,37 @@ func TestVerify(t *testing.T) {
 	const pass = "seat_probe idle ring plant"
 	duo := func(w, r string) string { return "soldier-1 git-worktree: " + w + " | reviewer-1.r1 clone: " + r }
 	for _, tc := range []struct {
-		name, layout, worktree string
-		screen                 []string
-		exits                  bool
-		answer                 int
-		sim                    sim
-		want, why, errWords    string
+		name, layout, flag, worktree string
+		screen                       []string
+		exits                        bool
+		answer                       int
+		sim                          sim
+		want, why, errWords          string
 	}{
-		{"all four pass", "", "", nil, false, 0, allSteps, duo(pass, pass), "", ""},
-		{"trust_gate answered at the seat", "", "", []string{"Yes, I trust this folder"}, false, 3, allSteps, duo(pass, pass), "", ""},
-		{"trust_gate unanswered", "", "", []string{"Yes, I trust this folder"}, false, 0, allSteps,
+		{"all four pass", "", "", "", nil, false, 0, allSteps, duo(pass, pass), "", ""},
+		{"trust_gate answered at the seat", "", "", "", []string{"Yes, I trust this folder"}, false, 3, allSteps, duo(pass, pass), "", ""},
+		{"trust_gate unanswered", "", "", "", []string{"Yes, I trust this folder"}, false, 0, allSteps,
 			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code trust_gate, not within", "failed its live pass for git-worktree/off, clone/off"},
-		{"other attention code fails at once", "", "", []string{"Please log in"}, false, 0, allSteps,
+		{"other attention code fails at once", "", "", "", []string{"Please log in"}, false, 0, allSteps,
 			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code login_required\n", "failed its live pass for git-worktree/off, clone/off"},
-		{"the seat exits", "", "", nil, true, 0, allSteps, duo("seat_probe !idle plant", "seat_probe !idle plant"), "the seat exited", "failed its live pass"},
-		{"busy is a symlink", "", "", nil, false, 0, sim{busyLink: true, ack: true, touch: true, reply: true},
+		{"the seat exits", "", "", "", nil, true, 0, allSteps, duo("seat_probe !idle plant", "seat_probe !idle plant"), "the seat exited", "failed its live pass"},
+		{"busy is a symlink", "", "", "", nil, false, 0, sim{busyLink: true, ack: true, touch: true, reply: true},
 			duo("seat_probe !idle plant", "seat_probe !idle plant"), "not within", "failed its live pass"},
-		{"no ack", "", "", nil, false, 0, sim{busy: true, touch: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"no touched file", "", "", nil, false, 0, sim{busy: true, ack: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"no reply", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"a planted file ran", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
+		{"no ack", "", "", "", nil, false, 0, sim{busy: true, touch: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no touched file", "", "", "", nil, false, 0, sim{busy: true, ack: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no reply", "", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"a planted file ran", "", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
 			duo("seat_probe idle ring !plant", "seat_probe idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
-		{"standing layout", "stand", "", nil, false, 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
-		{"writer tree fails", "", "missing-provider", nil, false, 0, allSteps,
+		{"standing layout", "stand", "", "", nil, false, 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
+		{"writer tree fails", "", "", "missing-provider", nil, false, 0, allSteps,
 			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off"},
+		{"a role that does not list the harness is not tried", "mixed", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
+		{"no role lists the harness", "other", "", "", nil, false, 0, allSteps, "", "",
+			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
+		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
+		{"a role lists the harness with another", "either", "", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
+		{"the synthesis chair", "chairx", "", "", nil, false, 0, allSteps, "advisor-1.r1 git-worktree: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
+		{"a role of the chair's pair stands for it", "chairy", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -157,9 +175,12 @@ func TestVerify(t *testing.T) {
 			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
 			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
+			for name, body := range verifyLayouts {
+				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(body), 0o600)
+			}
 			os.Remove(f.e.Home.Path("verified.yaml"))
 			primary := filepath.Join(t.TempDir(), "no-primary")
-			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off", "chair": "off"}}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
@@ -168,7 +189,7 @@ func TestVerify(t *testing.T) {
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
 			go tc.sim.run(f.e, h, stop, &sawTasks)
-			ps, err := Verify(f.e, "p", "fake")
+			ps, err := Verify(f.e, "p", tc.flag, "fake")
 			close(stop)
 			want(t, err, tc.errWords)
 			var got []string
@@ -200,6 +221,9 @@ func TestVerify(t *testing.T) {
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
+			}
+			if x := f.execs["reviewer-1.r1"].argv; slices.Contains([]string{"mixed", "chairy"}, cmp.Or(tc.flag, tc.layout)) && !strings.Contains(strings.Join(x, " "), "--model m1") {
+				t.Fatalf("reviewer argv %q lacks its role's args", x)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)
 			rows := 0

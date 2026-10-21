@@ -106,6 +106,8 @@ func TestStopRefusals(t *testing.T) {
 			"seat worker-1 is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a missing seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-3"} },
 			"no such seat worker-3 in task t1; list the seats with munsu ls t1"},
+		{"--seat on the lead", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "lead"} },
+			"seat lead is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)

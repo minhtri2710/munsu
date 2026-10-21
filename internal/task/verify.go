@@ -50,10 +50,11 @@ func (p Pass) OK() bool {
 }
 
 // Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
-// level the project's layout resolves, runs the four checks, and records each pass in
-// verified.yaml. Everything lives in verify/<id>/: the task, its trees, and a scratch repo
-// carrying the plant that stands in for the project's primary. No watcher takes part.
-func Verify(e Env, project, h string) ([]Pass, error) {
+// level of the roles that list h in layout layoutName, default the project's, runs the four
+// checks, and records each pass in verified.yaml. Everything lives in verify/<id>/: the task,
+// its trees, and a scratch repo carrying the plant that stands in for the project's primary.
+// No watcher takes part.
+func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	proj, ok := e.Config.Projects[project]
 	if !ok {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", project)
@@ -62,11 +63,15 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	ver, err := a.Version()
+	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
 	if err != nil {
 		return nil, err
 	}
-	l, err := layout.Load(cmp.Or(proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	l.AddChair()
+	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return slices.Contains(r.Harness, h) }) {
+		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
+	}
+	ver, err := a.Version()
 	if err != nil {
 		return nil, err
 	}
@@ -88,12 +93,13 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	cfg.Projects[project] = proj
 	e.Config = &cfg
 
-	// One role per provider and level, each with one seat of h. An access none role is
-	// verified as a writer, which gets a tree of the same provider.
+	// One role per provider and level among the roles that list h, each with one seat of h.
+	// An access none role is verified as a writer, which gets a tree of the same provider.
+	// The chair comes last, so a role of its pair runs with that role's args in its stead.
 	roles, pairs := map[string]layout.Role{}, map[string][2]string{}
-	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+	for _, name := range append(slices.DeleteFunc(slices.Sorted(maps.Keys(l.Roles)), func(n string) bool { return n == layout.Chair }), layout.Chair) {
 		r, p := l.Roles[name], [2]string{t.defaultProvider(e, name), t.level(e, name)}
-		if !slices.Contains(slices.Collect(maps.Values(pairs)), p) {
+		if slices.Contains(r.Harness, h) && !slices.Contains(slices.Collect(maps.Values(pairs)), p) {
 			access := r.Access
 			if access == "none" {
 				access = "write"
@@ -107,6 +113,9 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
+	if c := t.Layout.ChairSeat(); c != "" {
+		seats = append(seats, c)
+	}
 	err = os.MkdirAll(t.dir, 0o700)
 	if err == nil {
 		t.BaseSha, err = scratchRepo(e, a, repo)

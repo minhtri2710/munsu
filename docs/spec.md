@@ -535,8 +535,9 @@ are the fallback.
 **Verification.**
 - `start` refuses a version below `min_version`, or a harness with no live pass. A pass at
   another version only warns.
-- `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider and
-  isolation level the project resolves.
+- `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
+  provider and isolation level of the roles that list it in layout L, default the project's
+  layout, and refuses when no role lists it.
 - A pass needs four things:
   1. the `seat_probe` hooks pass;
   2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
@@ -861,7 +862,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup` and `pgdn` scroll the screen |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
-| `munsu harness list\|show\|verify` | adapters and live passes |
+| `munsu harness list\|show\|verify [--layout L]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor` | plugins |
 | `munsu doctor` | tools, host, provider, then every plugin's `doctor` |
 
@@ -1010,6 +1011,10 @@ Core:
   the live pass proves isolation only for the planted vectors (§2).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: có, báo lead ngay (Recommended)"`:
   a retired seat is a dead endpoint; its unacked mail escalates at once (§6).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa verify chỉ thử ở role dùng harness đó (Recommended)"`:
+  `harness verify` tries a harness only in the roles that list it (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Thêm --layout cho harness verify (Recommended)"`:
+  `harness verify` takes `--layout`, default the project's layout (§7, §10).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
