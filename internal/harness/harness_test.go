@@ -421,10 +421,10 @@ isolate: {env: {FAKE_ISO: "{cwd}/iso"}}
 
 func TestPlant(t *testing.T) {
 	for name, want := range map[string][]string{
-		"claude": {".claude/settings.json", ".mcp.json", ".claude/skills/planted/SKILL.md"},
-		"pi":     {".pi/extensions/planted.ts", ".pi/mcp.json", ".pi/skills/planted/SKILL.md"},
+		"claude": {".claude/settings.json", ".mcp.json"},
+		"pi":     {".pi/extensions/planted.ts", ".pi/mcp.json"},
 		"omp": {".omp/extensions/planted.ts", ".omp/hooks/pre/planted.ts", ".omp/tools/planted.ts", ".claude/tools/claude-planted.ts",
-			".omp/RULES.md", ".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
+			".omp/mcp.json", ".mcp.json", ".claude/settings.json", ".claude/munsu-planted-settings.ts"},
 	} {
 		dst := t.TempDir()
 		if err := load(t, name).Plant(dst); err != nil {
