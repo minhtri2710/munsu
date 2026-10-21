@@ -114,6 +114,8 @@ Accepted exposures:
 - **Prompt influence.** The live pass proves isolation (§7) only for the planted vectors, the
   things that run code. A seat's model may still read the repo's skills, rules and project
   prompt files, such as `CLAUDE.md`, and follow them. munsu neither blocks nor reports them.
+- **`project_config` writers.** They run without `isolate` on a live pass taken isolated
+  (§7), so no pass shows the harness on the repo's own config.
 
 ## 3. Core loop
 
@@ -270,6 +272,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 
 **Dynamic spawning.** `munsu spawn <id> <role> [-m T]` is run by the lead, or by a seat whose
 role lists `<role>` in `can_spawn`.
+- `-m T` writes the seat's own `seats/<s>/brief.md`, the task brief then T. `$MUNSU_BRIEF`
+  names it whenever it exists, else the task brief.
 - Recorded writers and dynamic seats, plus the summed reader counts, plus a chair, must fit
   in `max_seats`. Reader slots stay reserved, so rounds always spawn.
 - `max_depth` caps the spawn chain.
@@ -373,7 +377,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/tasks/<id>/           task.yaml (uuid, plugin set, plugin_data), layout.yaml,
                                brief.md, round, status/<plugin>
   seats/<s>/                   seat.yaml (provider, wrap and probe results), ident, last.txt,
-                               verdict, handin/, req/, inbox/, files/
+                               brief.md, verdict, handin/, req/, inbox/, files/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/ done busy;
                                an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
@@ -538,6 +542,9 @@ are the fallback.
 - `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
   provider and isolation level of the roles that list it in layout L, default the project's
   layout, and refuses when no role lists it.
+- A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
+  which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
+  nhiễm đã chấp nhận (Recommended)").
 - A pass needs four things:
   1. the `seat_probe` hooks pass;
   2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
@@ -1015,9 +1022,12 @@ Core:
   `harness verify` tries a harness only in the roles that list it (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Thêm --layout cho harness verify (Recommended)"`:
   `harness verify` takes `--layout`, default the project's layout (§7, §10).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)"`:
+  a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
+  an accepted exposure (§2, §7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
-  and `init`'s flags.
+  and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
