@@ -1101,7 +1101,7 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("lead %v", n)
 		}
 		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
-		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "The round counts reader reviewer-1.r1 as absent, and absence is final."}, []string{"munsu review", "munsu restart"})
+		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
 		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
@@ -1111,7 +1111,7 @@ func TestPanes(t *testing.T) {
 		f.start("t1", "poll")
 		f.host.screen["t1/advisor-1.r1"] = []string{"TRUST?"}
 		f.w.panes()
-		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "The round counts reader advisor-1.r1 as absent, and absence is final."}, []string{"munsu review", "munsu restart"})
+		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
 	})
 	t.Run("absence", func(t *testing.T) {
 		f := newFixture(t)
@@ -1466,7 +1466,7 @@ func TestCouncilRetire(t *testing.T) {
 // exits within 30s is absent at once, with no restart, as is a live one past
 // review_timeout, and the lead gets the advisors' texts.
 func TestCouncilSynthesis(t *testing.T) {
-	for _, end := range []string{"done", "exits", "timeout"} {
+	for _, end := range []string{"done", "exits", "timeout", "attention"} {
 		t.Run(end, func(t *testing.T) {
 			exits := end == "exits"
 			f := newFixture(t)
@@ -1510,6 +1510,11 @@ func TestCouncilSynthesis(t *testing.T) {
 				f.clock = f.clock.Add(46 * time.Minute)
 				f.w.panes()
 				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1"}
+			} else if end == "attention" {
+				f.host.screen["t1/chair-1.r1"] = []string{"TRUST?"}
+				f.w.panes()
+				f.notice("t1", "attention_t1_chair-1.r1_1", []string{"seat t1/chair-1.r1 is blocked: fake shows trust_gate.", "chair-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
+				want = []string{"chair absent: attention_required trust_gate", "reasons of advisor-1.r1"}
 			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
 				t.Fatal(err)
 			}
