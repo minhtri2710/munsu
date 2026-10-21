@@ -101,8 +101,10 @@ Accepted exposures:
 - **Process environments.** Seats may read other processes' env through `ps`.
 - **Review.** It guards against honest error, not a hostile writer. A reader runs the
   writer's code, and isolation (§7) closes only the cheapest route.
-- **omp project plugins.** omp runs `<repo>/.omp/plugins` in every omp seat, readers
-  included, and nothing turns it off (§7).
+- **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
+  included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
+  servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
+  `.claude/settings.json`, for example `shellPath`). Nothing turns these off (§7).
 
 ## 3. Core loop
 
@@ -567,13 +569,22 @@ config_dir:
   false`); the live pass proves the tool is gone.
 - isolate adds `mcp.enableProjectConfig: false`, `disabledProviders` for the project-config
   discovery providers and `startup.checkUpdate: false`.
-- omp always loads the project's plugins (`<repo>/.omp/plugins`) and has no switch for it, so
-  a repo can run code in any omp seat, readers included. This is an accepted exposure (§2),
-  and the plant leaves that route out. (words: §12, "không cần siết")
+- omp cannot be isolated from the repo. Three routes run the repo's code in any omp seat,
+  readers included, and are accepted exposures (§2) that the plant leaves out:
+  - the project's plugins (`<repo>/.omp/plugins`), which omp always loads and has no switch
+    for (words: §12, "không cần siết");
+  - the language servers a repo's `.lsp.json` declares, started when a seat writes a file
+    (words: §12, "Không chặn, ghi là phơi nhiễm");
+  - the project's settings (`.omp/config.yml`, `.claude/settings.json`), which load before
+    `disabledProviders` applies, so a key such as `shellPath` runs the repo's script (words:
+    §12, "Ghi là phơi nhiễm (Recommended)").
+
+  isolate stops only extensions, hooks, MCP, rules and tools.
 - busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes idle only when the agent will
   not continue.
-- attention: `session_not_found` "not found.", `resume_menu` "Move (re-root) it into the
-  current directory?".
+- no attention markers: with `--continue` omp never prints its session errors, and a broad
+  marker such as "not found." would match other errors and restart the seat fresh (words: §12,
+  "Bỏ cả hai (Recommended)").
 - `config_dir` `PI_CODING_AGENT_DIR` from `~/.omp/agent` only, never from the variable: omp
   reads the same name as pi, so a Human's pi setting would point omp at pi's dir. It links
   `agent.db`, `config.yml`, `models.yml`, `AGENTS.md`, `extensions` and `skills`.
@@ -945,6 +956,12 @@ Core:
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-20: "không cần siết"`
   (asked about omp's project plugins, which load in every seat and cannot be turned off): omp
   runs in reader seats, with that route an accepted exposure (§2, §7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ cả hai (Recommended)"`:
+  omp has no attention markers (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Không chặn, ghi là phơi nhiễm"`:
+  a repo's `.lsp.json` language servers run in omp seats, an accepted exposure (§2, §7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Ghi là phơi nhiễm (Recommended)"`:
+  a repo's project settings apply in omp seats, an accepted exposure (§2, §7).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
