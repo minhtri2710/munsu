@@ -300,7 +300,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		if bl.rings == rings {
 			_, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack", s != pane.Dead)
+			w.undelivered(b, "rung four times without an ack", s == pane.Alive)
 			bl.rings++
 			continue
 		}

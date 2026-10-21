@@ -1062,23 +1062,42 @@ func TestLadder(t *testing.T) {
 	}
 }
 
-// TestRungFourDead: a pane that dies in the gap after the fourth ring escalates without the
-// attach hint.
-func TestRungFourDead(t *testing.T) {
-	f := newFixture(t)
-	f.start("t1", "")
-	f.host.screen["t1/soldier-1"] = []string{"READY"}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
-	for range 4 {
-		f.w.files()
-		f.clock = f.clock.Add(reRing)
+// TestRungFour: a pane not proven alive in the gap after the fourth ring escalates without
+// the attach hint.
+func TestRungFour(t *testing.T) {
+	for _, tc := range []struct {
+		row  string
+		gone func(f *fixture)
+	}{
+		{"dead", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
+		{"unknown", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }},
+		{"retired", func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.Retired = true
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}},
+		{"ident unreadable", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }},
+		{"host error", func(f *fixture) {
+			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
+		}},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			for range 4 {
+				f.w.files()
+				f.clock = f.clock.Add(reRing)
+			}
+			tc.gone(f)
+			f.w.files()
+			if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
+				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack."}, []string{"munsu attach"})
+		})
 	}
-	f.host.state["t1/soldier-1"] = pane.Dead
-	f.w.files()
-	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
-		t.Fatalf("lead %v rings %v", n, f.host.rings)
-	}
-	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack."}, []string{"munsu attach"})
 }
 
 // TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
