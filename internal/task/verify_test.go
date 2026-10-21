@@ -174,7 +174,8 @@ func TestVerify(t *testing.T) {
 			ignore := filepath.Join(t.TempDir(), "ignore")
 			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
 			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
+			ran := filepath.Join(t.TempDir(), "version-ran")
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)), 0o600)
 			for name, body := range verifyLayouts {
 				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(body), 0o600)
 			}
@@ -192,6 +193,9 @@ func TestVerify(t *testing.T) {
 			ps, err := Verify(f.e, "p", tc.flag, "fake")
 			close(stop)
 			want(t, err, tc.errWords)
+			if _, err := os.Lstat(ran); (tc.want == "") != os.IsNotExist(err) {
+				t.Fatalf("version_cmd ran: %v, want %v", err == nil, tc.want != "")
+			}
 			var got []string
 			for _, p := range ps {
 				var cs []string
