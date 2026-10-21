@@ -220,8 +220,7 @@ func anyMarker(lines, markers []string) bool {
 	return false
 }
 
-// Window is a seat's attention window: open from spawn until the first hook state,
-// ready match or ack, and open again at exit (§7).
+// Window is open through the first poll that sees a hook state, ready match or ack, and at exit (§7).
 type Window struct{ Hooked, Ready, Acked, Exited bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }

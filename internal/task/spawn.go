@@ -494,17 +494,19 @@ func ExecSeat(e Env, id, name string) error {
 	return execve(bin, argv, list)
 }
 
-// Kill saves the screen and closes the seat's pane when its identity matches. A seat that
-// never ran needs nothing, a dead one only its kept pane closed; an unknown one refuses.
+// Kill saves the screen and closes the seat's pane when its identity matches. A dead seat,
+// or one that wrote no ident, only has a kept pane closed: an empty ident matches no live
+// process. An unknown one refuses.
 func (t *Task) Kill(host pane.Host, name string) error {
 	id, err := t.ident(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
-	switch host.Alive(t.tag(name), id) {
+	state := pane.Dead
+	if err == nil {
+		state = host.Alive(t.tag(name), id)
+	}
+	switch state {
 	case pane.Dead:
 		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return err

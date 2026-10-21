@@ -641,6 +641,10 @@ Every call resolves the tag to a pane id first.
 | tmux | private socket `tmux -L munsu`, one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
 | herdr | the recorded munsu workspace (`pane split`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `workspace focus`, `pane zoom` |
 
+tmux must be 3.3 or later, for `remain-on-exit-format` (§5); munsu does not check the version.
+On an older tmux every tmux seat fails at spawn: it writes no `ident`, and the spawn reports
+that, without the seat's screen (words: §12, "T1: ghi yêu cầu vào spec (Recommended)").
+
 - **Choosing a host.** `init` picks herdr when it is present. `doctor` and `start` refuse a
   missing host binary.
 - **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
@@ -990,6 +994,8 @@ Core:
   `harness verify` waits on a `trust_gate` for the Human to answer it (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Gộp vào PR này (Recommended)"`:
   a tmux seat's dead pane is kept until the `exit` notice has read its screen (§5).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "T1: ghi yêu cầu vào spec (Recommended)"`:
+  tmux 3.3 or later, with no version check (§8).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:

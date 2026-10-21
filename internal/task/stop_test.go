@@ -88,6 +88,15 @@ func TestStopRefusals(t *testing.T) {
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
+		{"no ident, pane kept dead", func(f *fixture, w *Seat) StopOpts {
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			f.host.state["t1/soldier-1"] = pane.Dead
+			return StopOpts{}
+		}, ""},
+		{"no ident, pane alive", func(f *fixture, w *Seat) StopOpts {
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			return StopOpts{}
+		}, ""},
 		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
 			"a process has its cwd in a tree (pid "},
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
@@ -110,9 +119,10 @@ func TestStopRefusals(t *testing.T) {
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			o := tc.setup(f, w)
-			// A seat that ran, alive or dead, has its pane closed.
+			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
-			ran := ierr == nil && f.host.state["t1/soldier-1"] != pane.Unknown
+			st := f.host.state["t1/soldier-1"]
+			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			err := Stop(f.e, "t1", o)
 			want(t, err, tc.err)
 			_, terr := os.Lstat(tk.dir)
@@ -314,7 +324,8 @@ func TestRestartRefusals(t *testing.T) {
 			before, _ := tk.seat(tc.seat)
 			yb, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
 			_, ierr := os.Lstat(tk.seatDir(tc.seat, "ident"))
-			ran := ierr == nil && f.host.state["t1/"+tc.seat] != pane.Unknown
+			st := f.host.state["t1/"+tc.seat]
+			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			f.host.spawned, f.host.killed = nil, nil
 			err := Restart(f.e, "t1", tc.seat, false, tc.harness)
 			want(t, err, tc.err)
