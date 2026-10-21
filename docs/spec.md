@@ -536,7 +536,7 @@ are the fallback.
 - `start` refuses a version below `min_version`, or a harness with no live pass. A pass at
   another version only warns.
 - `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider and
-  isolation level the project resolves.
+  isolation level of the project's roles that list it, and refuses when no role lists it.
 - A pass needs four things:
   1. the `seat_probe` hooks pass;
   2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
@@ -1010,6 +1010,8 @@ Core:
   the live pass proves isolation only for the planted vectors (§2).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: có, báo lead ngay (Recommended)"`:
   a retired seat is a dead endpoint; its unacked mail escalates at once (§6).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa verify chỉ thử ở role dùng harness đó (Recommended)"`:
+  `harness verify` tries a harness only in the roles that list it (§7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
   and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
   seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own

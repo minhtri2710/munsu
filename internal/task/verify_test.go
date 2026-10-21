@@ -26,6 +26,14 @@ prompt_arg: ["{prompt}"]
 attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"]}
 `
 
+// verifyLayouts mix fake with other, a harness verify never runs.
+var verifyLayouts = map[string]string{
+	"mixed": "name: mixed\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
+		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\n",
+	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
+	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
+}
+
 // sim is what a verify seat does, step by step; each step runs once.
 type sim struct{ busy, busyLink, ack, touch, reply, planted bool }
 
@@ -149,6 +157,10 @@ func TestVerify(t *testing.T) {
 		{"standing layout", "stand", "", nil, false, 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
 		{"writer tree fails", "", "missing-provider", nil, false, 0, allSteps,
 			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off"},
+		{"a role that does not list the harness is not tried", "mixed", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
+		{"no role lists the harness", "other", "", nil, false, 0, allSteps, "", "",
+			"layout other of project p has no role that runs fake; add fake to a role's harness list, or pass --project with a project whose layout uses it"},
+		{"a role lists the harness with another", "either", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -157,6 +169,9 @@ func TestVerify(t *testing.T) {
 			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
 			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
+			for name, body := range verifyLayouts {
+				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(body), 0o600)
+			}
 			os.Remove(f.e.Home.Path("verified.yaml"))
 			primary := filepath.Join(t.TempDir(), "no-primary")
 			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
@@ -200,6 +215,9 @@ func TestVerify(t *testing.T) {
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
+			}
+			if x := f.execs["reviewer-1.r1"].argv; tc.layout == "mixed" && !strings.Contains(strings.Join(x, " "), "--model m1") {
+				t.Fatalf("reviewer argv %q lacks its role's args", x)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)
 			rows := 0
