@@ -49,6 +49,7 @@ type Seat struct {
 	Unacked   int    `json:"unacked"`
 	Level     string `json:"level"`
 	Fenced    bool   `json:"fenced"`
+	Dynamic   bool   `json:"dynamic"`
 }
 
 type Round struct {
@@ -284,7 +285,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	m.note = ""
-	id, _, _ := strings.Cut(m.sel, "/")
+	id, seat, _ := strings.Cut(m.sel, "/")
 	switch {
 	case key.Matches(k, keys.Quit):
 		return tea.Quit
@@ -322,6 +323,11 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		return m.do(m.sel+" restarted", "restart", m.sel)
 	case key.Matches(k, keys.Stop):
 		m.asking = m.sel
+		if !slices.ContainsFunc(m.snap.Tasks, func(t Task) bool {
+			return t.ID == id && slices.ContainsFunc(t.Seats, func(s Seat) bool { return s.Name == seat && s.Dynamic })
+		}) {
+			m.asking, m.note = "", "only a spawned seat can be stopped; stop the whole task with munsu stop "+id
+		}
 	}
 	return nil
 }

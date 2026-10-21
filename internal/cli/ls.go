@@ -80,6 +80,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced,
 			Unacked: unacked(dir("seats", d.Name(), "inbox"), dir("seats", d.Name(), "rw", "ack")), State: "dead"}
+		_, sv.Dynamic = t.Dynamic[d.Name()]
 		var id pane.Ident
 		switch {
 		case st.Retired:

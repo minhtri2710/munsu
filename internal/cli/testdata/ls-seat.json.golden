@@ -14,7 +14,8 @@
           "state": "alive",
           "unacked": 0,
           "level": "off",
-          "fenced": false
+          "fenced": false,
+          "dynamic": false
         }
       ],
       "rounds": [

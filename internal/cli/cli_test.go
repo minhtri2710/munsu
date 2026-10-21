@@ -89,8 +89,9 @@ func write(t *testing.T, path string, v any) {
 	}
 }
 
-// fixture writes task fix.login on solo: a live unfenced soldier, a passed round with one
-// reason holding control bytes, one unacked lead message and a plugin dropped since start.
+// fixture writes task fix.login on solo: a live unfenced soldier, a spawned soldier, a passed
+// round with one reason holding control bytes, one unacked lead message and a plugin dropped
+// since start.
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
@@ -101,12 +102,13 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main",
-		Lead: "lead:%1", Plugins: []string{"acme"}})
+		Lead: "lead:%1", Plugins: []string{"acme"}, Dynamic: map[string]int{"soldier-2": 1}})
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
 	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("looks \x1b[1mgood\x1b[0m\nsecond line\n"))
