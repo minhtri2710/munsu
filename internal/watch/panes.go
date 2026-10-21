@@ -117,7 +117,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	fi, ferr := os.Stat(w.path(t, "round"))
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked}); {
 	case ok:
-		w.attention(t, s, st, code, screen)
+		w.attention(t, s, st, code, screen, false)
 	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):
 		w.absent(t, s, "review_timeout")
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
@@ -146,7 +146,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
-		w.attention(t, s, st, code, last)
+		w.attention(t, s, st, code, last, true)
 		return
 	}
 	if t.Layout.Roles[st.Role].Access == "read" {
@@ -158,11 +158,29 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
 // evidence; munsu never restarts it.
-func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string) {
+func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited bool) {
 	st.Attention = code
 	w.saveSeat(t, s, st)
-	w.toLead(t, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s needs you: %s.\n%s\nTake it over with munsu attach %s/%s, then run munsu restart %s/%s", t.ID, s, code, task.Evidence(screen), t.ID, s, t.ID, s))
-	if t.Layout.Roles[st.Role].Access == "read" {
+	tag := t.ID + "/" + s
+	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
+	if exited {
+		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
+	}
+	if code == "session_not_found" {
+		restart += " --fresh"
+	} else if !exited {
+		restart += " once it is answered"
+	}
+	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
+	if exited {
+		next = "Run " + restart + "."
+	}
+	read := t.Layout.Roles[st.Role].Access == "read"
+	if read {
+		next = s + " is now absent, and absence is final."
+	}
+	w.toLead(t, key("attention", t.ID, s, st.Gen), head+"\n"+task.Evidence(screen)+"\n"+next)
+	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
 }
