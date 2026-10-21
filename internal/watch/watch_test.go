@@ -234,6 +234,22 @@ func (f *fixture) inbox(id, seat string) []string {
 	return n
 }
 
+// notice reads a lead notice and fails unless it has every want and none of not.
+func (f *fixture) notice(id, name string, want, not []string) {
+	f.t.Helper()
+	n := f.read(id, "seats", "lead", "inbox", name)
+	for _, w := range want {
+		if !strings.Contains(n, w) {
+			f.t.Fatalf("notice lacks %q: %q", w, n)
+		}
+	}
+	for _, w := range not {
+		if strings.Contains(n, w) {
+			f.t.Fatalf("notice has %q: %q", w, n)
+		}
+	}
+}
+
 func (f *fixture) plugin(name, hooks string, outs map[string]string) string {
 	f.t.Helper()
 	dir := f.e.Home.Path("plugins", name)
@@ -1084,12 +1100,8 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("t1", "lead"); !slices.Contains(n, "attention_t1_soldier-1_1") || !slices.Contains(n, "attention_t1_reviewer-1.r1_1") {
 			t.Fatalf("lead %v", n)
 		}
-		n := f.read("t1", "seats", "lead", "inbox", "attention_t1_soldier-1_1")
-		for _, want := range []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"} {
-			if !strings.Contains(n, want) {
-				t.Fatalf("notice lacks %q: %q", want, n)
-			}
-		}
+		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
+		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"}, []string{"munsu restart"})
 		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
@@ -1126,6 +1138,7 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"attention_t1_soldier-1_1"}) {
 			t.Fatalf("lead %v", n)
 		}
+		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"once it is answered"})
 	})
 	// At exit the screen is read and saved, and an attention code there goes through
 	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen. None
@@ -1133,12 +1146,13 @@ func TestPanes(t *testing.T) {
 	for _, tc := range []struct {
 		row, screen, attention, notice string
 		age                            time.Duration
+		want                           []string
 	}{
-		{"attention at a slow exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute},
-		{"attention at a quick exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second},
-		{"session_not_found at a quick exit", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second},
-		{"plain quick exit", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second},
-		{"plain slow exit", "bye", "", "exit_t1_soldier-1_1", time.Minute},
+		{"attention at a slow exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
+		{"attention at a quick exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}},
+		{"session_not_found at a quick exit", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}},
+		{"plain quick exit", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second, nil},
+		{"plain slow exit", "bye", "", "exit_t1_soldier-1_1", time.Minute, nil},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -1157,6 +1171,9 @@ func TestPanes(t *testing.T) {
 			}
 			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read("t1", "seats", "lead", "inbox", tc.notice), tc.screen) {
 				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
+			}
+			if tc.want != nil {
+				f.notice("t1", tc.notice, tc.want, []string{"is blocked", "munsu attach", "once it is answered"})
 			}
 			if !slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 				t.Fatalf("the exited pane was not closed: killed %v", f.host.killed)
