@@ -1101,10 +1101,17 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("lead %v", n)
 		}
 		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
-		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"}, []string{"munsu restart"})
+		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "The round counts reader reviewer-1.r1 as absent, and absence is final."}, []string{"munsu review", "munsu restart"})
 		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
+	})
+	t.Run("council reader", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "poll")
+		f.host.screen["t1/advisor-1.r1"] = []string{"TRUST?"}
+		f.w.panes()
+		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "The round counts reader advisor-1.r1 as absent, and absence is final."}, []string{"munsu review", "munsu restart"})
 	})
 	t.Run("absence", func(t *testing.T) {
 		f := newFixture(t)

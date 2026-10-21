@@ -177,7 +177,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	}
 	read := t.Layout.Roles[st.Role].Access == "read"
 	if read {
-		next = fmt.Sprintf("reader %s is absent, and absence is final; open a new round with munsu review %s", s, t.ID)
+		next = "The round counts reader " + s + " as absent, and absence is final."
 	}
 	w.toLead(t, key("attention", t.ID, s, st.Gen), head+"\n"+task.Evidence(screen)+"\n"+next)
 	if read {
