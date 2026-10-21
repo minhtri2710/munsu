@@ -984,7 +984,7 @@ Core:
   `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P1 bây giờ + P2 ACP sau (Recommended)"`
   and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Không cần, làm luôn"`:
   no harness config dir, probe or link; harnesses run on the Human's own config (§2, §7); the
-  first poll that sees a hook state still matches markers (§7); ACP is a later milestone.
+  first poll that sees a hook state still matches markers (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ retry, thoát sớm là báo luôn (Recommended)"`:
   an exit within 30s goes to the lead at once, with no fresh retry (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ, báo lead (Recommended)"`:
@@ -999,6 +999,10 @@ Core:
   tmux 3.3 or later, with no version check (§8).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P-A: xóa các vector đó (Recommended)"`:
   the plant seeds only what runs code; skills and rules are prompt influence (§7).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
+  and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
+  seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
+  protocol and ACP are rejected.
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
