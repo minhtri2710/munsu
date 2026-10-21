@@ -102,6 +102,8 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
 		return nil, cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, id))
+	} else if _, err := os.Lstat(t.seatDir(o.Seat, "seat.yaml")); errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no such seat %s in task %s; list the seats with munsu ls %s", o.Seat, id, id)
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
