@@ -104,12 +104,12 @@ func (a *app) harnessCmd() *cobra.Command {
 }
 
 func (a *app) verifyCmd() *cobra.Command {
-	var project string
-	c := &cobra.Command{Use: "verify <name> [--project P]", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	var project, ly string
+	c := &cobra.Command{Use: "verify <name> [--project P] [--layout L]", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 		if project == "" {
 			project, _, _ = a.repoProject()
 		}
-		ps, err := task.Verify(a.e, project, as[0])
+		ps, err := task.Verify(a.e, project, ly, as[0])
 		if ps == nil {
 			return err
 		}
@@ -128,6 +128,7 @@ func (a *app) verifyCmd() *cobra.Command {
 		return err
 	}}
 	c.Flags().StringVar(&project, "project", "", "project name from config.yaml")
+	c.Flags().StringVar(&ly, "layout", "", "layout name (default: the project's)")
 	return c
 }
 

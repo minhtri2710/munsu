@@ -225,6 +225,8 @@ func TestRefusals(t *testing.T) {
 		{"doctor host present", "tmux", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", []string{"send", "x"}, "usage: munsu send \\u003cto\\u003e"},
 		{"good arguments", "tmux", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
+		{"verify unknown layout", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, "open builtin/layouts/nope.yaml"},
+		{"verify named layout", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)

@@ -50,10 +50,11 @@ func (p Pass) OK() bool {
 }
 
 // Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
-// level of the project's roles that list h, runs the four checks, and records each pass in
-// verified.yaml. Everything lives in verify/<id>/: the task, its trees, and a scratch repo
-// carrying the plant that stands in for the project's primary. No watcher takes part.
-func Verify(e Env, project, h string) ([]Pass, error) {
+// level of the roles that list h in layout layoutName, default the project's, runs the four
+// checks, and records each pass in verified.yaml. Everything lives in verify/<id>/: the task,
+// its trees, and a scratch repo carrying the plant that stands in for the project's primary.
+// No watcher takes part.
+func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	proj, ok := e.Config.Projects[project]
 	if !ok {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", project)
@@ -62,13 +63,13 @@ func Verify(e Env, project, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	l, err := layout.Load(cmp.Or(proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
 	if err != nil {
 		return nil, err
 	}
 	l.AddChair()
 	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return slices.Contains(r.Harness, h) }) {
-		return nil, fmt.Errorf("layout %s of project %s has no role that runs %s; add %s to a role's harness list, or pass --project with a project whose layout uses it", l.Name, project, h, h)
+		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
 	}
 	ver, err := a.Version()
 	if err != nil {
