@@ -354,7 +354,7 @@ func (w *watcher) ring(b box) ringState {
 	}
 	host, st, s := w.alive(b)
 	switch {
-	case st != nil && st.Retired:
+	case st.Retired:
 		return retired
 	case s == pane.Dead:
 		return dead
@@ -383,16 +383,16 @@ func (w *watcher) ring(b box) ringState {
 	return rang
 }
 
-// alive is the state of seat b's pane; Unknown when its host or seat cannot be read, or the
+// alive is the state of seat b's pane; Unknown when its seat or host cannot be read, or the
 // seat is retired.
 func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.State) {
-	host, err := w.e.Host(b.t.Host)
-	if err != nil {
-		return nil, nil, pane.Unknown
-	}
 	st, id, err := w.seat(b.t, b.seat)
 	if err != nil || st.Retired {
-		return host, st, pane.Unknown
+		return nil, st, pane.Unknown
+	}
+	host, err := w.e.Host(b.t.Host)
+	if err != nil {
+		return nil, st, pane.Unknown
 	}
 	return host, st, host.Alive(b.addr(), id)
 }

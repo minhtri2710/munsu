@@ -1100,16 +1100,20 @@ func TestRungFour(t *testing.T) {
 	}
 }
 
-// TestRetiredSeat: a retired seat is a dead endpoint, so its mail escalates at once, at most
-// once per seat per hour; a live seat's mail is rung.
+// TestRetiredSeat: a retired seat is a dead endpoint, so its mail escalates at once, even
+// while its host is unreadable, at most once per seat per hour; a live seat's mail is rung,
+// and waits while its host is unreadable. A restarted seat's old mail rings again only once
+// new mail arrives.
 func TestRetiredSeat(t *testing.T) {
 	for _, tc := range []struct {
-		row         string
-		retire      bool
-		rings, lead int
+		row             string
+		retire, hostErr bool
+		rings, lead     int
 	}{
-		{"retired", true, 0, 1},
-		{"live", false, 1, 0},
+		{"retired", true, false, 0, 1},
+		{"retired host error", true, true, 0, 1},
+		{"live", false, false, 1, 0},
+		{"live host error", false, true, 0, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -1127,10 +1131,14 @@ func TestRetiredSeat(t *testing.T) {
 				os.WriteFile(f.path("boss", "seats", "captain-2", "inbox", m), []byte("from: lead\n\nx"), 0o600)
 				f.w.files()
 			}
+			if tc.hostErr {
+				f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
+			}
 			mail("m1")
 			if n := f.inbox("boss", "lead"); len(n) != tc.lead || len(f.host.rings) != tc.rings {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
+			f.w.e.Host = f.e.Host
 			if !tc.retire {
 				return
 			}
@@ -1144,6 +1152,61 @@ func TestRetiredSeat(t *testing.T) {
 			mail("m3")
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
 				t.Fatalf("after the hour: lead %v rings %v", n, f.host.rings)
+			}
+			if err := task.Restart(f.e, "boss", "captain-2", false, ""); err != nil {
+				t.Fatal(err)
+			}
+			f.w.files()
+			if len(f.host.rings) != 0 {
+				t.Fatalf("old mail rung after restart: %v", f.host.rings)
+			}
+			mail("m4")
+			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 1 {
+				t.Fatalf("new mail after restart: lead %v rings %v", n, f.host.rings)
+			}
+		})
+	}
+}
+
+// TestRetiredClimb: mail to a retired seat of a child escalates to its lead, the parent seat,
+// and from a retired parent seat on up to the root lead; a live parent seat is rung instead.
+func TestRetiredClimb(t *testing.T) {
+	for _, tc := range []struct {
+		row         string
+		parent      string
+		rings, lead int
+	}{
+		{"retired parent", "captain-2", 0, 1},
+		{"live parent", "captain-1", 1, 0},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			for _, id := range []string{"boss", "kid"} {
+				f.start(id, "stand")
+				if _, err := task.Spawn(f.e, id, "captain", "", "lead"); err != nil {
+					t.Fatal(err)
+				}
+				if err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			var kid task.Task
+			store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &kid)
+			kid.Lead, kid.Parent = "", "boss/"+tc.parent
+			store.WriteYAML(f.path("kid", "task.yaml"), &kid)
+			f.host.screen["boss/captain-1"] = []string{"READY"}
+			os.WriteFile(f.path("kid", "seats", "captain-2", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			f.w.files()
+			f.w.files()
+			n := f.inbox("boss", tc.parent)
+			if len(n) != 1 || !strings.Contains(f.read("boss", "seats", tc.parent, "inbox", n[0]), "messages to kid/captain-2 are undelivered: it is retired.") {
+				t.Fatalf("parent seat %v", n)
+			}
+			if l := f.inbox("boss", "lead"); len(l) != tc.lead || len(f.host.rings) != tc.rings {
+				t.Fatalf("lead %v rings %v", l, f.host.rings)
+			}
+			if tc.lead == 1 {
+				f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, nil)
 			}
 		})
 	}
