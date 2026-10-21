@@ -417,13 +417,19 @@ func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
 	return nil
 }
 
-// awaitIdent checks the ident exec-seat writes against the host's pane pid (§6).
+// awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
+// whose process has already exited is the watcher's to report as an exit (§7).
 func (t *Task) awaitIdent(host pane.Host, name string) error {
 	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
 		if id, err := t.ident(name); err == nil {
 			pid, err := host.PanePID(t.tag(name))
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
+			}
+			if err != nil {
+				if _, perr := probe(id.PID); errors.Is(perr, pane.ErrNoProcess) {
+					return nil
+				}
 			}
 			return err
 		}
@@ -489,7 +495,7 @@ func ExecSeat(e Env, id, name string) error {
 }
 
 // Kill saves the screen and closes the seat's pane when its identity matches. A seat that
-// never ran or is dead needs nothing; an unknown one refuses.
+// never ran needs nothing, a dead one only its kept pane closed; an unknown one refuses.
 func (t *Task) Kill(host pane.Host, name string) error {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -500,6 +506,9 @@ func (t *Task) Kill(host pane.Host, name string) error {
 	}
 	switch host.Alive(t.tag(name), id) {
 	case pane.Dead:
+		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
+			return err
+		}
 		return nil
 	case pane.Unknown:
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)

@@ -25,8 +25,6 @@ var builtin embed.FS
 var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
 	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable"}
 
-var probes = []string{"claude-config", "pi-agent"}
-
 type Adapter struct {
 	Name          string
 	VersionCmd    []string `yaml:"version_cmd"`
@@ -45,7 +43,6 @@ type Adapter struct {
 	ReadyMarkers  []string          `yaml:"ready"`
 	Composer      Composer
 	Markers       map[string][]string `yaml:"attention"`
-	ConfigDir     []ConfigDir         `yaml:"config_dir"`
 
 	assets fs.FS
 }
@@ -59,11 +56,6 @@ type Isolate struct {
 type Composer struct {
 	Border  string
 	Pending []string
-}
-
-type ConfigDir struct {
-	Env, From, Probe string
-	Link             []string
 }
 
 // Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
@@ -96,16 +88,11 @@ func Load(name, userDir string) (*Adapter, error) {
 			return nil, fmt.Errorf("harness %s: unknown attention code %q", name, code)
 		}
 	}
-	for _, c := range a.ConfigDir {
-		if c.Probe != "" && !slices.Contains(probes, c.Probe) {
-			return nil, fmt.Errorf("harness %s: unknown probe %q", name, c.Probe)
-		}
-	}
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")
 	return a, nil
 }
 
-// Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets and config dirs go.
+// Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets go.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
 	Resume, Isolate              bool
@@ -141,16 +128,12 @@ func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
 		}
 		return v, nil
 	}
-	if x.s.CfgDir == "" && (kind == "dir" || kind == "asset") {
+	if x.s.CfgDir == "" && (kind == "cfg" || kind == "asset") {
 		return "", errors.New("no cfg dir")
 	}
 	switch {
-	case kind == "dir" && hasArg:
-		n, err := strconv.Atoi(arg)
-		if err != nil || n < 0 || n >= len(x.a.ConfigDir) {
-			return "", errors.New("no such config_dir entry")
-		}
-		return x.dir(n), nil
+	case kind == "cfg" && !hasArg:
+		return x.s.CfgDir, nil
 	case kind == "asset" && hasArg:
 		name := strings.TrimSuffix(arg, "/")
 		if _, err := fs.Stat(x.a.assets, name); err != nil {
@@ -161,8 +144,6 @@ func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
 	}
 	return "", errors.New("unknown placeholder")
 }
-
-func (x *expander) dir(n int) string { return filepath.Join(x.s.CfgDir, x.a.ConfigDir[n].Env) }
 
 func (x *expander) all(tmpls []string) []string {
 	out := make([]string, len(tmpls))
@@ -194,8 +175,7 @@ func (x *expander) argv() []string {
 	return append(out, x.all(a.PromptArg)...)
 }
 
-// Env returns the adapter's env, env_pass from this process, isolate env, and the
-// config_dir variables with their probe's env.
+// Env returns the adapter's env, env_pass from this process, and isolate env.
 func (a *Adapter) Env(s Spawn) (map[string]string, error) {
 	x := &expander{a: a, s: s}
 	return x.env(), x.err
@@ -214,17 +194,6 @@ func (x *expander) env() map[string]string {
 	if x.s.Isolate {
 		for k, v := range x.a.Isolate.Env {
 			env[k] = x.expand(v)
-		}
-	}
-	for i, c := range x.a.ConfigDir {
-		if x.s.CfgDir == "" {
-			x.err = errors.New("no cfg dir")
-			break
-		}
-		env[c.Env] = x.dir(i)
-		if c.Probe == "claude-config" {
-			// Names the Human's keychain item: empty for the default login.
-			env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] = os.Getenv(c.Env)
 		}
 	}
 	return env

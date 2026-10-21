@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -53,8 +54,8 @@ func (w *watcher) panes() {
 	}
 }
 
-// young checks a seat spawned less than 30s ago on every 1s pass, so an exit within 30s is
-// seen as one.
+// young checks a seat spawned less than 30s ago on every 1s pass, so the lead gets an exit
+// within 30s at once.
 func (w *watcher) young(t *task.Task, s string) {
 	if _, id, err := w.seat(t, s); err == nil && now().Sub(id.Start) < quick {
 		w.poll(t, s, false)
@@ -108,15 +109,13 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	busy := w.busy(t, s, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || a.Ready(screen)
+	// The poll that closes the window still matches its own screen (§7).
+	hooked := sn.closed
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
-		if st.Retries > 0 {
-			st.Retries = 0
-			w.saveSeat(t, s, st)
-		}
 	}
 	fi, ferr := os.Stat(w.path(t, "round"))
-	switch code, ok := a.Attention(screen, harness.Window{Hooked: sn.closed}); {
+	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked}); {
 	case ok:
 		w.attention(t, s, st, code, screen)
 	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):
@@ -131,10 +130,14 @@ func silentAfter(t *task.Task) time.Duration {
 }
 
 // exited handles a seat that exited on its own (§7). It saves the screen when the pane still
-// reads, and matches the markers once more: a code goes through attention. An exit within
-// 30s retries fresh, at most twice in a row. Otherwise a reader is absent and the lead gets
-// exit.
+// reads, and matches the markers once more: a code goes through attention. Otherwise a
+// reader is absent and the lead gets exit. Then it closes the pane the host kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
+	defer func() {
+		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
+			w.once("close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
+		}
+	}()
 	last, err := host.Read(t.ID+"/"+s, 200)
 	if err == nil && len(last) > 0 {
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(last, "\n")+"\n"), 0o600)
@@ -146,10 +149,6 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		w.attention(t, s, st, code, last)
 		return
 	}
-	if now().Sub(id.Start) < quick+filePoll && st.Retries < 2 {
-		w.fresh(t, s, st.Retries)
-		return
-	}
 	if t.Layout.Roles[st.Role].Access == "read" {
 		w.absent(t, s, "exited without a verdict")
 		return
@@ -157,29 +156,9 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	w.toLead(t, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
 }
 
-// fresh respawns a seat in a new session after the flock is released, and counts the retry.
-func (w *watcher) fresh(t *task.Task, s string, n int) {
-	w.later = append(w.later, func() {
-		if err := task.Restart(w.e, t.ID, s, true, ""); err != nil {
-			w.log(fmt.Sprintf("fresh retry of %s/%s: %v", t.ID, s, err))
-			return
-		}
-		w.locked(t.ID, func(t *task.Task) {
-			if st, _, err := w.seat(t, s); err == nil {
-				st.Retries = n + 1
-				w.saveSeat(t, s, st)
-			}
-		})
-	})
-}
-
-// attention is §7 attention codes: session_not_found retries fresh; any other code, or a
-// third session_not_found, sets the seat's attention and sends the lead the evidence.
+// attention is §7 attention codes: the seat's attention is set and the lead gets the
+// evidence; munsu never restarts it.
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string) {
-	if code == "session_not_found" && st.Retries < 2 {
-		w.fresh(t, s, st.Retries)
-		return
-	}
 	st.Attention = code
 	w.saveSeat(t, s, st)
 	w.toLead(t, key("attention", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s needs you: %s.\n%s\nTake it over with munsu attach %s/%s, then run munsu restart %s/%s", t.ID, s, code, task.Evidence(screen), t.ID, s, t.ID, s))

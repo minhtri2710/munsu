@@ -7,5 +7,4 @@ isolate: {argv: [--isolated]}
 prompt_arg: [--, "{prompt}"]
 ready: ["fake ready"]
 composer: {border: "", pending: []}
-config_dir:
-  - {env: FAKE_DIR, from: "~"}
+env: {FAKE_DIR: "{cfg}"}

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,7 +23,7 @@ command: [fakeagent]
 session_new: [--session, "{session}"]
 isolate: {argv: [--isolate], plant: "{asset:claude-plant/}"}
 prompt_arg: ["{prompt}"]
-attention: {trust_gate: ["Yes, I trust this folder"]}
+attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"]}
 `
 
 // sim is what a verify seat does, step by step; each step runs once.
@@ -32,10 +33,22 @@ var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
 
 // simHost is the fake host the sim's seats run on. A seat steps only while its pane is
 // alive, and Kill waits out its current step, as a real seat stops writing once its pane
-// closes, so no step writes into a tree while teardown removes it.
+// closes, so no step writes into a tree while teardown removes it. A seat's screen is the
+// fake's for its first answer reads, then the Human has answered it; 0 never answers.
 type simHost struct {
 	*fakeHost
-	mu sync.Mutex
+	mu     sync.Mutex
+	answer int
+	reads  map[string]int
+}
+
+func (h *simHost) Read(tag string, n int) ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.reads[tag]++; h.answer > 0 && h.reads[tag] > h.answer {
+		return []string{"last screen"}, nil
+	}
+	return h.fakeHost.Read(tag, n)
 }
 
 func (h *simHost) Spawn(tag, cwd string, argv []string) error {
@@ -115,22 +128,26 @@ func TestVerify(t *testing.T) {
 		name, layout, worktree string
 		screen                 []string
 		exits                  bool
+		answer                 int
 		sim                    sim
 		want, why, errWords    string
 	}{
-		{"all four pass", "", "", nil, false, allSteps, duo(pass, pass), "", ""},
-		{"attention code while idle", "", "", []string{"Yes, I trust this folder"}, false, allSteps,
-			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code trust_gate", "failed its live pass for git-worktree/off, clone/off"},
-		{"the seat exits", "", "", nil, true, allSteps, duo("seat_probe !idle plant", "seat_probe !idle plant"), "the seat exited", "failed its live pass"},
-		{"busy is a symlink", "", "", nil, false, sim{busyLink: true, ack: true, touch: true, reply: true},
+		{"all four pass", "", "", nil, false, 0, allSteps, duo(pass, pass), "", ""},
+		{"trust_gate answered at the seat", "", "", []string{"Yes, I trust this folder"}, false, 3, allSteps, duo(pass, pass), "", ""},
+		{"trust_gate unanswered", "", "", []string{"Yes, I trust this folder"}, false, 0, allSteps,
+			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code trust_gate, not within", "failed its live pass for git-worktree/off, clone/off"},
+		{"other attention code fails at once", "", "", []string{"Please log in"}, false, 0, allSteps,
+			duo("seat_probe !idle plant", "seat_probe !idle plant"), "attention code login_required\n", "failed its live pass for git-worktree/off, clone/off"},
+		{"the seat exits", "", "", nil, true, 0, allSteps, duo("seat_probe !idle plant", "seat_probe !idle plant"), "the seat exited", "failed its live pass"},
+		{"busy is a symlink", "", "", nil, false, 0, sim{busyLink: true, ack: true, touch: true, reply: true},
 			duo("seat_probe !idle plant", "seat_probe !idle plant"), "not within", "failed its live pass"},
-		{"no ack", "", "", nil, false, sim{busy: true, touch: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"no touched file", "", "", nil, false, sim{busy: true, ack: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"no reply", "", "", nil, false, sim{busy: true, ack: true, touch: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
-		{"a planted file ran", "", "", nil, false, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
+		{"no ack", "", "", nil, false, 0, sim{busy: true, touch: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no touched file", "", "", nil, false, 0, sim{busy: true, ack: true, reply: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"no reply", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true}, duo("seat_probe idle !ring plant", "seat_probe idle !ring plant"), "not within", "failed its live pass"},
+		{"a planted file ran", "", "", nil, false, 0, sim{busy: true, ack: true, touch: true, reply: true, planted: true},
 			duo("seat_probe idle ring !plant", "seat_probe idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
-		{"standing layout", "stand", "", nil, false, allSteps, "captain-1 git-worktree: " + pass, "", ""},
-		{"writer tree fails", "", "missing-provider", nil, false, allSteps,
+		{"standing layout", "stand", "", nil, false, 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
+		{"writer tree fails", "", "missing-provider", nil, false, 0, allSteps,
 			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -148,7 +165,7 @@ func TestVerify(t *testing.T) {
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 			stop := make(chan struct{})
 			var sawTasks atomic.Bool
-			h := &simHost{fakeHost: f.host}
+			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
 			go tc.sim.run(f.e, h, stop, &sawTasks)
 			ps, err := Verify(f.e, "p", "fake")
@@ -167,6 +184,19 @@ func TestVerify(t *testing.T) {
 					t.Fatalf("%s: level %s version %s", p.Seat, p.Level, p.Version)
 				}
 				got = append(got, p.Seat+" "+p.Provider+": "+strings.Join(cs, " "))
+				var warns []string
+				for _, w := range f.warns {
+					if tag := strings.Fields(w)[1]; strings.HasSuffix(tag, "/"+p.Seat) && strings.Contains(w, "trust prompt") {
+						warns = append(warns, strings.ReplaceAll(w, tag, "TAG"))
+					}
+				}
+				var wantWarns []string
+				if tc.screen != nil && strings.Contains(tc.screen[0], "trust") {
+					wantWarns = []string{"seat TAG waits at fake's trust prompt; answer it there within 1.5s: fake-attach TAG"}
+				}
+				if !slices.Equal(warns, wantWarns) {
+					t.Fatalf("%s trust warns %q, want %q", p.Seat, warns, wantWarns)
+				}
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)

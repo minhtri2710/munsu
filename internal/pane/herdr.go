@@ -286,15 +286,23 @@ func (h *herdr) Kill(tag string, id Ident) error {
 }
 
 func (h *herdr) Attach(tag string) error {
+	cmds, err := h.attach(tag)
+	for _, c := range cmds {
+		if err == nil {
+			_, err = h.run(false, c...)
+		}
+	}
+	return err
+}
+
+func (h *herdr) AttachCmd(tag string) (string, error) { return shellLine(h.attach(tag)) }
+
+func (h *herdr) attach(tag string) ([][]string, error) {
 	p, err := h.resolve(tag)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if _, err := h.run(false, "herdr", "workspace", "focus", p.WorkspaceID); err != nil {
-		return err
-	}
-	_, err = h.run(false, "herdr", "pane", "zoom", p.PaneID, "--on")
-	return err
+	return [][]string{{"herdr", "workspace", "focus", p.WorkspaceID}, {"herdr", "pane", "zoom", p.PaneID, "--on"}}, nil
 }
 
 func (h *herdr) Adopt() (string, error) {

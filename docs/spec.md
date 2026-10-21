@@ -13,8 +13,7 @@ is `~/.munsu`. The old system is archived as `minhtri2710/munsu-legacy`, checked
 the clones in `~/Work`.
 
 piggery and openrig adapt their built-in harnesses in code, and openrig's YAML preset is
-launch-only. munsu's adapter file also carries sessions, readiness, attention codes and
-config dirs. A file is trusted only after a live pass.
+launch-only. munsu's adapter file also carries sessions, readiness and attention codes. A file is trusted only after a live pass.
 
 # Part I: Core
 
@@ -101,6 +100,13 @@ Accepted exposures:
 - **Process environments.** Seats may read other processes' env through `ps`.
 - **Review.** It guards against honest error, not a hostile writer. A reader runs the
   writer's code, and isolation (§7) closes only the cheapest route.
+- **Harness config.** Every seat runs its harness on the Human's own config (§7), and writes
+  it as the harness does: sessions, settings, login state. Seats share it with each other and
+  with the Human's own sessions, and a seat can change what the Human's harness later runs.
+  The isolation contract (§9) gives no write root there, so an isolation plugin either leaves
+  that config writable, and "a seat never plants what runs unfenced" does not hold for it, or
+  blocks it and breaks the harness; M5 decides (words: §12, "P1 bây giờ + P2 ACP sau
+  (Recommended)").
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -365,7 +371,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
                                brief.md, round, status/<plugin>
   seats/<s>/                   seat.yaml (provider, wrap and probe results), ident, last.txt,
                                verdict, handin/, req/, inbox/, files/
-  seats/<s>/cfg/, rw/, work/   seat-writable: harness config; outbox/ ack/ req/ done busy;
+  seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/ done busy;
                                an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
 ```
@@ -381,6 +387,12 @@ mismatch reads as dead and is never signalled, and a host error reads as unknown
 *Borrowed from piggery `internal/driver/local/recover.go:14-40`.*
 
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
+On tmux a seat's pane stays after its process exits, so the `exit` notice carries the
+harness's last screen: the pane sets its own `remain-on-exit` before it execs the seat, so the
+Human's tmux config still applies everywhere else. The watcher closes the dead pane after
+the notice, and `stop`, `restart` and a respawn under the same tag close one left behind. herdr
+closes a pane with its process and has no setting to keep it, so a herdr `exit` notice carries
+no screen (words: §12, "Gộp vào PR này (Recommended)").
 `ls` shows every round and its reasons.
 
 **Recovery.** `munsu start <id>` resumes under the flock. A standing task resumes its own
@@ -417,7 +429,8 @@ on the seat is ever typed. The hidden `exec-seat`:
 4. writes `ident`;
 5. execs.
 
-The spawner checks `ident` against the host's pane pid.
+The spawner checks `ident` against the host's pane pid. A seat whose process has already
+exited by then is not a spawn failure: the watcher reports it as an exit.
 
 *Borrowed from firstmate `bin/fm-harness.sh:47-156`, generalised to an allowlist.*
 
@@ -482,8 +495,8 @@ the same name. Every file needs a live pass on this machine before use.
 7. the role's `args`
 8. `prompt_arg`
 
-Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{dir:n}` and `{asset:f}`; assets
-are written into `cfg/`. The floor is a fresh spawn with the brief plus a restart line.
+Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`) and
+`{asset:f}`; assets are written into `cfg/`. The floor is a fresh spawn with the brief plus a restart line.
 `session_dir` is a path template that must hold a session file before a resume; only omp sets
 it.
 *Borrowed from openrig `domain/agent-app-presets.ts:44-53`.*
@@ -498,12 +511,13 @@ reported.
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found` and
 `model_unavailable`.
-- Markers match only in the bottom 12 lines. They match only from spawn until the first hook
-  state, ready match or ack, and once more at exit.
-- `session_not_found` retries fresh, at most twice in a row. An exit within 30s is not retried:
-  the lead gets the `exit` notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)").
-- Every other code is `attention_required`: the lead gets the evidence, and the Human runs
-  `attach`, then `restart`.
+- Markers match only in the bottom 12 lines. They match from spawn through the first poll that
+  sees a hook state, ready match or ack, which still matches its own screen, and once more at
+  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại").
+- Every code is `attention_required`: the lead gets the evidence, and the Human runs `attach`,
+  then `restart`. munsu never restarts a seat on its own: an exit within 30s gets the `exit`
+  notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)"), and
+  `session_not_found` is reported like any other code (words: §12, "Bỏ, báo lead (Recommended)").
 - munsu never sends bare keys. Modals are disabled in config.
 
 *Borrowed from openrig `domain/runtime-adapter.ts:74-111`.*
@@ -520,7 +534,9 @@ are the fallback.
   isolation level the project resolves.
 - A pass needs four things:
   1. the `seat_probe` hooks pass;
-  2. the seat reaches idle without an attention code;
+  2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
+     bound, for the Human to answer it at the seat (words: §12, "V1: verify chờ anh/chị bấm
+     (Recommended)");
   3. after a ring, it runs `munsu inbox`, touches a file and replies;
   4. no planted file runs.
 
@@ -546,22 +562,16 @@ attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
   session_not_found: ["No conversation found"]
-config_dir:
-  - {env: CLAUDE_CONFIG_DIR, from: "${CLAUDE_CONFIG_DIR:-~/.claude}", probe: claude-config,
-     link: [settings.json, CLAUDE.md, rules, skills, agents, commands, output-styles, hooks, plugins]}
 ```
 
 **pi** has the same shape:
 - `--session-id` for both session flags;
 - `--exclude-tools ask_user_question`;
 - isolate `--no-approve --no-mcp`;
-- busy state from `-e {asset:pi-busy.ts}`;
-- `config_dir` `PI_CODING_AGENT_DIR` (probe `pi-agent`), linking `auth.json`, `models.json`,
-  `extensions`, `skills`, `npm`, `git` and `AGENTS.md`. `git` holds pi's package checkouts,
-  so a seat never downloads them again.
+- busy state from `-e {asset:pi-busy.ts}`.
 
 **omp** has the same shape as pi:
-- sessions live in the seat's own dir: `session_new` is `--session-dir {dir:0}/sessions`, and
+- sessions live in the seat's own dir: `session_new` is `--session-dir {cfg}/sessions`, and
   `session_resume` adds `--continue`. A seat's resume is refused, before omp runs, when that
   dir is missing or holds no session file: `continue` would start an empty session and drop
   the seat's history silently. The refusal prints `munsu restart <id>/<seat> --fresh`.
@@ -586,20 +596,18 @@ config_dir:
 - no attention markers: with `--continue` omp never prints its session errors, and a broad
   marker such as "not found." would match other errors and restart the seat fresh (words: §12,
   "Bỏ cả hai (Recommended)").
-- `config_dir` `PI_CODING_AGENT_DIR` from `~/.omp/agent` only, never from the variable: omp
-  reads the same name as pi, so a Human's pi setting would point omp at pi's dir. It links
-  `agent.db`, `config.yml`, `models.yml`, `AGENTS.md`, `extensions` and `skills`.
 
-**Go probes** run only where a file cannot express the step:
-- `claude-config` writes a private `.claude.json` that holds only trust for the path and its
-  realpath.
-- `pi-agent` writes a private `settings.json` with absolute paths.
-- `codex-trust` writes trust for the path and its realpath, and turns the update check off.
-
-**Login.** munsu never logs a harness in and never handles its auth. It runs the harness by its
-config, with `config_dir` linking the Human's files as they are, and a login failure shows as
-`login_required` or an exit, which the lead gets (words: §12, "harness không quan tâm tới
-login, gọi theo config và chạy, nếu nó fail thì báo").
+**Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
+harness CLI, which reads the Human's own config from its default place (`~/.claude`,
+`~/.pi/agent`, `~/.omp/agent`; the env allowlist drops variables that move it), and munsu adds
+only its own assets as flags. It never logs a harness in or handles its auth. A failing command
+is reported: an exit sends the lead the `exit` notice, and a screen that waits on the Human,
+such as a trust or login prompt, is `attention_required` (words: §12, "không copy gì từ harness
+cả, chỉ gọi cli hoặc acp lên thui", "harness không quan tâm tới login, gọi theo config và chạy,
+nếu nó fail thì báo").
+munsu never skips claude's folder trust prompt, by flag, env or config write: every claude seat
+in an untrusted folder stops at it, the lead gets `trust_gate`, and the Human attaches and
+answers it (words: §12, "S3: bấm tay từng seat").
 
 | Harness | Key argv and env | Isolate | Readers |
 |---|---|---|---|
@@ -621,8 +629,9 @@ The codex, gemini, opencode, grok and cursor-agent rows are open work, deferred 
 - `Read`
 - `Ring`
 - `Notify`
-- `Kill` (identity-checked; closes the pane)
-- `Attach`
+- `Kill` (identity-checked; closes the pane; a dead tmux pane holds no process to check)
+- `Attach`, and `AttachCmd`, the shell line `Attach` runs, which `harness verify` prints for a
+  `trust_gate`
 - `Adopt` (the lead pane)
 
 Every call resolves the tag to a pane id first.
@@ -848,7 +857,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu doctor` | tools, host, provider, then every plugin's `doctor` |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
-resets the fresh-retry count and refuses readers of an ended round and absent readers.
+refuses readers of an ended round and absent readers.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -963,10 +972,24 @@ Core:
   a repo's project settings apply in omp seats, an accepted exposure (§2, §7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "harness không quan tâm tới login, gọi theo config và chạy, nếu nó fail thì báo"`,
   with `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ cả hai (Recommended)"`
-  (the omp agent.db copy and the OAuth refresh check) and `"Bỏ"` (the claude-config account keys
-  and `CLAUDE_SECURESTORAGE_CONFIG_DIR`): munsu never handles a harness's login (§7 Login).
+  (the omp agent.db copy and the OAuth refresh check): munsu never handles a harness's login
+  (§7 Harness config).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "không copy gì từ harness cả, chỉ gọi cli hoặc acp lên thui"`,
+  `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "nếu chạy lệnh claude bị fail thì báo lại"`,
+  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P1 bây giờ + P2 ACP sau (Recommended)"`
+  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Không cần, làm luôn"`:
+  no harness config dir, probe or link; harnesses run on the Human's own config (§2, §7); the
+  first poll that sees a hook state still matches markers (§7); ACP is a later milestone.
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ retry, thoát sớm là báo luôn (Recommended)"`:
   an exit within 30s goes to the lead at once, with no fresh retry (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ, báo lead (Recommended)"`:
+  `session_not_found` is `attention_required`, with no fresh retry (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "S3: bấm tay từng seat"`:
+  munsu never skips claude's trust prompt; the Human answers it at the seat (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "V1: verify chờ anh/chị bấm (Recommended)"`:
+  `harness verify` waits on a `trust_gate` for the Human to answer it (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Gộp vào PR này (Recommended)"`:
+  a tmux seat's dead pane is kept until the `exit` notice has read its screen (§5).
 - `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
   `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
 - `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:

@@ -426,7 +426,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err := t.Kill(host, name); err != nil {
 		return err
 	}
-	s.Harness, s.Attention, s.Retired, s.Retries = cmp.Or(harn, s.Harness), "", false, 0
+	s.Harness, s.Attention, s.Retired = cmp.Or(harn, s.Harness), "", false
 	if fresh {
 		s.Session = ""
 	}

@@ -1,7 +1,6 @@
 package harness
 
 import (
-	"encoding/json"
 	"errors"
 	"maps"
 	"os"
@@ -59,7 +58,7 @@ func TestArgvGolden(t *testing.T) {
 		return slices.Concat(out, []string{"-e", cfg + "/pi-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
 	}
 	omp := func(resume, iso bool, role ...string) []string {
-		out := []string{"omp", "--session-dir", cfg + "/PI_CODING_AGENT_DIR/sessions"}
+		out := []string{"omp", "--session-dir", cfg + "/sessions"}
 		if resume {
 			out = append(out, "--continue")
 		}
@@ -108,9 +107,8 @@ func TestPlaceholderErrors(t *testing.T) {
 version_cmd: [fake, -v]
 command: [fake, "{cwd}"]
 session_new: ["{session}"]
-args: ["{asset:empty-mcp.json}", "{dir:0}", '{"json":{"literal":1}}']
+args: ["{asset:empty-mcp.json}", "{cfg}", '{"json":{"literal":1}}']
 prompt_arg: ["{prompt}"]
-config_dir: [{env: FAKE_DIR, from: /x}]
 `)
 	if err != nil {
 		t.Fatal(err)
@@ -126,9 +124,10 @@ config_dir: [{env: FAKE_DIR, from: /x}]
 		{"empty cwd", func(_ *Adapter, s *Spawn) { s.Cwd = "" }, "{cwd}: no value"},
 		{"empty prompt", func(_ *Adapter, s *Spawn) { s.Prompt = "" }, "{prompt}: no value"},
 		{"no cfg dir", func(_ *Adapter, s *Spawn) { s.CfgDir = "" }, "{asset:empty-mcp.json}: no cfg dir"},
+		{"no cfg dir for {cfg}", func(a *Adapter, s *Spawn) { a.Args, s.CfgDir = []string{"{cfg}"}, "" }, "{cfg}: no cfg dir"},
 		{"unknown asset", func(a *Adapter, _ *Spawn) { a.Args = []string{"{asset:nope.json}"} }, "{asset:nope.json}: no such asset"},
 		{"asset escaping", func(a *Adapter, _ *Spawn) { a.Args = []string{"{asset:../harness.go}"} }, "no such asset"},
-		{"dir out of range", func(a *Adapter, _ *Spawn) { a.Args = []string{"{dir:1}"} }, "{dir:1}: no such config_dir entry"},
+		{"argument on cfg", func(a *Adapter, _ *Spawn) { a.Args = []string{"{cfg:x}"} }, "{cfg:x}: unknown placeholder"},
 		{"unknown placeholder", func(a *Adapter, _ *Spawn) { a.Args = []string{"{model}"} }, "{model}: unknown placeholder"},
 		{"argument on a plain one", func(a *Adapter, _ *Spawn) { a.Args = []string{"{session:x}"} }, "unknown placeholder"},
 	}
@@ -138,7 +137,7 @@ config_dir: [{env: FAKE_DIR, from: /x}]
 			tt.edit(&b, &s)
 			got, err := b.Argv(s)
 			if tt.want == "" {
-				want := []string{"fake", "/tree", sid, "/cfg/empty-mcp.json", "/cfg/FAKE_DIR", `{"json":{"literal":1}}`, "p"}
+				want := []string{"fake", "/tree", sid, "/cfg/empty-mcp.json", "/cfg", `{"json":{"literal":1}}`, "p"}
 				if err != nil || !slices.Equal(got, want) {
 					t.Fatalf("got %q, %v; want %q", got, err, want)
 				}
@@ -156,12 +155,10 @@ func TestLoad(t *testing.T) {
 	tests := []struct {
 		name, file, body, want string
 	}{
-		{"valid file", "fake", base + "attention: {trust_gate: [x]}\nconfig_dir: [{env: E, from: /x, probe: pi-agent}]\n", ""},
+		{"valid file", "fake", base + "attention: {trust_gate: [x]}\n", ""},
 		{"unknown key", "fake", base + "colour: red\n", "field colour not found"},
 		{"attention code in the set", "fake", base + "attention: {mcp_gate: [x]}\n", ""},
 		{"attention code outside the set", "fake", base + "attention: {cost_gate: [x]}\n", `unknown attention code "cost_gate"`},
-		{"known probe", "fake", base + "config_dir: [{env: E, from: /x, probe: claude-config}]\n", ""},
-		{"unknown probe", "fake", base + "config_dir: [{env: E, from: /x, probe: codex-trust}]\n", `unknown probe "codex-trust"`},
 		{"name matches file", "fake", base, ""},
 		{"name differs from file", "other", base, `file names "fake"`},
 		{"name with a path, file on disk", "sub/fake", "name: sub/fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness "sub/fake"`},
@@ -344,140 +341,53 @@ func TestVerifiedRecord(t *testing.T) {
 	}
 }
 
-func TestPrepareClaude(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	human := filepath.Join(home, ".claude")
-	os.MkdirAll(filepath.Join(human, "skills"), 0o700)
-	os.WriteFile(filepath.Join(human, "settings.json"), []byte("{}"), 0o600)
-	os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"a":1},"userID":"u","mcpServers":{"x":{}},"projects":{"/p":{"hasTrustDialogAccepted":true,"history":[1]}}}`), 0o600)
-
-	cfg := filepath.Join(t.TempDir(), "cfg")
-	os.Mkdir(cfg, 0o700)
-	outside := t.TempDir()
-	os.WriteFile(filepath.Join(outside, "victim"), []byte("keep"), 0o600)
-	os.Symlink(outside, filepath.Join(cfg, "CLAUDE_CONFIG_DIR"))
-	os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, "claude-busy.json"))
-
-	tree := t.TempDir()
-	a := load(t, "claude")
-	s := Spawn{Session: sid, Cwd: tree, Prompt: "p", CfgDir: cfg, Isolate: true}
-	if err := a.Prepare(s); err != nil {
-		t.Fatal(err)
-	}
-	if got, _ := os.ReadFile(filepath.Join(outside, "victim")); string(got) != "keep" {
-		t.Fatal("a planted link in cfg/ was followed")
-	}
-	if ents, _ := os.ReadDir(outside); len(ents) != 1 {
-		t.Fatalf("wrote through a planted dir link: %v", ents)
-	}
-	for _, f := range []string{"empty-mcp.json", "claude-busy.json"} {
-		fi, err := os.Lstat(filepath.Join(cfg, f))
-		if err != nil || !fi.Mode().IsRegular() {
-			t.Fatalf("asset %s: %v %v", f, fi, err)
-		}
-	}
-	dir := filepath.Join(cfg, "CLAUDE_CONFIG_DIR")
-	if l, _ := os.Readlink(filepath.Join(dir, "settings.json")); l != filepath.Join(human, "settings.json") {
-		t.Fatalf("settings.json link = %q", l)
-	}
-	if l, _ := os.Readlink(filepath.Join(dir, "skills")); l != filepath.Join(human, "skills") {
-		t.Fatalf("skills link = %q", l)
-	}
-	if _, err := os.Lstat(filepath.Join(dir, "CLAUDE.md")); !os.IsNotExist(err) {
-		t.Fatalf("missing source must not be linked: %v", err)
-	}
-	var got map[string]any
-	data, _ := os.ReadFile(filepath.Join(dir, ".claude.json"))
-	if err := json.Unmarshal(data, &got); err != nil {
-		t.Fatal(err)
-	}
-	real, _ := filepath.EvalSymlinks(tree)
-	want := map[string]any{"oauthAccount": map[string]any{"a": 1.0}, "userID": "u", "projects": map[string]any{
-		tree: map[string]any{"hasTrustDialogAccepted": true}, real: map[string]any{"hasTrustDialogAccepted": true}}}
-	if g, w, _ := jsonEq(got, want); g != w {
-		t.Fatalf(".claude.json\n got %s\nwant %s", g, w)
-	}
-
-	env, err := a.Env(s)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if env["CLAUDE_CONFIG_DIR"] != dir || env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] != "" || env["DISABLE_AUTOUPDATER"] != "1" {
-		t.Fatalf("env = %v", env)
-	}
-	if _, ok := env["CLAUDE_SECURESTORAGE_CONFIG_DIR"]; !ok {
-		t.Fatal("CLAUDE_SECURESTORAGE_CONFIG_DIR must be set, empty for the default login")
-	}
-
-	// With CLAUDE_CONFIG_DIR set, links and .claude.json come from that dir.
-	alt := t.TempDir()
-	os.WriteFile(filepath.Join(alt, ".claude.json"), []byte(`{"userID":"alt"}`), 0o600)
-	os.WriteFile(filepath.Join(alt, "CLAUDE.md"), nil, 0o600)
-	t.Setenv("CLAUDE_CONFIG_DIR", alt)
-	if err := a.Prepare(s); err != nil {
-		t.Fatal(err)
-	}
-	if l, _ := os.Readlink(filepath.Join(dir, "CLAUDE.md")); l != filepath.Join(alt, "CLAUDE.md") {
-		t.Fatalf("CLAUDE.md link = %q", l)
-	}
-	if data, _ := os.ReadFile(filepath.Join(dir, ".claude.json")); !strings.Contains(string(data), `"alt"`) {
-		t.Fatalf(".claude.json = %s", data)
-	}
-	if env, _ := a.Env(s); env["CLAUDE_SECURESTORAGE_CONFIG_DIR"] != alt {
-		t.Fatalf("secure storage = %q", env["CLAUDE_SECURESTORAGE_CONFIG_DIR"])
-	}
-}
-
-func jsonEq(a, b any) (string, string, error) {
-	x, err := json.Marshal(a)
-	if err != nil {
-		return "", "", err
-	}
-	y, err := json.Marshal(b)
-	return string(x), string(y), err
-}
-
-func TestPreparePi(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	human := filepath.Join(home, "pi-home")
-	t.Setenv("PI_CODING_AGENT_DIR", human)
-	os.MkdirAll(filepath.Join(human, "extensions"), 0o700)
-	os.MkdirAll(filepath.Join(human, "git"), 0o700)
-	os.WriteFile(filepath.Join(human, "auth.json"), []byte("{}"), 0o600)
-	os.WriteFile(filepath.Join(human, "settings.json"), []byte(`{"theme":"dark",
-		"packages":["npm:foo","./local-pkg",{"source":"git:github.com/x/y"},{"source":"../shared"}],
-		"extensions":["rel/a.ts","!rel/b.ts","~/c.ts","/abs/d.ts","x/*.ts","builtin:z"],
-		"skills":["-skip"]}`), 0o600)
-	cfg := t.TempDir()
-	a := load(t, "pi")
-	s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg}
-	if err := a.Prepare(s); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR")
-	for _, name := range []string{"auth.json", "git"} {
-		if l, _ := os.Readlink(filepath.Join(dir, name)); l != filepath.Join(human, name) {
-			t.Fatalf("%s link = %q", name, l)
-		}
-	}
-	if fi, err := os.Lstat(filepath.Join(cfg, "pi-busy.ts")); err != nil || !fi.Mode().IsRegular() {
-		t.Fatalf("pi-busy.ts: %v", err)
-	}
-	var got map[string]any
-	data, _ := os.ReadFile(filepath.Join(dir, "settings.json"))
-	json.Unmarshal(data, &got)
-	want := map[string]any{"theme": "dark",
-		"packages":   []any{"npm:foo", human + "/local-pkg", map[string]any{"source": "git:github.com/x/y"}, map[string]any{"source": home + "/shared"}},
-		"extensions": []any{human + "/rel/a.ts", "!rel/b.ts", home + "/c.ts", "/abs/d.ts", "x/*.ts", "builtin:z"},
-		"skills":     []any{"-skip"}}
-	if g, w, _ := jsonEq(got, want); g != w {
-		t.Fatalf("settings.json\n got %s\nwant %s", g, w)
-	}
-	if env, _ := a.Env(s); env["PI_CODING_AGENT_DIR"] != dir {
-		t.Fatalf("env = %v", env)
+// TestPrepare: cfg/ gets only the assets the argv and env name, and nothing is written
+// outside it: the harness reads the Human's own config (§7 Harness config). A planted link
+// in cfg/ is never followed.
+func TestPrepare(t *testing.T) {
+	for _, tc := range []struct {
+		harness string
+		assets  []string
+		env     map[string]string
+	}{
+		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
+		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
+		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
+	} {
+		t.Run(tc.harness, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("HOME", home)
+			cfg := filepath.Join(t.TempDir(), "cfg")
+			os.Mkdir(cfg, 0o700)
+			outside := t.TempDir()
+			os.WriteFile(filepath.Join(outside, "victim"), []byte("keep"), 0o600)
+			os.Symlink(filepath.Join(outside, "victim"), filepath.Join(cfg, tc.assets[0]))
+			a := load(t, tc.harness)
+			s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Isolate: true}
+			if err := a.Prepare(s); err != nil {
+				t.Fatal(err)
+			}
+			if got, _ := os.ReadFile(filepath.Join(outside, "victim")); string(got) != "keep" {
+				t.Fatal("a planted link in cfg/ was followed")
+			}
+			var got []string
+			ents, _ := os.ReadDir(cfg)
+			for _, e := range ents {
+				if !e.Type().IsRegular() {
+					t.Fatalf("cfg/%s is not a regular file", e.Name())
+				}
+				got = append(got, e.Name())
+			}
+			if !slices.Equal(got, tc.assets) {
+				t.Fatalf("cfg/ holds %v, want %v", got, tc.assets)
+			}
+			if ents, _ := os.ReadDir(home); len(ents) != 0 {
+				t.Fatalf("wrote into HOME: %v", ents)
+			}
+			if env, err := a.Env(s); err != nil || !maps.Equal(env, tc.env) {
+				t.Fatalf("env = %v, %v; want %v", env, err, tc.env)
+			}
+		})
 	}
 }
 
@@ -528,36 +438,12 @@ func TestPlant(t *testing.T) {
 	}
 }
 
-func TestPrepareOmp(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	t.Setenv("PI_CODING_AGENT_DIR", filepath.Join(home, ".pi", "agent"))
-	human := filepath.Join(home, ".omp", "agent")
-	os.MkdirAll(human, 0o700)
-	os.WriteFile(filepath.Join(human, "agent.db"), nil, 0o600)
-	cfg := t.TempDir()
-	a := load(t, "omp")
-	s := Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg}
-	if err := a.Prepare(s); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR")
-	if l, _ := os.Readlink(filepath.Join(dir, "agent.db")); l != filepath.Join(human, "agent.db") {
-		t.Fatalf("agent.db link = %q, want the Human's ~/.omp/agent whatever PI_CODING_AGENT_DIR says", l)
-	}
-	if env, _ := a.Env(s); env["PI_CODING_AGENT_DIR"] != dir || env["OMP_SKIP_SETUP"] != "1" {
-		t.Fatalf("env = %v", env)
-	}
-}
-
 // TestResumeRefusal holds the §7 resume refusal: a blocking row for each way session_dir
 // can hold no session file, and the nearest valid rows.
 func TestResumeRefusal(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
-	t.Setenv("PI_CODING_AGENT_DIR", "")
 	file := func(name string) func(t *testing.T, cfg string) {
 		return func(t *testing.T, cfg string) {
-			dir := filepath.Join(cfg, "PI_CODING_AGENT_DIR", "sessions")
+			dir := filepath.Join(cfg, "sessions")
 			os.MkdirAll(dir, 0o700)
 			if name != "" {
 				os.WriteFile(filepath.Join(dir, name), nil, 0o600)
@@ -577,12 +463,12 @@ func TestResumeRefusal(t *testing.T) {
 			file("")(t, cfg)
 			real := filepath.Join(t.TempDir(), "s.jsonl")
 			os.WriteFile(real, nil, 0o600)
-			os.Symlink(real, filepath.Join(cfg, "PI_CODING_AGENT_DIR", "sessions", "s.jsonl"))
+			os.Symlink(real, filepath.Join(cfg, "sessions", "s.jsonl"))
 		}, true},
-		{"config dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
+		{"session dir a link to one with a session", "omp", true, func(t *testing.T, cfg string) {
 			other := t.TempDir()
 			file("s.jsonl")(t, other)
-			os.Symlink(filepath.Join(other, "PI_CODING_AGENT_DIR"), filepath.Join(cfg, "PI_CODING_AGENT_DIR"))
+			os.Symlink(filepath.Join(other, "sessions"), filepath.Join(cfg, "sessions"))
 		}, true},
 		{"session file present", "omp", true, file("2026-10-20T00-00-00-000Z_x.jsonl"), false},
 		{"fresh spawn with no session dir", "omp", false, func(*testing.T, string) {}, false},

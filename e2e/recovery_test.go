@@ -102,6 +102,33 @@ func TestStopApplyRetry(t *testing.T) {
 	})
 }
 
+// TestEarlyExitEvidence: a harness that exits at once leaves its last line in the lead's exit
+// notice on tmux, which keeps the dead pane until the watcher has read it; herdr closes the
+// pane with its process, so there the notice comes without it. Either way the seat is not
+// restarted and no pane is left.
+func TestEarlyExitEvidence(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.write("h/.munsu/layouts/dies.yaml", `name: dies
+roles:
+  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--die, "unknown option --nope"]}
+  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
+`)
+		r.must("start", "die1", "--layout", "dies", "-m", "soldier: true")
+		var inbox string
+		r.waitFor("the exit notice", time.Minute, func() bool {
+			inbox += r.must("inbox")
+			return strings.Contains(inbox, "seat die1/soldier-1 exited on its own")
+		})
+		if r.host == "tmux" && !strings.Contains(inbox, "fake: unknown option --nope") {
+			t.Fatalf("exit notice without the harness's last line:\n%s\n%s", inbox, r.evidence())
+		}
+		r.waitFor("the exited pane closed", 30*time.Second, func() bool { return r.paneOf("die1/soldier-1") == "" })
+		if y := read(r.path("h", ".munsu", "tasks", "die1", "seats", "soldier-1", "seat.yaml")); !strings.Contains(y, "\ngen: 1\n") {
+			t.Fatalf("the seat was restarted:\n%s", y)
+		}
+	})
+}
+
 // TestFleetRecovery kills a fleet mid-work: the watcher, the captain's pane and its child's
 // soldier pane. munsu start on the fleet resumes the captain, then the child, each in its
 // own session. The captain does not start the child again, the child's unfinished work

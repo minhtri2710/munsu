@@ -47,6 +47,7 @@ func (h *fakeHost) Read(tag string, _ int) ([]string, error)  { return h.screen[
 func (h *fakeHost) Ring(tag string) error                     { h.rings = append(h.rings, tag); return nil }
 func (h *fakeHost) Notify(tag, _ string) error                { h.notifies = append(h.notifies, tag); return nil }
 func (h *fakeHost) Attach(string) error                       { return nil }
+func (h *fakeHost) AttachCmd(string) (string, error)          { return "", nil }
 func (h *fakeHost) Adopt() (string, error)                    { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
 	h.killed = append(h.killed, tag)
@@ -65,6 +66,7 @@ ready: [READY]
 composer: {border: "---", pending: [PENDING]}
 attention:
   trust_gate: ["TRUST?"]
+  login_required: ["LOGIN?"]
   session_not_found: [NOSESSION]
 `
 
@@ -1062,8 +1064,8 @@ func TestBusyHold(t *testing.T) {
 }
 
 // TestPanes: attention sets seat.yaml and tells the lead; a reader at attention, past
-// review_timeout, or exited without a verdict is absent; a quick exit retries fresh twice in
-// a row, then the lead gets exit; a quiet, non-idle seat gets silent once.
+// review_timeout, or exited without a verdict is absent; munsu never restarts a seat on its
+// own; a quiet, non-idle seat gets silent once.
 func TestPanes(t *testing.T) {
 	t.Run("attention", func(t *testing.T) {
 		f := newFixture(t)
@@ -1107,58 +1109,30 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
 	})
-	t.Run("quick exit", func(t *testing.T) {
-		f := newFixture(t)
-		f.host.start = f.clock
-		f.start("t1", "")
-		for i := range 3 {
-			f.host.state["t1/soldier-1"] = pane.Dead
-			f.clock = f.clock.Add(10 * time.Second)
-			f.w.files()
-			if s := f.seat("t1", "soldier-1"); i < 2 && (s.Retries != i+1 || s.Gen != i+2) {
-				t.Fatalf("retry %d: seat %+v", i, s)
-			}
-			f.host.start = f.clock
-		}
-		if n := f.inbox("t1", "lead"); len(n) != 1 || n[0] != "exit_t1_soldier-1_3" {
-			t.Fatalf("lead %v", n)
-		}
-		f.clock = f.clock.Add(time.Minute)
-		f.w.files()
-		if len(f.host.spawned) != 3 {
-			t.Fatalf("spawned %v", f.host.spawned)
-		}
-	})
-	t.Run("slow exit", func(t *testing.T) {
-		f := newFixture(t)
-		f.host.start = f.clock
-		f.start("t1", "")
-		f.clock = f.clock.Add(31 * time.Second)
-		f.host.state["t1/soldier-1"] = pane.Dead
-		f.w.panes()
-		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"exit_t1_soldier-1_1"}) || len(f.host.spawned) != 1 {
-			t.Fatalf("lead %v spawned %v", n, f.host.spawned)
-		}
-	})
 	t.Run("session not found", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")
 		f.host.screen["t1/soldier-1"] = []string{"NOSESSION"}
 		f.w.panes()
-		if s := f.seat("t1", "soldier-1"); s.Retries != 1 || s.Gen != 2 || !slices.Contains(f.host.killed, "t1/soldier-1") {
+		if s := f.seat("t1", "soldier-1"); s.Attention != "session_not_found" || s.Gen != 1 || len(f.host.killed) != 0 {
 			t.Fatalf("seat %+v killed %v", s, f.host.killed)
+		}
+		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"attention_t1_soldier-1_1"}) {
+			t.Fatalf("lead %v", n)
 		}
 	})
 	// At exit the screen is read and saved, and an attention code there goes through
-	// attention, not a fresh retry or exit; a plain exit within 30s retries fresh.
+	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen. None
+	// restarts, and the pane is closed once.
 	for _, tc := range []struct {
-		row, screen, attention string
-		age                    time.Duration
-		retried                bool
+		row, screen, attention, notice string
+		age                            time.Duration
 	}{
-		{"attention at a slow exit", "TRUST?", "trust_gate", time.Minute, false},
-		{"attention at a quick exit", "TRUST?", "trust_gate", 10 * time.Second, false},
-		{"plain quick exit", "bye", "", 10 * time.Second, true},
+		{"attention at a slow exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute},
+		{"attention at a quick exit", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second},
+		{"session_not_found at a quick exit", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second},
+		{"plain quick exit", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second},
+		{"plain slow exit", "bye", "", "exit_t1_soldier-1_1", time.Minute},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -1172,57 +1146,67 @@ func TestPanes(t *testing.T) {
 				f.w.panes()
 			}
 			s, n := f.seat("t1", "soldier-1"), f.inbox("t1", "lead")
-			if s.Attention != tc.attention || (s.Gen == 2) != tc.retried || f.read("t1", "seats", "soldier-1", "last.txt") != tc.screen+"\n" {
-				t.Fatalf("seat %+v last.txt %q", s, f.read("t1", "seats", "soldier-1", "last.txt"))
+			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != 1 || f.read("t1", "seats", "soldier-1", "last.txt") != tc.screen+"\n" {
+				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", "soldier-1", "last.txt"))
 			}
-			if tc.attention != "" && !slices.Equal(n, []string{"attention_t1_soldier-1_1"}) {
+			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read("t1", "seats", "lead", "inbox", tc.notice), tc.screen) {
+				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
+			}
+			if !slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+				t.Fatalf("the exited pane was not closed: killed %v", f.host.killed)
+			}
+		})
+	}
+	// The attention window: the poll that first sees a hook state, ready marker or ack of
+	// this generation still matches its own screen; later polls do not.
+	hook := func(f *fixture) {
+		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle\n"), 0o600)
+	}
+	ack := func(age time.Duration) func(f *fixture) {
+		return func(f *fixture) {
+			p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
+			os.WriteFile(p, nil, 0o600)
+			at := time.Now().Add(-age)
+			os.Chtimes(p, at, at)
+			f.host.start = time.Now().Add(-time.Minute)
+			if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		row           string
+		setup         func(f *fixture)
+		first, second []string
+		attention     string
+	}{
+		{"hook state, marker on the closing poll", hook, []string{"LOGIN?"}, nil, "login_required"},
+		{"hook state, window closed by an earlier poll", hook, []string{"working"}, []string{"LOGIN?"}, ""},
+		{"ready marker, marker on the closing poll", func(*fixture) {}, []string{"READY", "LOGIN?"}, nil, "login_required"},
+		{"ready marker, window closed by an earlier poll", func(*fixture) {}, []string{"READY"}, []string{"TRUST?"}, ""},
+		{"an earlier generation's ack keeps the window open", ack(time.Hour), []string{"working"}, []string{"TRUST?"}, "trust_gate"},
+		{"this generation's ack, window closed by an earlier poll", ack(0), []string{"working"}, []string{"TRUST?"}, ""},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			tc.setup(f)
+			gen := f.seat("t1", "soldier-1").Gen
+			f.host.screen["t1/soldier-1"] = tc.first
+			f.w.panes()
+			if tc.second != nil {
+				f.host.screen["t1/soldier-1"] = tc.second
+				f.w.panes()
+			}
+			s, n := f.seat("t1", "soldier-1"), f.inbox("t1", "lead")
+			if s.Attention != tc.attention || s.Gen != gen {
+				t.Fatalf("seat %+v", s)
+			}
+			if wantN := tc.attention != ""; wantN != slices.Contains(n, fmt.Sprintf("attention_t1_soldier-1_%d", gen)) {
 				t.Fatalf("lead %v", n)
 			}
 		})
 	}
-	t.Run("an earlier generation's ack keeps the window open", func(t *testing.T) {
-		f := newFixture(t)
-		f.start("t1", "")
-		ack := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
-		os.WriteFile(ack, nil, 0o600)
-		old := time.Now().Add(-time.Hour)
-		os.Chtimes(ack, old, old)
-		f.host.start = time.Now().Add(-time.Minute)
-		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil {
-			t.Fatal(err)
-		}
-		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
-		f.w.panes()
-		if s := f.seat("t1", "soldier-1"); s.Gen != 2 || s.Attention != "trust_gate" {
-			t.Fatalf("seat %+v", s)
-		}
-	})
-	t.Run("the window closes at a ready marker", func(t *testing.T) {
-		f := newFixture(t)
-		f.start("t1", "")
-		s := f.seat("t1", "soldier-1")
-		s.Retries = 1
-		store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), s)
-		f.host.screen["t1/soldier-1"] = []string{"READY"}
-		f.w.panes()
-		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
-		f.w.panes()
-		if s := f.seat("t1", "soldier-1"); s.Attention != "" || s.Retries != 0 {
-			t.Fatalf("seat %+v", s)
-		}
-	})
-	t.Run("session_not_found after two retries", func(t *testing.T) {
-		f := newFixture(t)
-		f.start("t1", "")
-		s := f.seat("t1", "soldier-1")
-		s.Retries = 2
-		store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), s)
-		f.host.screen["t1/soldier-1"] = []string{"NOSESSION"}
-		f.w.panes()
-		if s := f.seat("t1", "soldier-1"); s.Attention != "session_not_found" || s.Gen != 1 {
-			t.Fatalf("seat %+v", s)
-		}
-	})
 	t.Run("access none is never silent", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("boss", "stand")
@@ -1449,8 +1433,8 @@ func TestCouncilRetire(t *testing.T) {
 // TestCouncilSynthesis: no early majority end; once every advisor is in, the tally is the
 // round outcome and the chair spawns once at the base sha with one notice carrying every
 // whole text. The chair's text reaches the lead once and the chair is killed; a chair that
-// keeps exiting is retried fresh twice, then is absent, as is a live one past review_timeout,
-// and the lead gets the advisors' texts.
+// exits within 30s is absent at once, with no restart, as is a live one past
+// review_timeout, and the lead gets the advisors' texts.
 func TestCouncilSynthesis(t *testing.T) {
 	for _, end := range []string{"done", "exits", "timeout"} {
 		t.Run(end, func(t *testing.T) {
@@ -1487,12 +1471,9 @@ func TestCouncilSynthesis(t *testing.T) {
 			}
 			want := []string{"The chair's synthesis:", "the synthesis"}
 			if exits {
-				for range 3 {
-					f.host.state["t1/chair-1.r1"] = pane.Dead
-					f.clock = f.clock.Add(10 * time.Second)
-					f.w.files()
-					f.host.start = f.clock
-				}
+				f.host.state["t1/chair-1.r1"] = pane.Dead
+				f.clock = f.clock.Add(10 * time.Second)
+				f.w.files()
 				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1"}
 			} else if end == "timeout" {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
@@ -1524,14 +1505,14 @@ func TestCouncilSynthesis(t *testing.T) {
 			if rs := f.handins("t1", "chair-1.r1"); !slices.Contains(rs, "late") {
 				t.Fatalf("chair results %v", rs)
 			}
-			spawns, wantSpawns := 0, map[bool]int{false: 1, true: 3}[exits]
+			spawns := 0
 			for _, s := range f.host.spawned {
 				if s == "t1/chair-1.r1" {
 					spawns++
 				}
 			}
-			if spawns != wantSpawns {
-				t.Fatalf("chair spawned %d times, want %d: %v", spawns, wantSpawns, f.host.spawned)
+			if spawns != 1 {
+				t.Fatalf("chair spawned %d times, want 1: %v", spawns, f.host.spawned)
 			}
 		})
 	}

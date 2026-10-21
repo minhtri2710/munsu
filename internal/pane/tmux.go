@@ -3,21 +3,33 @@ package pane
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
 
 // tmux runs seats on the private server `tmux -L munsu`, one window per seat tagged
-// @munsu_seat. The lead pane lives on the Human's server, tagged @munsu_lead; its tag is
+// @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
+// Kill closes it. The lead pane lives on the Human's server, tagged @munsu_lead; its tag is
 // "lead:<value>:<socket>".
-type tmux struct{ deps }
+type tmux struct {
+	deps
+	bin string // the tmux munsu runs, resolved by New
+}
+
+// keep is the /bin/sh script a seat pane runs, with tmux as $0 and the seat's argv after it.
+// The pane sets its own options before it execs the seat, so its pid stays the seat's; a
+// failed set starts nothing. An empty remain-on-exit-format leaves the harness's last line
+// at the bottom of a dead pane.
+const keep = `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && exec "$@"`
 
 var seatServer = []string{"tmux", "-L", "munsu"}
 
 type tpane struct {
-	srv []string
-	id  string
-	pid int
+	srv  []string
+	id   string
+	pid  int
+	dead bool
 }
 
 func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
@@ -36,7 +48,7 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 	if val == "" {
 		return tpane{}, errBadTag
 	}
-	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid} #{"+opt+"}")
+	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
 	if err != nil {
 		if s := err.Error(); strings.Contains(s, "no server running") || strings.Contains(s, "No such file or directory") {
 			return tpane{}, errGone
@@ -44,24 +56,33 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 		return tpane{}, err
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		f := strings.SplitN(line, " ", 3)
-		if len(f) == 3 && f[2] == val {
-			pid, err := strconv.Atoi(f[1])
-			if err != nil {
-				return tpane{}, fmt.Errorf("tmux pane %s has pid %q", f[0], f[1])
+		f := strings.SplitN(line, " ", 4)
+		if len(f) == 4 && f[3] == val {
+			if f[1] == "1" {
+				return tpane{srv: srv, id: f[0], dead: true}, nil
 			}
-			return tpane{srv, f[0], pid}, nil
+			pid, err := strconv.Atoi(f[2])
+			if err != nil {
+				return tpane{}, fmt.Errorf("tmux pane %s has pid %q", f[0], f[2])
+			}
+			return tpane{srv, f[0], pid, false}, nil
 		}
 	}
 	return tpane{}, errGone
 }
 
 func (t *tmux) Spawn(tag, cwd string, argv []string) error {
+	// A dead pane left under this tag would shadow the new one.
+	if p, err := t.resolve(tag); err == nil && p.dead {
+		if _, err := t.tm(p.srv, "kill-pane", "-t", p.id); err != nil {
+			return err
+		}
+	}
 	// The last new-window covers another process creating the session between our two tries.
 	var out []byte
 	var err error
 	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
-		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--")
+		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin)
 		if out, err = t.tm(seatServer, append(args, argv...)...); err == nil {
 			break
 		}
@@ -124,23 +145,36 @@ func (t *tmux) Kill(tag string, id Ident) error {
 	if err != nil {
 		return err
 	}
-	if err := killable(p.pid, id, t.probe); err != nil {
-		return err
+	// A dead pane holds no process to signal.
+	if !p.dead {
+		if err := killable(p.pid, id, t.probe); err != nil {
+			return err
+		}
 	}
 	_, err = t.tm(p.srv, "kill-pane", "-t", p.id)
 	return err
 }
 
 func (t *tmux) Attach(tag string) error {
-	p, err := t.resolve(tag)
+	cmds, err := t.attach(tag)
 	if err != nil {
 		return err
 	}
-	if _, err := t.tm(p.srv, "select-window", "-t", p.id); err != nil {
+	if _, err := t.run(false, cmds[0]...); err != nil {
 		return err
 	}
-	_, err = t.run(true, append(append([]string{}, p.srv...), "attach-session", "-t", p.id)...)
+	_, err = t.run(true, cmds[1]...)
 	return err
+}
+
+func (t *tmux) AttachCmd(tag string) (string, error) { return shellLine(t.attach(tag)) }
+
+func (t *tmux) attach(tag string) ([][]string, error) {
+	p, err := t.resolve(tag)
+	if err != nil {
+		return nil, err
+	}
+	return [][]string{append(slices.Clone(p.srv), "select-window", "-t", p.id), append(slices.Clone(p.srv), "attach-session", "-t", p.id)}, nil
 }
 
 func (t *tmux) Adopt() (string, error) {

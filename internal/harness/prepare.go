@@ -2,7 +2,6 @@ package harness
 
 import (
 	"cmp"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -30,9 +29,8 @@ func (a *Adapter) Resumable(s Spawn) error {
 }
 
 // Prepare refuses a resume with no session file, then writes the assets the spawn's argv
-// and env name into cfg/, builds each config_dir as links to the Human's entries, and
-// runs its Go probe. cfg/ is seat-writable: dirs are re-made when they are not real dirs,
-// and files are replaced by CreateTemp plus rename, so a planted link is never followed.
+// and env name into cfg/. cfg/ is seat-writable: dirs are re-made when they are not real
+// dirs, and files are replaced by CreateTemp plus rename, so a planted link is never followed.
 func (a *Adapter) Prepare(s Spawn) error {
 	x := &expander{a: a, s: s}
 	x.argv()
@@ -46,30 +44,6 @@ func (a *Adapter) Prepare(s Spawn) error {
 	for _, name := range x.assets {
 		if err := writeTree(a.assets, name, s.CfgDir); err != nil {
 			return err
-		}
-	}
-	for i, c := range a.ConfigDir {
-		dir := x.dir(i)
-		from, err := resolveFrom(c.From)
-		if err == nil {
-			err = mkdirOwn(dir)
-		}
-		for _, name := range c.Link {
-			if err != nil {
-				break
-			}
-			err = link(filepath.Join(from, name), filepath.Join(dir, name))
-		}
-		if err == nil {
-			switch c.Probe {
-			case "claude-config":
-				err = claudeConfig(c, from, dir, s.Cwd)
-			case "pi-agent":
-				err = piAgent(from, dir)
-			}
-		}
-		if err != nil {
-			return fmt.Errorf("harness %s: %s: %w", a.Name, c.Env, err)
 		}
 	}
 	return nil
@@ -145,148 +119,4 @@ func mkdirOwn(dir string) error {
 		return err
 	}
 	return os.Mkdir(dir, 0o700)
-}
-
-// link points dst at src, replacing whatever dst holds; a missing src is skipped.
-func link(src, dst string) error {
-	if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if err := os.RemoveAll(dst); err != nil {
-		return err
-	}
-	return os.Symlink(src, dst)
-}
-
-var fromRe = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*):-(.*)\}$`)
-
-// resolveFrom expands "${VAR:-default}" and a leading "~"; the result must be absolute.
-func resolveFrom(from string) (string, error) {
-	if m := fromRe.FindStringSubmatch(from); m != nil {
-		from = m[2]
-		if v := os.Getenv(m[1]); v != "" {
-			from = v
-		}
-	}
-	if from == "~" || strings.HasPrefix(from, "~/") {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		from = home + from[1:]
-	}
-	if !filepath.IsAbs(from) {
-		return "", fmt.Errorf("from %q is not absolute", from)
-	}
-	return filepath.Clean(from), nil
-}
-
-func readJSON(path string) (map[string]json.RawMessage, error) {
-	m := map[string]json.RawMessage{}
-	data, err := os.ReadFile(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return m, nil
-	}
-	if err == nil {
-		err = json.Unmarshal(data, &m)
-	}
-	if err != nil {
-		return nil, fmt.Errorf("%s: %w", path, err)
-	}
-	return m, nil
-}
-
-func writeJSON(path string, v any) error {
-	data, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return store.WriteFile(path, data, 0o600)
-}
-
-var claudeAccountKeys = []string{"hasCompletedOnboarding", "lastOnboardingVersion", "oauthAccount", "userID", "customApiKeyResponses"}
-
-// claudeConfig writes the seat's .claude.json: the Human's account keys, and trust for
-// the seat's cwd and its realpath. The Human's .claude.json sits inside the config dir
-// only when the variable is set.
-func claudeConfig(c ConfigDir, from, dir, cwd string) error {
-	global := filepath.Join(from, ".claude.json")
-	if os.Getenv(c.Env) == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return err
-		}
-		global = filepath.Join(home, ".claude.json")
-	}
-	src, err := readJSON(global)
-	if err != nil {
-		return err
-	}
-	out := map[string]any{}
-	for _, k := range claudeAccountKeys {
-		if v, ok := src[k]; ok {
-			out[k] = v
-		}
-	}
-	trust := map[string]bool{"hasTrustDialogAccepted": true}
-	projects := map[string]any{cwd: trust}
-	if real, err := filepath.EvalSymlinks(cwd); err == nil {
-		projects[real] = trust
-	}
-	out["projects"] = projects
-	return writeJSON(filepath.Join(dir, ".claude.json"), out)
-}
-
-var scheme = regexp.MustCompile(`^[a-z]+:`)
-
-// piAgent writes the seat's settings.json: the Human's, with each plain local resource
-// path made absolute, since pi resolves relative ones from the agent dir. Patterns
-// (prefixed or globbed) and remote sources are kept as written.
-func piAgent(from, dir string) error {
-	s, err := readJSON(filepath.Join(from, "settings.json"))
-	if err != nil {
-		return err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return err
-	}
-	abs := func(p string) string {
-		if p == "" || scheme.MatchString(p) || strings.ContainsAny(p[:1], "!+-") || strings.ContainsAny(p, "*?") {
-			return p
-		}
-		if p == "~" || strings.HasPrefix(p, "~/") {
-			return home + p[1:]
-		}
-		if !filepath.IsAbs(p) {
-			return filepath.Join(from, p)
-		}
-		return p
-	}
-	for _, key := range []string{"packages", "extensions", "skills", "prompts", "themes"} {
-		raw, ok := s[key]
-		if !ok {
-			continue
-		}
-		var list []any
-		if err := json.Unmarshal(raw, &list); err != nil {
-			return fmt.Errorf("settings.json %s: %w", key, err)
-		}
-		for i, e := range list {
-			switch e := e.(type) {
-			case string:
-				list[i] = abs(e)
-			case map[string]any:
-				if src, ok := e["source"].(string); ok {
-					e["source"] = abs(src)
-				}
-			}
-		}
-		if s[key], err = json.Marshal(list); err != nil {
-			return err
-		}
-	}
-	return writeJSON(filepath.Join(dir, "settings.json"), s)
 }

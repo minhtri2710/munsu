@@ -518,7 +518,7 @@ func (r *rig) outcome(id string, n int) (string, string) {
 
 // fake is a seat's fake-harness dir: its log, step output and state.
 func (r *rig) fake(id, seat string, elem ...string) string {
-	return r.path(append([]string{"h", ".munsu", "tasks", id, "seats", seat, "cfg", "FAKE_DIR"}, elem...)...)
+	return r.path(append([]string{"h", ".munsu", "tasks", id, "seats", seat, "cfg"}, elem...)...)
 }
 
 func (r *rig) waitFor(what string, d time.Duration, ok func() bool) {
@@ -535,7 +535,7 @@ func (r *rig) evidence() string {
 	var b strings.Builder
 	ls, err := r.munsu("ls")
 	fmt.Fprintf(&b, "--- munsu ls (%v)\n%s\n", err, ls)
-	files, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "*", "seats", "*", "cfg", "FAKE_DIR", "*"))
+	files, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "*", "seats", "*", "cfg", "*"))
 	for _, f := range append([]string{r.path("h", ".munsu", "watch.log")}, files...) {
 		if data, err := os.ReadFile(f); err == nil {
 			fmt.Fprintf(&b, "--- %s\n%s\n", f, data[max(0, len(data)-4096):])
