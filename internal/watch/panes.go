@@ -299,7 +299,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			continue
 		}
 		if bl.rings == rings {
-			w.undelivered(b, "rung four times without an ack")
+			w.undelivered(b, "rung four times without an ack", true)
 			bl.rings++
 			continue
 		}
@@ -308,11 +308,11 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			bl.next = now().Add(reRing)
 		case dead:
-			w.undelivered(b, "its pane is gone")
+			w.undelivered(b, "its pane is gone", false)
 			bl.rings = rings + 1
 		case busy:
 			if now().Sub(bl.first) >= silentAfter(t) {
-				w.undelivered(b, "it stayed busy for "+silentAfter(t).String())
+				w.undelivered(b, "it stayed busy for "+silentAfter(t).String(), true)
 				bl.rings = rings + 1
 				continue
 			}
@@ -384,7 +384,7 @@ func (w *watcher) ring(b box) ringState {
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
 // same seat, and at most once per seat per hour.
-func (w *watcher) undelivered(b box, why string) {
+func (w *watcher) undelivered(b box, why string, live bool) {
 	if last, ok := w.undel[b.addr()]; b.seat == "lead" || ok && now().Sub(last) < time.Hour {
 		return
 	}
@@ -393,5 +393,9 @@ func (w *watcher) undelivered(b box, why string) {
 		return
 	}
 	w.undel[b.addr()] = now()
-	w.notice(lb, key("undelivered", b.t.ID, b.seat, now().Unix()), fmt.Sprintf("messages to %s are undelivered: %s. Look with munsu attach %s", b.addr(), why, b.addr()))
+	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
+	if live {
+		msg += " Look with munsu attach " + b.addr()
+	}
+	w.notice(lb, key("undelivered", b.t.ID, b.seat, now().Unix()), msg)
 }

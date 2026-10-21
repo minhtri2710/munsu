@@ -247,9 +247,20 @@ func TestRestartRefusals(t *testing.T) {
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
 		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, "reader reviewer-1.r1 belongs to an ended round; open a new one with munsu review t1"},
 		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, ""},
+		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
+			Stop(f.e, "t1", StopOpts{Discard: true})
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+			c, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			conclude(f.t, f, c, "")
+			*tk = *c
+		}, "reader advisor-1.r1 belongs to an ended round"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
-		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
+		}, "reader reviewer-1.r1 is absent, and absence is final"},
 		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
 		}, "is absent"},
@@ -336,6 +347,9 @@ func TestRestartRefusals(t *testing.T) {
 				}
 				if strings.Contains(err.Error(), "--fresh") != errors.Is(err, harness.ErrNoSession) {
 					t.Fatalf("fresh advice on %v", err)
+				}
+				if strings.Contains(err.Error(), "munsu review") != strings.Contains(tc.err, "munsu review") {
+					t.Fatalf("review advice on %v", err)
 				}
 				return
 			}
