@@ -30,7 +30,9 @@ type Ident struct {
 }
 
 type Host interface {
-	Spawn(tag, cwd string, argv []string) error
+	// Spawn runs argv in a new pane tagged tag. tmux appends the pane's output to the file
+	// transcript; herdr keeps none.
+	Spawn(tag, cwd, transcript string, argv []string) error
 	PanePID(tag string) (int, error)
 	Alive(tag string, id Ident) State
 	Read(tag string, lines int) ([]string, error)
@@ -210,8 +212,10 @@ func shellJoin(argv []string) string {
 		if plainWord.MatchString(a) {
 			q[i] = a
 		} else {
-			q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+			q[i] = quote(a)
 		}
 	}
 	return strings.Join(q, " ")
 }
+
+func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

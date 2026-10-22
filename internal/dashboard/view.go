@@ -96,6 +96,12 @@ func SeatLine(label func(string) string, s Seat) string {
 	if s.Unacked > 0 {
 		line += Warn.Render(fmt.Sprintf("  %d unacked", s.Unacked))
 	}
+	if s.Hold {
+		line += "  " + caution.Render("on hold")
+	}
+	if s.Held > 0 {
+		line += Warn.Render(fmt.Sprintf("  %d held", s.Held))
+	}
 	return line
 }
 

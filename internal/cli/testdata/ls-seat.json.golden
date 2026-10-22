@@ -15,7 +15,9 @@
           "unacked": 0,
           "level": "off",
           "fenced": false,
-          "dynamic": false
+          "dynamic": false,
+          "hold": false,
+          "held": 1
         }
       ],
       "rounds": [

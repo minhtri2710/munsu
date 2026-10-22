@@ -50,6 +50,8 @@ type Seat struct {
 	Level     string `json:"level"`
 	Fenced    bool   `json:"fenced"`
 	Dynamic   bool   `json:"dynamic"`
+	Hold      bool   `json:"hold"`
+	Held      int    `json:"held"` // its messages the mail cap holds
 }
 
 type Round struct {

@@ -281,11 +281,12 @@ func TestRead(t *testing.T) {
 }
 
 // TestSpawn: the seat server reads the Human's own tmux config (no -f), and each pane sets
-// its own remain-on-exit before it execs the seat; a dead pane already under the tag is
-// closed first, a live one is left alone.
+// its own remain-on-exit and pipes its output to the transcript before it execs the seat; a
+// dead pane already under the tag is closed first, a live one is left alone.
 func TestSpawn(t *testing.T) {
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
-	kept := append([]string{"/bin/sh", "-c", `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && exec "$@"`, "/opt/tmux bin/tmux"}, argv...)
+	kept := append([]string{"/bin/sh", "-c", `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" pipe-pane -t "$TMUX_PANE" "$1" && shift && exec "$@"`,
+		"/opt/tmux bin/tmux", `exec /usr/bin/head -c 67108864 >> '/h/it'\''s ##1/transcript'`}, argv...)
 	tm := func(a ...string) []string { return append([]string{"tmux", "-L", "munsu"}, a...) }
 	resolveT := tm("list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}")
 	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, kept...)...)
@@ -315,12 +316,26 @@ func TestSpawn(t *testing.T) {
 			}
 			return "%5\n", nil
 		}
-		if err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux"}).Spawn(seatTag, "/w", argv); err != nil {
+		if err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux"}).Spawn(seatTag, "/w", "/h/it's #1/transcript", argv); err != nil {
 			t.Fatalf("tmux %s: %v", r.name, err)
 		}
 		if !reflect.DeepEqual(f.calls, r.want) {
 			t.Errorf("tmux %s calls:\n got %q\nwant %q", r.name, f.calls, r.want)
 		}
+	}
+}
+
+// TestTranscriptPipe runs the pane script with a stand-in tmux whose pipe-pane feeds the
+// command the seat's output: the quoted transcript path takes it, and the seat still execs.
+func TestTranscriptPipe(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "it's a $HOME")
+	fake := filepath.Join(t.TempDir(), "tmux")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(fake, []byte("#!/bin/sh\n[ \"$1\" = pipe-pane ] && printf 'seat output\\n' | /bin/sh -c \"$4\"\nexit 0\n"), 0o700)
+	p := filepath.Join(dir, "transcript")
+	out, err := exec.Command("/bin/sh", "-c", keep, fake, pipeTo(p), "echo", "seat ran").CombinedOutput()
+	if got, _ := os.ReadFile(p); err != nil || string(out) != "seat ran\n" || string(got) != "seat output\n" {
+		t.Fatalf("err %v, out %q, transcript %q", err, out, got)
 	}
 }
 
@@ -379,7 +394,7 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 				return `{}`, nil
 			}}
 			h := &herdr{deps{run: f.run, env: func(string) string { return "" }}, record}
-			err := h.Spawn(seatTag, "/w", argv)
+			err := h.Spawn(seatTag, "/w", "/h/transcript", argv)
 			if r.refusal == "permission denied" {
 				if want := append(slices.Clone(create), []string{"herdr", "workspace", "close", "w5"}); err == nil || !strings.Contains(err.Error(), r.refusal) || !reflect.DeepEqual(f.calls, want) {
 					t.Fatalf("err %v, calls %q", err, f.calls)
