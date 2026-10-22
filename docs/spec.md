@@ -1131,8 +1131,9 @@ refuses readers of an ended round and absent readers.
 **Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`,
 `stop`, `restart`, `review`, `hold`, `release` and `ls --transcript`, and pick it from the
 live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands. A
-lone `send` argument that resolves as an address is the target, never the text: `send` asks
-for a non-empty text, and with `--dry-run` asks nothing.
+lone `send` argument that resolves as an address, or is a bare seat of several live tasks
+(picked from those), is the target, never the text: `send` asks for a non-empty text, and
+with `--dry-run` asks nothing.
 `start`, `spawn`, `restart` and `review` draw a spinner on a TTY, never in JSON.
 
 **`doctor`** reads state and changes nothing; it only reads the pane hosts. It reports a seat

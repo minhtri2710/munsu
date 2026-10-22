@@ -173,6 +173,16 @@ func List(e Env) ([]*Task, error) {
 	return ts, err
 }
 
+// AmbiguousError is a bare seat name that more than one live task has; Hits are their addresses.
+type AmbiguousError struct {
+	Seat string
+	Hits []string
+}
+
+func (e *AmbiguousError) Error() string {
+	return fmt.Sprintf("seat %s is ambiguous; name one of %s", e.Seat, strings.Join(e.Hits, ", "))
+}
+
 // Resolve turns <id>/<seat> or a bare seat into a task and seat (§3). In a seat a bare name
 // is its own task's; from the lead it must be unique among live tasks.
 func Resolve(e Env, addr string) (id, seat string, err error) {
@@ -195,7 +205,7 @@ func Resolve(e Env, addr string) (id, seat string, err error) {
 	case len(hits) == 0:
 		return "", "", fmt.Errorf("no live task has a seat %s; name it as <id>/%s", addr, addr)
 	case len(hits) > 1:
-		return "", "", fmt.Errorf("seat %s is ambiguous; name one of %s", addr, strings.Join(hits, ", "))
+		return "", "", &AmbiguousError{addr, hits}
 	}
 	id, seat, _ = strings.Cut(hits[0], "/")
 	return id, seat, nil

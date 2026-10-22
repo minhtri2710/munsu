@@ -127,20 +127,28 @@ func (a *app) sendCmd() *cobra.Command {
 	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2),
 		RunE: func(_ *cobra.Command, as []string) error {
 			lone := len(as) == 1
+			var amb *task.AmbiguousError
 			if lone {
 				_, _, err := task.Resolve(a.e, as[0])
-				lone = err == nil
+				lone = err == nil || errors.As(err, &amb)
 			}
 			var body []byte
 			var err error
 			if lone {
-				// A lone address is the target with the text forgotten, never the text.
-				var text string
-				if !dry {
-					err = huh.NewForm(huh.NewGroup(huh.NewText().Title("Message to " + as[0]).Value(&text).Validate(huh.ValidateNotEmpty()))).
-						WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+				// A lone address is the target with the text forgotten, never the text; an
+				// ambiguous bare seat is picked from its hits first.
+				to, text := as[0], ""
+				var gs []*huh.Group
+				if amb != nil {
+					gs = append(gs, huh.NewGroup(huh.NewSelect[string]().Title("Send to which seat?").Options(huh.NewOptions(amb.Hits...)...).Value(&to)))
 				}
-				body = []byte(text)
+				if !dry {
+					gs = append(gs, huh.NewGroup(huh.NewText().TitleFunc(func() string { return "Message to " + to }, &to).Value(&text).Validate(huh.ValidateNotEmpty())))
+				}
+				if len(gs) > 0 {
+					err = huh.NewForm(gs...).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+				}
+				as, body = []string{to}, []byte(text)
 			} else if as, err = a.target(as, 2, "Send to which seat?", true, ""); err == nil {
 				body = []byte(as[1])
 				if as[1] == "-" {
