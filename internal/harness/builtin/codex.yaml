@@ -4,7 +4,7 @@ command: [codex]
 approval: [--dangerously-bypass-approvals-and-sandbox]
 deny_tools: [-c, features.goals=false, -c, features.apps=false, -c, agents.enabled=false]
 args: [--disable, hooks, -c, check_for_update_on_startup=false,
-       -c, 'notify=["/bin/sh", "-c", "echo gen=$MUNSU_GEN state=idle > \"$MUNSU_BUSY\""]']
+       -c, 'notify=["/bin/sh", "-c", "echo gen=$MUNSU_GEN state=done > \"$MUNSU_BUSY\""]']
 model: [--model, "{model}"]
 effort: [-c, 'model_reasoning_effort="{effort}"']
 prompt_arg: [--, "{prompt}"]

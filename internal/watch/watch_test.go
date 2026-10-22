@@ -990,6 +990,7 @@ func TestRingGuards(t *testing.T) {
 		{"lead with an idle screen gets Notify", "lead", "", []string{"---", "> "}, 0, 1, nil, false},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false},
+		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 0, []string{"hi"}, false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -1001,12 +1002,12 @@ func TestRingGuards(t *testing.T) {
 				if tc.ack {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", "old"), nil, 0o600)
 				}
+				os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte(tc.busy), 0o600)
 				if tc.polled != nil {
 					f.host.screen["t1/"+tc.seat] = tc.polled
 					f.w.panes()
 				}
 				f.host.screen["t1/"+tc.seat] = tc.screen
-				os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte(tc.busy), 0o600)
 				os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte("from: lead\n\nx"), 0o600)
 			}
 			f.w.files()
@@ -1356,8 +1357,10 @@ func TestPanes(t *testing.T) {
 	hook := func(f *fixture) {
 		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle\n"), 0o600)
 	}
-	busy := func(f *fixture) {
-		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=busy\n"), 0o600)
+	state := func(line string) func(f *fixture) {
+		return func(f *fixture) {
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte(line+"\n"), 0o600)
+		}
 	}
 	ack := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
@@ -1383,8 +1386,11 @@ func TestPanes(t *testing.T) {
 		{"ready marker, window closed by an earlier poll", func(*fixture) {}, []string{"READY"}, []string{"TRUST?"}, ""},
 		{"an earlier generation's ack keeps the window open", ack(time.Hour), []string{"working"}, []string{"TRUST?"}, "trust_gate"},
 		{"this generation's ack, window closed by an earlier poll", ack(0), []string{"working"}, []string{"TRUST?"}, ""},
-		{"usage_limit past the window while busy", busy, []string{"working"}, []string{"QUOTA"}, ""},
-		{"usage_limit past the window while not busy", hook, []string{"working"}, []string{"QUOTA"}, "usage_limit"},
+		{"usage_limit while busy", state("gen=1 state=busy"), []string{"working"}, []string{"QUOTA"}, ""},
+		{"a resumed seat's old usage_limit line before its first turn ends", hook, []string{"QUOTA"}, nil, ""},
+		{"usage_limit after a turn ends on it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, "usage_limit"},
+		{"usage_limit after an API error ends the first turn", state("gen=1 state=failed"), []string{"QUOTA"}, nil, "usage_limit"},
+		{"usage_limit after an earlier generation's turn", state("gen=0 state=done"), []string{"QUOTA"}, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)

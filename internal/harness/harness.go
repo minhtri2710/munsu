@@ -240,14 +240,15 @@ func anyMarker(lines, markers []string) bool {
 }
 
 // Window is open through the first poll that sees a hook state, ready match or ack, and at exit (§7).
-// Busy is the seat's hook state: past the window, usage_limit still matches while it is false.
-type Window struct{ Hooked, Ready, Acked, Exited, Busy bool }
+// Ended is a turn's end as the seat's latest hook state; usage_limit matches only then, in or
+// past the window, so a resumed seat's redrawn history never matches before its first turn ends.
+type Window struct{ Hooked, Ready, Acked, Exited, Ended bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
 
 func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 	for _, code := range Codes {
-		if (w.open() || code == "usage_limit" && !w.Busy) && anyMarker(screen, a.Markers[code]) {
+		if (code == "usage_limit" && w.Ended || code != "usage_limit" && w.open()) && anyMarker(screen, a.Markers[code]) {
 			return code, true
 		}
 	}
@@ -277,19 +278,32 @@ const (
 	Idle
 )
 
-// ParseBusy reads rw/busy, "gen=<n> state=busy|idle". A foreign gen or bad data is Unknown.
+// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn,
+// and failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
 func ParseBusy(data []byte, gen int) Busy {
-	f := strings.Fields(string(data))
-	if len(f) != 2 || f[0] != "gen="+strconv.Itoa(gen) {
-		return Unknown
-	}
-	switch f[1] {
-	case "state=busy":
+	switch state(data, gen) {
+	case "busy":
 		return Working
-	case "state=idle":
+	case "idle", "done":
 		return Idle
 	}
 	return Unknown
+}
+
+// Ended reports a turn's end, done or failed, as generation gen's latest hook state.
+func Ended(data []byte, gen int) bool {
+	s := state(data, gen)
+	return s == "done" || s == "failed"
+}
+
+func state(data []byte, gen int) string {
+	f := strings.Fields(string(data))
+	if len(f) == 2 && f[0] == "gen="+strconv.Itoa(gen) {
+		if s, ok := strings.CutPrefix(f[1], "state="); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)

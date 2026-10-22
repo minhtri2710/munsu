@@ -538,9 +538,11 @@ exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
 (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 - Markers match only in the bottom 12 lines. They match from spawn through the first poll that
   sees a hook state, ready match or ack, which still matches its own screen, and once more at
-  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại"). A spent quota shows
-  mid-session, so `usage_limit` markers also match on every later pane poll while the seat's
-  hook state is not busy (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại"). `usage_limit` is the
+  exception: a spent quota shows mid-session, and a resumed seat redraws an old one, so its
+  markers match on any pane poll whose hook state is a turn's end of this generation, `done` or
+  `failed`, and on no other poll, the start window and exit included
+  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 - Every code is `attention_required`: the lead gets the evidence, and the Human runs `attach`,
   then `restart`. munsu never restarts a seat on its own: an exit within 30s gets the `exit`
   notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)"), and
@@ -549,10 +551,11 @@ exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
 
 *Borrowed from openrig `domain/runtime-adapter.ts:74-111`.*
 
-**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle`. A foreign `gen`,
-or missing data, reads as unknown, and unknown is never idle. Distinctive `ready:` markers
-are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API error ended, such as
-a spent quota; its hook writes `state=failed`, which reads as unknown
+**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`: `idle`
+at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
+foreign `gen`, or missing data, reads as unknown, and unknown is never idle. Distinctive
+`ready:` markers are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API
+error ended, such as a spent quota; its hook writes `failed`, which reads as unknown
 (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 *Borrowed from firstmate `bin/fm-busy-lib.sh:1-60`.*
 
@@ -636,7 +639,7 @@ notice, after which it goes on at standard speed.
     §12, "Ghi là phơi nhiễm (Recommended)").
 
   isolate stops only extensions, hooks, MCP, rules and tools.
-- busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes idle only when the agent will
+- busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes `done` only when the agent will
   not continue.
 - `--model {model}` and `--thinking {effort}`.
 - only `usage_limit` markers, "You have hit your ChatGPT usage limit" and `insufficient_quota`
@@ -672,9 +675,9 @@ refuses it until the Human takes one
 - sessions: codex mints its own session id and takes no preset one, and resuming one needs
   that id from codex's own state, which munsu never reads. Every codex spawn, a resume included,
   is the floor.
-- busy state: `-c notify=["/bin/sh", "-c", …]` writes idle when a turn ends, through an inline
+- busy state: `-c notify=["/bin/sh", "-c", …]` writes `done` when a turn ends, through an inline
   `/bin/sh`, never a file in `cfg/`. codex reports no turn start once hooks are off, so a seat
-  stays idle through its next turn: a ring may land mid-turn, and a hung turn is never `silent`.
+  reads idle through its next turn: a ring may land mid-turn, and a hung turn is never `silent`.
 - the tools that start agents, apps and goals are off by `-c` (`agents.enabled=false`,
   `features.apps=false`, `features.goals=false`), and `-c check_for_update_on_startup=false`
   turns off the update modal.
@@ -1077,8 +1080,8 @@ Core:
   a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
   an accepted exposure (§2, §7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  the `usage_limit` code and its mid-session match, claude's `StopFailure` busy write and omp's
-  `usage_limit` markers (§7); the role keys `model` and `effort`, their adapter keys, argv place
+  the `usage_limit` code and its match after a turn's end, the `done` and `failed` hook states
+  and omp's `usage_limit` markers (§7); the role keys `model` and `effort`, their adapter keys, argv place
   and refusals (§4, §7); the unverified codex adapter (§7, §11); the `advisor` built-in layout
   (§4).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
