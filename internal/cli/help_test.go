@@ -1,14 +1,12 @@
 package cli
 
 import (
-	"os"
+	"strings"
 	"testing"
 
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
 )
-
-// fang sizes help and errors once per process from the terminal; pin it for the goldens.
-func init() { os.Setenv("__FANG_TEST_WIDTH", "100") }
 
 // TestHelpTable: every visible command has examples, every visible top-level command a group,
 // and every row names a live command.
@@ -93,5 +91,37 @@ func TestVersion(t *testing.T) {
 	buildVersion, buildCommit = "", ""
 	if r.run("--version"); r.out.String() != "munsu version unversioned\n" {
 		t.Errorf("--version printed %q", r.out.String())
+	}
+}
+
+// TestHelpRender: on a forced-color writer and a terminal that reports no width, help and the
+// usage error hold every example line whole, wrap at 80 columns and query the terminal for nothing.
+func TestHelpRender(t *testing.T) {
+	t.Setenv("CLICOLOR_FORCE", "1")
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("TERM", "xterm-256color")
+	for _, args := range [][]string{{"--help"}, {"start", "--help"}, {"start"}} {
+		r := newRig(t, true)
+		r.run(args...)
+		out := r.out.String() + r.err.String()
+		if !strings.Contains(out, "\x1b[") {
+			t.Errorf("%v: output carries no styling", args)
+		}
+		c, _, _ := r.a.root().Find(args)
+		for _, l := range strings.Split(c.Example, "\n") {
+			if !strings.Contains(out, l) {
+				t.Errorf("%v: example %q missing", args, l)
+			}
+		}
+		for _, l := range strings.Split(out, "\n") {
+			if lipgloss.Width(l) > 80 {
+				t.Errorf("%v: line wider than 80: %q", args, l)
+			}
+		}
+		for _, q := range []string{"\x1b]11", "\x1b[c"} {
+			if strings.Contains(out, q) {
+				t.Errorf("%v: output holds terminal query %q", args, q)
+			}
+		}
 	}
 }

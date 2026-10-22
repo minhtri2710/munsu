@@ -1130,7 +1130,10 @@ refuses readers of an ended round and absent readers.
 
 **Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`,
 `stop`, `restart`, `review`, `hold`, `release` and `ls --transcript`, and pick it from the
-live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands.
+live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands. A
+lone `send` argument that resolves as an address, or is a bare seat of several live tasks
+(picked from those), is the target, never the text: `send` asks for a non-empty text, and
+with `--dry-run` asks nothing.
 `start`, `spawn`, `restart` and `review` draw a spinner on a TTY, never in JSON.
 
 **`doctor`** reads state and changes nothing; it only reads the pane hosts. It reports a seat
@@ -1186,8 +1189,8 @@ Help groups the commands as tasks, seats, review and admin, each with examples. 
 usage error shows the command's examples, and every error names its `--help`. `--version`
 prints the module version and VCS commit, or the linker's when the build has no VCS stamp.
 
-Dependencies: `cobra`, `charm.land/fang/v2` (help, errors, `--version` and the hidden `man`
-page), `charm.land/lipgloss/v2` (with its `table` for `ls`),
+Dependencies: `cobra` (with its `pflag` flag types), `charm.land/lipgloss/v2` (with its
+`table` for `ls`, and help and errors),
 `charm.land/huh/v2` (the `init` and `config edit` forms on a TTY, the task and seat pickers
 when a TTY command lacks its argument, and the `dashboard`'s stop and restart confirm),
 `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
@@ -1195,7 +1198,7 @@ scrolling panes, `send` text area, filter input, spinner, timers and key help, a
 spinner for `start`, `spawn`, `restart`, `review` and `harness verify`),
 `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
 `Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
-`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. Fang, the text area,
+`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. The text area,
 spinner, timers, filter, confirm, click and `ls` table:
 `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`.
 

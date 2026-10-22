@@ -2,7 +2,6 @@
 package cli
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -30,16 +28,19 @@ type app struct {
 	tty bool
 	// prompt lets init ask on a TTY; accessible runs huh line by line (tests).
 	prompt, accessible bool
-	host               func(name, home string) (pane.Host, error)
-	ensure             func(task.Env) error
+	// width wraps help; 0 when the terminal reports none.
+	width  int
+	host   func(name, home string) (pane.Host, error)
+	ensure func(task.Env) error
 }
 
 var bold, dim, good, warn, bad = dashboard.Bold, dashboard.Dim, dashboard.Good, dashboard.Warn, dashboard.Bad
 
 func Execute() int {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
+	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && term.IsTerminal(int(os.Stdin.Fd())),
-		host: pane.New, ensure: watch.Ensure}
+		width: w, host: pane.New, ensure: watch.Ensure}
 	return a.run(os.Args[1:])
 }
 
@@ -56,7 +57,8 @@ func (a *app) run(args []string) int {
 	if err != nil {
 		c = root
 	}
-	if fang.Execute(context.Background(), root, fang.WithVersion(version()), fang.WithErrorHandler(a.fail(c))) != nil {
+	if err := root.Execute(); err != nil {
+		a.fail(c, err)
 		return 1
 	}
 	return 0
@@ -64,7 +66,9 @@ func (a *app) run(args []string) int {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
+		Version: version(), SilenceErrors: true, SilenceUsage: true,
 		PersistentPreRunE: func(*cobra.Command, []string) error { return a.open() }}
+	root.SetHelpFunc(a.helpFunc)
 	root.PersistentFlags().Bool("json", false, "print JSON")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
@@ -72,6 +76,9 @@ func (a *app) root() *cobra.Command {
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
 		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.execSeatCmd(), a.pluginRunCmd())
+	// cobra adds these at Execute; adding them here lets describe and the help table see them.
+	root.InitDefaultHelpCmd()
+	root.InitDefaultCompletionCmd()
 	describe(root)
 	return root
 }
