@@ -330,11 +330,50 @@ func TestDecodeContract(t *testing.T) {
 		{"tick", `{"ok":true,"status":"` + long + `"}`, ""},
 		{"command", `{"ok":true,"then":"merge"}`, `then "merge" is not stop`},
 		{"command", `{"ok":true,"then":"stop"}`, ""},
+		{"notice", `{"ok":true,"notices":[{"text":"x"}]}`, `output field "notices" is not allowed for notice`},
+		{"tick", `{"ok":true,"notices":[{"text":"x"}]}`, ""},
 	} {
 		if _, cause := decode("a", tc.kind, []byte(tc.out)); !strings.Contains(cause, tc.cause) || (tc.cause == "") != (cause == "") {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
+}
+
+// A built-in runs as the munsu binary with plugin-run <name> before the protocol args, in the
+// home, and carries no pin; enable still clears its quarantine.
+func TestBuiltin(t *testing.T) {
+	e := newEnv(t)
+	bin := filepath.Join(t.TempDir(), "run")
+	os.WriteFile(bin, []byte(fakeScript), 0o700)
+	self = func() (string, error) { return bin, nil }
+	t.Cleanup(func() { self = os.Executable })
+	os.WriteFile(bin+".out", []byte(`{"ok":true}`), 0o600)
+	e.enable("notify", "")
+	if _, pinned := e.c.Plugins.Pins["notify"]; pinned || !slices.Equal(e.p.Active(""), []string{"notify"}) {
+		t.Fatalf("pins %+v active %v", e.c.Plugins.Pins, e.p.Active(""))
+	}
+	call := Call{Hook: "notice", Event: "U/notice/exit_t_s_1", Context: map[string]string{"seat_text": "x"}}
+	if rs := e.p.Run(context.Background(), []string{"notify"}, call); len(rs) != 1 || !rs[0].OK {
+		t.Fatalf("notice %+v", rs)
+	}
+	read := func(f string) string { data, _ := os.ReadFile(bin + f); return strings.TrimSpace(string(data)) }
+	if dir, _ := filepath.EvalSymlinks(e.h.Root); read(".args") != "plugin-run notify hook notice" || read(".cwd") != dir || !strings.Contains(read(".in"), `"seat_text":"x"`) {
+		t.Fatalf("args %q cwd %q in %q", read(".args"), read(".cwd"), read(".in"))
+	}
+	if rs := e.p.Run(context.Background(), []string{"notify"}, Call{Hook: "tick"}); len(rs) != 0 {
+		t.Fatalf("tick ran on a plugin without it: %+v", rs)
+	}
+	os.WriteFile(bin+".out", []byte("{"), 0o600)
+	e.p.Run(context.Background(), []string{"notify"}, call)
+	if st := e.p.List(); len(st) != 1 || st[0].State != "quarantined" {
+		t.Fatalf("list %+v", st)
+	}
+	e.enable("notify", "")
+	if st := e.p.List(); st[0].State != "enabled" || len(e.c.Plugins.Pins) != 0 {
+		t.Fatalf("after enable: %+v pins %+v", st, e.c.Plugins.Pins)
+	}
+	contains(t, RunBuiltin("github", nil, nil, nil), `no built-in plugin "github"`)
+	contains(t, e.p.Enable("github", ""), `plugin name "github" is reserved`)
 }
 
 func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {

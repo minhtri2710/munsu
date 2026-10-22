@@ -537,3 +537,16 @@ func TestDashboardPaths(t *testing.T) {
 		t.Errorf("quiet restart of a missing seat: %v", err)
 	}
 }
+
+// TestPluginRun: plugin-run hands the built-in its protocol args and stdin, and refuses a name
+// with no built-in.
+func TestPluginRun(t *testing.T) {
+	r := newRig(t, false)
+	r.a.in = strings.NewReader(`{"v":1,"hook":"doctor","context":{},"config":{}}`)
+	if code := r.run("plugin-run", "notify", "hook", "doctor"); code != 0 || !strings.Contains(r.out.String(), `"refuse":"notify sets neither desktop: true nor ntfy`) {
+		t.Fatalf("exit %d out %s err %s", code, r.out.String(), r.err.String())
+	}
+	if code := r.run("plugin-run", "github", "hook", "doctor"); code != 1 || !strings.Contains(r.err.String(), `no built-in plugin \"github\"`) {
+		t.Fatalf("exit %d err %s", code, r.err.String())
+	}
+}

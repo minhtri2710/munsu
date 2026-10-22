@@ -2,8 +2,11 @@ package watch
 
 import (
 	"cmp"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,6 +171,7 @@ func newFixture(t *testing.T) *fixture {
 	t.Cleanup(func() { now, sleep, probe, detach = time.Now, time.Sleep, pane.Probe, startDetached })
 	f.w = newWatcher(f.e)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
+	t.Cleanup(func() { f.w.hooks.Wait() })
 	return f
 }
 
@@ -1575,6 +1579,70 @@ func TestTick(t *testing.T) {
 	f.w.panes()
 	if s := f.read("t1", "status", "forge"); s != "PR 7 green\n" || len(f.inbox("t1", "soldier-1")) != 1 {
 		t.Fatalf("status %q inbox %v", s, f.inbox("t1", "soldier-1"))
+	}
+}
+
+// TestNoticeHook: a notice the Human must act on runs the notice hooks once, when it is first
+// linked into the pane lead's inbox, and off the watcher goroutine. Other kinds, other boxes,
+// a repeat and a restarted watcher run none; a failing hook is logged and changes nothing.
+func TestNoticeHook(t *testing.T) {
+	f := newFixture(t)
+	dir := f.plugin("pager", "notice", nil)
+	tk := f.start("t1", "")
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	calls := func() []string {
+		f.w.hooks.Wait()
+		data, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
+		return slices.DeleteFunc(strings.Split(string(data), "\n"), func(l string) bool { return l == "" })
+	}
+	lead, seat := box{tk, "lead"}, box{tk, "soldier-1"}
+	k := key("exit", "t1", "soldier-1", 1)
+	for _, tc := range []struct {
+		name  string
+		send  func()
+		calls int
+	}{
+		{"exit to the pane lead runs", func() { f.w.notice(lead, k, "seat exited\n\x1b[31mred\x1b[0m") }, 1},
+		{"the same key again runs none", func() { f.w.notice(lead, k, "seat exited") }, 1},
+		{"a restarted watcher runs none", func() { newWatcher(f.e).notice(lead, k, "seat exited") }, 1},
+		{"handin to the pane lead runs none", func() { f.w.notice(lead, key("handin", "t1", "w", "r"), "x") }, 1},
+		{"exit to a seat runs none", func() { f.w.notice(seat, key("exit", "t1", "x", 1), "x") }, 1},
+		{"decide through toLead runs", func() { f.w.toLead(tk, key("decide", "t1", 1), "PASS") }, 2},
+		{"undelivered to the pane lead runs", func() { f.w.notice(lead, key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
+		{"held to the pane lead runs", func() { f.w.notice(lead, key("held", "t1", "soldier-1", "m"), "x") }, 4},
+		{"held to a seat runs none", func() { f.w.notice(seat, key("held", "t1", "x", "m"), "x") }, 4},
+	} {
+		tc.send()
+		if got := calls(); len(got) != tc.calls {
+			t.Fatalf("%s: %d calls, want %d", tc.name, len(got), tc.calls)
+		}
+	}
+	var in struct {
+		Event   string
+		Context map[string]string
+	}
+	if err := json.Unmarshal([]byte(calls()[0]), &in); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{"task": "t1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"}
+	if in.Event != tk.UUID+"/notice/"+k || !maps.Equal(in.Context, want) {
+		t.Fatalf("event %q context %q", in.Event, in.Context)
+	}
+
+	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nsleep 1\nexit 3\n"), 0o700)
+	if err := f.e.Plugins.Enable("pager", ""); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	f.w.notice(lead, key("attention", "t1", "soldier-1", 2), "blocked")
+	if d := time.Since(start); d > 500*time.Millisecond || !slices.Contains(f.inbox("t1", "lead"), key("attention", "t1", "soldier-1", 2)) {
+		t.Fatalf("the notice took %s, inbox %v", d, f.inbox("t1", "lead"))
+	}
+	f.w.hooks.Wait()
+	if !strings.Contains(logs.String(), "plugin pager notice: exit status 3") || f.e.Plugins.List()[0].State != "enabled" {
+		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.List())
 	}
 }
 
