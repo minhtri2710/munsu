@@ -15,7 +15,8 @@ import (
 
 // herdr runs seats in the workspace munsu created on this herdr server, each pane tagged by
 // its label. Only the record proves which workspace that is; its "munsu" label is for readers.
-// The lead's tag is "lead:<pane id>": herdr never reuses pane ids.
+// The lead's tag is "lead:<pane id>": herdr never reuses pane ids. herdr has no server-side
+// pipe of a pane's output, so a herdr seat keeps no transcript.
 type herdr struct {
 	deps
 	record string
@@ -177,7 +178,7 @@ func (h *herdr) pid(id string) (int, error) {
 	return *r.ProcessInfo.ShellPID, nil
 }
 
-func (h *herdr) Spawn(tag, cwd string, argv []string) error {
+func (h *herdr) Spawn(tag, cwd, _ string, argv []string) error {
 	ws, err := h.workspace()
 	if err != nil {
 		return err

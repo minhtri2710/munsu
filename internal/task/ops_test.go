@@ -1,0 +1,249 @@
+package task
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+// stoppedDir writes tasks/.done/<name> holding task.yaml for id, plus files.
+func (f *fixture) stoppedDir(name, id string, files ...string) string {
+	f.t.Helper()
+	dir := f.e.Home.Path("tasks", ".done", name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if id != "" {
+		store.WriteYAML(filepath.Join(dir, "task.yaml"), Task{ID: id, Host: "fake"})
+	}
+	for _, p := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), nil, 0o600)
+	}
+	return dir
+}
+
+// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending apply,
+// another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
+func TestGC(t *testing.T) {
+	now := strconv.FormatInt(time.Now().Unix(), 10)
+	for _, tc := range []struct {
+		name  string
+		older time.Duration
+		dry   bool
+		err   string
+		gone  []string
+	}{
+		{"negative --older", -time.Hour, false, "--older -1h0m0s is negative; pass a duration such as 720h", nil},
+		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}},
+		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}},
+		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt")
+			f.stoppedDir("new."+now, "new")
+			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
+			f.stoppedDir("acc1", "acc1")
+			f.stoppedDir("dbl1", "")
+			f.stoppedDir("other.1700000000", "else")
+			outside := t.TempDir()
+			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
+			store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"})
+			os.Symlink(outside, f.e.Home.Path("tasks", ".done", "link.1700000000"))
+			old := time.Unix(1700000000, 0)
+			os.Chtimes(f.e.Home.Path("tasks", ".done", "acc1"), old, old)
+			gone, err := GC(f.e, tc.older, tc.dry)
+			want(t, err, tc.err)
+			if !slices.Equal(gone, tc.gone) {
+				t.Fatalf("removed %v, want %v", gone, tc.gone)
+			}
+			ents, _ := os.ReadDir(f.e.Home.Path("tasks", ".done"))
+			var left []string
+			for _, d := range ents {
+				left = append(left, d.Name())
+			}
+			for _, name := range []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000"} {
+				if slices.Contains(left, name) == (slices.Contains(tc.gone, name) && !tc.dry) {
+					t.Errorf("%s left %v after removing %v", name, left, gone)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+				t.Fatalf("gc followed the link: %v", err)
+			}
+		})
+	}
+}
+
+// goneHost resolves only the panes in live; every other tag has no pane.
+type goneHost struct {
+	*fakeHost
+	live map[string]bool
+}
+
+func (g goneHost) PanePID(tag string) (int, error) {
+	if !g.live[tag] {
+		return 0, errors.New("pane not found")
+	}
+	return 1, nil
+}
+
+// beat writes the watch.beat of a watcher in state st; a dead one writes none.
+func beat(f *fixture, st pane.State) {
+	f.t.Helper()
+	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	if st != pane.Dead {
+		store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
+	}
+	probe = func(int) (pane.Ident, error) {
+		return id, map[bool]error{true: errors.New("ps failed")}[st == pane.Unknown]
+	}
+}
+
+// TestWatcherState: doctor reads the watcher from watch.beat by process identity, without
+// watch.lock.
+func TestWatcherState(t *testing.T) {
+	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	for _, tc := range []struct {
+		name  string
+		beat  string
+		got   pane.Ident
+		err   error
+		state pane.State
+	}{
+		{"no beat", "", id, nil, pane.Dead},
+		{"beat of a live watcher", "ok", id, nil, pane.Alive},
+		{"watcher process gone", "ok", id, pane.ErrNoProcess, pane.Dead},
+		{"pid reused by a later process", "ok", pane.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, pane.Dead},
+		{"pid reused by another program", "ok", pane.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, pane.Dead},
+		{"process table unreadable", "ok", id, errors.New("ps failed"), pane.Unknown},
+		{"beat unreadable", "ident: [\n", id, nil, pane.Unknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.beat == "ok" {
+				store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
+			} else if tc.beat != "" {
+				os.WriteFile(f.e.Home.Path("watch.beat"), []byte(tc.beat), 0o600)
+			}
+			probe = func(int) (pane.Ident, error) { return tc.got, tc.err }
+			if got := watcher(f.e.Home); got != tc.state {
+				t.Fatalf("state %v, want %v", got, tc.state)
+			}
+			if _, err := os.Lstat(f.e.Home.Path("watch.lock")); err == nil {
+				t.Fatal("doctor created watch.lock")
+			}
+		})
+	}
+}
+
+// TestDiagnose holds each stuck state doctor reports and the nearest state it does not.
+func TestDiagnose(t *testing.T) {
+	sha := "1111111111111111111111111111111111111111"
+	req := func(result string) func(f *fixture) {
+		return func(f *fixture) {
+			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "req", "00000000-0000-4000-8000-000000000000.yaml")
+			os.MkdirAll(filepath.Dir(p), 0o700)
+			store.WriteYAML(p, map[string]string{"request": "kind: spawn\n", "result": result})
+		}
+	}
+	round := func(age time.Duration) func(f *fixture) {
+		return func(f *fixture) {
+			p := f.e.Home.Path("tasks", "t1", "round")
+			os.WriteFile(p, []byte("1 "+sha+" open\n"), 0o600)
+			os.Chtimes(p, time.Now().Add(-age), time.Now().Add(-age))
+		}
+	}
+	retired := func(f *fixture) {
+		tk, _ := Load(f.e, "t1")
+		tk.Dynamic = map[string]int{"soldier-2": 1}
+		tk.save()
+		os.MkdirAll(tk.seatDir("soldier-2"), 0o700)
+		store.WriteYAML(tk.seatDir("soldier-2", "seat.yaml"), Seat{Role: "soldier", Retired: true})
+	}
+	for _, tc := range []struct {
+		name    string
+		watcher pane.State
+		setup   func(f *fixture)
+		live    []string
+		want    []string
+	}{
+		{"watcher runs", pane.Alive, nil, nil, nil},
+		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
+		{"watcher state unknown", pane.Unknown, nil, nil, nil},
+		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
+			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}},
+		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = pane.Dead
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
+		}, nil, nil},
+		{"seat exited at an attention code", pane.Alive, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = pane.Dead
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("soldier-1")
+			s.Attention = "trust_gate"
+			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+		}, nil, nil},
+		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
+			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
+		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
+		{"pane of a stopped task", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
+			[]string{"orphan_pane: a pane is tagged t0/soldier-1, but task t0 is stopped -> fake-attach t0/soldier-1, then close the pane"}},
+		{"stopped task, pane gone", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
+		{"pane of a retired seat", pane.Alive, retired, []string{"t1/soldier-2"},
+			[]string{"orphan_pane: a pane is tagged t1/soldier-2, but seat t1/soldier-2 is retired -> fake-attach t1/soldier-2, then close the pane"}},
+		{"retired seat, pane gone", pane.Alive, retired, nil, nil},
+		{"consumed request without a result", pane.Dead, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1",
+			"unanswered_request: request %h/tasks/t1/seats/soldier-1/req/00000000-0000-4000-8000-000000000000.yaml was consumed and has no result -> munsu start t1"}},
+		{"consumed request with a result", pane.Dead, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
+		{"round past review_timeout", pane.Dead, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1",
+			"round_timeout: round 1 of task t1 is open past review_timeout 45m0s -> munsu start t1"}},
+		{"round within review_timeout", pane.Dead, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.mustStart("t1")
+			beat(f, tc.watcher)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			live := map[string]bool{}
+			for _, tag := range tc.live {
+				live[tag] = true
+			}
+			f.e.Host = func(string) (pane.Host, error) { return goneHost{f.host, live}, nil }
+			fs, err := Diagnose(f.e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var got []string
+			for _, x := range fs {
+				got = append(got, fmt.Sprintf("%s: %s -> %s", x.Kind, x.Detail, x.Next))
+			}
+			var want []string
+			for _, w := range tc.want {
+				want = append(want, strings.ReplaceAll(w, "%h", f.e.Home.Root))
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("findings\n%q\nwant\n%q", got, want)
+			}
+		})
+	}
+}
+
+// TestLoadAvgReadsHost reads this host's load the way max_load does: /proc/loadavg on linux,
+// sysctl vm.loadavg on darwin.
+func TestLoadAvgReadsHost(t *testing.T) {
+	if l, err := loadAvg(); err != nil || l < 0 {
+		t.Fatalf("load %v: %v", l, err)
+	}
+}

@@ -35,7 +35,7 @@ type fakeHost struct {
 	fail     string // a tag whose spawn fails
 }
 
-func (h *fakeHost) Spawn(tag, cwd string, argv []string) error {
+func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	if tag == h.fail {
 		return fmt.Errorf("spawn of %s failed", tag)
 	}
@@ -855,6 +855,127 @@ func TestRoute(t *testing.T) {
 	}
 }
 
+// TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
+// dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
+// The lead's own mail is never held.
+func TestMailCap(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	send := func(e task.Env, to string, n int) {
+		for range n {
+			if _, err := task.Send(e, to, []byte("x"), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.w.files()
+	}
+	held := func() int {
+		ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "held"))
+		return len(ents)
+	}
+	notices := func() []string {
+		return slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "held_") })
+	}
+	soldier := f.seatEnv("t1", "soldier-1")
+	send(soldier, "lead", mailCap+2)
+	send(f.e, "t1/soldier-1", mailCap+2)
+	send(soldier, "lead", 1)
+	if n := notices(); len(f.inbox("t1", "lead")) != mailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != mailCap+2 {
+		t.Fatalf("lead %v, held %d, soldier %v", f.inbox("t1", "lead"), held(), f.inbox("t1", "soldier-1"))
+	}
+	f.notice("t1", notices()[0], []string{"t1/soldier-1 sent over 10 messages in a minute", f.path("t1", "seats", "soldier-1", "held"), "munsu release t1/soldier-1"}, nil)
+	if n, err := task.Release(f.e, "t1/soldier-1"); n != 3 || err != nil {
+		t.Fatalf("released %d: %v", n, err)
+	}
+	f.w.files()
+	if len(f.inbox("t1", "lead")) != mailCap+4 || held() != 0 {
+		t.Fatalf("after release: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+	f.clock = f.clock.Add(time.Minute)
+	send(soldier, "lead", 1)
+	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
+		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+}
+
+// TestChildHeld: a child task's held notice climbs to the root lead, who can release it,
+// past the parent seats that lead it.
+func TestChildHeld(t *testing.T) {
+	f := newFixture(t)
+	f.child()
+	for range mailCap + 1 {
+		if _, err := task.Send(f.seatEnv("gk", "soldier-1"), "lead", []byte("x"), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.w.files()
+	held := func(id, s string) []string {
+		ents, _ := os.ReadDir(f.path(id, "seats", s, "inbox"))
+		var n []string
+		for _, d := range ents {
+			if strings.HasPrefix(d.Name(), "held_") {
+				n = append(n, d.Name())
+			}
+		}
+		return n
+	}
+	if root, kid, boss := held("boss", "lead"), held("kid", "soldier-1"), held("boss", "captain-1"); len(root) != 1 || len(kid) != 0 || len(boss) != 0 {
+		t.Fatalf("held notices: root lead %v, kid/soldier-1 %v, boss/captain-1 %v", root, kid, boss)
+	}
+	f.notice("boss", held("boss", "lead")[0], []string{"munsu release gk/soldier-1"}, nil)
+}
+
+// TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
+// ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
+// escalates its mail at once (§6).
+func TestHoldMode(t *testing.T) {
+	for _, tc := range []struct {
+		row, undelivered string
+		end              func(f *fixture)
+	}{
+		{"live", "", func(*fixture) {}},
+		{"dead", "its pane is gone", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
+		{"retired", "it is retired", func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.Retired = true
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
+				t.Fatal(err)
+			}
+			tc.end(f)
+			if tc.undelivered != "" {
+				f.w.files()
+				if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 0 {
+					t.Fatalf("lead %v, rings %v", n, f.host.rings)
+				}
+				f.notice("t1", f.inbox("t1", "lead")[0], []string{tc.undelivered}, nil)
+				return
+			}
+			for range 10 {
+				f.w.files()
+				f.clock = f.clock.Add(reRing)
+			}
+			if len(f.host.rings) != 0 || len(f.inbox("t1", "lead")) != 0 {
+				t.Fatalf("held: rings %v, lead %v", f.host.rings, f.inbox("t1", "lead"))
+			}
+			if err := task.Hold(f.e, "t1/soldier-1", false); err != nil {
+				t.Fatal(err)
+			}
+			f.w.files()
+			if len(f.host.rings) != 1 {
+				t.Fatalf("unheld: rings %v", f.host.rings)
+			}
+		})
+	}
+}
+
 // TestChildRoute: a seat acting as a child's lead reaches only that child's writers, never a
 // task it does not lead; a child's mail to lead lands in the parent seat's inbox.
 func TestChildRoute(t *testing.T) {
@@ -1478,6 +1599,8 @@ func TestNoticeHook(t *testing.T) {
 		{"exit to a seat runs none", func() { f.w.notice(seat, key("exit", "t1", "x", 1), "x") }, 1},
 		{"decide through toLead runs", func() { f.w.toLead(tk, key("decide", "t1", 1), "PASS") }, 2},
 		{"undelivered to the pane lead runs", func() { f.w.notice(lead, key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
+		{"held to the pane lead runs", func() { f.w.notice(lead, key("held", "t1", "soldier-1", "m"), "x") }, 4},
+		{"held to a seat runs none", func() { f.w.notice(seat, key("held", "t1", "x", "m"), "x") }, 4},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {

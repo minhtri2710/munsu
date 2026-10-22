@@ -35,7 +35,7 @@ func TestHerdrLive(t *testing.T) {
 	const a, b = "live/a", "live/b"
 	spawn := func(tag, script string) pane.Ident {
 		t.Helper()
-		if err := host.Spawn(tag, r.root, []string{"sh", "-c", script + "; exec sleep 60"}); err != nil {
+		if err := host.Spawn(tag, r.root, "", []string{"sh", "-c", script + "; exec sleep 60"}); err != nil {
 			t.Fatal(err)
 		}
 		var id pane.Ident

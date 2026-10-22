@@ -20,16 +20,25 @@ import (
 const unconfinedLine = "unconfined seat present: isolation guarantees void for the whole home"
 
 func (a *app) lsCmd() *cobra.Command {
-	return &cobra.Command{Use: "ls [<id>[/<seat>]] [--json]", Short: "Show tasks, seats, rounds and a seat's screen", Args: args(0, 1),
+	var tr bool
+	c := &cobra.Command{Use: "ls [<id>[/<seat>]] [--json] [--transcript]", Short: "Show tasks, seats, rounds and a seat's screen or transcript", Args: args(0, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
+			if tr && seat == "" {
+				return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
+			}
 			s, err := a.snapshot(id, seat)
+			if err == nil && tr {
+				s.Screen, err = transcript(a.e.Home, id, seat)
+			}
 			if err != nil {
 				return err
 			}
 			a.emit(s, func(w io.Writer) { a.render(w, s) })
 			return nil
 		}}
+	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's whole transcript instead of its screen")
+	return c
 }
 
 // snapshot reads every live task, or one, and with seat that seat's screen. Unconfined is
@@ -81,6 +90,9 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced,
 			Unacked: unacked(dir("seats", d.Name(), "inbox"), dir("seats", d.Name(), "rw", "ack")), State: "dead"}
 		_, sv.Dynamic = t.Dynamic[d.Name()]
+		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
+		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
+		sv.Hold, sv.Held = err == nil, len(held)
 		var id pane.Ident
 		switch {
 		case st.Retired:

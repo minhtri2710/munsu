@@ -62,10 +62,10 @@ func (h *simHost) Read(tag string, n int) ([]string, error) {
 	return h.fakeHost.Read(tag, n)
 }
 
-func (h *simHost) Spawn(tag, cwd string, argv []string) error {
+func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.fakeHost.Spawn(tag, cwd, argv)
+	return h.fakeHost.Spawn(tag, cwd, transcript, argv)
 }
 
 func (h *simHost) Kill(tag string, id pane.Ident) error {
