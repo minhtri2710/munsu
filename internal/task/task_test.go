@@ -65,6 +65,8 @@ func (f *fakeHost) Read(string, int) ([]string, error) {
 }
 func (f *fakeHost) Ring(string) error                    { return nil }
 func (f *fakeHost) Notify(string, string) error          { return nil }
+func (f *fakeHost) Report(string, string, string) error  { return nil }
+func (f *fakeHost) ReportNeeds(string) error             { return nil }
 func (f *fakeHost) Attach(string) error                  { return nil }
 func (f *fakeHost) AttachCmd(tag string) (string, error) { return "fake-attach " + tag, nil }
 func (f *fakeHost) Kill(tag string, id pane.Ident) error {

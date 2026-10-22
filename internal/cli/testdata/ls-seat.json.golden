@@ -17,7 +17,13 @@
           "fenced": false,
           "dynamic": false,
           "hold": false,
-          "held": 1
+          "held": 1,
+          "status": "tests red",
+          "percent": 40,
+          "next": [
+            "Merge the PR",
+            "Fix lint"
+          ]
         }
       ],
       "rounds": [

@@ -1,7 +1,7 @@
  munsu   needs you 1  unconfined seat  2 tasks  ● 2 alive  ✕ 1 dead  3 unacked
 ┏━ Seats 1/3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓╭─ Screen fix.login/soldier-1 ─────────────────────────────────────╮
 ┃ fix.login  solo  munsu  general lead:%1 (1 unacked)                            ┃│ $ go test ./...                                                  │
-┃ ├── ⠋ soldier-1  soldier  claude  fence strict  silent in 17m40s               ┃│ ok  fix.login/soldier-1                                          │
+┃ ├── ⠋ soldier-1  soldier  claude  fence strict  silent in 17m40s  40%  writin… ┃│ ok  fix.login/soldier-1                                          │
 ┃ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  fe… ┃│                                                                  │
 ┃ ├── round 1  0123456789ab  FAIL                                                ┃│                                                                  │
 ┃ │   └── reviewer-1.r1 FAIL: tests missing                                      ┃│                                                                  │
@@ -27,6 +27,6 @@
 ╭─ Notices ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ fix.login: attention_fix.login_reviewer-1.r1                                                                                                       │
 ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-j/k       move             ⏎ attach    r review     e events pane
-pgup/pgdn scroll screen    s send      R restart    n notices pane
-q         quit             x stop      / filter
+j/k       move             ⏎   attach       r review     / filter
+pgup/pgdn scroll screen    s   send         R restart    e events pane
+q         quit             1-9 send next    x stop       n notices pane

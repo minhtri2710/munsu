@@ -97,6 +97,8 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
 		sv.Hold, sv.Held = err == nil, len(held)
+		status := task.ReadStatus(a.e.Home, t.ID, d.Name())
+		sv.Status, sv.Percent, sv.Next = status.Text, status.Percent, task.NextLines(task.LatestBody(a.e.Home, t.ID, d.Name()))
 		var id pane.Ident
 		switch {
 		case st.Retired:

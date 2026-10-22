@@ -1,0 +1,29 @@
+package task
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestNextLines(t *testing.T) {
+	var many []string
+	for i := range 11 {
+		many = append(many, fmt.Sprintf("- step %d", i+1))
+	}
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"markers go, any number", "## Next\n- a\n* b\n10. c\n1.5 kept\n\n  d  \n", []string{"a", "b", "c", "1.5 kept", "d"}},
+		{"a later heading ends it", "## Next\n- a\n### more\n- b\n## Remember\n- c\n", []string{"a"}},
+		{"no section, no lines", "## Nextish\n- a\n", nil},
+		{"control bytes are stripped", "## Next\n- \x1b[31mred\x1b[0m\r\n", []string{"red"}},
+		{"nine at most", "## Next\n" + strings.Join(many, "\n"), []string{"step 1", "step 2", "step 3", "step 4", "step 5", "step 6", "step 7", "step 8", "step 9"}},
+	} {
+		if got := NextLines(tc.body); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}

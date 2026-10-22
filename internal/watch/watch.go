@@ -52,13 +52,14 @@ type watcher struct {
 	backs  map[string]*backoff
 	seen   map[string]*seen
 	sent   map[string][]time.Time // each seat's capped sends in the last minute
+	shown  map[string]string      // each sidebar value last sent
 	later  []func()
 	hooks  sync.WaitGroup
 }
 
 func newWatcher(e task.Env) *watcher {
 	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]bool{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}}
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{}}
 }
 
 // beat is watch.beat: the watcher's identity, binary version and last heartbeat.
@@ -336,16 +337,32 @@ func (w *watcher) notice(b box, k, text string) {
 }
 
 // remote runs the notice hooks for a notice the Human must act on, once, when it is first
-// linked into the pane lead's inbox. They run off the watcher goroutine, so they log with
-// log.Print; they fail open and are never replayed (§9).
+// linked into the pane lead's inbox. The key names the task the notice is about, which a
+// held or undelivered notice climbs from, and the seat when the kind is a seat's. They run
+// off the watcher goroutine, so they log with log.Print; they fail open and are never
+// replayed (§9).
 func (w *watcher) remote(t *task.Task, k, text string) {
-	kind, _, _ := strings.Cut(k, "_")
+	kind, rest, _ := strings.Cut(k, "_")
 	active := w.e.Plugins.Active(t.Project)
 	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered", "held"}, kind) {
 		return
 	}
+	id, rest, _ := strings.Cut(rest, "_")
+	about, err := t, error(nil)
+	if id != t.ID {
+		about, err = task.Load(w.e, id)
+	}
+	seat := ""
+	if err == nil && !slices.Contains([]string{"decide", "stalled", "council"}, kind) {
+		seat, _, _ = strings.Cut(rest, "_")
+		_, err = about.Layout.SeatRole(seat)
+	}
+	if err != nil {
+		w.log(fmt.Sprintf("notice %s: no hook runs: %v", k, err))
+		return
+	}
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
-		Context: map[string]string{"task": t.ID, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
+		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
 	w.hooks.Go(func() {
 		for _, r := range w.e.Plugins.Run(context.Background(), active, c) {
 			if r.Failed != nil {

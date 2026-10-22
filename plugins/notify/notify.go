@@ -1,5 +1,5 @@
 // Package notify is the built-in notify plugin (docs/plugins/notify.md): it tells the Human
-// about a notice on the desktop, through an ntfy topic, or both.
+// about a notice on the desktop, through an ntfy topic, or both, unless muted.
 package notify
 
 import (
@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 )
 
@@ -37,14 +38,19 @@ var (
 type config struct {
 	Desktop bool   `json:"desktop"`
 	Ntfy    string `json:"ntfy"`
+	Mute    bool   `json:"mute"`
 }
 
-// call reads only ids from the context: the notice text under seat_text never leaves the
+// call reads only names from the context: the notice text under seat_text never leaves the
 // machine.
 type call struct {
-	Context struct{ Task, Kind, Key string } `json:"context"`
-	Config  config                           `json:"config"`
+	Context struct{ Task, Project, Seat, Kind, Key string } `json:"context"`
+	Config  config                                          `json:"config"`
 }
+
+// needsYou are the notice kinds only the Human can clear: a seat's attention code, and mail
+// the cap holds until munsu release. Only these make a sound.
+var needsYou = []string{"attention", "held"}
 
 // Main answers munsu plugin-run notify hook notice|doctor, with the call on in. A notice
 // that fails exits non-zero, which the watcher logs. doctor checks the config locally and
@@ -57,15 +63,26 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 	if err := json.NewDecoder(in).Decode(&c); err != nil {
 		return err
 	}
-	argv, req, err := channels(c.Config, "munsu "+c.Context.Task+": "+c.Context.Kind, "notice "+c.Context.Key+"; run munsu inbox")
+	about := c.Context.Task
+	if c.Context.Seat != "" {
+		about += "/" + c.Context.Seat
+	}
+	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", slices.Contains(needsYou, c.Context.Kind))
 	if args[1] == "doctor" {
 		if err != nil {
 			return json.NewEncoder(out).Encode(map[string]any{"refuse": err.Error() + "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"})
 		}
-		return json.NewEncoder(out).Encode(map[string]any{"ok": true, "checks": []string{"each configured channel is usable; nothing was sent"}})
+		checks := []string{"each configured channel is usable; nothing was sent"}
+		if c.Config.Mute {
+			checks = append(checks, "muted: notices send nothing")
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"ok": true, "checks": checks})
 	}
 	if err != nil {
 		return err
+	}
+	if c.Config.Mute {
+		return json.NewEncoder(out).Encode(map[string]any{"ok": true})
 	}
 	var errs []error
 	if argv != nil {
@@ -81,33 +98,42 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 }
 
 // channels checks the config without sending anything, and returns the desktop argv and the
-// ntfy request a notice runs.
-func channels(c config, title, body string) (argv []string, req *http.Request, err error) {
+// ntfy request a notice runs, each with a sound only when sound is set.
+func channels(c config, title, body string, sound bool) (argv []string, req *http.Request, err error) {
 	if !c.Desktop && c.Ntfy == "" {
 		return nil, nil, errors.New("notify sets neither desktop: true nor ntfy: <topic URL>")
 	}
 	var derr, nerr error
 	if c.Desktop {
-		argv, derr = desktop(title, body)
+		argv, derr = desktop(title, body, sound)
 	}
 	if c.Ntfy != "" {
-		req, nerr = ntfy(c.Ntfy, title, body)
+		req, nerr = ntfy(c.Ntfy, title, body, sound)
 	}
 	return argv, req, errors.Join(derr, nerr)
 }
 
-func desktop(title, body string) ([]string, error) {
+func desktop(title, body string, sound bool) ([]string, error) {
 	if goos == "darwin" {
 		p, err := lookPath("/usr/bin/osascript")
-		return []string{p, "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, body}, err
+		show := "display notification (item 2 of argv) with title (item 1 of argv)"
+		if sound {
+			show += ` sound name "Glass"`
+		}
+		return []string{p, "-e", "on run argv", "-e", show, "-e", "end run", title, body}, err
 	}
 	p, err := lookPath("notify-send")
-	return []string{p, "--", title, body}, err
+	hint := "--hint=boolean:suppress-sound:true"
+	if sound {
+		hint = "--hint=string:sound-name:message-new-instant"
+	}
+	return []string{p, hint, "--", title, body}, err
 }
 
 // ntfy builds the POST to the topic URL, with the token from ~/.munsu/secrets/notify/ntfy-token
-// when it exists. Errors never carry the URL: the topic name is the secret on a public server.
-func ntfy(topic, title, body string) (*http.Request, error) {
+// when it exists. Priority low is ntfy's silent one. Errors never carry the URL: the topic
+// name is the secret on a public server.
+func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 	u, err := url.Parse(topic)
 	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
 		return nil, errors.New("ntfy is not an http or https topic URL")
@@ -137,6 +163,7 @@ func ntfy(topic, title, body string) (*http.Request, error) {
 		return nil, errors.New("ntfy is not a valid topic URL")
 	}
 	req.Header.Set("Title", title)
+	req.Header.Set("Priority", map[bool]string{true: "high", false: "low"}[sound])
 	if tok != "" {
 		req.Header.Set("Authorization", "Bearer "+tok)
 	}

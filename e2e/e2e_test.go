@@ -25,12 +25,14 @@ import (
 // binaries and the pane server's state, so ending a root ends everything its test made.
 const runs = "/tmp/munsu-v2-e2e"
 
-var built string
+// herdrEnv is HERDR_ENV as the run started, before run scrubs it.
+var built, herdrEnv string
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 2 && os.Args[1] == "hook" {
 		os.Exit(fakePlugin())
 	}
+	herdrEnv = os.Getenv("HERDR_ENV")
 	code, err := run(m)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "e2e:", err)
@@ -39,7 +41,28 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
+// hostVar names kv's variable and says whether it aims pane calls at the Human's own
+// server or panes.
+func hostVar(kv string) (string, bool) {
+	k, _, _ := strings.Cut(kv, "=")
+	return k, strings.HasPrefix(k, "HERDR_") || slices.Contains([]string{"TMUX", "TMUX_PANE", "NO_COLOR"}, k)
+}
+
 func run(m *testing.M) (int, error) {
+	for _, kv := range os.Environ() {
+		if k, ok := hostVar(kv); ok {
+			os.Unsetenv(k)
+		}
+	}
+	var left []string
+	for _, kv := range os.Environ() {
+		if k, ok := hostVar(kv); ok {
+			left = append(left, k)
+		}
+	}
+	if len(left) > 0 {
+		return 0, fmt.Errorf("refusing to run: still set after the scrub: %s", strings.Join(left, " "))
+	}
 	if err := os.MkdirAll(runs, 0o700); err != nil {
 		return 0, err
 	}
@@ -221,7 +244,7 @@ func hosts(t *testing.T, f func(*testing.T, *rig)) {
 // is claimed (see verdict).
 func present(t *testing.T, h string) {
 	_, err := exec.LookPath(h)
-	why, fail := verdict(h, err == nil, os.Getenv("E2E_HOSTS"), os.Getenv("HERDR_ENV"))
+	why, fail := verdict(h, err == nil, os.Getenv("E2E_HOSTS"), herdrEnv)
 	if fail {
 		t.Fatalf("%s is claimed, but %s", h, why)
 	}

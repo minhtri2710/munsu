@@ -13,19 +13,37 @@ carries no pin.
 
 **Config,** under `projects.<P>.plugin_keys.notify` in `~/.munsu/config.yaml`:
 - `desktop: true`;
-- `ntfy: <topic URL>`, http or https.
+- `ntfy: <topic URL>`, http or https;
+- `mute: true`, optional: every `notice` sends nothing and succeeds, until the Human removes
+  it. The channels are still checked, and `doctor` says the plugin is muted.
+  *Borrowed from herdr-projects `src/notify.rs:1-3` (`origin/legacy`), where `mute` silences all
+  but munsu's own errors; this plugin sends no errors, so it silences everything.*
 
-At least one is set. An optional ntfy access token lives in
+At least one of `desktop` and `ntfy` is set. An optional ntfy access token lives in
 `~/.munsu/secrets/notify/ntfy-token`, mode 0600, and is sent as `Authorization: Bearer`.
 
-**`notice`** gets the task, kind, key and the notice text under `seat_text` (§9). The text
-holds seat screens and repo content, so no notice text leaves the machine: the plugin never
-reads `seat_text`, and both channels carry only the title `munsu <task>: <kind>` and the body
+**`notice`** gets the task, project, seat, kind, key and the notice text under `seat_text`
+(§9). The text holds seat screens and repo content, so no notice text leaves the machine: the
+plugin never reads `seat_text`, and both channels carry only the title
+`<project> · <task>/<seat>`, or `<project> · <task>` for a notice with no seat, and the body
 `notice <key>; run munsu inbox` (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+
+**Sound.** Only a notice the Human alone can clear makes a sound (words: §12, "nếu cái gì tốt
+thì cứ thêm"):
+- `attention`: a seat shows an attention code, which the Human answers at the seat (§7);
+- `held`: the mail cap holds a seat's messages until the Human runs `munsu release` (§6).
+
+`exit`, `silent`, `decide`, `stalled`, `council` and `undelivered` are the lead's to act on
+and stay silent.
+*Borrowed from herdr-projects `src/notify.rs:7-15` (`origin/legacy`): a sound only when the user
+is needed.*
 - **Desktop:** on darwin `/usr/bin/osascript` runs a constant `on run argv` script that reads
-  both as argv items; on linux, `notify-send -- <title> <body>` from the filtered `PATH`.
-- **ntfy:** a POST with the body and a `Title` header. A non-2xx answer fails, and a
-  redirect is never followed, so the token never reaches an http URL.
+  both as argv items, with `sound name "Glass"` for a sound; on linux,
+  `notify-send <hint> -- <title> <body>` from the filtered `PATH`, where the hint is the
+  `sound-name` `message-new-instant` for a sound and `suppress-sound` otherwise.
+- **ntfy:** a POST with the body, a `Title` header, and `Priority: high` for a sound or
+  `low`, ntfy's silent priority, otherwise. A non-2xx answer fails, and a redirect is never
+  followed, so the token never reaches an http URL.
 - A failure exits non-zero, which the watcher logs; the hook fails open and is never
   replayed. Errors never carry the topic URL, which is the secret on a public server.
 
@@ -45,3 +63,5 @@ readable by anyone who knows the topic's name.
 **Words records.**
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
   the `notify` plugin, its channels, and its `doctor` and `notice` refusals.
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
+  the title with project and seat, the sound only for `attention` and `held`, and `mute`.

@@ -66,8 +66,13 @@ func token(t *testing.T, tok string, mode os.FileMode) {
 const marker = "SEAT-MARKER-7f3a"
 
 func hook(t *testing.T, hook, config string) (string, error) {
+	return about(t, hook, "exit", "soldier-1", config)
+}
+
+// about runs hook for a notice of kind about seat of task t1 in project p.
+func about(t *testing.T, hook, kind, seat, config string) (string, error) {
 	var out strings.Builder
-	in := `{"v":1,"hook":"` + hook + `","context":{"task":"t1","kind":"exit","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
+	in := `{"v":1,"hook":"` + hook + `","context":{"task":"t1","project":"p","seat":"` + seat + `","kind":"` + kind + `","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
 	err := Main([]string{"hook", hook}, strings.NewReader(in), &out)
 	return strings.TrimSpace(out.String()), err
 }
@@ -80,8 +85,8 @@ func TestDesktopArgv(t *testing.T) {
 		platform string
 		want     []string
 	}{
-		{"darwin", append(append([]string{"/usr/bin/osascript"}, script...), "munsu t1: exit", "notice exit_t1_soldier-1_1; run munsu inbox")},
-		{"linux", []string{"/usr/bin/notify-send", "--", "munsu t1: exit", "notice exit_t1_soldier-1_1; run munsu inbox"}},
+		{"darwin", append(append([]string{"/usr/bin/osascript"}, script...), "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox")},
+		{"linux", []string{"/usr/bin/notify-send", "--hint=boolean:suppress-sound:true", "--", "p · t1/soldier-1", "notice exit_t1_soldier-1_1; run munsu inbox"}},
 	} {
 		f := setup(t, tc.platform, true)
 		if out, err := hook(t, "notice", `{"desktop":true}`); err != nil || out != `{"ok":true}` {
@@ -101,7 +106,7 @@ func TestNtfy(t *testing.T) {
 		t.Fatalf("%q %v", out, err)
 	}
 	r := f.reqs[0]
-	if r.Method != "POST" || r.URL.String() != "https://ntfy.example/topic" || r.Header.Get("Title") != "munsu t1: exit" ||
+	if r.Method != "POST" || r.URL.String() != "https://ntfy.example/topic" || r.Header.Get("Title") != "p · t1/soldier-1" ||
 		r.Header.Get("Authorization") != "Bearer tk_secret" || f.body[0] != "notice exit_t1_soldier-1_1; run munsu inbox" || len(f.argv) != 0 {
 		t.Fatalf("%s %s %v body %q, argv %q", r.Method, r.URL, r.Header, f.body[0], f.argv)
 	}
@@ -121,6 +126,60 @@ func TestNtfy(t *testing.T) {
 	out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
 	if err == nil || out != "" || strings.Contains(err.Error(), "topic") || !strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("a failed push: %q %v", out, err)
+	}
+}
+
+// Only a notice the Human alone can clear makes a sound, on every channel; a notice with no
+// seat names its task.
+func TestSound(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, seat, title, darwin, linux, priority string
+	}{
+		{"attention sounds", "attention", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
+		{"held sounds", "held", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
+		{"exit is silent", "exit", "soldier-1", "p · t1/soldier-1", "", "--hint=boolean:suppress-sound:true", "low"},
+		{"decide is silent and names the task", "decide", "", "p · t1", "", "--hint=boolean:suppress-sound:true", "low"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, platform := range []string{"darwin", "linux"} {
+				f := setup(t, platform, true)
+				if out, err := about(t, "notice", tc.kind, tc.seat, `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+					t.Fatalf("%s: %q %v", platform, out, err)
+				}
+				want := []string{"/usr/bin/notify-send", tc.linux, "--", tc.title}
+				if platform == "darwin" {
+					want = []string{"/usr/bin/osascript", "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)" + tc.darwin, "-e", "end run", tc.title}
+				}
+				if len(f.argv) != 1 || !slices.Equal(f.argv[0][:len(want)], want) || f.reqs[0].Header.Get("Priority") != tc.priority || f.reqs[0].Header.Get("Title") != tc.title {
+					t.Fatalf("%s: argv %q priority %q title %q", platform, f.argv, f.reqs[0].Header.Get("Priority"), f.reqs[0].Header.Get("Title"))
+				}
+			}
+		})
+	}
+}
+
+// mute sends nothing on any channel, and doctor says so.
+func TestMute(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+		sent         bool
+	}{
+		{"muted sends nothing", `{"desktop":true,"ntfy":"https://n.example/t","mute":true}`, false},
+		{"unmuted sends", `{"desktop":true,"ntfy":"https://n.example/t","mute":false}`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t, "darwin", true)
+			if out, err := about(t, "notice", "attention", "soldier-1", tc.config); err != nil || out != `{"ok":true}` {
+				t.Fatalf("%q %v", out, err)
+			}
+			if (len(f.argv) == 1 && len(f.reqs) == 1) != tc.sent || !tc.sent && (len(f.argv) != 0 || len(f.reqs) != 0) {
+				t.Fatalf("argv %q reqs %d", f.argv, len(f.reqs))
+			}
+			out, err := hook(t, "doctor", tc.config)
+			if err != nil || strings.Contains(out, "muted: notices send nothing") == tc.sent {
+				t.Fatalf("doctor %q %v", out, err)
+			}
+		})
 	}
 }
 

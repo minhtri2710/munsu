@@ -139,6 +139,9 @@ func (t *tmux) Ring(tag string) error {
 	return err
 }
 
+func (*tmux) Report(string, string, string) error { return nil }
+func (*tmux) ReportNeeds(string) error            { return nil }
+
 func (t *tmux) Notify(tag, text string) error {
 	p, err := t.resolve(tag)
 	if err != nil {

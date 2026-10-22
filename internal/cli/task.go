@@ -176,6 +176,26 @@ func (a *app) doneCmd() *cobra.Command {
 	return c
 }
 
+func (a *app) statusCmd() *cobra.Command {
+	var msg string
+	var pct int
+	c := &cobra.Command{Use: "status [-m TEXT] [--percent N]", Short: "Report your seat's progress in one line", Args: args(0, 0),
+		RunE: func(c *cobra.Command, _ []string) error {
+			var p *int
+			if c.Flags().Changed("percent") {
+				p = &pct
+			}
+			if err := task.Status(a.e, msg, p); err != nil {
+				return err
+			}
+			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, "status recorded; munsu ls shows it") })
+			return nil
+		}}
+	c.Flags().StringVarP(&msg, "message", "m", "", "what the seat is doing, one line")
+	c.Flags().IntVar(&pct, "percent", 0, "how far along, 0 to 100")
+	return c
+}
+
 func (a *app) reviewCmd() *cobra.Command {
 	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: args(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {

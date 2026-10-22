@@ -267,6 +267,35 @@ func (h *herdr) Notify(tag, text string) error {
 	return err
 }
 
+// herdrSource names munsu's metadata in herdr's sidebar.
+const herdrSource = "munsu"
+
+func (h *herdr) Report(tag, summary, progress string) error {
+	p, err := h.resolve(tag)
+	if err != nil {
+		return err
+	}
+	_, err = h.run(false, append(append([]string{"herdr", "pane", "report-metadata", p.PaneID, "--source", herdrSource}, token("summary", summary)...), token("progress", progress)...)...)
+	return err
+}
+
+// ReportNeeds writes only to the recorded workspace; with none there is nothing to show it on.
+func (h *herdr) ReportNeeds(text string) error {
+	ws, err := h.workspace()
+	if err != nil || ws == "" {
+		return err
+	}
+	_, err = h.run(false, append([]string{"herdr", "workspace", "report-metadata", ws, "--source", herdrSource}, token("summary", text)...)...)
+	return err
+}
+
+func token(name, value string) []string {
+	if value == "" {
+		return []string{"--clear-token", name}
+	}
+	return []string{"--token", name + "=" + value}
+}
+
 func (h *herdr) Kill(tag string, id Ident) error {
 	p, err := h.resolve(tag)
 	if errors.Is(err, errGone) {

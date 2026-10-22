@@ -1,6 +1,6 @@
 name: notify
 version: 1
 hooks: [notice, doctor]
-config: {desktop: bool, ntfy: string}
+config: {desktop: bool, ntfy: string, mute: bool}
 platforms: [darwin, linux]
 timeouts: {notice: 15s, doctor: 15s}
