@@ -304,6 +304,13 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
 		}, "t1", ""},
 		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for clone at level off; run munsu harness verify fake"},
+		{"role model on a harness with no model key", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
+		}, "t1", "role soldier: harness fake has no model key"},
+		{"role model on a harness with a model key", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"model: [--model, \"{model}\"]\n"), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
+		}, "t1", ""},
 	} {
 		for _, dry := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {

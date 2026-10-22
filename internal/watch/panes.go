@@ -115,7 +115,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn.closed = true
 	}
 	fi, ferr := os.Stat(w.path(t, "round"))
-	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked}); {
+	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Busy: busy == harness.Working}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
 	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):

@@ -237,6 +237,9 @@ watch: {silent_after: 20m, review_timeout: 45m}
 Role keys:
 - `harness`: one name, or a list cycled across `count`;
 - `args`: appended to the adapter's argv;
+- `model` and `effort`: plain tokens the adapter's `model` and `effort` keys put on its argv
+  as flags; munsu writes no harness config for them
+  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
 - `worktree`: overrides the project's provider;
 - `project_config: true`: writers only, and turns isolation off;
 - `hand_in: true`: the seat whose hand-ins open rounds;
@@ -288,6 +291,9 @@ role lists `<role>` in `can_spawn`.
   harness, and use only the core providers `clone` or `git-worktree`;
 - the graph has no cycles, and every seat fits in `max_seats`;
 - every harness is verified;
+- a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
+  of letters, digits and `._:/@[]-`, and every harness in its list has that adapter key
+  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
 - `council:` appears only on writer-less layouts;
 - standing layouts use only `access: none` roles. `can_start`, `can_manage` and `children:`
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
@@ -313,6 +319,10 @@ role lists `<role>` in `can_spawn`.
   no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
   lead starts a new task with the report as the brief.
+- `advisor`: `council` in `vote` mode with one `advisor` reader, so the lead gets one go or
+  no-go on a decision, PASS for "go ahead" and FAIL for "do not"
+  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+  *Borrowed from piggery `manifests/advisor.yaml` and `manifests/prompts/advisor/advisor.md`.*
 
 Review on a hand-in always uses the majority rule.
 
@@ -499,11 +509,16 @@ the same name. Every file needs a live pass on this machine before use.
 4. `deny_tools`
 5. `isolate.argv`
 6. `args`
-7. the role's `args`
-8. `prompt_arg`
+7. the adapter's `model` and `effort` keys, each only when the role sets it
+   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi")
+8. the role's `args`
+9. `prompt_arg`
 
-Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`) and
-`{asset:f}`; assets are written into `cfg/`. The floor is a fresh spawn with the brief plus a restart line.
+Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
+`{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A spawn whose role sets
+a `model` or `effort` the adapter has no key for is refused
+(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). The floor is a fresh spawn with the
+brief plus a restart line.
 `session_dir` is a path template that must hold a session file before a resume; only omp sets
 it.
 *Borrowed from openrig `domain/agent-app-presets.ts:44-53`.*
@@ -518,11 +533,14 @@ exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
 *Borrowed from piggery `internal/driver/local/claude.go:171-185`.*
 
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
-`login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found` and
-`model_unavailable`.
+`login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
+`model_unavailable` and `usage_limit`
+(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 - Markers match only in the bottom 12 lines. They match from spawn through the first poll that
   sees a hook state, ready match or ack, which still matches its own screen, and once more at
-  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại").
+  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại"). A spent quota shows
+  mid-session, so `usage_limit` markers also match on every later pane poll while the seat's
+  hook state is not busy (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 - Every code is `attention_required`: the lead gets the evidence, and the Human runs `attach`,
   then `restart`. munsu never restarts a seat on its own: an exit within 30s gets the `exit`
   notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)"), and
@@ -533,7 +551,9 @@ exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle`. A foreign `gen`,
 or missing data, reads as unknown, and unknown is never idle. Distinctive `ready:` markers
-are the fallback.
+are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API error ended, such as
+a spent quota; its hook writes `state=failed`, which reads as unknown
+(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 *Borrowed from firstmate `bin/fm-busy-lib.sh:1-60`.*
 
 **Verification.**
@@ -541,7 +561,7 @@ are the fallback.
   another version only warns.
 - `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
   provider and isolation level of the roles that list it in layout L, default the project's
-  layout, and refuses when no role lists it.
+  layout, with that role's `args`, `model` and `effort`, and refuses when no role lists it.
 - A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
   which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
   nhiễm đã chấp nhận (Recommended)").
@@ -568,6 +588,8 @@ isolate:
   argv: [--setting-sources, user, --strict-mcp-config, --mcp-config, "{asset:empty-mcp.json}"]
   plant: "{asset:claude-plant/}"
 args: [--settings, "{asset:claude-busy.json}"]
+model: [--model, "{model}"]
+effort: [--effort, "{effort}"]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
 composer: {border: "", pending: []}
@@ -575,13 +597,23 @@ attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
   session_not_found: ["No conversation found"]
+  usage_limit: ["You've hit your session limit", "You've hit your weekly limit",
+                "You've hit your Opus limit", "You've hit your Sonnet limit",
+                "You've hit your Fable limit", "You've hit your usage limit",
+                "You've hit your limit", "You're out of usage credits", "You're out of extra usage"]
 ```
+
+claude's `usage_limit` markers are its own limit lines, not its `You've hit your fast limit`
+notice, after which it goes on at standard speed.
 
 **pi** has the same shape:
 - `--session-id` for both session flags;
 - `--exclude-tools ask_user_question`;
 - isolate `--no-approve --no-mcp`;
-- busy state from `-e {asset:pi-busy.ts}`.
+- busy state from `-e {asset:pi-busy.ts}`;
+- `--model {model}` and `--thinking {effort}`;
+- `usage_limit` markers from the terminal quota errors its bundle prints, such as "You have hit
+  your ChatGPT usage limit" and `insufficient_quota`, never a rate limit it retries.
 
 **omp** has the same shape as pi:
 - sessions live in the seat's own dir: `session_new` is `--session-dir {cfg}/sessions`, and
@@ -606,9 +638,11 @@ attention:
   isolate stops only extensions, hooks, MCP, rules and tools.
 - busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes idle only when the agent will
   not continue.
-- no attention markers: with `--continue` omp never prints its session errors, and a broad
-  marker such as "not found." would match other errors and restart the seat fresh (words: §12,
-  "Bỏ cả hai (Recommended)").
+- `--model {model}` and `--thinking {effort}`.
+- only `usage_limit` markers, "You have hit your ChatGPT usage limit" and `insufficient_quota`
+  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). No other code has one: with
+  `--continue` omp never prints its session errors, and a broad marker such as "not found."
+  would match other errors and restart the seat fresh (words: §12, "Bỏ cả hai (Recommended)").
 
 **Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
 harness CLI, which reads the Human's own config from its default place (`~/.claude`,
@@ -626,13 +660,30 @@ answers it (words: §12, "S3: bấm tay từng seat").
 |---|---|---|---|
 | omp | `--auto-approve --cwd {cwd}`, `OMP_SKIP_SETUP=1` | `--no-extensions --no-skills --no-rules --config {asset:omp-isolate.yml}` | after a plant pass |
 | gemini | `-y`, `GEMINI_CLI_SYSTEM_SETTINGS_PATH={asset}` | `--skip-trust` | after a plant pass |
-| codex | `--dangerously-bypass-approvals-and-sandbox --disable hooks -c notify=[…]` | none yet | write-only |
+| codex | `--dangerously-bypass-approvals-and-sandbox --disable hooks -c notify=[…]` | none | write-only |
 | opencode | `OPENCODE_CONFIG_CONTENT={"permission":{"*":"allow"}}`, `--prompt` | none yet | write-only |
 | grok | `--always-approve` | none yet | write-only |
 | cursor-agent | `--trust --yolo --workspace {cwd}` (never `-w`) | none yet | write-only |
 
-The codex, gemini, opencode, grok and cursor-agent rows are open work, deferred past M3 (Human,
-2026-10-20): none of them ships a file yet.
+The gemini, opencode, grok and cursor-agent rows are open work, deferred past M3 (Human,
+2026-10-20): none of them ships a file yet. codex ships a file without a live pass, so `start`
+refuses it until the Human takes one
+(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"):
+- sessions: codex mints its own session id and takes no preset one, and resuming one needs
+  that id from codex's own state, which munsu never reads. Every codex spawn, a resume included,
+  is the floor.
+- busy state: `-c notify=["/bin/sh", "-c", …]` writes idle when a turn ends, through an inline
+  `/bin/sh`, never a file in `cfg/`. codex reports no turn start once hooks are off, so a seat
+  stays idle through its next turn: a ring may land mid-turn, and a hung turn is never `silent`.
+- the tools that start agents, apps and goals are off by `-c` (`agents.enabled=false`,
+  `features.apps=false`, `features.goals=false`), and `-c check_for_update_on_startup=false`
+  turns off the update modal.
+- `--model {model}` and `-c model_reasoning_effort="{effort}"`.
+- markers for `trust_gate`, `update_gate`, `login_required`, `model_unavailable` and
+  `usage_limit`.
+
+*Borrowed from piggery `internal/driver/local/profiles.go:53-54` and openrig
+`domain/native-resume-probe.ts:52-85,177-235,413-436`.*
 
 ## 8. Pane hosts and worktree providers
 
@@ -955,9 +1006,9 @@ Plugin budgets live in their own specs.
 
   M1 is accepted on a live kill-and-resume and a harness verify.
 - **M2.** `squad`, the councils, `scout`, `fleet` and dynamic spawning.
-- **M3.** omp with a live pass, and pi's `git` link (Human, 2026-10-20). codex, gemini,
-  opencode, grok, cursor-agent and linux are deferred and stay open, so `squad` keeps refusing
-  until a codex adapter lands.
+- **M3.** omp with a live pass, and pi's `git` link (Human, 2026-10-20). gemini, opencode,
+  grok, cursor-agent and linux are deferred and stay open. codex ships an adapter file without a
+  live pass, so `squad` keeps refusing until the Human takes codex's live pass.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
 - **M5.** First-party plugins, built from `plugins/github.md`, `plugins/fence-darwin.md` and
   `plugins/treehouse.md`.
@@ -1025,6 +1076,11 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)"`:
   a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
   an accepted exposure (§2, §7).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
+  the `usage_limit` code and its mid-session match, claude's `StopFailure` busy write and omp's
+  `usage_limit` markers (§7); the role keys `model` and `effort`, their adapter keys, argv place
+  and refusals (§4, §7); the unverified codex adapter (§7, §11); the `advisor` built-in layout
+  (§4).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
   and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.

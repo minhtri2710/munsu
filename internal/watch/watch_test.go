@@ -68,6 +68,7 @@ attention:
   trust_gate: ["TRUST?"]
   login_required: ["LOGIN?"]
   session_not_found: [NOSESSION]
+  usage_limit: [QUOTA]
 `
 
 const duo = `name: duo
@@ -1355,6 +1356,9 @@ func TestPanes(t *testing.T) {
 	hook := func(f *fixture) {
 		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle\n"), 0o600)
 	}
+	busy := func(f *fixture) {
+		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=busy\n"), 0o600)
+	}
 	ack := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
 			p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
@@ -1379,6 +1383,8 @@ func TestPanes(t *testing.T) {
 		{"ready marker, window closed by an earlier poll", func(*fixture) {}, []string{"READY"}, []string{"TRUST?"}, ""},
 		{"an earlier generation's ack keeps the window open", ack(time.Hour), []string{"working"}, []string{"TRUST?"}, "trust_gate"},
 		{"this generation's ack, window closed by an earlier poll", ack(0), []string{"working"}, []string{"TRUST?"}, ""},
+		{"usage_limit past the window while busy", busy, []string{"working"}, []string{"QUOTA"}, ""},
+		{"usage_limit past the window while not busy", hook, []string{"working"}, []string{"QUOTA"}, "usage_limit"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)

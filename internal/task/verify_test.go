@@ -22,6 +22,8 @@ version_cmd: [echo, "1.0"]
 command: [fakeagent]
 session_new: [--session, "{session}"]
 isolate: {argv: [--isolate], plant: "{asset:claude-plant/}"}
+model: [--model, "{model}"]
+effort: [--effort, "{effort}"]
 prompt_arg: ["{prompt}"]
 attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"]}
 `
@@ -29,7 +31,7 @@ attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please l
 // verifyLayouts mix fake with other, a harness verify never runs.
 var verifyLayouts = map[string]string{
 	"mixed": "name: mixed\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n" +
-		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\n",
+		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], model: m2, effort: high, prompt: reviewer.md}\n",
 	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
 	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
 	"chairx": "name: chairx\nroles:\n  advisor: {harness: fake, count: 1, access: read, worktree: git-worktree, prompt: advisor.md}\n" +
@@ -228,6 +230,9 @@ func TestVerify(t *testing.T) {
 			}
 			if x := f.execs["reviewer-1.r1"].argv; slices.Contains([]string{"mixed", "chairy"}, cmp.Or(tc.flag, tc.layout)) && !strings.Contains(strings.Join(x, " "), "--model m1") {
 				t.Fatalf("reviewer argv %q lacks its role's args", x)
+			}
+			if x := f.execs["reviewer-1.r1"].argv; cmp.Or(tc.flag, tc.layout) == "mixed" && !strings.Contains(strings.Join(x, " "), "--model m2 --effort high --model m1") {
+				t.Fatalf("reviewer argv %q lacks its role's model and effort", x)
 			}
 			v, _ := harness.LoadVerified(f.e.Home)
 			rows := 0

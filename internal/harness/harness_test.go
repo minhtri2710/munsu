@@ -1,10 +1,12 @@
 package harness
 
 import (
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -58,6 +60,12 @@ func TestArgvGolden(t *testing.T) {
 		}
 		return slices.Concat(out, []string{"-e", cfg + "/pi-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
 	}
+	codex := func(role ...string) []string {
+		return slices.Concat([]string{"codex", "--dangerously-bypass-approvals-and-sandbox",
+			"-c", "features.goals=false", "-c", "features.apps=false", "-c", "agents.enabled=false",
+			"--disable", "hooks", "-c", "check_for_update_on_startup=false",
+			"-c", `notify=["/bin/sh", "-c", "echo gen=$MUNSU_GEN state=idle > \"$MUNSU_BUSY\""]`}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+	}
 	omp := func(resume, iso bool, role ...string) []string {
 		out := []string{"omp", "--session-dir", cfg + "/sessions"}
 		if resume {
@@ -74,25 +82,33 @@ func TestArgvGolden(t *testing.T) {
 		name, harness string
 		resume, iso   bool
 		role          []string
+		model, effort string
 		want          []string
 	}{
-		{"claude fresh", "claude", false, false, nil, claude([]string{"--session-id", sid}, false)},
-		{"claude resume", "claude", true, false, nil, claude([]string{"--resume", sid}, false)},
-		{"claude isolate", "claude", false, true, nil, claude([]string{"--session-id", sid}, true)},
-		{"claude role args", "claude", false, true, role, claude([]string{"--session-id", sid}, true, role...)},
-		{"pi fresh", "pi", false, false, nil, pi(false)},
-		{"pi resume", "pi", true, false, nil, pi(false)},
-		{"pi isolate", "pi", false, true, nil, pi(true)},
-		{"pi role args", "pi", true, true, role, pi(true, role...)},
-		{"omp fresh", "omp", false, false, nil, omp(false, false)},
-		{"omp resume", "omp", true, false, nil, omp(true, false)},
-		{"omp isolate", "omp", false, true, nil, omp(false, true)},
-		{"omp role args", "omp", true, true, role, omp(true, true, role...)},
+		{"claude fresh", "claude", false, false, nil, "", "", claude([]string{"--session-id", sid}, false)},
+		{"claude resume", "claude", true, false, nil, "", "", claude([]string{"--resume", sid}, false)},
+		{"claude isolate", "claude", false, true, nil, "", "", claude([]string{"--session-id", sid}, true)},
+		{"claude role args", "claude", false, true, role, "", "", claude([]string{"--session-id", sid}, true, role...)},
+		{"pi fresh", "pi", false, false, nil, "", "", pi(false)},
+		{"pi resume", "pi", true, false, nil, "", "", pi(false)},
+		{"pi isolate", "pi", false, true, nil, "", "", pi(true)},
+		{"pi role args", "pi", true, true, role, "", "", pi(true, role...)},
+		{"omp fresh", "omp", false, false, nil, "", "", omp(false, false)},
+		{"omp resume", "omp", true, false, nil, "", "", omp(true, false)},
+		{"omp isolate", "omp", false, true, nil, "", "", omp(false, true)},
+		{"omp role args", "omp", true, true, role, "", "", omp(true, true, role...)},
+		{"claude model and effort", "claude", false, true, role, "opus", "high",
+			claude([]string{"--session-id", sid}, true, "--model", "opus", "--effort", "high", "--model", "{cwd}")},
+		{"pi model and thinking", "pi", false, false, nil, "anthropic/claude-opus-5-5", "xhigh", pi(false, "--model", "anthropic/claude-opus-5-5", "--thinking", "xhigh")},
+		{"omp model and thinking", "omp", false, false, nil, "opus", "", omp(false, false, "--model", "opus")},
+		{"codex fresh", "codex", false, false, nil, "", "", codex()},
+		{"codex resume is the floor", "codex", true, false, nil, "", "", codex()},
+		{"codex model and effort", "codex", false, false, nil, "gpt-5.5-codex", "high", codex("--model", "gpt-5.5-codex", "-c", `model_reasoning_effort="high"`)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got, err := load(t, tt.harness).Argv(Spawn{Session: sid, Cwd: "/tree", Prompt: "read {session} $MUNSU_BRIEF",
-				CfgDir: cfg, Resume: tt.resume, Isolate: tt.iso, RoleArgs: tt.role})
+				CfgDir: cfg, Resume: tt.resume, Isolate: tt.iso, RoleArgs: tt.role, Model: tt.model, Effort: tt.effort})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -129,7 +145,11 @@ prompt_arg: ["{prompt}"]
 		{"unknown asset", func(a *Adapter, _ *Spawn) { a.Args = []string{"{asset:nope.json}"} }, "{asset:nope.json}: no such asset"},
 		{"asset escaping", func(a *Adapter, _ *Spawn) { a.Args = []string{"{asset:../harness.go}"} }, "no such asset"},
 		{"argument on cfg", func(a *Adapter, _ *Spawn) { a.Args = []string{"{cfg:x}"} }, "{cfg:x}: unknown placeholder"},
-		{"unknown placeholder", func(a *Adapter, _ *Spawn) { a.Args = []string{"{model}"} }, "{model}: unknown placeholder"},
+		{"unknown placeholder", func(a *Adapter, _ *Spawn) { a.Args = []string{"{tree}"} }, "{tree}: unknown placeholder"},
+		{"model key without a role model", func(a *Adapter, _ *Spawn) { a.Model = []string{"--model", "{model}"} }, ""},
+		{"{model} outside the model key without a role model", func(a *Adapter, _ *Spawn) { a.Args = []string{"{model}"} }, "{model}: no value"},
+		{"role model on an adapter with no model key", func(_ *Adapter, s *Spawn) { s.Model = "opus" }, "role sets model, which harness fake has no key for"},
+		{"role effort on an adapter with no effort key", func(_ *Adapter, s *Spawn) { s.Effort = "high" }, "role sets effort, which harness fake has no key for"},
 		{"argument on a plain one", func(a *Adapter, _ *Spawn) { a.Args = []string{"{session:x}"} }, "unknown placeholder"},
 	}
 	for _, tt := range tests {
@@ -177,7 +197,7 @@ func TestLoad(t *testing.T) {
 			}
 		})
 	}
-	for _, name := range []string{"codex", ""} {
+	for _, name := range []string{"gemini", ""} {
 		if _, err := Load(name, t.TempDir()); err == nil || !strings.Contains(err.Error(), "unknown harness") {
 			t.Fatalf("Load(%q) err = %v", name, err)
 		}
@@ -219,6 +239,11 @@ func TestAttention(t *testing.T) {
 		{"window closed by ack", screen("Yes, I trust this folder", 0, 0), Window{Acked: true}, ""},
 		{"window open again at exit", screen("Yes, I trust this folder", 0, 0), Window{Hooked: true, Acked: true, Exited: true}, "trust_gate"},
 		{"no marker", screen("all good", 0, 0), Window{}, ""},
+		{"usage_limit past the window, not busy", screen("You've hit your session limit · resets 3pm", 0, 0), Window{Hooked: true}, "usage_limit"},
+		{"usage_limit past the window, busy", screen("You've hit your session limit · resets 3pm", 0, 0), Window{Hooked: true, Busy: true}, ""},
+		{"usage_limit in the window, busy", screen("You've hit your session limit · resets 3pm", 0, 0), Window{Busy: true}, "usage_limit"},
+		{"usage_limit 13th line from bottom", screen("You've hit your session limit · resets 3pm", 12, 0), Window{Hooked: true}, ""},
+		{"other codes stay closed past the window", screen("Not logged in · Run /login", 0, 0), Window{Hooked: true}, ""},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -246,6 +271,80 @@ func TestAttention(t *testing.T) {
 		a.Composer = Composer{Border: r.border, Pending: []string{"PENDING"}}
 		if got := a.Pending(r.screen); got != r.want {
 			t.Errorf("%s: pending %v, want %v", r.row, got, r.want)
+		}
+	}
+}
+
+// TestUsageLimitMarkers: each built-in's usage_limit markers match the screen line its bundle
+// prints for a spent quota, and not the nearest line that does not stop the seat.
+func TestUsageLimitMarkers(t *testing.T) {
+	for _, tc := range []struct {
+		harness, line string
+		want          bool
+	}{
+		{"claude", "  ⎿  You've hit your session limit · resets 3pm (Asia/Saigon)", true},
+		{"claude", "You've hit your weekly limit · resets Oct 25", true},
+		{"claude", "You've hit your limit · resets 9pm", true},
+		{"claude", "You're out of extra usage · resets 9pm", true},
+		{"claude", "You've hit your fast limit · resets in 5m", false},
+		{"pi", "Error: You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", true},
+		{"pi", "Error: 429 insufficient_quota: You exceeded your current quota", true},
+		{"pi", "Error: 429 rate limit exceeded, retrying", false},
+		{"omp", "Error: You have hit your ChatGPT usage limit (pro plan). Try again in ~20 min.", true},
+		{"omp", "Claude usage limit reached — a short wrap-up allowance runs first, then extra usage.", false},
+		{"codex", "■ You've hit your usage limit. Try again in 1 hour 35 minutes.", true},
+		{"codex", "The usage limit docs say the 5h window resets on its own.", false},
+	} {
+		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Hooked: true})
+		if ok != tc.want || ok && code != "usage_limit" {
+			t.Errorf("%s %q: %q %v, want usage_limit %v", tc.harness, tc.line, code, ok, tc.want)
+		}
+	}
+}
+
+// TestBusyHooks runs each built-in's inline busy writers as the harness would and reads the
+// result back: a claude turn an API error ended reads as unknown, never idle or busy.
+func TestBusyHooks(t *testing.T) {
+	var hooks struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	data, _ := fs.ReadFile(builtin, "builtin/assets/claude-busy.json")
+	if err := json.Unmarshal(data, &hooks); err != nil {
+		t.Fatal(err)
+	}
+	codex := load(t, "codex")
+	notify := codex.Args[len(codex.Args)-1]
+	var argv []string
+	if err := json.Unmarshal([]byte(strings.TrimPrefix(notify, "notify=")), &argv); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		event string
+		argv  []string
+		want  Busy
+	}{
+		{"SessionStart", nil, Idle},
+		{"UserPromptSubmit", nil, Working},
+		{"Stop", nil, Idle},
+		{"StopFailure", nil, Unknown},
+		{"codex notify", append(argv, `{"type":"agent-turn-complete"}`), Idle},
+	} {
+		busy := filepath.Join(t.TempDir(), "busy")
+		os.WriteFile(busy, []byte("gen=3 state=busy\n"), 0o600)
+		if tc.argv == nil {
+			h := hooks.Hooks[tc.event]
+			if len(h) != 1 || len(h[0].Hooks) != 1 {
+				t.Fatalf("%s: hooks %+v", tc.event, h)
+			}
+			tc.argv = []string{"/bin/sh", "-c", h[0].Hooks[0].Command}
+		}
+		cmd := exec.Command(tc.argv[0], tc.argv[1:]...)
+		cmd.Env = []string{"MUNSU_GEN=3", "MUNSU_BUSY=" + busy}
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%s: %v %s", tc.event, err, out)
+		}
+		if got, _ := os.ReadFile(busy); ParseBusy(got, 3) != tc.want {
+			t.Errorf("%s wrote %q, want %v", tc.event, got, tc.want)
 		}
 	}
 }
