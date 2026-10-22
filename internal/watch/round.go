@@ -102,7 +102,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	hs := t.HandinSeat()
 	msg := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	if out == Pass && hs != "" {
-		msg += fmt.Sprintf(" Branch munsu/%s-%s at %s passed; the Human integrates it by hand.", t.ID, hs, rd.Sha)
+		msg += fmt.Sprintf(" Branch %s at %s passed; the Human integrates it by hand.", t.Branch(hs), rd.Sha)
 	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
 	kind := "decide"

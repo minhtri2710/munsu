@@ -153,11 +153,11 @@ func newFixture(t *testing.T) *fixture {
 	git(t, primary, "commit", "-q", "-m", "init")
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/board.yaml": board, "layouts/poll.yaml": poll,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\"}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
-	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo"},
+	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off", "advisor": "off", "chair": "off"}}}}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}}
@@ -220,6 +220,27 @@ func (f *fixture) handInAs(id, seat string) string {
 		f.t.Fatal(err)
 	}
 	return git(f.t, tree, "rev-parse", "HEAD")
+}
+
+// asSeat runs git in the primary under seat's committer identity.
+func (f *fixture) asSeat(id, seat string, args ...string) {
+	f.t.Helper()
+	tk, err := task.Load(f.e, id)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	n, e := tk.Identity(seat)
+	git(f.t, f.primary, append([]string{"-c", "user.name=" + n, "-c", "user.email=" + e}, args...)...)
+}
+
+// side commits c.txt as the Human on a new branch side of the primary, then returns to main.
+func (f *fixture) side() {
+	f.t.Helper()
+	git(f.t, f.primary, "switch", "-q", "-c", "side")
+	os.WriteFile(filepath.Join(f.primary, "c.txt"), nil, 0o644)
+	git(f.t, f.primary, "add", "c.txt")
+	git(f.t, f.primary, "commit", "-q", "-m", "c")
+	git(f.t, f.primary, "switch", "-q", "main")
 }
 
 func (f *fixture) vote(id, seat, v string) {
@@ -380,6 +401,11 @@ func TestHandinRefusals(t *testing.T) {
 		store.WriteYAML(f.path("t1", "seats", seat, "rw", "done"), h)
 	}
 	round := func(f *fixture) { f.handIn("t1"); f.w.files() }
+	headIn := func(f *fixture) {
+		if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("x")); err != nil {
+			f.t.Fatal(err)
+		}
+	}
 	for _, tc := range []struct {
 		name   string
 		setup  func(f *fixture) string // writes the hand-in, returns the seat
@@ -429,13 +455,38 @@ func TestHandinRefusals(t *testing.T) {
 			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
 			return "helper-1"
 		}, "refused: hand-in *does not appear to be a git repository); commit, then run munsu done again"},
-		{"worker sha is the round's", func(f *fixture) string {
+		{"hand-in seat sha is the round's", func(f *fixture) string {
+			sha := f.handIn("t1")
+			if tk, err := task.Load(f.e, "t1"); err != nil {
+				f.t.Fatal(err)
+			} else if _, err := tk.OpenRound(f.e, sha); err != nil {
+				f.t.Fatal(err)
+			}
+			return "soldier-1"
+		}, "duplicate"},
+		{"worker in the primary at the round's sha", func(f *fixture) string {
+			os.WriteFile(f.e.Home.Path("layouts", "dtrio.yaml"), []byte(strings.Replace(trio, "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md", 1)), 0o600)
+			f.e.Config.Defaults.Worktree = ""
+			f.start("tr", "dtrio")
+			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
+			f.asSeat("tr", "soldier-1", "add", "b.txt")
+			f.asSeat("tr", "soldier-1", "commit", "-q", "-m", "b")
+			if err := task.Done(f.seatEnv("tr", "soldier-1"), "", []byte("x")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.w.files()
+			if err := task.Done(f.seatEnv("tr", "helper-1"), "", []byte("x")); err != nil {
+				f.t.Fatal(err)
+			}
+			return "helper-1"
+		}, "ok"},
+		{"worker clone at the round's sha, not its tip", func(f *fixture) string {
 			f.start("tr", "trio")
 			sha := f.handInAs("tr", "soldier-1")
 			f.w.files()
 			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
 			return "helper-1"
-		}, "duplicate"},
+		}, "refused: hand-in *is not the tip of munsu/tr-helper-1"},
 		{"worker with a new commit", func(f *fixture) string {
 			f.start("tr", "trio")
 			f.handInAs("tr", "soldier-1")
@@ -443,6 +494,32 @@ func TestHandinRefusals(t *testing.T) {
 			f.clock = f.clock.Add(time.Second)
 			f.handInAs("tr", "helper-1")
 			return "helper-1"
+		}, "ok"},
+		{"direct sha is not the tip", func(f *fixture) string {
+			f.handIn("t1")
+			done(f, "soldier-1", task.Handin{Sha: strings.Repeat("a", 40), Body: "x"})
+			return "soldier-1"
+		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of main"},
+		{"direct commit by another committer", func(f *fixture) string { f.handIn("t1"); return "soldier-1" },
+			"refused: hand-in *were not committed by t1/soldier-1, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again"},
+		{"direct commit by the hand-in seat", func(f *fixture) string {
+			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
+			f.asSeat("t1", "soldier-1", "add", "b.txt")
+			f.asSeat("t1", "soldier-1", "commit", "-q", "-m", "b")
+			headIn(f)
+			return "soldier-1"
+		}, "ok"},
+		{"direct fast-forward of another committer's branch", func(f *fixture) string {
+			f.side()
+			f.asSeat("t1", "soldier-1", "merge", "-q", "--ff-only", "side")
+			headIn(f)
+			return "soldier-1"
+		}, "refused: hand-in *were not committed by t1/soldier-1"},
+		{"direct merge of another committer's branch", func(f *fixture) string {
+			f.side()
+			f.asSeat("t1", "soldier-1", "merge", "-q", "--no-ff", "-m", "merge side", "side")
+			headIn(f)
+			return "soldier-1"
 		}, "ok"},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
@@ -469,6 +546,9 @@ func TestHandinRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if strings.HasPrefix(tc.name, "direct") {
+				f.e.Config.Defaults.Worktree = ""
+			}
 			f.start("t1", "")
 			s := tc.setup(f)
 			id := map[string]string{"captain-1": "boss", "helper-1": "tr"}[s]
@@ -483,9 +563,13 @@ func TestHandinRefusals(t *testing.T) {
 				t.Fatalf("results %v, want %q; logs %v", rs, tc.result, f.logs)
 			}
 			if s == "soldier-1" {
-				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok") != (err == nil) {
+				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok" || tc.result == "duplicate") != (err == nil) {
 					t.Fatalf("round file %v", err)
 				}
+			}
+			if tc.result == "ok" && id == "tr" && !slices.ContainsFunc(f.inbox(id, "lead"), func(n string) bool { return strings.HasPrefix(n, "handin_tr_"+s+"_") }) &&
+				strings.Contains(tc.name, "primary") {
+				t.Fatalf("lead inbox %v", f.inbox(id, "lead"))
 			}
 			if refused := slices.ContainsFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, "refused_"+id+"_"+s+"_") }); refused != strings.HasPrefix(tc.result, "refused") {
 				t.Fatalf("seat inbox %v", f.inbox(id, s))

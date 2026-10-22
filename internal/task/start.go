@@ -28,8 +28,8 @@ type StartOpts struct {
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write; a seat that fails to spawn after that is
-// retried by resuming.
+// §5). Every refusal runs before the first write, except a direct task's re-check, which
+// removes what it wrote; a seat that fails to spawn after that is retried by resuming.
 func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -66,7 +66,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	ctx, g := context.Background(), e.Git(proj.Path, proj.CacheEnv)
-	if t.BaseBranch = proj.Base; t.BaseBranch == "" {
+	direct := t.direct(e)
+	if direct {
+		if err := t.primaryFree(e); err != nil {
+			return nil, err
+		}
+	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
 			return nil, err
 		}
@@ -159,7 +164,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	if err := t.write(o.Brief, ly, prompts); err != nil {
+	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		os.RemoveAll(t.dir)
 		return nil, err
 	}
@@ -171,6 +176,24 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
 	}
 	return t, nil
+}
+
+// written writes a new task. A direct one writes and re-checks the primary under spawn.lock,
+// taken after the task flocks as spawn takes it, so of two starts on one primary the second
+// sees the first.
+func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
+	if !direct {
+		return t.write(b, ly, prompts)
+	}
+	lf, err := lockSpawn(e)
+	if err != nil {
+		return err
+	}
+	defer lf.Close()
+	if err := t.write(b, ly, prompts); err != nil {
+		return err
+	}
+	return t.shared(e)
 }
 
 func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
@@ -320,7 +343,49 @@ func (t *Task) defaultProvider(e Env, role string) string {
 	if r.Access == "read" {
 		return cmp.Or(r.Worktree, "clone")
 	}
-	return cmp.Or(r.Worktree, e.Config.Projects[t.Project].Worktree, e.Config.Defaults.Worktree, "git-worktree")
+	return cmp.Or(r.Worktree, e.Config.Projects[t.Project].Worktree, e.Config.Defaults.Worktree, "direct")
+}
+
+// direct reports whether a writer of t works in the primary, by its recorded provider or the
+// one it would get.
+func (t *Task) direct(e Env) bool {
+	for _, s := range slices.Concat(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))) {
+		role, r, _ := t.role(s)
+		if st, _ := t.seat(s); r.Access == "write" && cmp.Or(st.Provider, t.defaultProvider(e, role)) == "direct" {
+			return true
+		}
+	}
+	return false
+}
+
+// primaryFree is the creation check of a direct task (§3 Start): the primary is on a branch,
+// which becomes the task's base, it is clean, and no other live task writes in it.
+func (t *Task) primaryFree(e Env) error {
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	g := e.Git(proj.Path, proj.CacheEnv)
+	var err error
+	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); err != nil {
+		return fmt.Errorf("the primary %s has a detached HEAD, so a direct task has no branch to work on; check out one with git -C %s switch <branch>, then run munsu start again", proj.Path, proj.Path)
+	}
+	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {
+		return cmp.Or(err, fmt.Errorf("the primary %s has uncommitted or untracked files, which direct writers would share; commit or remove them (git -C %s status), then run munsu start again", proj.Path, proj.Path))
+	}
+	return t.shared(e)
+}
+
+// shared refuses while another live task has a direct writer in the same primary.
+func (t *Task) shared(e Env) error {
+	ts, err := List(e)
+	if err != nil {
+		return err
+	}
+	path := e.Config.Projects[t.Project].Path
+	for _, o := range ts {
+		if o.ID != t.ID && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
+			return fmt.Errorf("task %s already has a direct writer in the primary %s; stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID, path, o.ID)
+		}
+	}
+	return nil
 }
 
 // isolation returns the project's active isolation plugin and its levels.
@@ -399,11 +464,6 @@ func isolates(e Env, h string) bool {
 func (f facts) Takes(h, key string) bool {
 	a, err := harness.Load(h, f.e.Home.Path("harnesses"))
 	return err == nil && a.Takes(key)
-}
-
-func (facts) CoreProvider(name string) bool {
-	_, ok := worktree.Core(name, worktree.Git{})
-	return ok
 }
 
 // pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any, and

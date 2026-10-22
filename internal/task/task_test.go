@@ -155,11 +155,11 @@ func newFixture(t *testing.T) *fixture {
 
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\"}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
-	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo"},
+	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
@@ -328,6 +328,21 @@ func TestStartRefusals(t *testing.T) {
 		{"host under max_load", func(f *fixture) { f.load(1, 0.5, nil) }, "t1", ""},
 		{"load unreadable with max_load set", func(f *fixture) { f.load(1, 0, errors.New("no sysctl")) }, "t1", "host_busy: the load average is unreadable (no sysctl) and max_load is 1"},
 		{"load unreadable with max_load unset", func(f *fixture) { f.load(0, 0, errors.New("no sysctl")) }, "t1", ""},
+		{"direct on a detached HEAD", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
+			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
+		{"direct on a branch", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
+		{"direct on an untracked file", func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
+		}, "t1", "has uncommitted or untracked files, which direct writers would share; commit or remove them"},
+		{"direct beside an ignored file", func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			os.WriteFile(filepath.Join(f.primary, ".git", "info", "exclude"), []byte("new.txt\n"), 0o644)
+			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
+		}, "t1", ""},
+		{"direct beside a direct task", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
+			"task t2 already has a direct writer in the primary"},
+		{"direct beside a git-worktree task", func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 		}, "t1", "config.yaml prompts file rules.md for role reviewer: open"},
@@ -902,14 +917,6 @@ func TestResumeKeepsParent(t *testing.T) {
 	}
 }
 
-func TestCoreProvider(t *testing.T) {
-	for name, ok := range map[string]bool{"clone": true, "git-worktree": true, "treehouse": false} {
-		if (facts{}).CoreProvider(name) != ok {
-			t.Errorf("CoreProvider(%s) != %v", name, ok)
-		}
-	}
-}
-
 func TestHarnessCycles(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
@@ -1092,5 +1099,83 @@ func conclude(t *testing.T, f *fixture, tk *Task, verdict string) {
 	}
 	for tag := range f.host.state {
 		f.host.state[tag] = pane.Dead
+	}
+}
+
+// TestDirectTask: by default a writer works in the primary on the branch it has checked out,
+// which becomes the task's base, under its own committer identity; a reader keeps a clone,
+// and neither a resume nor a fresh restart touches the primary.
+func TestDirectTask(t *testing.T) {
+	f := newFixture(t)
+	f.e.Config.Defaults.Worktree = ""
+	p := f.e.Config.Projects["p"]
+	p.Base = "main"
+	f.e.Config.Projects["p"] = p
+	git(t, f.primary, "switch", "-q", "-c", "feat")
+	sha := f.commit(f.primary, "f.txt")
+	tk := f.mustStart("t1")
+	s, _ := tk.seat("soldier-1")
+	if tk.BaseBranch != "feat" || tk.BaseSha != sha || s.Provider != "direct" || s.Tree.Path != f.primary || s.Branch != "feat" {
+		t.Fatalf("base %s %s, seat %+v", tk.BaseBranch, tk.BaseSha, s)
+	}
+	if out := git(t, f.primary, "branch", "--list", "munsu/*"); out != "" {
+		t.Fatalf("munsu branches %q", out)
+	}
+	env := f.execs["soldier-1"].env
+	if env["GIT_AUTHOR_NAME"] != "munsu t1/soldier-1" || env["GIT_COMMITTER_NAME"] != "munsu t1/soldier-1" ||
+		env["GIT_AUTHOR_EMAIL"] != "soldier-1@t1.munsu.invalid" || env["GIT_COMMITTER_EMAIL"] != "soldier-1@t1.munsu.invalid" {
+		t.Fatalf("writer identity env %v", env)
+	}
+	if _, err := tk.OpenRound(f.e, sha); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := tk.seat("reviewer-1.r1")
+	if _, ok := f.execs["reviewer-1.r1"].env["GIT_COMMITTER_EMAIL"]; ok || r.Provider != "clone" {
+		t.Fatalf("reader provider %s, env %v", r.Provider, f.execs["reviewer-1.r1"].env)
+	}
+	os.WriteFile(filepath.Join(f.primary, "wip.txt"), []byte("wip\n"), 0o644)
+	f.host.state["t1/soldier-1"] = pane.Dead
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Restart(f.e, "t1", "soldier-1", true, ""); err != nil {
+		t.Fatal(err)
+	}
+	if st := git(t, f.primary, "status", "--porcelain"); st != "?? wip.txt" || git(t, f.primary, "rev-parse", "HEAD") != sha {
+		t.Fatalf("primary changed: status %q", st)
+	}
+}
+
+// TestDirectStartRace: the shared check runs again once the task is written, so a direct task
+// that appears on the primary while start runs its hooks still refuses it, and its dir goes.
+func TestDirectStartRace(t *testing.T) {
+	for _, tc := range []struct {
+		name, worktree, err string
+	}{
+		{"direct task appears", "", "task t2 already has a direct writer in the primary"},
+		{"git-worktree task appears", "git-worktree", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.e.Config.Defaults.Worktree = tc.worktree
+			f.mustStart("t2")
+			stash := filepath.Join(t.TempDir(), "t2")
+			if err := os.Rename(f.e.Home.Path("tasks", "t2"), stash); err != nil {
+				t.Fatal(err)
+			}
+			dir := f.e.Home.Path("plugins", "race")
+			os.MkdirAll(dir, 0o700)
+			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv "+stash+" "+f.e.Home.Path("tasks", "t2")+"\necho '{\"ok\":true}'\n"), 0o700)
+			if err := f.e.Plugins.Enable("race", ""); err != nil {
+				t.Fatal(err)
+			}
+			f.e.Config.Defaults.Worktree = ""
+			_, err := f.start("t1")
+			want(t, err, tc.err)
+			if _, terr := os.Lstat(f.e.Home.Path("tasks", "t1")); (terr == nil) != (tc.err == "") {
+				t.Fatalf("task dir %v after err %v", terr, err)
+			}
+		})
 	}
 }

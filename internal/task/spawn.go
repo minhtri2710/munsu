@@ -265,18 +265,29 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
-	lf, err := os.OpenFile(e.Home.Path("spawn.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	lf, err := lockSpawn(e)
 	if err != nil {
 		return err
 	}
-	if err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err == nil {
-		err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
-	}
+	err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
 	lf.Close()
 	if err != nil {
 		return err
 	}
 	return t.awaitIdent(host, name)
+}
+
+// lockSpawn takes the home-wide spawn.lock; closing the file releases it.
+func lockSpawn(e Env) (*os.File, error) {
+	lf, err := os.OpenFile(e.Home.Path("spawn.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err != nil {
+		lf.Close()
+		return nil, err
+	}
+	return lf, nil
 }
 
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
@@ -314,7 +325,10 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		}
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
 	} else {
-		s.Branch = spec.Branch
+		// A direct writer works on the task's base branch in the primary (§4 Branches).
+		if s.Branch = spec.Branch; prov == "direct" {
+			s.Branch = t.BaseBranch
+		}
 		// A worker's branch forks from the hand-in seat's (§4 Branches), which spawns first. A
 		// harness verify task has writers and no hand-in seat.
 		if hs := t.HandinSeat(); !r.HandIn && hs != "" {
@@ -402,6 +416,10 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
+	if t.Layout.Roles[s.Role].Access == "write" {
+		n, m := t.Identity(name)
+		env["GIT_AUTHOR_NAME"], env["GIT_AUTHOR_EMAIL"], env["GIT_COMMITTER_NAME"], env["GIT_COMMITTER_EMAIL"] = n, m, n, m
+	}
 	env["PATH"] = store.FilteredPATH(env["PATH"], e.Roots())
 	return env, err
 }

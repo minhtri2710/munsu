@@ -147,7 +147,7 @@ func TestRunLookGit(t *testing.T) {
 }
 
 func TestCoreNames(t *testing.T) {
-	for name, ok := range map[string]bool{"git-worktree": true, "clone": true, "treehouse": false} {
+	for name, ok := range map[string]bool{"direct": true, "git-worktree": true, "clone": true, "treehouse": false} {
 		if _, got := Core(name, Git{}); got != ok {
 			t.Errorf("Core(%q) = %v, want %v", name, got, ok)
 		}
@@ -200,6 +200,29 @@ func TestAcquireInspectRelease(t *testing.T) {
 		if list := git(t, prim, "worktree", "list"); strings.Contains(list, dest) {
 			t.Errorf("%s: primary still lists the tree:\n%s", tc.provider, list)
 		}
+	}
+}
+
+// TestDirect pins that a direct tree is the primary itself, and that neither Acquire nor
+// Release runs a git command that changes it.
+func TestDirect(t *testing.T) {
+	ctx := context.Background()
+	prim, _, second := primary(t)
+	g, log := hostGit(t)
+	p, _ := Core("direct", g)
+	tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: filepath.Join(tempDir(t), "tree"), Branch: "munsu/fix-soldier-1", Base: second})
+	if want := (Tree{Path: prim, GitDir: filepath.Join(prim, ".git"), CommonDir: filepath.Join(prim, ".git")}); err != nil || tree != want {
+		t.Fatalf("Acquire = %+v, %v; want %+v", tree, err, want)
+	}
+	if err := p.Release(ctx, tree); err != nil {
+		t.Fatal(err)
+	}
+	calls, _ := os.ReadFile(log)
+	if c := strings.TrimSpace(string(calls)); strings.Count(c, "\n") != 0 || !strings.Contains(c, " rev-parse ") {
+		t.Errorf("git calls %q, want one rev-parse", c)
+	}
+	if b := git(t, prim, "branch", "--format=%(refname:short)"); b != "main" || git(t, prim, "status", "--porcelain") != "" {
+		t.Errorf("primary changed: branches %q", b)
 	}
 }
 

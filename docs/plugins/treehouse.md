@@ -20,8 +20,6 @@ A slot an unfenced holder tampered with is not checked; the home-taint rule (cor
 `harness verify` checks that a returned slot comes back clean.
 *Borrowed from firstmate `docs/configuration.md`.*
 
-**Budget:** 150 lines.
-
 Spec approval:
 - `Words: Human, typed, <date>: "<verbatim approval>"`: the Human's approval of this plugin
   spec, the words for exactly these refusals, each marked "words: pending Human approval of

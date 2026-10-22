@@ -133,7 +133,6 @@ func asset(userDir, kind, file string) ([]byte, error) {
 type Facts interface {
 	Verified(harness string) bool
 	Isolates(harness string) bool
-	CoreProvider(name string) bool
 	Takes(harness, key string) bool
 }
 
@@ -164,8 +163,8 @@ func (l *Layout) Validate(f Facts) error {
 			if r.ReportsTo != "" || len(r.CanSpawn) > 0 {
 				bad("role %s: a read role takes no reports_to or can_spawn", name)
 			}
-			if r.Worktree != "" && !f.CoreProvider(r.Worktree) {
-				bad("role %s: a read role uses only a core provider, not %s", name, r.Worktree)
+			if r.Worktree != "" && r.Worktree != "clone" && r.Worktree != "git-worktree" {
+				bad("role %s: a read role uses only clone or git-worktree, not %s", name, r.Worktree)
 			}
 		case "none":
 		default:

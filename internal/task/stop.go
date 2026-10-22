@@ -207,11 +207,48 @@ func (p *stopping) run(e Env) error {
 	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
 		return err
 	}
+	direct := t.direct(e)
 	if err := os.Rename(t.dir, done); err != nil {
 		return err
 	}
 	lk.Unlock()
-	return apply(e, t, done, pa)
+	err = apply(e, t, done, pa)
+	if direct {
+		t.leave(e, o.Discard)
+	}
+	return err
+}
+
+// leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
+// switches back to the project's home branch only while it is clean and still on the task's.
+func (t *Task) leave(e Env, discard bool) {
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	g, home := e.Git(proj.Path, proj.CacheEnv), cmp.Or(proj.Base, "main")
+	dirty, serr := g.Run(ctx, "--no-optional-locks", "status", "--porcelain")
+	if dirty != "" {
+		e.warn(fmt.Sprintf("uncommitted changes in %s stay for the Human", proj.Path))
+	}
+	if n, err := g.Run(ctx, "rev-list", "--count", t.BaseSha+"..refs/heads/"+t.BaseBranch); discard && err == nil && n != "0" {
+		tip, _ := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
+		e.warn(fmt.Sprintf("commits %s..%s stay on %s; undo by hand (git revert)", t.BaseSha, tip, t.BaseBranch))
+	}
+	head, _ := g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD")
+	var why error
+	switch {
+	case t.BaseBranch == home || head == home:
+		return
+	case serr != nil:
+		why = serr
+	case head != t.BaseBranch:
+		why = fmt.Errorf("it is on %q, not the task's branch %s", head, t.BaseBranch)
+	case dirty != "":
+		why = errors.New("it has uncommitted changes")
+	default:
+		if _, why = g.Run(ctx, "switch", "--no-overwrite-ignore", home); why == nil {
+			return
+		}
+	}
+	e.warn(fmt.Sprintf("the primary stays off %s: %v; switch it with git -C %s switch %s", home, why, proj.Path, home))
 }
 
 // merged refuses while a writer's work is not in the base branch.
@@ -221,7 +258,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	var open []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
-		if s.Branch == "" {
+		if s.Branch == "" || s.Provider == "direct" {
 			continue
 		}
 		var tip string
@@ -251,7 +288,8 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 		if err := t.Kill(host, name); err != nil {
 			return err
 		}
-		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && err == nil {
+		// The Human's shell lives in the primary, which a direct seat works in.
+		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && ss[name].Provider != "direct" && err == nil {
 			trees = append(trees, p)
 		}
 	}
@@ -270,7 +308,8 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 				return err
 			}
 		}
-		if _, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && err == nil {
+		// A direct seat's branch is the task's base branch, which stays.
+		if _, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && s.Provider != "direct" && err == nil {
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
 				return err
 			}

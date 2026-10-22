@@ -11,10 +11,9 @@ import (
 
 type facts struct{}
 
-func (facts) Verified(h string) bool     { return h != "unverified" }
-func (facts) Isolates(h string) bool     { return h != "noiso" }
-func (facts) CoreProvider(p string) bool { return p == "clone" || p == "git-worktree" }
-func (facts) Takes(h, key string) bool   { return h != "bare" && (h != "nothink" || key == "model") }
+func (facts) Verified(h string) bool   { return h != "unverified" }
+func (facts) Isolates(h string) bool   { return h != "noiso" }
+func (facts) Takes(h, key string) bool { return h != "bare" && (h != "nothink" || key == "model") }
 
 const (
 	w  = "w: {harness: a, count: 1, access: write, hand_in: true}\n"
@@ -75,8 +74,9 @@ func TestValidateRefusals(t *testing.T) {
 		{"writer non-isolate harness", roles("w: {harness: noiso, count: 1, access: write, hand_in: true}\n", rd), ""},
 		{"none non-isolate harness", roles("n: {harness: noiso, count: 1, access: none}\n"), "role n: harness noiso cannot isolate, which access none needs"},
 		{"none isolate harness", roles("n: {harness: a, count: 1, access: none}\n"), ""},
-		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: treehouse}\n"), "role r: a read role uses only a core provider, not treehouse"},
-		{"reader core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: clone}\n"), ""},
+		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: treehouse}\n"), "role r: a read role uses only clone or git-worktree, not treehouse"},
+		{"reader direct provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: direct}\n"), "role r: a read role uses only clone or git-worktree, not direct"},
+		{"reader core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: git-worktree}\n"), ""},
 		{"cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true, reports_to: x}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role w: reports_to forms a cycle"},
 		{"no cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), ""},
 		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats do not fit in max_seats 1"},
@@ -212,7 +212,7 @@ func TestSquad(t *testing.T) {
 	if s := l.Seats(); !slices.Equal(s, []string{"sergeant-1", "soldier-1"}) || l.Slots() != 5 || l.Limits != (Limits{8, 1}) {
 		t.Fatalf("seats %v slots %d limits %+v", s, l.Slots(), l.Limits)
 	}
-	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "clone" || !slices.Equal(l.Roles["soldier"].Harness, Names{"codex", "claude"}) {
+	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "" || !slices.Equal(l.Roles["soldier"].Harness, Names{"codex", "claude"}) {
 		t.Fatalf("roles %+v", l.Roles)
 	}
 	for _, r := range l.Roles {
