@@ -28,7 +28,7 @@ import (
 )
 
 // reserved holds the built-in plugin names (§9 Trust); those in builtins ship in the binary.
-var reserved = []string{"fence-darwin", "github", "notify", "treehouse"}
+var reserved = []string{"fence-darwin", "notify", "treehouse"}
 
 var builtins = map[string]struct {
 	manifest []byte
@@ -48,7 +48,7 @@ var failClosed = []string{"start", "spawn_wrap", "seat_probe", "worktree"}
 
 // fields lists the output fields each hook may return besides ok, refuse and notices.
 var fields = map[string][]string{
-	"start": {"plugin_data"}, "done": {"retry"}, "tick": {"status"}, "stop": {"merged"},
+	"start": {"plugin_data"}, "done": {"retry"}, "tick": {"status"},
 	"doctor": {"checks"}, "worktree": {"path", "git_dir", "common_dir"},
 	"spawn_wrap": {"env", "gitconfig"}, "isolation": {"prefix", "fenced", "level"}, "command": {"then"},
 }
@@ -367,7 +367,6 @@ type Output struct {
 	PluginData map[string]any    `json:"plugin_data"`
 	Status     string            `json:"status"`
 	Then       string            `json:"then"`
-	Merged     bool              `json:"merged"`
 	Checks     []string          `json:"checks"`
 	Env        map[string]string `json:"env"`
 	GitConfig  []KV              `json:"gitconfig"`

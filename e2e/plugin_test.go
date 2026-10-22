@@ -21,10 +21,9 @@ var fakeHooks = []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "s
 
 // fakePlugin is the e2e plugin, run by TestMain when munsu calls this binary as
 // "<exec> hook <name>". Its name is its dir's. It logs each call to the shared
-// plugins/calls.log as "<hook> <event> <phase> <plugin>" and answers ok. Its done pushes the
-// hand-in to the remote in its config, and its stop check reports the work merged once
-// that remote's main holds every branch. Files in its dir change one call:
-//   - fail.<hook> (fail.stop.<phase> for stop) exits 1, and fail.<...>.once does so once;
+// plugins/calls.log as "<hook> <event> <plugin>" and answers ok. Its done pushes the
+// hand-in to the remote in its config. Files in its dir change one call:
+//   - fail.<hook> exits 1, and fail.<hook>.once does so once;
 //   - retry.done.once answers retry once;
 //   - env.<KEY> adds KEY to the spawn_wrap env;
 //   - kill-watcher-at-done kills the watcher once, before done answers.
@@ -48,14 +47,10 @@ func fakePlugin() int {
 		return 1
 	}
 	name := filepath.Base(dir)
-	fmt.Fprintf(f, "%s %s %v %s\n", in.Hook, in.Event, in.Context["phase"], name)
+	fmt.Fprintf(f, "%s %s %s\n", in.Hook, in.Event, name)
 	f.Close()
-	key := in.Hook
-	if p, ok := in.Context["phase"].(string); ok {
-		key += "." + p
-	}
-	if _, err := os.Lstat("fail." + key); err == nil || os.Remove("fail."+key+".once") == nil {
-		fmt.Fprintln(os.Stderr, "fail."+key)
+	if _, err := os.Lstat("fail." + in.Hook); err == nil || os.Remove("fail."+in.Hook+".once") == nil {
+		fmt.Fprintln(os.Stderr, "fail."+in.Hook)
 		return 1
 	}
 	git := func(args ...string) error {
@@ -98,15 +93,6 @@ func fakePlugin() int {
 		}
 	case "tick":
 		out["status"] = name + " ok"
-	case "stop":
-		if in.Context["phase"] == "check" {
-			bs, _ := in.Context["branches"].([]any)
-			merged := len(bs) > 0
-			for _, b := range bs {
-				merged = merged && git("--git-dir", in.Config["remote"], "merge-base", "--is-ancestor", "refs/heads/"+fmt.Sprint(b), "refs/heads/main") == nil
-			}
-			out["merged"] = merged
-		}
 	case "doctor":
 		out["checks"] = []string{name + " ok"}
 	}
@@ -176,8 +162,7 @@ func (r *rig) plugin() {
 // TestFullLoop is the full loop with a fake plugin on every hook. The spawn_wrap env and
 // gitconfig reach the seat, start's plugin_data is kept, done is keyed by the hand-in
 // request and pushes the hand-in to the bare remote and its notice
-// reaches the lead, tick sets the status ls shows, and stop holds the work until the
-// remote's main holds it, then runs the apply.
+// reaches the lead, tick sets the status ls shows, and stop runs the apply.
 func TestFullLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
@@ -216,25 +201,12 @@ func TestFullLoop(t *testing.T) {
 			t.Fatalf("hand-in requests %v", reqs)
 		}
 		req := strings.TrimSuffix(filepath.Base(reqs[0]), ".md")
-		for _, tc := range []struct {
-			name           string
-			merge, refused bool
-		}{
-			{"stop holds work the remote has not merged", false, true},
-			{"stop once the remote's main holds it", true, false},
-		} {
-			if tc.merge {
-				r.git(r.root, "--git-dir", "remote.git", "update-ref", "refs/heads/main", sha)
-			}
-			_, err := r.munsu("stop", "full1")
-			if (err != nil) != tc.refused || tc.refused && !strings.Contains(err.Error(), "--discard") {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-		}
+		r.git(r.repo, "merge", "-q", "--no-edit", sha)
+		r.must("stop", "full1")
 		calls := read(r.path("h", ".munsu", "plugins", "calls.log"))
-		for _, want := range []string{"start " + uuid + "/start/create <nil>", "spawn_wrap " + uuid + "/spawn_wrap/soldier-1.1 <nil>",
-			"seat_probe " + uuid + "/seat_probe/soldier-1.1 <nil>", "done " + uuid + "/done/" + req + " <nil> fake", "tick " + uuid + "/tick/",
-			"stop " + uuid + "/stop/check check", "stop " + uuid + "/stop/apply apply"} {
+		for _, want := range []string{"start " + uuid + "/start/create fake", "spawn_wrap " + uuid + "/spawn_wrap/soldier-1.1 fake",
+			"seat_probe " + uuid + "/seat_probe/soldier-1.1 fake", "done " + uuid + "/done/" + req + " fake", "tick " + uuid + "/tick/",
+			"stop " + uuid + "/stop/apply fake"} {
 			if !strings.Contains(calls, want) {
 				t.Errorf("no plugin call %q in:\n%s", want, calls)
 			}

@@ -214,8 +214,7 @@ func (p *stopping) run(e Env) error {
 	return apply(e, t, done, pa)
 }
 
-// merged refuses while a writer's work is not in the base branch, unless a stop check hook
-// reports it merged. A failed or quarantined check reads as not known merged.
+// merged refuses while a writer's work is not in the base branch.
 func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
@@ -241,12 +240,6 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	}
 	if len(open) == 0 {
 		return nil
-	}
-	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "stop", Event: t.UUID + "/stop/check", Project: t.Project,
-		Context: map[string]any{"phase": "check", "task": t.ID, "branches": open, "base_branch": t.BaseBranch}}) {
-		if r.OK && r.Merged {
-			return nil
-		}
 	}
 	return fmt.Errorf("%s not merged into %s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, t.ID)
 }
@@ -326,7 +319,7 @@ func cwdFree(trees []string) error {
 func apply(e Env, t *Task, done string, p pendingApply) error {
 	var failed []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
-		Context: map[string]any{"phase": "apply", "task": t.ID, "discard": p.Discard}}) {
+		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		if !r.OK {
 			failed = append(failed, r.Plugin)
 		}

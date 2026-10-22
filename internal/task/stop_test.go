@@ -63,28 +63,11 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "commit", "-q", "-m", "squash")
 			return StopOpts{}
 		}, "not merged into main"},
-		{"stop check reports merged", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, ""},
-		{"stop check reports not merged", func(f *fixture, w *Seat) StopOpts {
-			os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(`{"ok":true}`), 0o600)
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{}
-		}, "not merged into main"},
 		{"tree gone, branch unmerged", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.RemoveAll(w.Tree.Path)
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main"},
-		{"stop check errors", func(f *fixture, w *Seat) StopOpts {
-			os.WriteFile(f.e.Home.Path("plugins", "forge", "run"), []byte("#!/bin/sh\nexit 3\n"), 0o700)
-			f.e.Plugins.Enable("forge", "")
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{}
-		}, "not merged into main"},
-		{"stop check quarantined", func(f *fixture, w *Seat) StopOpts {
-			os.WriteFile(f.e.Home.Path("plugins", "forge", "run"), []byte(fakeScript+"# changed\n"), 0o700)
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{}
-		}, "not merged into main"},
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
@@ -132,9 +115,6 @@ func TestStopRefusals(t *testing.T) {
 			if strings.HasPrefix(tc.name, "--seat") {
 				os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
 				f.e.Config.Defaults.Layout = "crew"
-			}
-			if strings.HasPrefix(tc.name, "stop check") {
-				f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"ok":true,"merged":true}`})
 			}
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
@@ -264,7 +244,8 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	tidy, _ := os.ReadFile(filepath.Join(okDir, "stop.all"))
 	forge, _ := os.ReadFile(filepath.Join(badDir, "stop.all"))
-	if n, m := strings.Count(string(tidy), `"phase":"apply"`), strings.Count(string(forge), `"phase":"apply"`); n != 1 || m != 3 {
+	ev := `"event":"` + tk.UUID + `/stop/apply"`
+	if n, m := strings.Count(string(tidy), ev), strings.Count(string(forge), ev); n != 1 || m != 3 {
 		t.Fatalf("apply calls: tidy %d, forge %d", n, m)
 	}
 	if !strings.Contains(string(forge), `"discard":true`) {

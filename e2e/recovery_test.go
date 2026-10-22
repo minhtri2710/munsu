@@ -79,7 +79,7 @@ func TestStopApplyRetry(t *testing.T) {
 		} {
 			r.must("start", tc.id, "-m", "no steps")
 			uuid := r.uuid(tc.id)
-			r.write("h/.munsu/plugins/fake/fail.stop.apply.once", "")
+			r.write("h/.munsu/plugins/fake/fail.stop.once", "")
 			if _, err := r.munsu("stop", tc.id, "--discard"); err == nil || !strings.Contains(err.Error(), "retry it with munsu stop "+tc.id) {
 				t.Fatalf("%s: the failed apply: %v", tc.name, err)
 			}
@@ -95,7 +95,7 @@ func TestStopApplyRetry(t *testing.T) {
 			}
 			r.waitFor(tc.name, 30*time.Second, func() bool { _, err := os.Lstat(pending[0]); return err != nil })
 			apply := r.calls("stop " + uuid + "/stop/apply ")
-			if len(apply) != 2 || apply[0] != apply[1] || len(r.calls("stop "+uuid+"/stop/check")) != 0 {
+			if len(apply) != 2 || apply[0] != apply[1] {
 				t.Fatalf("%s: stop calls %q", tc.name, r.calls("stop "+uuid))
 			}
 		}
