@@ -48,11 +48,11 @@ func (e Env) Roots() []string {
 
 var verifyRE = regexp.MustCompile(`^verify-[0-9a-f]{8}$`)
 
-// taskDir is tasks/<id>, or verify/<id>/task for a harness verify task, whose id form no
-// task id can take, so stop, ls and the watcher never see it.
+// taskDir is tasks/<id>, or verify/task for a harness verify task, whose id form no task id
+// can take, so stop, ls and the watcher never see it.
 func (e Env) taskDir(id string) (string, error) {
 	if verifyRE.MatchString(id) {
-		return e.Home.Path("verify", id, "task"), nil
+		return e.Home.Path("verify", "task"), nil
 	}
 	return e.Home.Path("tasks", id), checkID(id)
 }

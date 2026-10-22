@@ -7,11 +7,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -51,9 +53,10 @@ func (p Pass) OK() bool {
 
 // Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
 // level of the roles that list h in layout layoutName, default the project's, runs the four
-// checks, and records each pass in verified.yaml. Everything lives in verify/<id>/: the task,
-// its trees, and a scratch repo carrying the plant that stands in for the project's primary.
-// No watcher takes part.
+// checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
+// trees and a scratch repo carrying the plant that stands in for the project's primary. The
+// paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
+// verify out of them. No watcher takes part.
 func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	proj, ok := e.Config.Projects[project]
 	if !ok {
@@ -79,11 +82,24 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
 	}
+	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	defer lk.Close()
+	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
+		return nil, fmt.Errorf("another munsu harness verify holds %s; wait for it to end, then run munsu harness verify %s --project %s", lk.Name(), h, project)
+	} else if err != nil {
+		return nil, err
+	}
+	vdir := e.Home.Path("verify")
+	if err := clearVerify(vdir); err != nil {
+		return nil, err
+	}
 	b := make([]byte, 4)
 	rand.Read(b)
 	t := &Task{ID: "verify-" + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
 		BaseBranch: "main", Plugins: e.Plugins.Active(project), PluginData: map[string]any{}, Layout: l}
-	vdir := e.Home.Path("verify", t.ID)
 	t.dir = filepath.Join(vdir, "task")
 	repo := filepath.Join(vdir, "repo")
 	// The scratch repo is the primary; levels and fences stay the project's.
@@ -276,7 +292,7 @@ func waitFor(f func() (bool, error)) error {
 	}
 }
 
-// discard tears the verify task's seats down, then removes vdir whole.
+// discard tears the verify task's seats down, then clears vdir.
 func (t *Task) discard(e Env, host pane.Host, vdir string) error {
 	ss := map[string]*Seat{}
 	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
@@ -285,7 +301,16 @@ func (t *Task) discard(e Env, host pane.Host, vdir string) error {
 			ss[d.Name()] = s
 		}
 	}
-	return errors.Join(t.teardown(e, host, ss), os.RemoveAll(vdir))
+	return errors.Join(t.teardown(e, host, ss), clearVerify(vdir))
+}
+
+// clearVerify removes vdir whole, refusing a vdir that is a symlink. RemoveAll unlinks a
+// symlink inside it without following it.
+func clearVerify(vdir string) error {
+	if fi, err := os.Lstat(vdir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; remove it, then run munsu harness verify again", vdir)
+	}
+	return os.RemoveAll(vdir)
 }
 
 // Evidence frames the bottom 12 lines of a seat's screen as stripped data.
