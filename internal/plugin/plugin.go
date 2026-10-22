@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -82,6 +83,17 @@ func Open(h store.Home, c *store.Config) *Host {
 	return &Host{h: h, c: c, path: store.FilteredPATH(os.Getenv("PATH"), roots), cache: map[[5]int64]string{}}
 }
 
+// ErrNotInstalled matches the error for a plugin with no plugin.yaml.
+var ErrNotInstalled = errors.New("plugin not installed")
+
+type notInstalled struct{ name, dir string }
+
+func (e notInstalled) Error() string {
+	return "plugin " + e.name + " is not installed in " + e.dir + "/"
+}
+
+func (notInstalled) Is(target error) bool { return target == ErrNotInstalled }
+
 // load parses the manifest and resolves exec inside the plugin dir. On an exec error it
 // still returns the manifest, so callers know its hooks.
 func (p *Host) load(name string) (*Manifest, error) {
@@ -99,6 +111,9 @@ func (p *Host) load(name string) (*Manifest, error) {
 	}
 	dir := p.h.Path("plugins", name)
 	data, err := store.ReadNoFollow(filepath.Join(dir, "plugin.yaml"), 64<<10)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, notInstalled{name, dir}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -113,8 +128,15 @@ func (p *Host) load(name string) (*Manifest, error) {
 	if filepath.IsAbs(m.Exec) {
 		return m, outside
 	}
-	if m.exec, err = filepath.EvalSymlinks(filepath.Join(m.dir, m.Exec)); err != nil {
-		return m, fmt.Errorf("plugin %s: missing exec: %w", name, err)
+	file := filepath.Join(m.dir, m.Exec)
+	if m.exec, err = filepath.EvalSymlinks(file); errors.Is(err, fs.ErrNotExist) {
+		return m, fmt.Errorf("plugin %s: exec %s does not exist", name, file)
+	} else if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return m, fmt.Errorf("plugin %s: exec %s: %w", name, file, err)
 	}
 	if rel, _ := filepath.Rel(m.dir, m.exec); rel == ".." || strings.HasPrefix(rel, "../") {
 		return m, outside

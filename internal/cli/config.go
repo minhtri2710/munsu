@@ -149,6 +149,9 @@ func (a *app) configEditor() error {
 	}
 	if err := cmd.Run(); err != nil {
 		os.Remove(f.Name())
+		if errors.Is(err, exec.ErrNotFound) {
+			return fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run munsu config edit --editor", argv[0])
+		}
 		return fmt.Errorf("editor %s: %w; config.yaml is unchanged, run munsu config edit --editor again", argv[0], err)
 	}
 	after, err := os.ReadFile(f.Name())

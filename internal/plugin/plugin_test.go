@@ -3,6 +3,8 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,6 +111,10 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "plain plugin name allowed", plugin: "a"},
 		{name: "unknown manifest key refused", plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
+		{name: "exec in a symlink loop refused", plugin: "a", refuse: "too many links", setup: func(e *env) {
+			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+			os.Symlink("run", e.file("a", "run"))
+		}},
 		{name: "non-regular exec refused", plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
 		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `unknown project "nope"`},
 		{name: "known project allowed", plugin: "a", project: "p"},
@@ -146,6 +152,29 @@ func TestEnableRefusals(t *testing.T) {
 			_, pinned := e.c.Plugins.Pins[tc.plugin]
 			if active := slices.Contains(e.p.Active(tc.project), tc.plugin); pinned != (tc.refuse == "") || active != pinned {
 				t.Fatalf("pinned %v active %v after err %v", pinned, active, err)
+			}
+		})
+	}
+}
+
+// TestNotInstalled: only a missing plugin.yaml is ErrNotInstalled, not a missing exec.
+func TestNotInstalled(t *testing.T) {
+	for _, tc := range []struct {
+		name, manifest, want string
+		is                   bool
+	}{
+		{"no plugin.yaml", "", "plugin a is not installed in $HOME/plugins/a/", true},
+		{"plugin.yaml without its exec", "name: a\nexec: run\nplatforms: [darwin, linux]\n", "/plugins/a/run does not exist", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			if tc.manifest != "" {
+				os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+				os.WriteFile(e.file("a", "plugin.yaml"), []byte(tc.manifest), 0o600)
+			}
+			err := e.p.Enable("a", "")
+			if got := strings.ReplaceAll(fmt.Sprint(err), e.h.Root, "$HOME"); !strings.Contains(got, tc.want) || errors.Is(err, ErrNotInstalled) != tc.is {
+				t.Fatalf("got %q, ErrNotInstalled %v; want %q, %v", got, errors.Is(err, ErrNotInstalled), tc.want, tc.is)
 			}
 		})
 	}
@@ -259,7 +288,7 @@ func TestPinQuarantine(t *testing.T) {
 			delete(e.c.Plugins.Pins, "a")
 			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
-		{name: "missing exec quarantines", cause: "missing exec", act: func(e *env) { os.Remove(e.file("a", "run")) }},
+		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
 		{name: "platform mismatch quarantines", manifest: "platforms: [plan9]", cause: "is not in the manifest"},
 		{name: "matching pin runs"},
 	} {

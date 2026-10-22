@@ -50,7 +50,7 @@ func TestPickers(t *testing.T) {
 		{"review without a TTY", false, false, false, []string{"review"}, "", "usage: munsu review"},
 		{"hold picks a seat", true, false, false, []string{"hold"}, "2\n", "fix.login/soldier-1 is on hold"},
 		{"hold without a TTY", false, false, false, []string{"hold"}, "", "usage: munsu hold"},
-		{"release picks a seat", true, false, false, []string{"release"}, "2\n", "1 held messages of fix.login/soldier-1 released"},
+		{"release picks a seat", true, false, false, []string{"release"}, "2\n", "fix.login/soldier-1 released 1 held message;"},
 		{"release without a TTY", false, false, false, []string{"release"}, "", "usage: munsu release"},
 		{"ls transcript picks a seat", true, false, false, []string{"ls", "--transcript"}, "2\n", "typed bold"},
 		{"ls transcript picks a seat of the task", true, false, false, []string{"ls", "fix.login", "--transcript"}, "2\n", "typed bold"},
