@@ -31,6 +31,8 @@ type fakeHost struct {
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
+	// killErr fails every Kill, as a host command that errs.
+	killErr error
 }
 
 func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
@@ -70,6 +72,9 @@ func (f *fakeHost) ReportNeeds(string) error             { return nil }
 func (f *fakeHost) Attach(string) error                  { return nil }
 func (f *fakeHost) AttachCmd(tag string) (string, error) { return "fake-attach " + tag, nil }
 func (f *fakeHost) Kill(tag string, id pane.Ident) error {
+	if f.killErr != nil {
+		return f.killErr
+	}
 	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.
 	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == pane.Alive) {
 		return map[bool]error{true: pane.ErrMismatch, false: nil}[ok]

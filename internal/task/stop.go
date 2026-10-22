@@ -192,7 +192,7 @@ func (p *stopping) run(e Env) error {
 	if err := p.childless(); err != nil {
 		return err
 	}
-	if err := t.teardown(e, p.host, ss); err != nil {
+	if err := t.teardown(e, p.host, ss, "munsu stop"); err != nil {
 		return err
 	}
 	if o.Seat != "" {
@@ -281,8 +281,9 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	return fmt.Errorf("%s not merged into %s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, t.ID)
 }
 
-// teardown is §3 Stop steps 1-5. The caller holds the task flock.
-func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
+// teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,
+// which a refusal tells the Human to run again.
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string) error {
 	var trees []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		if err := t.Kill(host, name); err != nil {
@@ -293,7 +294,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 			trees = append(trees, p)
 		}
 	}
-	if err := cwdFree(trees); err != nil {
+	if err := cwdFree(trees, again); err != nil {
 		return err
 	}
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
@@ -324,9 +325,12 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat) error {
 	return nil
 }
 
+// stepped is a refusal that already names the Human's next command.
+type stepped struct{ error }
+
 // cwdFree refuses while a process has its cwd in one of the trees, giving killed seats
 // cwdWait to exit.
-func cwdFree(trees []string) error {
+func cwdFree(trees []string, again string) error {
 	if len(trees) == 0 {
 		return nil
 	}
@@ -348,7 +352,7 @@ func cwdFree(trees []string) error {
 			return nil
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("a process has its cwd in a tree (%s); end it, then run munsu stop again", strings.Join(hits, ", "))
+			return stepped{fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)}
 		}
 	}
 }

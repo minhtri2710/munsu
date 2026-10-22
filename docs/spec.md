@@ -693,6 +693,28 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 - `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
   provider and isolation level of the roles that list it in layout L, default the project's
   layout, with that role's `args`, `model` and `effort`, and refuses when no role lists it.
+- A pass runs in fixed paths, so the Human answers a folder trust prompt once per path: the
+  task in `~/.munsu/verify/task`, the scratch repo, which is a `direct` writer's cwd, in
+  `~/.munsu/verify/repo`, and every other seat's tree in `~/.munsu/verify/trees/<seat>`, named
+  by its layout seat, never by the random task id. A worktree plugin gets that path as `dest`,
+  and its seat's cwd stays fixed only if the plugin keeps it there. A run first ends the seats
+  an interrupted run left there, through the identity-checked kill, and refuses, naming the
+  pid, a seat whose identity it cannot read. It refuses an earlier run it cannot read, reach or
+  tear down: a `task.yaml` that holds no verify id or does not parse, a task that does not load,
+  a pane host that is not installed, since its server may still hold live panes, or a failed
+  kill, tree release or branch delete. That refusal, and a run's own failed teardown, names the
+  earlier seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and
+  run again; munsu removes nothing then. Otherwise it removes `~/.munsu/verify` whole,
+  refusing it when it is a symlink and unlinking, never following, a symlink inside it, and
+  teardown removes it again. A run holds `~/.munsu/verify.lock`, outside `verify/`, and a
+  second `harness verify` refuses while it is held. Every command that loads a task refuses
+  one whose `task.yaml` holds another id, so a seat left from an earlier run cannot act on the
+  next run's task through them; `munsu inbox` in a seat reads its seat dir without that check
+  (words: §12, "sửa harness verify luôn").
+- A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
+  claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
+  project settings and `.mcp.json` never load, trusted or not. pi and omp rest on their own
+  `isolate` flags, and codex has no plant.
 - A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
   which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
   nhiễm đã chấp nhận (Recommended)").
@@ -1170,6 +1192,11 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 **Words records.**
 
 Core:
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sửa harness verify luôn"`:
+  `harness verify` runs in fixed paths under `verify.lock`, and refuses a held lock, a `verify` symlink, an
+  earlier run's seat it cannot check, an earlier run whose `task.yaml` holds no verify id or does not parse,
+  whose task does not load, whose host is not installed or whose teardown fails, and a task whose
+  `task.yaml` holds another id (§7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

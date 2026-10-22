@@ -211,7 +211,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		ic.WriteRoots = append(ic.WriteRoots, env[k])
 	}
 	others, _ := filepath.Glob(e.Home.Path("tasks", "*", "seats", "*"))
-	vs, _ := filepath.Glob(e.Home.Path("verify", "*", "task", "seats", "*"))
+	vs, _ := filepath.Glob(e.Home.Path("verify", "task", "seats", "*"))
 	others = append(others, vs...)
 	for _, o := range t.seats() {
 		if d := t.seatDir(o); !slices.Contains(others, d) {
