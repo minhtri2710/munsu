@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -69,6 +70,9 @@ func TestSpawnRefusals(t *testing.T) {
 		{"restart of a retired seat when full", fit, func(f *fixture) { retire(f); spawnWorker(f) }, "restart", "worker-2", "4 seats fill max_seats 4", "", 0},
 		{"restart of a retired seat after a slot frees", fit, retire, "restart", "worker-2", "", "worker-2", 1},
 		{"restart of a live seat when full", fit, spawnWorker, "restart", "worker-2", "", "worker-2", 1},
+		{"host over max_load", fit, func(f *fixture) { f.load(1, 2, nil) }, "lead", "worker", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu spawn t1 worker", "", 0},
+		{"host under max_load", fit, func(f *fixture) { f.load(1, 0.5, nil) }, "lead", "worker", "", "worker-2", 1},
+		{"restart while the host is over max_load", fit, func(f *fixture) { spawnWorker(f); f.load(1, 2, nil) }, "restart", "worker-2", "", "worker-2", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -180,5 +184,41 @@ council: {mode: synthesis}
 				t.Fatalf("spawned %q, want %q", seat, tc.seat)
 			}
 		})
+	}
+}
+
+// TestHostBusySparesResumeAndRounds: max_load gates only new work, so a resume and a round's
+// readers still spawn while the host is over it (§3 Start, §4).
+func TestHostBusySparesResumeAndRounds(t *testing.T) {
+	f := newFixture(t)
+	f.mustStart("t1")
+	f.load(1, 2, nil)
+	if _, err := Review(f.e, "t1", false); err != nil {
+		t.Fatal(err)
+	}
+	f.host.state["t1/soldier-1"] = pane.Dead
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1", "t1/soldier-1"}; !slices.Equal(f.host.spawned, want) {
+		t.Fatalf("spawned %v, want %v", f.host.spawned, want)
+	}
+}
+
+// TestUserPrompts: start appends each config prompts file to the roles it names, after the
+// role's own prompt, and leaves other roles alone.
+func TestUserPrompts(t *testing.T) {
+	f := newFixture(t)
+	os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
+	os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("keep it small\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("prompts", "style.md"), []byte("gofmt\n"), 0o600)
+	f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"soldier", "reviewer"}}, {File: "style.md", Roles: []string{"soldier", "captain"}}}
+	tk := f.mustStart("t1")
+	for role, extra := range map[string]string{"soldier": "\n## rules.md\n\nkeep it small\n\n## style.md\n\ngofmt\n", "reviewer": "\n## rules.md\n\nkeep it small\n"} {
+		own, _ := layout.Prompt(role+".md", "")
+		got, _ := os.ReadFile(filepath.Join(tk.dir, "roles", role+".md"))
+		if len(own) == 0 || string(got) != string(own)+extra {
+			t.Errorf("roles/%s.md = %q, want its prompt then %q", role, got, extra)
+		}
 	}
 }

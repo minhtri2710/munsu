@@ -141,7 +141,7 @@ type check struct {
 }
 
 func (a *app) doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, then every plugin's doctor", Args: args(0, 0),
+	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error { return a.doctor(false, "") }}
 }
 
@@ -199,13 +199,24 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
 		notes = append(notes, unconfinedLine)
 	}
-	a.emit(map[string]any{"checks": cs, "notes": notes}, func(w io.Writer) {
+	fs := []task.Finding{}
+	if !pluginsOnly {
+		found, err := task.Diagnose(a.e)
+		if len(found) > 0 {
+			fs, err = found, fmt.Errorf("doctor found %d stuck states; run the next command of each", len(found))
+		}
+		refusal = cmp.Or(refusal, err)
+	}
+	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
 		for _, ch := range cs {
 			mark := good.Render("ok  ")
 			if !ch.OK {
 				mark = bad.Render("FAIL")
 			}
 			fmt.Fprintf(w, "%s %s %s\n", mark, ch.Name, dim.Render(ch.Detail))
+		}
+		for _, f := range fs {
+			fmt.Fprintf(w, "%s %s %s\n     next: %s\n", bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
 		}
 		for _, n := range notes {
 			fmt.Fprintln(w, warn.Render(n))

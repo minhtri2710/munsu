@@ -131,12 +131,20 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - a stopped task with that id has a pending apply (§3 Stop) (words: pending Human approval
     of this spec);
   - the host or provider is missing;
+  - the host is busy: with the global `max_load` set, its 1-minute load average per CPU is
+    over it or cannot be read (`host_busy`) (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). `spawn` of a
+    dynamic seat refuses the same way; resume, `restart` and a round's readers never check
+    it, so rounds always spawn (§4). An unset key checks nothing;
   - a `start` hook refuses (§9).
-- Under the task flock it writes three files:
+- Under the task flock it writes these files:
   - `task.yaml`: a task uuid, project, base branch and base sha, lead (the caller's pane or
     `parent: <task>/<seat>`), and the enabled plugin set (§9 Snapshot);
   - `brief.md`: the protocol, then the task;
-  - `layout.yaml`.
+  - `layout.yaml`;
+  - `roles/<role>.md`: the role's prompt, then, under a `## <file>` heading, each
+    `config.yaml` `prompts: [{file, roles}]` file that names the role, read from
+    `~/.munsu/prompts/<file>` (a plain name). A file that cannot be read refuses start
+    (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). Resume keeps the prompts written at creation.
 - It acquires a tree for each writer and spawns each writer and `access: none` seat. Readers
   spawn only when a round opens. The first prompt is a constant line telling the seat to read
   `$MUNSU_BRIEF`.
@@ -215,6 +223,10 @@ forge plugin's `munsu merge`.
 - `stop` is idempotent.
 - `--seat` retires one dynamic seat, but never the hand-in seat. Seat indices are never
   reused.
+- `munsu gc [--older D] [--dry-run]`, run only by the Human, removes each
+  `tasks/.done/<id>.<UTC seconds>` dir stamped more than D ago (default 720h, 30 days) whose
+  `task.yaml` names that id, and prints what it removed. It never removes one holding a
+  pending-apply record, a name of another form, or a link. A negative D refuses (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 
 ## 4. Layouts
 
@@ -374,12 +386,13 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ## 5. State and recovery
 
 ```
-~/.munsu/config.yaml           defaults, labels, max_tasks, plugins (enabled, disabled, pins);
+~/.munsu/config.yaml           defaults, labels, max_tasks, max_load, prompts, plugins (enabled, disabled, pins);
                                per project: path, base, host, worktree, layout, cache_env,
                                fence, fence_roles, plugin keys
 ~/.munsu/plugins/<name>/       plugin.yaml and executable (Human-installed)
 ~/.munsu/secrets/<plugin>/     each plugin's secrets, 0700
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
+~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
 ~/.munsu/watch.*               probe, lock, pid, log
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
@@ -387,7 +400,8 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/tasks/<id>/           task.yaml (uuid, plugin set, plugin_data), layout.yaml,
                                brief.md, round, status/<plugin>
   seats/<s>/                   seat.yaml (provider, wrap and probe results), ident, last.txt,
-                               brief.md, verdict, handin/, req/, inbox/, files/
+                               transcript, hold, brief.md, verdict, handin/, req/, inbox/,
+                               files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/ done busy;
                                an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
@@ -411,6 +425,22 @@ the notice, and `stop`, `restart` and a respawn under the same tag close one lef
 closes a pane with its process and has no setting to keep it, so a herdr `exit` notice carries
 no screen (words: §12, "Gộp vào PR này (Recommended)").
 `ls` shows every round and its reasons.
+
+**Transcript.** A tmux seat's pane pipes all its output into the seat's `transcript` with
+`pipe-pane` before it execs the seat. tmux runs `/usr/bin/head -c` for it with only the
+munsu-chosen path, quoted, so each spawn appends at most 64 MiB: at the cap `head` exits, the
+pipe closes and tmux stops piping, so a chatty seat cannot fill the disk under `~/.munsu`. A
+respawn appends again, the file is never trimmed, and it moves with the task to `tasks/.done`,
+where it stays greppable. `head` buffers, so a live seat's transcript may lag by a few KiB
+until the pane exits. `ls <id>/<seat> --transcript` prints its last MiB in place of the
+screen, stripped of control bytes, and refuses without a seat, without a transcript, or when
+the transcript is not a regular file.
+It is a flag because a transcript can run to megabytes, and a raw `cat` of it would replay
+seat-written escape sequences into the Human's terminal (words: §12, "làm 1-9 thêm các giá trị
+đáng giá vào luôn đi"). herdr has no server-side pipe: `herdr terminal session observe` is a
+client stream that munsu would have to keep running, so a herdr seat keeps no transcript.
+*Borrowed from openrig `packages/cli/src/commands/transcript.ts:18`, which has since replaced
+`pipe-pane` with a bounded `capture-pane` trail (`packages/daemon/src/domain/transcript-rotation.ts:1-6`).*
 
 **Recovery.** `munsu start <id>` resumes under the flock. A standing task resumes its own
 seats first, then its live descendants depth-first.
@@ -472,8 +502,9 @@ body.
 - A dead endpoint, including a retired seat, escalates at once. Only a pane lead gets `Notify`.
 
 **Ring guards.** No pane is rung before its first hook state or ready marker, while an
-attention marker shows, or while its composer is proven pending. The lead pane is never rung:
-it always gets `Notify`, whatever the adapters. The lead pane is never scanned for attention.
+attention marker shows, while its composer is proven pending, or while its seat is on hold
+(below). The lead pane is never rung: it always gets `Notify`, whatever the adapters. The lead
+pane is never scanned for attention.
 *Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
 This is a design choice, not a gap (Human, 2026-10-20). munsu does not know which harness runs
@@ -481,12 +512,34 @@ in the lead pane, so it can never prove the lead's composer empty, and a user ad
 composer markers would get a claude lead typed into mid-turn. Composer markers are also read
 off the screen, so a UI change breaks them.
 
+**Hold.** `munsu hold <id>/<seat>` puts a seat on hold so the Human can type in its pane, and
+`munsu hold --off <id>/<seat>` ends it. While a seat is held, the watcher never rings its live
+pane, and its unacked mail waits without climbing the ladder, which starts over when the hold
+ends. A held seat whose pane is dead, or that is retired, is still a dead endpoint and
+escalates at once (words: §12, "B: có, báo lead ngay (Recommended)").
+Its messages stay in its inbox, and `ls` shows the hold. A hold is set only by hand (words:
+§12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+*Borrowed from openrig `packages/cli/src/commands/seat.ts:304-351`.*
+
+**Mail cap.** A seat may send 10 messages a minute. The watcher moves the rest into
+`seats/<s>/held/`, neither delivered nor dropped, and the root pane lead gets one notice per
+hold, naming that dir: a child's notice climbs past the parent seats, which cannot release. The Human delivers them with `munsu release <id>/<seat>`, which moves them to
+`released/`; the watcher delivers those past the cap. The cap is fixed, the count restarts
+with the watcher, and munsu's notices and the lead's messages are never capped (words: §12,
+"làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+*Borrowed from piggery `internal/core/limits.go:20-69`.*
+
+`hold` and `release` are lead-only: in a seat they refuse and name `munsu send lead`. Both
+refuse a name that is not one of the task's seats (words: §12, "làm 1-9 thêm các giá trị đáng
+giá vào luôn đi").
+
 | Notice | When | To |
 |---|---|---|
 | `exit`, `attention`, `silent` | a seat exits on its own, hits a code, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
+| `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (words: pending Human approval of this spec) |
 
 **Watcher.**
@@ -691,7 +744,7 @@ refuses it until the Human takes one
 ## 8. Pane hosts and worktree providers
 
 **Pane interface:**
-- `Spawn`
+- `Spawn` (on tmux it also starts the seat's transcript, §5)
 - `Alive` (alive, dead or unknown)
 - `Read`
 - `Ring`
@@ -918,17 +971,34 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json]` | task tree, rounds, unacked, attention, fence, plugin status; a seat's screen |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, rounds, unacked, attention, fence, hold, held mail, plugin status; a seat's screen or transcript |
 | `munsu attach <id>/<seat>` | take over a seat |
+| `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
+| `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup` and `pgdn` scroll the screen |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
-| `munsu doctor` | tools, host, provider, then every plugin's `doctor` |
+| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state |
+| `munsu check [--json]` | validate every user file in `~/.munsu` offline |
+| `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop) |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
 refuses readers of an ended round and absent readers.
+
+**`doctor`** reads state and changes nothing; it only reads the pane hosts. It reports a seat
+that exited and was never reported, a pane tagged as a seat of a stopped task or a retired
+seat, a pending-apply record, and, while no watcher runs, every live task, each consumed
+request with no result and each round open past `review_timeout`. It judges the watcher by
+the `watch.beat` ident under the §5 identity rule and takes no lock; an unknown watcher is not
+a missing one. Each finding prints its next command, and `doctor` exits non-zero when it finds
+any.
+
+**`check`** validates `config.yaml` with its `prompts` entries, the user layouts with their
+prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
+runs no harness, host or plugin. A file that does not parse or validate is an error; a harness
+with no live pass, or a `prompts` role no layout has, is a warning. Any error exits 1.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -1079,6 +1149,14 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)"`:
   a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
   an accepted exposure (§2, §7).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
+  a tmux seat's transcript and `ls --transcript`, with its refusals, and none on herdr (§5, §8,
+  §10); the lead-only `hold` and `release`, with their refusals, and the mail cap of 10 a minute
+  (§6, §10).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
+  `doctor` reports stuck state, and `check` and `gc` exist (§3 Stop, §10); `start` and
+  `spawn` refuse `host_busy` over `max_load`, `start` refuses an unreadable `prompts` file,
+  and `gc` refuses a negative `--older` (§3, §5).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
   the `usage_limit` code and its match after a turn's end, the `done` and `failed` hook states
   and omp's `usage_limit` markers (§7); the role keys `model` and `effort`, their adapter keys, argv place

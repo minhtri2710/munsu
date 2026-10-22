@@ -49,6 +49,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
 		return nil, cmp.Or(err, fmt.Errorf("stopped task %s has a pending apply in %s; retry it with munsu stop %s", o.ID, dir, o.ID))
 	}
+	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
+		return nil, err
+	}
 	proj, ok := e.Config.Projects[o.Project]
 	if !ok || proj.Path == "" {
 		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", o.Project)
@@ -99,6 +102,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
 			return nil, fmt.Errorf("role %s prompt: %w", name, err)
+		}
+		if prompts[name], err = e.rolePrompt(name, prompts[name]); err != nil {
+			return nil, err
 		}
 	}
 	iso, _ := t.isolation(e)

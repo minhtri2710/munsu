@@ -73,6 +73,9 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	case depth > lim.MaxDepth:
 		return "", fmt.Errorf("a seat spawned by %s would be at spawn depth %d, past max_depth %d; ask the lead to spawn it", by, depth, lim.MaxDepth)
 	}
+	if err := e.headroom("munsu spawn " + id + " " + role); err != nil {
+		return "", err
+	}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return "", fmt.Errorf("pane host missing: %w", err)
@@ -267,7 +270,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	if err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err == nil {
-		err = host.Spawn(t.tag(name), sp.Cwd, []string{"munsu", "exec-seat", t.ID, name})
+		err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
 	}
 	lf.Close()
 	if err != nil {

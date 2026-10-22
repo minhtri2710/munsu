@@ -15,7 +15,9 @@
           "unacked": 0,
           "level": "off",
           "fenced": false,
-          "dynamic": false
+          "dynamic": false,
+          "hold": false,
+          "held": 0
         },
         {
           "name": "soldier-1",
@@ -25,7 +27,9 @@
           "unacked": 0,
           "level": "off",
           "fenced": false,
-          "dynamic": false
+          "dynamic": false,
+          "hold": false,
+          "held": 1
         },
         {
           "name": "soldier-2",
@@ -35,7 +39,9 @@
           "unacked": 0,
           "level": "off",
           "fenced": false,
-          "dynamic": true
+          "dynamic": true,
+          "hold": true,
+          "held": 0
         }
       ],
       "rounds": [
