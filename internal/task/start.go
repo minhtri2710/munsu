@@ -27,6 +27,16 @@ type StartOpts struct {
 	parent, floor              string // set by Child
 }
 
+// noProject refuses a project config.yaml does not record; an empty name means the cwd's
+// repo is no project's.
+func noProject(name string) error {
+	if name == "" {
+		cwd, _ := os.Getwd()
+		return fmt.Errorf("cwd %s is not inside any project; run munsu init there or pass --project", cwd)
+	}
+	return fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", name)
+}
+
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
 // §5). Every refusal runs before the first write, except a direct task's re-check, which
 // removes what it wrote; a seat that fails to spawn after that is retried by resuming.
@@ -54,7 +64,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	proj, ok := e.Config.Projects[o.Project]
 	if !ok || proj.Path == "" {
-		return nil, fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", o.Project)
+		return nil, noProject(o.Project)
 	}
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
 		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}

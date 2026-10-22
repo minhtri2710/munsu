@@ -2,11 +2,16 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -17,7 +22,7 @@ import (
 func (a *app) startCmd() *cobra.Command {
 	var o task.StartOpts
 	var file string
-	c := &cobra.Command{Use: "start <id> [-m TEXT | --brief FILE] [--layout L] [--project P] [--dry-run]",
+	c := &cobra.Command{Use: "start <id>",
 		Short: "Create or resume a task", Args: args(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			o.ID = as[0]
@@ -38,7 +43,11 @@ func (a *app) startCmd() *cobra.Command {
 			if o.Project == "" {
 				o.Project, _, _ = a.repoProject()
 			}
-			t, err := task.Start(a.e, o)
+			var t *task.Task
+			err := a.spin(map[bool]string{true: "validating ", false: "starting "}[o.DryRun]+o.ID, func() (err error) {
+				t, err = task.Start(a.e, o)
+				return err
+			})
 			if t != nil && !o.DryRun {
 				err = cmp.Or(err, a.ensureLead())
 			}
@@ -51,7 +60,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			seats := t.Layout.Seats()
 			a.emit(map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s, layout %s: %s\n", bold.Render(t.ID), verb, t.Layout.Name, strings.Join(seats, ", "))
+				fmt.Fprintf(w, "%s %s %s %s\n", bold.Render(t.ID), good.Render(verb), dim.Render("layout "+t.Layout.Name+":"), strings.Join(seats, ", "))
 			})
 			return nil
 		}}
@@ -90,19 +99,23 @@ func (a *app) request(req map[string]any) error {
 
 func (a *app) spawnCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "spawn <id> <role> [-m TEXT]", Short: "Add a seat", Args: args(2, 2),
+	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
 		RunE: func(_ *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "spawn", "id": as[0], "role": as[1], "text": msg})
 			}
-			seat, err := task.Spawn(a.e, as[0], as[1], msg, "lead")
+			var seat string
+			err := a.spin("spawning "+as[1]+" in "+as[0], func() (err error) {
+				seat, err = task.Spawn(a.e, as[0], as[1], msg, "lead")
+				return err
+			})
 			if seat != "" {
 				err = cmp.Or(err, a.ensureLead())
 			}
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]string{"spawned": as[0] + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s/%s spawned\n", as[0], seat) })
+			a.emit(map[string]string{"spawned": as[0] + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(as[0]+"/"+seat), good.Render("spawned")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "text added to the seat's brief")
@@ -111,8 +124,12 @@ func (a *app) spawnCmd() *cobra.Command {
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry bool
-	c := &cobra.Command{Use: "send <to> <text|-> [--dry-run]", Short: "Send a message, or explain a route", Args: args(2, 2),
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 2, "Send to which seat?", true, "")
+			if err != nil {
+				return err
+			}
 			body := []byte(as[1])
 			if as[1] == "-" {
 				var err error
@@ -129,9 +146,9 @@ func (a *app) sendCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"to": as[0], "route": why, "sent": !dry}, func(w io.Writer) {
 				if dry {
-					fmt.Fprintf(w, "route to %s: %s\n", as[0], why)
+					fmt.Fprintf(w, "%s %s\n", dim.Render("route to "+as[0]+":"), why)
 				} else {
-					fmt.Fprintf(w, "sent to %s\n", as[0])
+					fmt.Fprintf(w, "%s to %s\n", good.Render("sent"), bold.Render(as[0]))
 				}
 			})
 			return nil
@@ -142,7 +159,7 @@ func (a *app) sendCmd() *cobra.Command {
 
 func (a *app) inboxCmd() *cobra.Command {
 	var all bool
-	c := &cobra.Command{Use: "inbox [<id>] [--all]", Short: "Print and ack messages", Args: args(0, 1),
+	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			msgs, err := task.Inbox(a.e, strings.Join(as, ""), all)
 			if msgs == nil {
@@ -150,7 +167,13 @@ func (a *app) inboxCmd() *cobra.Command {
 			}
 			a.emit(msgs, func(w io.Writer) {
 				for _, m := range msgs {
-					fmt.Fprintf(w, "%s\n%s\n\n", bold.Render("from "+m.From), m.Text)
+					lines := strings.Split(m.Text, "\n")
+					for i, l := range lines {
+						if i == 0 || i == len(lines)-1 {
+							lines[i] = dim.Render(l)
+						}
+					}
+					fmt.Fprintf(w, "%s\n%s\n\n", bold.Render("from "+m.From), strings.Join(lines, "\n"))
 				}
 				if len(msgs) == 0 {
 					fmt.Fprintln(w, dim.Render("no messages"))
@@ -164,7 +187,7 @@ func (a *app) inboxCmd() *cobra.Command {
 
 func (a *app) doneCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED] [-m TEXT]", Short: "Hand in, or end with a verdict", Args: args(0, 1),
+	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
@@ -179,7 +202,7 @@ func (a *app) doneCmd() *cobra.Command {
 func (a *app) statusCmd() *cobra.Command {
 	var msg string
 	var pct int
-	c := &cobra.Command{Use: "status [-m TEXT] [--percent N]", Short: "Report your seat's progress in one line", Args: args(0, 0),
+	c := &cobra.Command{Use: "status", Short: "Report your seat's progress in one line", Args: args(0, 0),
 		RunE: func(c *cobra.Command, _ []string) error {
 			var p *int
 			if c.Flags().Changed("percent") {
@@ -197,19 +220,27 @@ func (a *app) statusCmd() *cobra.Command {
 }
 
 func (a *app) reviewCmd() *cobra.Command {
-	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: args(1, 1),
+	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, "Open a round on which task?", false, "")
+			if err != nil {
+				return err
+			}
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
 			}
-			n, err := task.Review(a.e, as[0], false)
+			var n int
+			err = a.spin("opening a round on "+as[0], func() (err error) {
+				n, err = task.Review(a.e, as[0], false)
+				return err
+			})
 			if n > 0 {
 				err = cmp.Or(err, a.ensureLead())
 			}
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]any{"task": as[0], "round": n}, func(w io.Writer) { fmt.Fprintf(w, "%s round %d opened\n", as[0], n) })
+			a.emit(map[string]any{"task": as[0], "round": n}, func(w io.Writer) { fmt.Fprintf(w, "%s round %d %s\n", bold.Render(as[0]), n, good.Render("opened")) })
 			return nil
 		}}
 }
@@ -217,8 +248,12 @@ func (a *app) reviewCmd() *cobra.Command {
 func (a *app) restartCmd() *cobra.Command {
 	var fresh bool
 	var harn string
-	c := &cobra.Command{Use: "restart <id>/<seat> [--fresh] [--harness H]", Short: "Kill and respawn one seat", Args: args(1, 1),
+	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, "Restart which seat?", true, "")
+			if err != nil {
+				return err
+			}
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "manage", "verb": "restart", "target": as[0], "fresh": fresh, "harness": harn})
 			}
@@ -226,13 +261,13 @@ func (a *app) restartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err = task.Restart(a.e, id, seat, fresh, harn); err == nil {
+			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn) }); err == nil {
 				err = a.ensureLead()
 			}
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s/%s restarted\n", id, seat) })
+			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(id+"/"+seat), good.Render("restarted")) })
 			return nil
 		}}
 	c.Flags().BoolVar(&fresh, "fresh", false, "start a new harness session")
@@ -242,8 +277,12 @@ func (a *app) restartCmd() *cobra.Command {
 
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
-	c := &cobra.Command{Use: "stop <id> [--seat S] [--discard] [--children stop|reparent]", Short: "Retire a seat or a task", Args: args(1, 1),
+	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, "Stop which task?", false, "")
+			if err != nil {
+				return err
+			}
 			if a.e.Seat != "" {
 				req := map[string]any{"kind": "manage", "verb": "stop", "target": as[0], "seat": o.Seat}
 				// Never manageable: the watcher's strict decode refuses both.
@@ -262,7 +301,7 @@ func (a *app) stopCmd() *cobra.Command {
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s stopped\n", what) })
+			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(what), good.Render("stopped")) })
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
@@ -272,8 +311,12 @@ func (a *app) stopCmd() *cobra.Command {
 }
 
 func (a *app) attachCmd() *cobra.Command {
-	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Take over a seat", Args: args(1, 1),
+	return &cobra.Command{Use: "attach <id>/<seat>", Short: "Take over a seat", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, "Attach to which seat?", true, "")
+			if err != nil {
+				return err
+			}
 			id, seat, err := task.Resolve(a.e, as[0])
 			if err != nil {
 				return err
@@ -292,7 +335,7 @@ func (a *app) attachCmd() *cobra.Command {
 
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
-	c := &cobra.Command{Use: "watch [--once]", Short: "Run the watcher", Args: args(0, 0),
+	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error { return watch.Run(a.e, once) }}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
 	return c
@@ -301,4 +344,75 @@ func (a *app) watchCmd() *cobra.Command {
 func (a *app) execSeatCmd() *cobra.Command {
 	return &cobra.Command{Use: "exec-seat <task> <seat>", Hidden: true, Args: args(2, 2),
 		RunE: func(_ *cobra.Command, as []string) error { return task.ExecSeat(a.e, as[0], as[1]) }}
+}
+
+// pickArgs is args(lo, hi), except that the lead on a TTY may leave out the first argument,
+// the target, and pick it with target (E4).
+func (a *app) pickArgs(lo, hi int) cobra.PositionalArgs {
+	return func(c *cobra.Command, as []string) error {
+		if len(as) == lo-1 && a.prompt && os.Getenv("MUNSU_SEAT") == "" {
+			return nil
+		}
+		return args(lo, hi)(c, as)
+	}
+}
+
+// target returns as with its first argument, picking a live task, or with seats a live seat of
+// task id or of any task, when pickArgs let it be left out.
+func (a *app) target(as []string, n int, title string, seats bool, id string) ([]string, error) {
+	if len(as) == n {
+		return as, nil
+	}
+	s, err := a.snapshot(id, "")
+	if err != nil {
+		return nil, err
+	}
+	var opts []huh.Option[string]
+	for _, t := range s.Tasks {
+		if !seats {
+			opts = append(opts, huh.NewOption(fmt.Sprintf("%s  (%s, %s)", t.ID, t.Layout, t.Project), t.ID))
+		}
+		for _, sv := range t.Seats {
+			if seats && sv.State != "retired" {
+				opts = append(opts, huh.NewOption(fmt.Sprintf("%s/%s  (%s, %s)", t.ID, sv.Name, sv.State, a.label(sv.Role)), t.ID+"/"+sv.Name))
+			}
+		}
+	}
+	if len(opts) == 0 {
+		return nil, errors.New("nothing to pick: no live task has a seat; start one with munsu start <id> -m TEXT")
+	}
+	var v string
+	err = huh.NewForm(huh.NewGroup(huh.NewSelect[string]().Title(title).Options(opts...).Value(&v))).
+		WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+	return append([]string{v}, as...), err
+}
+
+// spin runs f under a spinner on a TTY, holding the warnings f raises until it ends (E5). f
+// must read a.e inside, so it gets the held Warn. It only draws frames: a bubbletea program
+// would query the terminal, and a fast f leaves the replies on the shell's line.
+func (a *app) spin(title string, f func() error) error {
+	if !a.tty {
+		return f()
+	}
+	var held []string
+	warnf := a.e.Warn
+	a.e.Warn = func(s string) { held = append(held, s) }
+	defer func() { a.e.Warn = warnf }()
+	done := make(chan error, 1)
+	go func() { done <- f() }()
+	sp := spinner.MiniDot
+	tick := time.NewTicker(sp.FPS)
+	defer tick.Stop()
+	for i := 0; ; i++ {
+		lipgloss.Fprint(a.out, "\r"+good.Render(sp.Frames[i%len(sp.Frames)])+" "+title)
+		select {
+		case err := <-done:
+			fmt.Fprint(a.out, "\r\x1b[K")
+			for _, s := range held {
+				warnf(s)
+			}
+			return err
+		case <-tick.C:
+		}
+	}
 }

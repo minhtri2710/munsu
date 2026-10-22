@@ -3,6 +3,8 @@ package cli
 import (
 	"fmt"
 	"io"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -20,29 +22,53 @@ func group(use, short string, cmds ...*cobra.Command) *cobra.Command {
 }
 
 // list prints names as a JSON array or one per line.
-func (a *app) list(names []string, line func(string) string) {
+func (a *app) list(names []string) {
 	a.emit(names, func(w io.Writer) {
 		for _, n := range names {
-			fmt.Fprintln(w, line(n))
+			fmt.Fprintln(w, n)
 		}
 	})
 }
 
-// show prints v as YAML on a TTY, or {"name", "yaml"}.
-func (a *app) show(name string, v any) error {
+// show prints v as highlighted YAML on a TTY, or as one JSON object with v's YAML keys.
+func (a *app) show(v any) error {
 	y, err := yaml.Marshal(v)
+	var obj any
+	if err == nil {
+		err = yaml.Unmarshal(y, &obj)
+	}
 	if err != nil {
 		return err
 	}
-	a.emit(map[string]string{"name": name, "yaml": string(y)}, func(w io.Writer) { fmt.Fprint(w, string(y)) })
+	a.emit(obj, func(w io.Writer) { fmt.Fprint(w, highlightYAML(string(y))) })
 	return nil
+}
+
+var yamlKey = regexp.MustCompile(`^(\s*(?:- )*)([^\s#'"-][^:]*|'[^']*'|"[^"]*"):(\s|$)`)
+
+// highlightYAML strips control bytes from s and styles its keys, list dashes and comments.
+func highlightYAML(s string) string {
+	lines := strings.SplitAfter(plugin.Strip(s), "\n")
+	for i, l := range lines {
+		body := strings.TrimLeft(l, " ")
+		switch {
+		case strings.HasPrefix(body, "#"):
+			lines[i] = l[:len(l)-len(body)] + dim.Render(body)
+		case yamlKey.MatchString(l):
+			m := yamlKey.FindStringSubmatchIndex(l)
+			lines[i] = dim.Render(l[:m[3]]) + bold.Render(l[m[4]:m[5]]) + dim.Render(":") + l[m[5]+1:]
+		case strings.HasPrefix(body, "- "):
+			lines[i] = l[:len(l)-len(body)] + dim.Render("-") + body[1:]
+		}
+	}
+	return strings.Join(lines, "")
 }
 
 func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("layouts") }
 	return group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
-			a.list(layout.List(dir()), func(n string) string { return n })
+			a.list(layout.List(dir()))
 			return nil
 		}},
 		&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
@@ -50,7 +76,7 @@ func (a *app) layoutCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w; list layouts with munsu layout list", err)
 			}
-			return a.show(as[0], l)
+			return a.show(l)
 		}})
 }
 
@@ -70,22 +96,25 @@ func (a *app) harnessCmd() *cobra.Command {
 		return rows, nil
 	}
 	return group("harness", "Adapters and live passes",
-		&cobra.Command{Use: "list", Short: "List adapters and their live passes", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
+		&cobra.Command{Use: "list", Short: "List adapters, their versions and live passes", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			v, err := harness.LoadVerified(a.e.Home)
 			if err != nil {
 				return err
 			}
-			a.list(harness.List(dir()), func(n string) string {
-				var p []string
-				for _, r := range v.Rows {
-					if r.Harness == n {
-						p = append(p, fmt.Sprintf("%s %s/%s %s", r.Version, r.Provider, r.Level, r.Date))
-					}
+			names := harness.List(dir())
+			needs, needErr := map[string][]task.Need{}, error(nil)
+			for _, n := range names {
+				if a.tty && needErr == nil {
+					needs[n], needErr = task.Needs(a.e, n)
 				}
-				if len(p) == 0 {
-					return n + "  " + warn.Render("no live pass; run munsu harness verify "+n)
+			}
+			a.emit(names, func(w io.Writer) {
+				for _, n := range names {
+					a.harnessLines(w, n, dir(), v, needs[n])
 				}
-				return n + "  " + good.Render(strings.Join(p, ", "))
+				if needErr != nil {
+					fmt.Fprintln(w, bad.Render(needErr.Error()))
+				}
 			})
 			return nil
 		}},
@@ -98,18 +127,70 @@ func (a *app) harnessCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.show(as[0], map[string]any{"adapter": ad, "verified": rows})
+			return a.show(map[string]any{"adapter": ad, "verified": rows})
 		}},
 		a.verifyCmd())
 }
 
+// harnessLines prints adapter n: its installed version and min_version, each live pass, and
+// what the §7 start gate says for each provider and level a configured project's layout needs.
+func (a *app) harnessLines(w io.Writer, n, dir string, v *harness.Verified, needs []task.Need) {
+	ad, err := harness.Load(n, dir)
+	if err != nil {
+		fmt.Fprintf(w, "%s  %s\n", bold.Render(n), bad.Render(err.Error()+"; fix it, then run munsu check"))
+		return
+	}
+	ver, err := ad.Version()
+	head := good.Render(ver)
+	if err != nil {
+		head = warn.Render("not installed: " + err.Error())
+	}
+	if ad.MinVersion != "" {
+		head += dim.Render("  min_version " + ad.MinVersion)
+	}
+	fmt.Fprintf(w, "%s  %s\n", bold.Render(n), head)
+	passed := false
+	for _, r := range v.Rows {
+		if r.Harness == n {
+			mark := good.Render("pass")
+			if r.Version != ver {
+				mark = dim.Render("pass")
+			}
+			fmt.Fprintf(w, "  %s %s %s/%s %s\n", mark, r.Version, r.Provider, r.Level, dim.Render(r.Date))
+			passed = true
+		}
+	}
+	var seen []string
+	for _, nd := range needs {
+		if ver == "" {
+			break
+		}
+		msg, err := ad.Check(v, ver, nd.Provider, nd.Level)
+		style := warn
+		if err != nil {
+			msg, style = err.Error(), bad
+		}
+		if msg != "" && !slices.Contains(seen, msg) {
+			seen = append(seen, msg)
+			fmt.Fprintf(w, "  %s\n", style.Render(fmt.Sprintf("project %s, %s/%s: %s", nd.Project, nd.Provider, nd.Level, msg)))
+		}
+	}
+	if !passed && len(needs) == 0 {
+		fmt.Fprintf(w, "  %s\n", warn.Render("no live pass; run munsu harness verify "+n))
+	}
+}
+
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
-	c := &cobra.Command{Use: "verify <name> [--project P] [--layout L]", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 		if project == "" {
 			project, _, _ = a.repoProject()
 		}
-		ps, err := task.Verify(a.e, project, ly, as[0])
+		var ps []task.Pass
+		err := a.spin("munsu harness verify "+as[0]+": spawning seats and running the live checks", func() (err error) {
+			ps, err = task.Verify(a.e, project, ly, as[0])
+			return err
+		})
 		if ps == nil {
 			return err
 		}
@@ -135,7 +216,7 @@ func (a *app) verifyCmd() *cobra.Command {
 func (a *app) pluginCmd() *cobra.Command {
 	var project string
 	toggle := func(use, short string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
-		c := &cobra.Command{Use: use + " <name> [--project P]", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			if err := f(a.e.Plugins, as[0], project); err != nil {
 				return err
 			}
@@ -155,7 +236,11 @@ func (a *app) pluginCmd() *cobra.Command {
 			}
 			a.emit(l, func(w io.Writer) {
 				for _, s := range l {
-					fmt.Fprintf(w, "%s %s %s %s\n", s.Name, dim.Render("project "+s.Project), s.State, s.Cause)
+					state := map[string]string{"enabled": good.Render(s.State), "disabled": dim.Render(s.State)}[s.State]
+					if state == "" {
+						state = bad.Render(s.State) + " " + plugin.Strip(s.Cause) + dim.Render("; fix it, then run munsu plugin enable "+s.Name)
+					}
+					fmt.Fprintf(w, "%s  %s  %s\n", bold.Render(s.Name), dim.Render(map[bool]string{true: "all projects", false: "project " + s.Project}[s.Project == ""]), state)
 				}
 				if len(l) == 0 {
 					fmt.Fprintln(w, dim.Render("no plugins; install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"))

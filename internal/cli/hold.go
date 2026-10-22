@@ -18,16 +18,20 @@ import (
 
 func (a *app) holdCmd() *cobra.Command {
 	var off bool
-	c := &cobra.Command{Use: "hold [--off] <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it", Args: args(1, 1),
+	c := &cobra.Command{Use: "hold <id>/<seat>", Short: "Stop ringing a seat's pane while you type in it", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, map[bool]string{true: "Take which seat off hold?", false: "Hold which seat?"}[off], true, "")
+			if err != nil {
+				return err
+			}
 			if err := task.Hold(a.e, as[0], !off); err != nil {
 				return err
 			}
 			a.emit(map[string]any{"seat": as[0], "hold": !off}, func(w io.Writer) {
 				if off {
-					fmt.Fprintf(w, "%s is off hold; the watcher rings it again\n", as[0])
+					fmt.Fprintf(w, "%s is %s%s\n", bold.Render(as[0]), good.Render("off hold"), dim.Render("; the watcher rings it again"))
 				} else {
-					fmt.Fprintf(w, "%s is on hold; its mail waits until munsu hold --off %s\n", as[0], as[0])
+					fmt.Fprintf(w, "%s is %s%s\n", bold.Render(as[0]), warn.Render("on hold"), dim.Render("; its mail waits until munsu hold --off "+as[0]))
 				}
 			})
 			return nil
@@ -37,14 +41,18 @@ func (a *app) holdCmd() *cobra.Command {
 }
 
 func (a *app) releaseCmd() *cobra.Command {
-	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Args: args(1, 1),
+	return &cobra.Command{Use: "release <id>/<seat>", Short: "Deliver a seat's messages held by the mail cap", Args: a.pickArgs(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
+			as, err := a.target(as, 1, "Release which seat's held messages?", true, "")
+			if err != nil {
+				return err
+			}
 			n, err := task.Release(a.e, as[0])
 			if err != nil {
 				return err
 			}
 			a.emit(map[string]any{"seat": as[0], "released": n}, func(w io.Writer) {
-				fmt.Fprintf(w, "%d held messages of %s released; the watcher delivers them\n", n, as[0])
+				fmt.Fprintf(w, "%d held messages of %s %s%s\n", n, bold.Render(as[0]), good.Render("released"), dim.Render("; the watcher delivers them"))
 			})
 			return nil
 		}}

@@ -1,0 +1,10 @@
+claude  2.1.400  min_version 2.1.300
+  pass 2.1.400 clone/off 2026-10-20
+  project app, direct/off: claude has no live pass for direct at level off; run munsu harness verify claude
+codex  not installed: codex --version: exec: "codex": executable file not found in $PATH
+  no live pass; run munsu harness verify codex
+omp  not installed: omp --version: exec: "omp": executable file not found in $PATH
+  no live pass; run munsu harness verify omp
+pi  0.9.1
+  pass 0.9.0 clone/off 2026-10-01
+  project app, clone/off: pi 0.9.1 has no live pass; it passed at another version; run munsu harness verify pi

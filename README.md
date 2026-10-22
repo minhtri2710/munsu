@@ -22,6 +22,13 @@ go install github.com/minhtri2710/munsu@latest
 
 The repo is private until M4, so set `GOPRIVATE=github.com/minhtri2710/munsu` first.
 
+`munsu --version` prints the module version and commit from Go's VCS stamp. A build without one
+(`-buildvcs=false`, a source tarball) takes them from the linker:
+
+```sh
+go build -ldflags "-X github.com/minhtri2710/munsu/internal/cli.buildVersion=v0.1.0 -X github.com/minhtri2710/munsu/internal/cli.buildCommit=$(git rev-parse HEAD)" .
+```
+
 ## Plugins
 
 First-party plugin specs live in [docs/plugins/](docs/plugins/).

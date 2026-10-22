@@ -1,0 +1,260 @@
+package cli
+
+import (
+	"bytes"
+	"cmp"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"slices"
+	"strings"
+
+	"charm.land/huh/v2"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/spf13/cobra"
+	"go.yaml.in/yaml/v3"
+)
+
+func (a *app) configCmd() *cobra.Command {
+	show := &cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0),
+		RunE: func(*cobra.Command, []string) error { return a.configShow() }}
+	var project string
+	var editor bool
+	edit := &cobra.Command{Use: "edit", Short: "Edit the defaults or one project's keys in a form, or the whole file in $EDITOR",
+		Args: args(0, 0),
+		// --editor can fix a config.yaml that does not parse, so it opens the home without it.
+		PersistentPreRunE: func(*cobra.Command, []string) error {
+			if !editor {
+				return a.open()
+			}
+			h, err := store.Open()
+			a.e = task.Env{Home: h}
+			return cmp.Or(err, os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots())))
+		},
+		RunE: func(*cobra.Command, []string) error {
+			if editor {
+				return a.configEditor()
+			}
+			return a.configForm(project)
+		}}
+	edit.Flags().StringVar(&project, "project", "", "project to edit (default: ask, or the defaults)")
+	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
+	return group("config", "Show or edit config.yaml", show, edit)
+}
+
+func (a *app) configShow() error {
+	data, err := yaml.Marshal(a.e.Config)
+	if err != nil {
+		return err
+	}
+	var v map[string]any
+	if err := yaml.Unmarshal(data, &v); err != nil {
+		return err
+	}
+	path := a.e.Home.Path("config.yaml")
+	a.emit(map[string]any{"path": path, "config": v}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s %s\n%s", bold.Render("config"), path, highlightYAML(string(data)))
+	})
+	return nil
+}
+
+// configForm asks the settings form for the defaults or one project, then writes config.yaml
+// only if munsu check passes on the result.
+func (a *app) configForm(project string) error {
+	if !a.prompt {
+		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor")
+	}
+	c := a.e.Config
+	if _, ok := c.Projects[project]; project != "" && !ok {
+		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
+	}
+	if project == "" && len(c.Projects) > 0 {
+		opts := []huh.Option[string]{huh.NewOption("defaults", "")}
+		for _, n := range slices.Sorted(maps.Keys(c.Projects)) {
+			opts = append(opts, huh.NewOption("project "+n, n))
+		}
+		if err := a.form(huh.NewSelect[string]().Title("Edit").Options(opts...).Value(&project)); err != nil {
+			return err
+		}
+	}
+	before, _ := yaml.Marshal(c)
+	pc := c.Projects[project]
+	var plugins []string
+	s := settings{plugins: &plugins, offer: a.offer(project)}
+	if project == "" {
+		s.host, s.worktree, s.layout = &c.Defaults.Host, &c.Defaults.Worktree, &c.Defaults.Layout
+	} else {
+		_, s.levels = a.e.Plugins.Isolation(a.e.Plugins.Active(project))
+		s.host, s.worktree, s.layout, s.fence, s.inherit = &pc.Host, &pc.Worktree, &pc.Layout, &pc.Fence, &c.Defaults
+	}
+	if err := a.settingsForm(s); err != nil {
+		return err
+	}
+	if project != "" {
+		c.Projects[project] = pc
+	}
+	after, err := yaml.Marshal(c)
+	if err != nil {
+		return err
+	}
+	changed := !bytes.Equal(before, after)
+	if changed {
+		if err := a.passesCheck(after, "fix them, then run munsu config edit again"); err != nil {
+			return err
+		}
+		if err := store.SaveConfig(a.e.Home, c); err != nil {
+			return err
+		}
+	}
+	for _, p := range plugins {
+		if err := a.e.Plugins.Enable(p, project); err != nil {
+			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
+		}
+	}
+	a.edited(changed || len(plugins) > 0)
+	return nil
+}
+
+// configEditor opens a temp copy of config.yaml in the Human's editor and writes it back only
+// if munsu check passes on it; a refused edit stays in the copy.
+func (a *app) configEditor() error {
+	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
+	if len(argv) == 0 {
+		return errors.New("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit")
+	}
+	path := a.e.Home.Path("config.yaml")
+	before, err := os.ReadFile(path)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	f, err := os.CreateTemp("", "munsu-config-*.yaml")
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(before)
+	if err = cmp.Or(err, f.Close()); err != nil {
+		os.Remove(f.Name())
+		return err
+	}
+	cmd := exec.Command(argv[0], append(argv[1:], f.Name())...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.in, a.out, a.err
+	if !a.tty {
+		cmd.Stdout = a.err
+	}
+	if err := cmd.Run(); err != nil {
+		os.Remove(f.Name())
+		return fmt.Errorf("editor %s: %w; config.yaml is unchanged, run munsu config edit --editor again", argv[0], err)
+	}
+	after, err := os.ReadFile(f.Name())
+	if err != nil {
+		return err
+	}
+	changed := !bytes.Equal(before, after)
+	if changed {
+		if err := a.passesCheck(after, "your edit is kept in "+f.Name()+"; fix it there, copy it over config.yaml and run munsu check"); err != nil {
+			return err
+		}
+		if err := os.MkdirAll(a.e.Home.Root, 0o700); err != nil {
+			return err
+		}
+		if err := store.WriteFile(path, after, 0o600); err != nil {
+			return err
+		}
+	}
+	os.Remove(f.Name())
+	a.edited(changed)
+	return nil
+}
+
+// passesCheck refuses data as config.yaml when munsu check would report an error for the home
+// that it does not report with the current file.
+func (a *app) passesCheck(data []byte, next string) error {
+	old, _ := task.CheckFiles(a.e.Home)
+	errs, _ := task.CheckConfig(a.e.Home, data)
+	errs = slices.DeleteFunc(errs, func(e string) bool { return slices.Contains(old, e) })
+	if len(errs) == 0 {
+		return nil
+	}
+	return fmt.Errorf("config.yaml not written; munsu check would report new errors:\n%s\n%s", strings.Join(errs, "\n"), next)
+}
+
+func (a *app) edited(changed bool) {
+	path := a.e.Home.Path("config.yaml")
+	a.emit(map[string]any{"config": path, "changed": changed}, func(w io.Writer) {
+		if changed {
+			fmt.Fprintf(w, "%s %s\n", good.Render("wrote"), path)
+		} else {
+			fmt.Fprintln(w, dim.Render("nothing changed"))
+		}
+	})
+}
+
+// settings is what init and config edit ask; a nil field is not asked.
+type settings struct {
+	name, host, worktree, layout, fence *string
+	plugins                             *[]string
+	// offer is the plugins to offer for enabling, levels the isolation plugin's fence levels.
+	offer, levels []string
+	// inherit is set for a project: each key then offers "", which takes the default.
+	inherit *store.Defaults
+}
+
+func (a *app) settingsForm(s settings) error {
+	var fs []huh.Field
+	sel := func(title string, v *string, unset string, opts ...string) {
+		if v == nil {
+			return
+		}
+		var head []huh.Option[string]
+		if s.inherit != nil {
+			head = append(head, huh.NewOption(unset, ""))
+		}
+		if *v != "" && !slices.Contains(opts, *v) {
+			opts = append(opts, *v)
+		}
+		fs = append(fs, huh.NewSelect[string]().Title(title).Options(append(head, huh.NewOptions(opts...)...)...).Value(v))
+	}
+	d := cmp.Or(s.inherit, &store.Defaults{})
+	if s.name != nil {
+		fs = append(fs, huh.NewInput().Title("Project name").Value(s.name))
+	}
+	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux")
+	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
+	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.List(a.e.Home.Path("layouts"))...)
+	sel("Fence", s.fence, "none", append([]string{"off"}, s.levels...)...)
+	if s.plugins != nil && len(s.offer) > 0 {
+		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
+		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))
+	}
+	if len(fs) == 0 {
+		return nil
+	}
+	return a.form(fs...)
+}
+
+func (a *app) form(fs ...huh.Field) error {
+	return huh.NewForm(huh.NewGroup(fs...)).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+}
+
+// offer is the installed plugins neither active nor disabled for project, "" for the defaults.
+func (a *app) offer(project string) []string {
+	c := a.e.Config
+	disabled := c.Plugins.Disabled
+	if project != "" {
+		disabled = c.Projects[project].DisabledPlugins
+	}
+	var out []string
+	ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
+	for _, e := range ents {
+		if n := e.Name(); e.IsDir() && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}

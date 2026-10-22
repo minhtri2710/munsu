@@ -123,14 +123,25 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 // user layouts with their prompt files and harnesses, adapter files, verified.yaml and plugin
 // manifests. It runs no harness, host or plugin (§10 check).
 func CheckFiles(h store.Home) (errs, warns []string) {
+	c, err := store.LoadConfig(h)
+	return checkFiles(h, c, err)
+}
+
+// CheckConfig is CheckFiles with data as the content of config.yaml, so a config can be
+// validated before it is written.
+func CheckConfig(h store.Home, data []byte) (errs, warns []string) {
+	c, err := store.ParseConfig(h, data)
+	return checkFiles(h, c, err)
+}
+
+func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string) {
 	bad := func(at string, err error) {
 		for _, l := range strings.Split(err.Error(), "\n") {
 			errs = append(errs, at+": "+l)
 		}
 	}
-	c, err := store.LoadConfig(h)
-	if err != nil {
-		bad(h.Path("config.yaml"), err)
+	if cerr != nil {
+		bad(h.Path("config.yaml"), cerr)
 		c = &store.Config{}
 	}
 	v, err := harness.LoadVerified(h)

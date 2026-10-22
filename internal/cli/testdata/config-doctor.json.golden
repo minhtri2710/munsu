@@ -1,0 +1,29 @@
+{
+  "checks": [
+    {
+      "name": "tool git",
+      "ok": true
+    },
+    {
+      "name": "tool ps",
+      "ok": true
+    },
+    {
+      "name": "tool lsof",
+      "ok": true
+    },
+    {
+      "name": "host tmux",
+      "ok": true
+    },
+    {
+      "name": "provider direct for project app",
+      "ok": true
+    }
+  ],
+  "findings": [],
+  "notes": [
+    "reader opt-in: project app has no active isolation plugin, so its seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}",
+    "unconfined seat present: isolation guarantees void for the whole home"
+  ]
+}

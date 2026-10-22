@@ -1,0 +1,36 @@
+{
+  "config": {
+    "defaults": {
+      "host": "tmux",
+      "layout": "",
+      "worktree": ""
+    },
+    "labels": {
+      "lead": "general"
+    },
+    "max_load": 0,
+    "max_tasks": 16,
+    "plugins": {
+      "disabled": [],
+      "enabled": [],
+      "pins": {}
+    },
+    "projects": {
+      "app": {
+        "base": "",
+        "cache_env": [],
+        "disabled_plugins": [],
+        "fence": "",
+        "fence_roles": {},
+        "host": "",
+        "layout": "",
+        "path": "/src/app",
+        "plugin_keys": {},
+        "plugins": [],
+        "worktree": ""
+      }
+    },
+    "prompts": []
+  },
+  "path": "$HOME/.munsu/config.yaml"
+}
