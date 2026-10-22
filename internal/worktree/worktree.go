@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -84,17 +85,31 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if _, err := os.Stat(g.Dir); g.Dir != "" && errors.Is(err, fs.ErrNotExist) {
+		return "", noDir(g.Dir)
+	}
 	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
 	cmd.Dir = g.Dir
 	cmd.Env = append(g.env(), "PATH="+path)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
-	if err != nil {
-		return "", fmt.Errorf("git %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	if msg := strings.TrimSpace(stderr.String()); errors.As(err, new(*exec.ExitError)) && msg != "" {
+		return "", fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+	} else if err != nil {
+		return "", fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
+
+// ErrNoDir matches the error for a git call whose Dir does not exist.
+var ErrNoDir = errors.New("git dir does not exist")
+
+type noDir string
+
+func (d noDir) Error() string { return string(d) + " does not exist" }
+
+func (noDir) Is(target error) bool { return target == ErrNoDir }
 
 func (g Git) env() []string {
 	var env []string

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -167,7 +168,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			if !seen["host "+host] {
 				seen["host "+host] = true
 				_, err := a.e.Host(host)
-				if err != nil {
+				if errors.Is(err, pane.ErrNotInstalled) {
+					refusal = fmt.Errorf("%w, or set host with munsu config edit, then run munsu doctor", err)
+				} else if err != nil {
 					refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
 				}
 				cs = append(cs, check{"host " + host, err == nil, errText(err), "install " + host + " or set host with munsu config edit"})

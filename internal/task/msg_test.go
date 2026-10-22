@@ -108,8 +108,8 @@ func TestInboxRefusesNonRegular(t *testing.T) {
 		make func(path string)
 		err  string
 	}{
-		{"symlink", func(p string) { os.Symlink("/etc/hosts", p) }, "too many levels of symbolic links"},
-		{"fifo", func(p string) { syscall.Mkfifo(p, 0o600) }, "is not a regular file"},
+		{"symlink", func(p string) { os.Symlink("/etc/hosts", p) }, "/m1 is a symbolic link, not a regular file; replace it with a regular file"},
+		{"fifo", func(p string) { syscall.Mkfifo(p, 0o600) }, "/m1 is not a regular file; replace it with a regular file"},
 		{"regular file", func(p string) { os.WriteFile(p, []byte("from: lead\n\nhi"), 0o600) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

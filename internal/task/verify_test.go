@@ -284,7 +284,7 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	f.e.Host = func(name string) (pane.Host, error) {
 		if name != "fake" {
-			return nil, fmt.Errorf("pane host %s is not installed", name)
+			return nil, pane.NotInstalled(name)
 		}
 		return h, nil
 	}
@@ -419,7 +419,9 @@ func TestVerifyRefusals(t *testing.T) {
 			p := f.e.Home.Path("verify", "task", "task.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "host: fake", "host: gone", 1)), 0o600)
-		}, "an earlier harness verify in HOME/verify: pane host gone is not installed; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		}, "an earlier harness verify in HOME/verify: pane host gone is not installed; install it, then run munsu harness verify fake --project p, or end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		{"the project's host is not installed", func(t *testing.T, f *fixture, _ string) { f.e.Config.Defaults.Host = "tmux" },
+			"pane host tmux is not installed; install it, or set host with munsu config edit", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -471,6 +473,26 @@ func TestLoadTaskID(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "layout.yaml"), []byte(duo), 0o600)
 			_, err := Load(f.e, tc.id)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
+		})
+	}
+}
+
+func TestNeedsLayoutMissing(t *testing.T) {
+	for _, tc := range []struct {
+		name, layout, suffix string
+	}{
+		{"project layout missing", "nope", `or the built-in layouts; list them with munsu layout list`},
+		{"project layout present", "duo", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			p := f.e.Config.Projects["p"]
+			p.Layout = tc.layout
+			f.e.Config.Projects["p"] = p
+			needs, err := Needs(f.e, "fake")
+			if tc.suffix == "" && (err != nil || len(needs) == 0) || tc.suffix != "" && (err == nil || !strings.HasPrefix(err.Error(), "project p: ") || !strings.HasSuffix(err.Error(), tc.suffix)) {
+				t.Fatalf("needs %v, err %v, want suffix %q", needs, err, tc.suffix)
+			}
 		})
 	}
 }

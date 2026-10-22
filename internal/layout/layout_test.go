@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -269,18 +270,37 @@ func TestReviewTimeout(t *testing.T) {
 	}
 }
 
-func TestLoadNameRefusals(t *testing.T) {
+// TestNotFound: a layout or prompt in neither the user dir nor the built-ins, or whose name is
+// not a plain file name, names where munsu looked and the next step. Only a missing layout is
+// ErrNoLayout; a broken one is not.
+func TestNotFound(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "broken.yaml"), []byte("roles: [\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	layoutNext := "or the built-in layouts; list them with munsu layout list"
+	promptNext := "or the built-in prompts; add it there, or set the role's prompt to one that exists"
 	for _, c := range []struct {
-		name string
-		ok   bool
+		kind, name, want string
 	}{
-		{"../solo", false},
-		{".solo", false},
-		{"solo", true},
+		{"layout", "nope", `no layout "nope" in ` + dir + "/ " + layoutNext},
+		{"layout", "solo", ""},
+		{"layout", "broken", "layout broken: yaml: line 1: did not find expected node content"},
+		{"layout", "../solo", `no layout "../solo" in ` + dir + "/ " + layoutNext},
+		{"layout", ".solo", `no layout ".solo" in ` + dir + "/ " + layoutNext},
+		{"prompt", "nope.md", `no prompt "nope.md" in ` + dir + "/ " + promptNext},
+		{"prompt", "soldier.md", ""},
+		{"prompt", "../soldier.md", `no prompt "../soldier.md" in ` + dir + "/ " + promptNext},
 	} {
-		_, err := Load(c.name, t.TempDir())
-		if c.ok != (err == nil) || (!c.ok && !strings.Contains(err.Error(), "is not a plain file name")) {
-			t.Errorf("Load(%q): %v", c.name, err)
+		var err error
+		if c.kind == "layout" {
+			_, err = Load(c.name, dir)
+		} else {
+			_, err = Prompt(c.name, dir)
+		}
+		missing := c.kind == "layout" && strings.HasPrefix(c.want, "no layout")
+		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want) || errors.Is(err, ErrNoLayout) != missing {
+			t.Errorf("%s %q: %v, want %q", c.kind, c.name, err, c.want)
 		}
 	}
 }

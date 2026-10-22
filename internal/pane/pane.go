@@ -71,14 +71,29 @@ type deps struct {
 	env   func(string) string
 }
 
+// ErrNotInstalled matches the error for a pane host whose binary is not on PATH.
+var ErrNotInstalled = errors.New("pane host not installed")
+
+// NotInstalled is the error for pane host name whose binary is not on PATH.
+type NotInstalled string
+
+func (n NotInstalled) Error() string {
+	return "pane host " + string(n) + " is not installed; install it"
+}
+
+func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
+
 // New opens host name. home is the munsu home, where herdr keeps its workspace record.
 func New(name, home string) (Host, error) {
 	if name != "tmux" && name != "herdr" {
 		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
 	}
 	bin, err := exec.LookPath(name)
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, NotInstalled(name)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("pane host %s is not installed: %w", name, err)
+		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
 	d := deps{execRun, Probe, os.Getenv}
 	if name == "tmux" {

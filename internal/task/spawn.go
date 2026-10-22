@@ -78,7 +78,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return "", fmt.Errorf("pane host missing: %w", err)
+		return "", err
 	}
 	seat := fmt.Sprintf("%s-%d", role, next+1)
 	s := &Seat{Role: role}
@@ -321,6 +321,9 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 			return err
 		}
 		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
+			if prov == "direct" {
+				err = t.gone(e, err)
+			}
 			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
 		}
 		gitDir, err := t.gitDir(e, name, s.Tree)
@@ -531,7 +534,7 @@ func ExecSeat(e Env, id, name string) error {
 	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
-		return err
+		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)
 	}
 	me, err := probe(os.Getpid())
 	if err != nil {

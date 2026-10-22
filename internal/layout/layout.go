@@ -103,6 +103,9 @@ func Parse(data []byte) (*Layout, error) {
 // Load reads <userDir>/<name>.yaml, or the built-in layout of that name.
 func Load(name, userDir string) (*Layout, error) {
 	data, err := asset(userDir, "layouts", name+".yaml")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, noLayout{name, userDir}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -115,12 +118,18 @@ func Load(name, userDir string) (*Layout, error) {
 
 // Prompt reads a role's prompt file from userDir, or the built-in one.
 func Prompt(file, userDir string) ([]byte, error) {
-	return asset(userDir, "prompts", file)
+	data, err := asset(userDir, "prompts", file)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("no prompt %q in %s/ or the built-in prompts; add it there, or set the role's prompt to one that exists", file, userDir)
+	}
+	return data, err
 }
 
+// asset reads a plain file name from userDir, or the built-in one. A name that is not plain
+// is never looked up and reads as missing.
 func asset(userDir, kind, file string) ([]byte, error) {
 	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
-		return nil, fmt.Errorf("%q is not a plain file name", file)
+		return nil, fs.ErrNotExist
 	}
 	data, err := os.ReadFile(filepath.Join(userDir, file))
 	if !errors.Is(err, fs.ErrNotExist) {
@@ -128,6 +137,17 @@ func asset(userDir, kind, file string) ([]byte, error) {
 	}
 	return builtin.ReadFile("builtin/" + kind + "/" + file)
 }
+
+// ErrNoLayout matches the error for a layout in neither the user dir nor the built-ins.
+var ErrNoLayout = errors.New("no such layout")
+
+type noLayout struct{ name, dir string }
+
+func (e noLayout) Error() string {
+	return fmt.Sprintf("no layout %q in %s/ or the built-in layouts; list them with munsu layout list", e.name, e.dir)
+}
+
+func (noLayout) Is(target error) bool { return target == ErrNoLayout }
 
 // Facts are the harness and provider facts validation needs; the caller supplies them.
 type Facts interface {

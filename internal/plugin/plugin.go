@@ -94,6 +94,13 @@ func (e notInstalled) Error() string {
 
 func (notInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
+// ErrBroken matches the error for a plugin whose manifest or exec is at fault.
+var ErrBroken = errors.New("plugin broken")
+
+type broken struct{ error }
+
+func (broken) Is(target error) bool { return target == ErrBroken }
+
 // load parses the manifest and resolves exec inside the plugin dir. On an exec error it
 // still returns the manifest, so callers know its hooks.
 func (p *Host) load(name string) (*Manifest, error) {
@@ -119,29 +126,34 @@ func (p *Host) load(name string) (*Manifest, error) {
 	}
 	m := &Manifest{sum: sum(data)}
 	if err := store.DecodeYAML(data, m); err != nil {
-		return nil, fmt.Errorf("plugin %s manifest: %w", name, err)
+		return nil, broken{fmt.Errorf("plugin %s manifest: %w", name, err)}
 	}
 	if m.dir, err = filepath.EvalSymlinks(dir); err != nil {
 		return nil, err
 	}
-	outside := fmt.Errorf("plugin %s: exec %q is outside the plugin dir", name, m.Exec)
+	outside := broken{fmt.Errorf("plugin %s: exec %q is outside the plugin dir", name, m.Exec)}
 	if filepath.IsAbs(m.Exec) {
 		return m, outside
 	}
 	file := filepath.Join(m.dir, m.Exec)
 	if m.exec, err = filepath.EvalSymlinks(file); errors.Is(err, fs.ErrNotExist) {
-		return m, fmt.Errorf("plugin %s: exec %s does not exist", name, file)
+		return m, broken{fmt.Errorf("plugin %s: exec %s does not exist", name, file)}
 	} else if err != nil {
-		var pe *fs.PathError
-		if errors.As(err, &pe) {
-			err = pe.Err
-		}
-		return m, fmt.Errorf("plugin %s: exec %s: %w", name, file, err)
+		return m, broken{fmt.Errorf("plugin %s: exec %s: %w", name, file, reason(err))}
 	}
 	if rel, _ := filepath.Rel(m.dir, m.exec); rel == ".." || strings.HasPrefix(rel, "../") {
 		return m, outside
 	}
 	return m, nil
+}
+
+// reason drops the op and path of a PathError, which the caller's message names.
+func reason(err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return pe.Err
+	}
+	return err
 }
 
 func sum(data []byte) string {
@@ -153,7 +165,7 @@ func sum(data []byte) string {
 func (p *Host) execSum(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
 	if !fi.Mode().IsRegular() {
 		return "", fmt.Errorf("exec %s is not a regular file", path)
@@ -168,7 +180,7 @@ func (p *Host) execSum(path string) (string, error) {
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("exec %s: %w", path, reason(err))
 	}
 	s = sum(data)
 	p.mu.Lock()
@@ -236,18 +248,18 @@ func (p *Host) Enable(name, project string) error {
 		return fmt.Errorf("plugin name %q is reserved for a built-in plugin", name)
 	}
 	if _, ok := p.c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("unknown project %q", project)
+		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
 	}
 	m, err := p.load(name)
 	if err != nil {
 		return err
 	}
 	if m.Isolation && !slices.Contains(m.Hooks, "seat_probe") {
-		return fmt.Errorf("isolation plugin %s does not implement seat_probe", name)
+		return broken{fmt.Errorf("isolation plugin %s does not implement seat_probe", name)}
 	}
 	for _, c := range m.Commands {
 		if slices.Contains(coreCommands, c) {
-			return fmt.Errorf("plugin %s command %q collides with a core command", name, c)
+			return broken{fmt.Errorf("plugin %s command %q collides with a core command", name, c)}
 		}
 	}
 	scopes := []string{project}
@@ -276,7 +288,7 @@ func (p *Host) Enable(name, project string) error {
 	pin := store.Pin{Manifest: m.sum}
 	if m.argv == nil {
 		if pin.Exec, err = p.execSum(m.exec); err != nil {
-			return err
+			return broken{fmt.Errorf("plugin %s: %w", name, err)}
 		}
 	}
 	p.mu.Lock()
@@ -294,7 +306,7 @@ func (p *Host) Enable(name, project string) error {
 
 func (p *Host) Disable(name, project string) error {
 	if _, ok := p.c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("unknown project %q", project)
+		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

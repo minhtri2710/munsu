@@ -84,6 +84,10 @@ func TestStopRefusals(t *testing.T) {
 		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
 			"a process has its cwd in a tree (pid "},
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
+		{"lsof cannot list cwds", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			return StopOpts{}
+		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop again"},
 		{"--seat on the hand-in seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "soldier-1"} },
 			"seat soldier-1 is the hand-in seat; stop the whole task with munsu stop t1"},
 		{"--seat on a static seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-1"} },

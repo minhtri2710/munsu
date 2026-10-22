@@ -1,7 +1,6 @@
 package task
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -131,14 +129,11 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 // read takes the header and a 2 KiB body preview without following links. The body has no
 // cap, so it is never read whole.
 func (m *Message) read() error {
-	f, err := os.OpenFile(m.Path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	f, err := store.OpenNoFollow(m.Path)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return cmp.Or(err, fmt.Errorf("%s is not a regular file", m.Path))
-	}
 	data, err := io.ReadAll(io.LimitReader(f, 2*preview))
 	if err != nil {
 		return err

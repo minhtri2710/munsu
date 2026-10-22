@@ -3,6 +3,7 @@ package harness
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"maps"
 	"os"
@@ -195,13 +196,14 @@ func TestLoad(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := userAdapter(t, tt.file, tt.body)
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
+			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) ||
+				errors.Is(err, ErrNoHarness) != strings.HasPrefix(tt.want, "unknown harness") {
 				t.Fatalf("err = %v, want %q", err, tt.want)
 			}
 		})
 	}
 	for _, name := range []string{"gemini", ""} {
-		if _, err := Load(name, t.TempDir()); err == nil || !strings.Contains(err.Error(), "unknown harness") {
+		if _, err := Load(name, t.TempDir()); err == nil || err.Error() != fmt.Sprintf("unknown harness %q; list adapters with munsu harness list", name) {
 			t.Fatalf("Load(%q) err = %v", name, err)
 		}
 	}

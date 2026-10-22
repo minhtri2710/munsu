@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -88,7 +90,12 @@ func (a *app) request(req map[string]any) error {
 		return err
 	}
 	name := task.NewUUID() + ".yaml"
-	if err := store.WriteFile(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "rw", "req", name), data, 0o600); err != nil {
+	err = store.WriteFile(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "rw", "req", name), data, 0o600)
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("MUNSU_TASK and MUNSU_SEAT name %s/%s, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead",
+			plugin.Strip(a.e.Task), plugin.Strip(a.e.Seat))
+	}
+	if err != nil {
 		return err
 	}
 	a.emit(map[string]string{"request": name}, func(w io.Writer) {

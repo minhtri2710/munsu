@@ -515,19 +515,25 @@ func TestNewRefusesMissingHost(t *testing.T) {
 		name, host, path, refusal string
 		want                      Host
 	}{
-		{"missing binary blocks", "tmux", fakeBins(t, "herdr"), "pane host tmux is not installed", nil},
+		{"missing binary blocks", "tmux", fakeBins(t, "herdr"), "pane host tmux is not installed; install it", nil},
 		{"installed tmux allows", "tmux", both, "", &tmux{}},
-		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "pane host herdr is not installed", nil},
+		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "pane host herdr is not installed; install it", nil},
 		{"installed herdr allows", "herdr", both, "", &herdr{}},
-		{"unknown host blocks", "zellij", both, `unknown pane host "zellij"`, nil},
+		{"unknown host blocks", "zellij", both, `unknown pane host "zellij": use tmux or herdr`, nil},
+		{"binary found only through a relative PATH entry blocks with its reason", "tmux", ".",
+			`pane host tmux: exec: "tmux": cannot run executable found relative to current directory`, nil},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
+			t.Chdir(both)
 			t.Setenv("PATH", r.path)
 			h, err := New(r.host, t.TempDir())
 			if r.refusal == "" && (err != nil || reflect.TypeOf(h) != reflect.TypeOf(r.want)) ||
-				r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
+				r.refusal != "" && (err == nil || err.Error() != r.refusal) {
 				t.Fatalf("New(%q) = %T, %v; want %T, %q", r.host, h, err, r.want, r.refusal)
+			}
+			if errors.Is(err, ErrNotInstalled) != strings.HasPrefix(r.name, "missing") {
+				t.Fatalf("New(%q) = %v; ErrNotInstalled only for a missing binary", r.host, err)
 			}
 		})
 	}
