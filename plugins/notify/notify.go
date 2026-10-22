@@ -30,7 +30,8 @@ var (
 		}
 		return nil
 	}
-	client = http.DefaultClient
+	// A 3xx fails instead of being followed: Go copies Authorization to an http redirect.
+	client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 )
 
 type config struct {

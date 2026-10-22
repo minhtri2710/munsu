@@ -24,7 +24,8 @@ reads `seat_text`, and both channels carry only the title `munsu <task>: <kind>`
 `notice <key>; run munsu inbox` (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 - **Desktop:** on darwin `/usr/bin/osascript` runs a constant `on run argv` script that reads
   both as argv items; on linux, `notify-send -- <title> <body>` from the filtered `PATH`.
-- **ntfy:** a POST with the body and a `Title` header. A non-2xx answer fails.
+- **ntfy:** a POST with the body and a `Title` header. A non-2xx answer fails, and a
+  redirect is never followed, so the token never reaches an http URL.
 - A failure exits non-zero, which the watcher logs; the hook fails open and is never
   replayed. Errors never carry the topic URL, which is the secret on a public server.
 

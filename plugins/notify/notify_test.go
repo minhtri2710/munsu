@@ -13,11 +13,12 @@ import (
 )
 
 type fake struct {
-	argv  [][]string
-	reqs  []*http.Request
-	body  []string
-	reply int
-	fail  error
+	argv     [][]string
+	reqs     []*http.Request
+	body     []string
+	reply    int
+	fail     error
+	redirect string
 }
 
 func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -26,6 +27,9 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	if f.fail != nil {
 		return nil, f.fail
 	}
+	if f.redirect != "" && r.URL.Scheme == "https" {
+		return &http.Response{StatusCode: 307, Status: "307 Temporary Redirect", Header: http.Header{"Location": {f.redirect}}, Body: io.NopCloser(strings.NewReader(""))}, nil
+	}
 	return &http.Response{StatusCode: f.reply, Status: http.StatusText(f.reply), Body: io.NopCloser(strings.NewReader(""))}, nil
 }
 
@@ -33,7 +37,9 @@ func setup(t *testing.T, platform string, tool bool) *fake {
 	f := &fake{reply: 200}
 	g, l, r, c := goos, lookPath, run, client
 	t.Cleanup(func() { goos, lookPath, run, client = g, l, r, c })
-	goos, client = platform, &http.Client{Transport: f}
+	prod := *client
+	prod.Transport = f
+	goos, client = platform, &prod
 	lookPath = func(name string) (string, error) {
 		if !tool {
 			return "", errors.New("exec: " + name + ": executable file not found in $PATH")
@@ -115,6 +121,31 @@ func TestNtfy(t *testing.T) {
 	out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
 	if err == nil || out != "" || strings.Contains(err.Error(), "topic") || !strings.Contains(err.Error(), "connection refused") {
 		t.Fatalf("a failed push: %q %v", out, err)
+	}
+}
+
+// A notice never follows a redirect, so the token never reaches an http URL.
+func TestNoticeRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, redirect, refuse string
+	}{
+		{name: "https redirect to http refused", redirect: "http://ntfy.example/topic", refuse: "ntfy answered 307 Temporary Redirect"},
+		{name: "https 200 allowed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t, "darwin", true)
+			f.redirect = tc.redirect
+			token(t, "tk_secret", 0o600)
+			out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
+			for _, r := range f.reqs {
+				if r.URL.Scheme != "https" {
+					t.Fatalf("a request went to %s with Authorization %q", r.URL, r.Header.Get("Authorization"))
+				}
+			}
+			if tc.refuse == "" && (err != nil || out != `{"ok":true}`) || tc.refuse != "" && (err == nil || out != "" || !strings.Contains(err.Error(), tc.refuse)) {
+				t.Fatalf("out %q err %v, want %q", out, err, tc.refuse)
+			}
+		})
 	}
 }
 
