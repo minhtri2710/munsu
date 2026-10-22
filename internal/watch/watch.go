@@ -4,6 +4,7 @@ package watch
 
 import (
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -49,6 +52,7 @@ type watcher struct {
 	backs  map[string]*backoff
 	seen   map[string]*seen
 	later  []func()
+	hooks  sync.WaitGroup
 }
 
 func newWatcher(e task.Env) *watcher {
@@ -110,6 +114,7 @@ func Run(e task.Env, once bool) error {
 			w.files()
 		}
 		if once {
+			w.hooks.Wait()
 			return nil
 		}
 	}
@@ -316,7 +321,9 @@ func (w *watcher) notice(b box, k, text string) {
 	if err == nil {
 		_, err = fmt.Fprintf(f, "from: munsu\nto: %s\n\n%s\n", b.addr(), text)
 		if err = cmp.Or(err, f.Sync(), f.Close()); err == nil {
-			if err = os.Link(f.Name(), filepath.Join(in, k)); errors.Is(err, fs.ErrExist) {
+			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil && b.seat == "lead" {
+				w.remote(b.t, k, text)
+			} else if errors.Is(err, fs.ErrExist) {
 				err = nil
 			}
 		}
@@ -325,4 +332,26 @@ func (w *watcher) notice(b box, k, text string) {
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
 	}
+}
+
+// remote runs the notice hooks for a notice the Human must act on, once, when it is first
+// linked into the pane lead's inbox. They run off the watcher goroutine, so they log with
+// log.Print; they fail open and are never replayed (§9).
+func (w *watcher) remote(t *task.Task, k, text string) {
+	kind, _, _ := strings.Cut(k, "_")
+	active := w.e.Plugins.Active(t.Project)
+	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered"}, kind) {
+		return
+	}
+	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
+		Context: map[string]string{"task": t.ID, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
+	w.hooks.Go(func() {
+		for _, r := range w.e.Plugins.Run(context.Background(), active, c) {
+			if r.Failed != nil {
+				log.Print(r.Failed)
+			} else if r.Refuse != "" {
+				log.Printf("plugin %s notice %s: %s", r.Plugin, k, plugin.Strip(r.Refuse))
+			}
+		}
+	})
 }

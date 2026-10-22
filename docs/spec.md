@@ -479,6 +479,11 @@ off the screen, so a UI change breaks them.
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (words: pending Human approval of this spec) |
 
+The first time an `exit`, `attention`, `silent`, `decide`, `stalled`, `council` or
+`undelivered` notice is linked into the pane lead's inbox, the watcher also runs the `notice`
+hook (§9), so a plugin can reach the Human away from the terminal (words: §12, "làm 1-9
+thêm các giá trị đáng giá vào luôn đi").
+
 **Watcher.**
 - Only callers without `MUNSU_SEAT` start it, detached with `setsid`.
 - It exits at once if it cannot create `watch.probe`.
@@ -733,7 +738,7 @@ through a shell.
   task-exists re-check, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
   fail-closed hook refuses that one call (a `seat_probe` timeout refuses that spawn only),
-  `done` retries, and `tick` fails open. It never quarantines.
+  `done` retries, and `tick` and `notice` fail open. It never quarantines.
 - Malformed output, or output that violates the contract (for example forbidden env keys), is
   an integrity failure, which quarantines the plugin.
 - When a seat runs a plugin command, the plugin runs inside that seat's fence.
@@ -756,6 +761,7 @@ through a shell.
 | `seat_probe` | before each seat is trusted, and in `harness verify` | pass or fail with evidence | fail closed | all must pass |
 | `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
+| `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: task, kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
 | `stop` | phase `check` (merged?), then phase `apply` after local cleanup | merged, refuse | `check`: "not known merged"; `apply`: pending-apply record | all run |
 | `doctor` | `munsu doctor` and `plugin doctor` | checks | reported | all run |
 | `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir | fail closed | exactly one plugin per provider name |
@@ -805,22 +811,23 @@ deny-read set, and try to create `watch.probe` in `seat_probe`.
 - `done`: the hand-in request id;
 - `stop`: `check` or `apply`, since a task stops once;
 - `spawn_wrap` and `seat_probe`: `<seat>.<MUNSU_GEN>`;
-- `tick`: the tick time; `start`: `create`; `worktree`: `<seat>.<op>`; commands: a fresh
-  UUID.
+- `tick`: the tick time; `start`: `create`; `worktree`: `<seat>.<op>`; `notice`: the
+  notice's key; commands: a fresh UUID.
 
 The task uuid is minted at creation and survives resume, so a reused task id never repeats an
 event id.
 - munsu records only terminal results (`ok`, `refuse`) in the consumed request or task file.
   A `retry` or per-call failure is not recorded, and the call is re-asked with the same id.
 - After a watcher restart, munsu re-delivers `done` and `stop` apply events with no terminal
-  result. It never replays `tick`, `start` or `doctor`.
+  result. It never replays `tick`, `start`, `notice` or `doctor`.
 - Plugins need idempotent effects, not stored results. For example, a forge plugin's
   re-delivered `done` re-pushes the same sha and finds the PR it created.
 
 **Snapshot.** `task.yaml` records the enabled plugin set at creation, and `seat.yaml` records
 each tree's provider. `done`, `tick`, `stop` and `worktree` go to the snapshot even if a
 plugin was disabled later, so disabling a worktree provider plugin never bricks `stop`.
-`spawn_wrap` and `seat_probe` read live config, so a fence change applies at the next spawn.
+`spawn_wrap`, `seat_probe` and `notice` read live config, so a fence change applies at the
+next spawn.
 `ls` shows drift.
 
 **Ordering.** Hooks run in the order of the global `plugins:` list, then the project's
@@ -836,6 +843,11 @@ enabled list. A plugin on both lists runs once, at its global position.
   this spec).
 - `munsu plugin enable <name> [--project P]` writes a pin into `config.yaml`: the sha256 of
   the manifest bytes and of the exec. Built-ins carry no pin: they are the binary.
+- A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
+  plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
+  clears its quarantine. `notify` is built in (`plugins/notify.md`); `github`, `fence-darwin`
+  and `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
+  giá vào luôn đi").
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
   ctime. Only integrity failures **quarantine** the plugin: a pin or manifest mismatch, a
   missing exec, a platform mismatch, malformed output, or a violated contract. Every
@@ -1025,6 +1037,9 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)"`:
   a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
   an accepted exposure (§2, §7).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
+  the `notice` hook, its kinds and event key (§6, §9), built-ins run by `plugin-run` (§9
+  Trust), and the built-in `notify` plugin with its refusals (`plugins/notify.md`).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
   and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.

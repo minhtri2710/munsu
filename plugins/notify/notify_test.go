@@ -1,0 +1,159 @@
+package notify
+
+import (
+	"cmp"
+	"errors"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+)
+
+type fake struct {
+	argv  [][]string
+	reqs  []*http.Request
+	body  []string
+	reply int
+	fail  error
+}
+
+func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
+	b, _ := io.ReadAll(r.Body)
+	f.reqs, f.body = append(f.reqs, r), append(f.body, string(b))
+	if f.fail != nil {
+		return nil, f.fail
+	}
+	return &http.Response{StatusCode: f.reply, Status: http.StatusText(f.reply), Body: io.NopCloser(strings.NewReader(""))}, nil
+}
+
+func setup(t *testing.T, platform string, tool bool) *fake {
+	f := &fake{reply: 200}
+	g, l, r, c := goos, lookPath, run, client
+	t.Cleanup(func() { goos, lookPath, run, client = g, l, r, c })
+	goos, client = platform, &http.Client{Transport: f}
+	lookPath = func(name string) (string, error) {
+		if !tool {
+			return "", errors.New("exec: " + name + ": executable file not found in $PATH")
+		}
+		if filepath.IsAbs(name) {
+			return name, nil
+		}
+		return "/usr/bin/" + name, nil
+	}
+	run = func(argv ...string) error { f.argv = append(f.argv, argv); return nil }
+	t.Setenv("HOME", t.TempDir())
+	return f
+}
+
+func token(t *testing.T, tok string, mode os.FileMode) {
+	dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+	os.MkdirAll(dir, 0o700)
+	if err := os.WriteFile(filepath.Join(dir, "ntfy-token"), []byte(tok), mode); err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(filepath.Join(dir, "ntfy-token"), mode)
+}
+
+const marker = "SEAT-MARKER-7f3a"
+
+func hook(t *testing.T, hook, config string) (string, error) {
+	var out strings.Builder
+	in := `{"v":1,"hook":"` + hook + `","context":{"task":"t1","kind":"exit","key":"exit_t1_soldier-1_1","seat_text":"\" & (do shell script \"touch /tmp/x\") & \" $(touch /tmp/y) ` + marker + `"},"config":` + config + `}`
+	err := Main([]string{"hook", hook}, strings.NewReader(in), &out)
+	return strings.TrimSpace(out.String()), err
+}
+
+// The desktop shows only ids, as osascript run-handler items or notify-send arguments
+// after --, never inside the script.
+func TestDesktopArgv(t *testing.T) {
+	script := []string{"-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run"}
+	for _, tc := range []struct {
+		platform string
+		want     []string
+	}{
+		{"darwin", append(append([]string{"/usr/bin/osascript"}, script...), "munsu t1: exit", "notice exit_t1_soldier-1_1; run munsu inbox")},
+		{"linux", []string{"/usr/bin/notify-send", "--", "munsu t1: exit", "notice exit_t1_soldier-1_1; run munsu inbox"}},
+	} {
+		f := setup(t, tc.platform, true)
+		if out, err := hook(t, "notice", `{"desktop":true}`); err != nil || out != `{"ok":true}` {
+			t.Fatalf("%s: %q %v", tc.platform, out, err)
+		}
+		if len(f.argv) != 1 || !slices.Equal(f.argv[0], tc.want) || len(f.reqs) != 0 {
+			t.Fatalf("%s: argv %q reqs %d", tc.platform, f.argv, len(f.reqs))
+		}
+	}
+}
+
+// ntfy gets the same ids as the desktop; the notice text never leaves the machine.
+func TestNtfy(t *testing.T) {
+	f := setup(t, "darwin", true)
+	token(t, "tk_secret\n", 0o600)
+	if out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`); err != nil || out != `{"ok":true}` {
+		t.Fatalf("%q %v", out, err)
+	}
+	r := f.reqs[0]
+	if r.Method != "POST" || r.URL.String() != "https://ntfy.example/topic" || r.Header.Get("Title") != "munsu t1: exit" ||
+		r.Header.Get("Authorization") != "Bearer tk_secret" || f.body[0] != "notice exit_t1_soldier-1_1; run munsu inbox" || len(f.argv) != 0 {
+		t.Fatalf("%s %s %v body %q, argv %q", r.Method, r.URL, r.Header, f.body[0], f.argv)
+	}
+	for k, v := range r.Header {
+		if strings.Contains(strings.Join(v, " "), marker) {
+			t.Fatalf("header %s carries the notice text", k)
+		}
+	}
+	if strings.Contains(f.body[0], marker) {
+		t.Fatal("the request body carries the notice text")
+	}
+	f.reply = 403
+	if out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`); err == nil || out != "" || !strings.Contains(err.Error(), "ntfy answered Forbidden") {
+		t.Fatalf("a refused push: %q %v", out, err)
+	}
+	f.fail = errors.New("connection refused")
+	out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
+	if err == nil || out != "" || strings.Contains(err.Error(), "topic") || !strings.Contains(err.Error(), "connection refused") {
+		t.Fatalf("a failed push: %q %v", out, err)
+	}
+}
+
+// doctor checks locally: it never runs the desktop tool and never sends a request.
+func TestDoctorRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, platform, config, tok string
+		mode                        os.FileMode
+		tool                        bool
+		refuse                      string
+	}{
+		{name: "no channel refused", config: `{}`, refuse: "notify sets neither desktop: true nor ntfy"},
+		{name: "desktop allowed", config: `{"desktop":true}`, tool: true},
+		{name: "missing osascript refused", config: `{"desktop":true}`, refuse: "/usr/bin/osascript: executable file not found"},
+		{name: "missing notify-send refused", platform: "linux", config: `{"desktop":true}`, refuse: "notify-send: executable file not found"},
+		{name: "notify-send allowed", platform: "linux", config: `{"desktop":true}`, tool: true},
+		{name: "token over http refused", config: `{"ntfy":"http://n.example/t"}`, tok: "tk", refuse: "only to an https topic URL"},
+		{name: "token over https allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
+		{name: "non-http URL refused", config: `{"ntfy":"file:///etc/passwd"}`, refuse: "not an http or https topic URL"},
+		{name: "http URL without token allowed", config: `{"ntfy":"http://n.example/t"}`},
+		{name: "group-readable token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640, refuse: "is mode 0640; run chmod 600"},
+		{name: "owner-only token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o600},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t, cmp.Or(tc.platform, "darwin"), tc.tool)
+			if tc.tok != "" {
+				token(t, tc.tok, cmp.Or(tc.mode, 0o600))
+			}
+			out, err := hook(t, "doctor", tc.config)
+			want := `{"checks":["each configured channel is usable; nothing was sent"],"ok":true}`
+			if tc.refuse != "" {
+				want = tc.refuse
+			}
+			if err != nil || !strings.Contains(out, want) || (tc.refuse != "") != strings.HasPrefix(out, `{"refuse":`) {
+				t.Fatalf("out %q err %v, want %q", out, err, want)
+			}
+			if len(f.argv) != 0 || len(f.reqs) != 0 {
+				t.Fatalf("doctor ran %q and sent %d requests", f.argv, len(f.reqs))
+			}
+		})
+	}
+}

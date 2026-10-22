@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -23,10 +24,19 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
+	"github.com/minhtri2710/munsu/plugins/notify"
 )
 
-// reserved holds the built-in plugin names (§9 Trust).
-var reserved = []string{"fence-darwin", "github", "treehouse"}
+// reserved holds the built-in plugin names (§9 Trust); those in builtins ship in the binary.
+var reserved = []string{"fence-darwin", "github", "notify", "treehouse"}
+
+var builtins = map[string]struct {
+	manifest []byte
+	main     func(args []string, in io.Reader, out io.Writer) error
+}{"notify": {notify.Manifest, notify.Main}}
+
+// self is the munsu binary, which runs a built-in as munsu plugin-run <name>.
+var self = os.Executable
 
 // coreCommands are the §10 commands plus cobra's own.
 var coreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "review", "restart",
@@ -56,6 +66,7 @@ type Manifest struct {
 	Timeouts  map[string]time.Duration
 	dir, exec string // the resolved plugin dir and exec
 	sum       string
+	argv      []string // plugin-run <name> for a built-in, which carries no pin
 }
 
 type Host struct {
@@ -76,6 +87,15 @@ func Open(h store.Home, c *store.Config) *Host {
 func (p *Host) load(name string) (*Manifest, error) {
 	if name == "" || name != filepath.Base(name) || name[0] == '.' {
 		return nil, fmt.Errorf("invalid plugin name %q", name)
+	}
+	if b, ok := builtins[name]; ok {
+		m := &Manifest{dir: p.h.Root, argv: []string{"plugin-run", name}}
+		if err := store.DecodeYAML(b.manifest, m); err != nil {
+			return nil, err
+		}
+		var err error
+		m.exec, err = self()
+		return m, err
 	}
 	dir := p.h.Path("plugins", name)
 	data, err := store.ReadNoFollow(filepath.Join(dir, "plugin.yaml"), 64<<10)
@@ -142,9 +162,9 @@ func (p *Host) check(name string) (*Manifest, string) {
 	pin, pinned := p.c.Plugins.Pins[name]
 	p.mu.Unlock()
 	// A manifest that does not match its pin is trusted for nothing, hooks included.
-	if m != nil && !pinned {
+	if m != nil && m.argv == nil && !pinned {
 		m, err = nil, errors.New("no pin")
-	} else if m != nil && pin.Manifest != m.sum {
+	} else if m != nil && m.argv == nil && pin.Manifest != m.sum {
 		m, err = nil, errors.New("manifest does not match its pin")
 	}
 	switch {
@@ -154,6 +174,8 @@ func (p *Host) check(name string) (*Manifest, string) {
 		return m, err.Error()
 	case !slices.Contains(m.Platforms, runtime.GOOS):
 		return m, "platform " + runtime.GOOS + " is not in the manifest"
+	case m.argv != nil:
+		return m, ""
 	}
 	if s, err := p.execSum(m.exec); err != nil {
 		return m, err.Error()
@@ -186,9 +208,9 @@ func (p *Host) quarantine(name, cause string) {
 }
 
 // Enable checks the manifest and the enable refusals of §9, then records the plugin and a
-// fresh pin, which clears any quarantine.
+// fresh pin, which clears any quarantine; a built-in records no pin.
 func (p *Host) Enable(name, project string) error {
-	if slices.Contains(reserved, name) {
+	if _, ok := builtins[name]; !ok && slices.Contains(reserved, name) {
 		return fmt.Errorf("plugin name %q is reserved for a built-in plugin", name)
 	}
 	if _, ok := p.c.Projects[project]; project != "" && !ok {
@@ -229,16 +251,22 @@ func (p *Host) Enable(name, project string) error {
 			}
 		}
 	}
-	es, err := p.execSum(m.exec)
-	if err != nil {
-		return err
+	pin := store.Pin{Manifest: m.sum}
+	if m.argv == nil {
+		if pin.Exec, err = p.execSum(m.exec); err != nil {
+			return err
+		}
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.c.Plugins.Pins == nil {
 		p.c.Plugins.Pins = map[string]store.Pin{}
 	}
-	p.c.Plugins.Pins[name] = store.Pin{Manifest: m.sum, Exec: es}
+	if m.argv == nil {
+		p.c.Plugins.Pins[name] = pin
+	} else {
+		delete(p.c.Plugins.Pins, name)
+	}
 	return p.record(name, project, add, del)
 }
 
@@ -373,6 +401,15 @@ func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	return out
 }
 
+// RunBuiltin is munsu plugin-run <name>: the built-in plugin, given its protocol args.
+func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
+	b, ok := builtins[name]
+	if !ok {
+		return fmt.Errorf("no built-in plugin %q", name)
+	}
+	return b.main(args, in, out)
+}
+
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	for _, name := range p.Active(c.Project) {
 		if m, cause := p.check(name); m != nil && slices.Contains(m.Commands, c.Hook) {
@@ -423,7 +460,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.exec, args...)
+	cmd := exec.CommandContext(ctx, m.exec, append(slices.Clone(m.argv), args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
@@ -471,7 +508,7 @@ func decode(name, kind string, data []byte) (Output, string) {
 		return o, "malformed output: " + err.Error()
 	}
 	for _, k := range slices.Sorted(maps.Keys(raw)) {
-		if k != "ok" && k != "refuse" && k != "notices" && !slices.Contains(fields[kind], k) {
+		if k != "ok" && k != "refuse" && (k != "notices" || kind == "notice") && !slices.Contains(fields[kind], k) {
 			return o, fmt.Sprintf("output field %q is not allowed for %s", k, kind)
 		}
 	}

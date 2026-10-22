@@ -1,0 +1,157 @@
+// Package notify is the built-in notify plugin (docs/plugins/notify.md): it tells the Human
+// about a notice on the desktop, through an ntfy topic, or both.
+package notify
+
+import (
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+)
+
+//go:embed plugin.yaml
+var Manifest []byte
+
+var (
+	goos     = runtime.GOOS
+	lookPath = exec.LookPath
+	run      = func(argv ...string) error {
+		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+			return fmt.Errorf("%s: %w: %s", argv[0], err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	client = http.DefaultClient
+)
+
+type config struct {
+	Desktop bool   `json:"desktop"`
+	Ntfy    string `json:"ntfy"`
+}
+
+// call reads only ids from the context: the notice text under seat_text never leaves the
+// machine.
+type call struct {
+	Context struct{ Task, Kind, Key string } `json:"context"`
+	Config  config                           `json:"config"`
+}
+
+// Main answers munsu plugin-run notify hook notice|doctor, with the call on in. A notice
+// that fails exits non-zero, which the watcher logs. doctor checks the config locally and
+// sends nothing; a failed check refuses.
+func Main(args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 2 || args[0] != "hook" || args[1] != "notice" && args[1] != "doctor" {
+		return errors.New("usage: munsu plugin-run notify hook notice|doctor")
+	}
+	var c call
+	if err := json.NewDecoder(in).Decode(&c); err != nil {
+		return err
+	}
+	argv, req, err := channels(c.Config, "munsu "+c.Context.Task+": "+c.Context.Kind, "notice "+c.Context.Key+"; run munsu inbox")
+	if args[1] == "doctor" {
+		if err != nil {
+			return json.NewEncoder(out).Encode(map[string]any{"refuse": err.Error() + "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"})
+		}
+		return json.NewEncoder(out).Encode(map[string]any{"ok": true, "checks": []string{"each configured channel is usable; nothing was sent"}})
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	if argv != nil {
+		errs = append(errs, run(argv...))
+	}
+	if req != nil {
+		errs = append(errs, post(req))
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return json.NewEncoder(out).Encode(map[string]any{"ok": true})
+}
+
+// channels checks the config without sending anything, and returns the desktop argv and the
+// ntfy request a notice runs.
+func channels(c config, title, body string) (argv []string, req *http.Request, err error) {
+	if !c.Desktop && c.Ntfy == "" {
+		return nil, nil, errors.New("notify sets neither desktop: true nor ntfy: <topic URL>")
+	}
+	var derr, nerr error
+	if c.Desktop {
+		argv, derr = desktop(title, body)
+	}
+	if c.Ntfy != "" {
+		req, nerr = ntfy(c.Ntfy, title, body)
+	}
+	return argv, req, errors.Join(derr, nerr)
+}
+
+func desktop(title, body string) ([]string, error) {
+	if goos == "darwin" {
+		p, err := lookPath("/usr/bin/osascript")
+		return []string{p, "-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", title, body}, err
+	}
+	p, err := lookPath("notify-send")
+	return []string{p, "--", title, body}, err
+}
+
+// ntfy builds the POST to the topic URL, with the token from ~/.munsu/secrets/notify/ntfy-token
+// when it exists. Errors never carry the URL: the topic name is the secret on a public server.
+func ntfy(topic, title, body string) (*http.Request, error) {
+	u, err := url.Parse(topic)
+	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
+		return nil, errors.New("ntfy is not an http or https topic URL")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(home, ".munsu", "secrets", "notify", "ntfy-token")
+	var tok string
+	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
+		return nil, fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)
+	} else if err == nil {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, err
+		}
+		tok = strings.TrimSpace(string(data))
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return nil, err
+	}
+	if tok != "" && u.Scheme != "https" {
+		return nil, errors.New("ntfy sends the token only to an https topic URL")
+	}
+	req, err := http.NewRequest(http.MethodPost, u.String(), strings.NewReader(body))
+	if err != nil {
+		return nil, errors.New("ntfy is not a valid topic URL")
+	}
+	req.Header.Set("Title", title)
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	return req, nil
+}
+
+func post(req *http.Request) error {
+	resp, err := client.Do(req)
+	if ue := (*url.Error)(nil); errors.As(err, &ue) {
+		return fmt.Errorf("ntfy: %w", ue.Err)
+	} else if err != nil {
+		return err
+	}
+	resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("ntfy answered %s", resp.Status)
+	}
+	return nil
+}
