@@ -325,6 +325,9 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	return nil
 }
 
+// stepped is a refusal that already names the Human's next command.
+type stepped struct{ error }
+
 // cwdFree refuses while a process has its cwd in one of the trees, giving killed seats
 // cwdWait to exit.
 func cwdFree(trees []string, again string) error {
@@ -349,7 +352,7 @@ func cwdFree(trees []string, again string) error {
 			return nil
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)
+			return stepped{fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)}
 		}
 	}
 }

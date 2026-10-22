@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -152,7 +153,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		passes = append(passes, Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
 	}
 	if err := t.discard(e, host, vdir, again); err != nil {
-		return passes, fmt.Errorf("verify teardown: %w", err)
+		return passes, fmt.Errorf("verify teardown: %w", stuck(vdir, again, err))
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -185,6 +186,8 @@ func scratchEnv(e Env, project, repo string) Env {
 
 // reap ends the seats an interrupted verify left in vdir, then removes vdir whole. It
 // refuses a vdir that is a symlink; RemoveAll unlinks a symlink inside it without following it.
+// An earlier task it cannot read, reach or tear down is refused, and the Human ends its seats
+// and removes vdir: a missing host binary does not mean its server and panes are gone.
 func reap(e Env, vdir, again string) error {
 	if fi, err := os.Lstat(vdir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
 		return fmt.Errorf("%s is a symlink; remove it, then run %s", vdir, again)
@@ -209,9 +212,30 @@ func reap(e Env, vdir, again string) error {
 		err = t.discard(scratchEnv(e, t.Project, filepath.Join(vdir, "repo")), host, vdir, again)
 	}
 	if err != nil {
-		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, err)
+		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, stuck(vdir, again, err))
 	}
 	return nil
+}
+
+// stuck adds the Human's way out to a verify that cannot clear vdir itself: end the seats
+// whose pids vdir records, remove vdir, run again. A stepped refusal keeps its own step.
+func stuck(vdir, again string, err error) error {
+	if errors.As(err, new(stepped)) {
+		return err
+	}
+	var pids []string
+	idents, _ := filepath.Glob(filepath.Join(vdir, "task", "seats", "*", "ident"))
+	for _, p := range idents {
+		var id pane.Ident
+		if store.ReadYAML(p, 1<<20, &id) == nil {
+			pids = append(pids, strconv.Itoa(id.PID))
+		}
+	}
+	end := ""
+	if len(pids) > 0 {
+		end = fmt.Sprintf("end its seats if they still run (pids %s), then ", strings.Join(pids, ", "))
+	}
+	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, vdir, again)
 }
 
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
@@ -339,7 +363,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 			ss[d.Name()] = s
 		}
 		if id, err := t.ident(d.Name()); err == nil && host.Alive(t.tag(d.Name()), id) == pane.Unknown {
-			return fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)
+			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)}
 		}
 	}
 	if err := t.teardown(e, host, ss, again); err != nil {
