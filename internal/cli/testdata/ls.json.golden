@@ -29,7 +29,13 @@
           "fenced": false,
           "dynamic": false,
           "hold": false,
-          "held": 1
+          "held": 1,
+          "status": "tests red",
+          "percent": 40,
+          "next": [
+            "Merge the PR",
+            "Fix lint"
+          ]
         },
         {
           "name": "soldier-2",
@@ -41,7 +47,8 @@
           "fenced": false,
           "dynamic": true,
           "hold": true,
-          "held": 0
+          "held": 0,
+          "status": "waiting"
         }
       ],
       "rounds": [

@@ -178,8 +178,19 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer");
 - readers end with `munsu done PASS|FAIL|BLOCKED -m reasons`, where BLOCKED means the
   environment failed;
+- seats report progress with `munsu status` (below);
+- a hand-in or verdict body may end with `## Next` and `## Remember` sections (§3 Hand-in);
 - captains run `munsu ls` after a restart;
 - questions go to `munsu send lead`, never to an ask-the-user tool.
+
+**Status.** `munsu status [-m T] [--percent N]`, run in a seat, replaces that seat's
+`rw/status` whole: one line of text of at most 200 bytes and a percent from 0 to 100; with
+neither it clears the status. It refuses outside a seat, a percent outside 0..100, a text over
+200 bytes, and a text with a line break (words: §12, "nếu cái gì tốt thì cứ thêm"). The seat can
+also write the file by hand, so every reader keeps only its first line within the cap, stripped
+of control bytes, and drops a bad percent. `ls`, the `dashboard` and the herdr sidebar (§8) show
+it.
+*Borrowed from herdr-projects `src/progress.rs:20-58` (`origin/legacy`).*
 
 **Hand-in.** `munsu done -m summary` writes `rw/done`, and the watcher consumes it into
 `handin/<request id>`. A `-m` body of at most 256 KiB is copied whole to
@@ -188,6 +199,16 @@ plus that path. Verdict and synthesis bodies, including a scout's report, take t
 and cap, and reach the lead through the `decide` or `council` notice. A body over the cap
 refuses `done` with a message to shorten it or attach a file (words: pending Human approval
 of this spec).
+- A body's `## Next` section lists one action per line. `ls --json` carries the first nine
+  lines of each seat's latest body, and the `dashboard` lists them under the selected seat; a
+  key 1-9 puts that line in the send text area for that seat, which `ctrl+s` sends.
+- A body's `## Remember` section holds lessons for later seats. Every notice to a task's lead
+  that carries a body, and the `decide` or `stalled` notice for the hand-in seat's body that
+  opened the round, adds that section, framed as data and capped at 2 KiB, with one line saying
+  the lead or the Human may curate it into `~/.munsu/prompts/<file>`. Seats never write there,
+  and neither does munsu.
+  *Borrowed from herdr-projects `skill/THREAD.md:10,21` and `src/thread.rs:263-300`
+  (`origin/legacy`).*
 - A hand-in seat's sha equal to the current round's is a duplicate. A worker's hand-in is
   always checked and reported, since a direct worker's sha is the primary's HEAD.
 - A writer's hand-in notifies the seat it reports to, unless it is the hand-in seat.
@@ -446,7 +467,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
   seats/<s>/                   seat.yaml (provider, wrap and probe results), ident, last.txt,
                                transcript, hold, brief.md, verdict, handin/, req/, inbox/,
                                files/, held/, released/
-  seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/ done busy;
+  seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/ done busy status;
                                an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
 ```
@@ -828,6 +849,14 @@ that, without the seat's screen (words: §12, "T1: ghi yêu cầu vào spec (Rec
   it once no munsu seat runs.
   Only a spawn writes the record, and every spawn holds `~/.munsu/spawn.lock`, so the
   record is safe only while spawns stay serialized under that lock.
+- **herdr sidebar.** On herdr the watcher shows each seat's status (§3) beside its pane, as
+  `herdr pane report-metadata <pane> --source munsu` with the tokens `summary` (the status
+  text, or `needs you: <code>` for an attention code) and `progress` (the percent), and
+  "N need you" as the `summary` token of the recorded workspace through
+  `herdr workspace report-metadata`. It sends a value only when it changes, and a failed call
+  logs one line and is not tried again until the value changes. tmux has no sidebar and shows
+  nothing (words: §12, "nếu cái gì tốt thì cứ thêm").
+  *Borrowed from herdr-projects `crates/flow/src/flow/sidebar.rs:21-50`.*
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
@@ -917,7 +946,7 @@ through a shell.
 | `seat_probe` | before each seat is trusted, and in `harness verify` | pass or fail with evidence | fail closed | all must pass |
 | `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
-| `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: task, kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
+| `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: the task the notice is about, its project, the seat for `exit`, `attention`, `silent`, `undelivered` and `held` (else empty), kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
 | `stop` | after local cleanup, with `discard` | ok or refuse | pending-apply record | all run |
 | `doctor` | `munsu doctor` and `plugin doctor` | checks | reported | all run |
 | `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir | fail closed | exactly one plugin per provider name |
@@ -1029,14 +1058,15 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all]` | print and ack messages |
 | `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis |
+| `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status) |
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree with each task's seats in a table, rounds, unacked, attention, fence, hold, held mail, plugin status; a seat's screen or transcript |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree with each task's seats in a table, rounds, unacked, attention, fence, hold, held mail, seat status, plugin status; a seat's screen or transcript |
 | `munsu attach <id>/<seat>` | take over a seat |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
-| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
@@ -1066,7 +1096,8 @@ the unacked notices in each lead's inbox (notices). It acks nothing. Without a T
 `ls`. It draws the same tree as `ls`, the selected seat's row reversed, and marks each seat
 `●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name unless alive; a seat
 that needs the Human or runs unfenced says so first, in reverse. A live seat whose hook state is
-busy shows a spinner for its mark. A live seat the watcher can call silent (§6) counts down to
+busy shows a spinner for its mark, and the selected seat's `## Next` lines (§3 Hand-in) show
+under it, numbered for their keys. A live seat the watcher can call silent (§6) counts down to
 `silent_after` from its `last.txt` time, then says `silent`; an open round counts down to
 `review_timeout` from its `round` file time, then says `past review_timeout`. `/` filters the
 tree as typed to the tasks whose id matches and the seats whose `<id>/<seat>` matches; enter
@@ -1138,6 +1169,10 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 **Words records.**
 
 Core:
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
+  `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
+  Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat
+  in the `notice` context (§9), and `notify`'s title, sound and `mute` (`plugins/notify.md`).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "đừng quan tâm budget lines nữa"`:
   munsu sets no line-count limit on its packages or plugins, and no test or PR rule counts
   lines.

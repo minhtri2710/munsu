@@ -115,13 +115,30 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if out == Stalled {
 		kind = "stalled"
 	}
-	if t.Layout.Council != nil {
-		kind, msg = "council", msg+concluded(t)
+	lead := msg + w.remembers(t, readers)
+	if req := w.opened(t, hs, rd.Sha); req != "" {
+		lead += w.remember(t, hs, req)
 	}
-	w.toLead(t, key(kind, t.ID, rd.N), msg)
+	if t.Layout.Council != nil {
+		kind, lead = "council", lead+concluded(t)
+	}
+	w.toLead(t, key(kind, t.ID, rd.N), lead)
 	if out == Fail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}
+}
+
+// opened is the hand-in seat's request whose hand-in opened a round on sha, or "" when none
+// did, as for a round munsu review opened.
+func (w *watcher) opened(t *task.Task, s, sha string) string {
+	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
+	for _, d := range ents {
+		var h handin
+		if store.ReadYAML(w.seatPath(t, s, "handin", d.Name()), 1<<20, &h) == nil && h.Sha == sha && h.Result == "ok" {
+			return d.Name()
+		}
+	}
+	return ""
 }
 
 func concluded(t *task.Task) string {
@@ -238,9 +255,10 @@ func (w *watcher) conclude(t *task.Task, s, line string) string {
 	msg := fmt.Sprintf("task %s council on %s: the advisors' tally is %s.\n\n", t.ID, rs[0].Sha, rs[0].Outcome)
 	if why, absent := strings.CutPrefix(line, "ABSENT "); absent {
 		_, _, _, reasons := w.count(t, t.Readers(rs[0].N))
-		msg += "chair absent: " + why + "\n\n" + strings.Join(reasons, "\n\n")
+		msg += "chair absent: " + why + "\n\n" + strings.Join(reasons, "\n\n") + w.remembers(t, t.Readers(rs[0].N))
 	} else {
-		msg += "The chair's synthesis:\n" + w.preview(t, s, strings.TrimPrefix(line, "SYNTHESIS "))
+		req := strings.TrimPrefix(line, "SYNTHESIS ")
+		msg += "The chair's synthesis:\n" + w.preview(t, s, req) + w.remember(t, s, req)
 	}
 	w.toLead(t, key("council", t.ID, rs[0].N), msg+concluded(t))
 	return "ok"

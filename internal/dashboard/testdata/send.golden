@@ -1,7 +1,7 @@
  munsu   needs you 1  unconfined seat  2 tasks  ● 2 alive  ✕ 1 dead  3 unacked
 ╭─ Seats 1/3 ──────────────────────────────────────────────────────────────────╮
 │ fix.login  solo  munsu  general lead:%1 (1 unacked)                          │
-│ ├── ⠋ soldier-1  soldier  claude  fence strict  silent in 17m40s             │
+│ ├── ⠋ soldier-1  soldier  claude  fence strict  silent in 17m40s  40%  writ… │
 │ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  … │
 │ ├── round 1  0123456789ab  FAIL                                              │
 │ │   └── reviewer-1.r1 FAIL: tests missing                                    │

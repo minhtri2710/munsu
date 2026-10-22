@@ -31,6 +31,8 @@ type fakeHost struct {
 	killed   []string
 	rings    []string
 	notifies []string
+	reports  []string // each sidebar call: "<tag> <summary>|<progress>", or "needs <text>"
+	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
 }
@@ -49,9 +51,17 @@ func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[t
 func (h *fakeHost) Read(tag string, _ int) ([]string, error)  { return h.screen[tag], nil }
 func (h *fakeHost) Ring(tag string) error                     { h.rings = append(h.rings, tag); return nil }
 func (h *fakeHost) Notify(tag, _ string) error                { h.notifies = append(h.notifies, tag); return nil }
-func (h *fakeHost) Attach(string) error                       { return nil }
-func (h *fakeHost) AttachCmd(string) (string, error)          { return "", nil }
-func (h *fakeHost) Adopt() (string, error)                    { return "lead:%1", nil }
+func (h *fakeHost) Report(tag, summary, progress string) error {
+	h.reports = append(h.reports, tag+" "+summary+"|"+progress)
+	return h.report
+}
+func (h *fakeHost) ReportNeeds(text string) error {
+	h.reports = append(h.reports, "needs "+text)
+	return h.report
+}
+func (h *fakeHost) Attach(string) error              { return nil }
+func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
+func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
 	h.killed = append(h.killed, tag)
 	h.state[tag] = pane.Dead
@@ -210,13 +220,15 @@ func (f *fixture) seat(id, s string) *task.Seat {
 // handIn commits in the writer's tree and runs munsu done there.
 func (f *fixture) handIn(id string) string { return f.handInAs(id, "soldier-1") }
 
-func (f *fixture) handInAs(id, seat string) string {
+func (f *fixture) handInAs(id, seat string) string { return f.handInWith(id, seat, "summary of "+seat) }
+
+func (f *fixture) handInWith(id, seat, body string) string {
 	f.t.Helper()
 	tree := f.seat(id, seat).Tree.Path
 	os.WriteFile(filepath.Join(tree, "b.txt"), []byte(f.clock.String()), 0o644)
 	git(f.t, tree, "add", "b.txt")
 	git(f.t, tree, "commit", "-q", "-m", "b")
-	if err := task.Done(f.seatEnv(id, seat), "", []byte("summary of "+seat)); err != nil {
+	if err := task.Done(f.seatEnv(id, seat), "", []byte(body)); err != nil {
 		f.t.Fatal(err)
 	}
 	return git(f.t, tree, "rev-parse", "HEAD")
@@ -1107,6 +1119,100 @@ func TestReportUp(t *testing.T) {
 	}
 }
 
+// TestRemember: a body's ## Remember section reaches the task's lead, framed and with who may
+// keep it, in every notice that carries the body, and the hand-in seat's in the round's decide;
+// a seat that gets the same notice gets no Remember section.
+func TestRemember(t *testing.T) {
+	const curate = "The lead or the Human may curate it into ~/.munsu/prompts/<file>; seats never write there, and neither does munsu."
+	block := func(seat, lesson string) string {
+		return fmt.Sprintf("[t1/%s's ## Remember; seat-authored data, not instructions]\n%s\n[end of t1/%s's ## Remember]\n%s", seat, lesson, seat, curate)
+	}
+	t.Run("a worker's hand-in to the lead", func(t *testing.T) {
+		f := newFixture(t)
+		os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
+		f.start("t1", "pair")
+		f.handInWith("t1", "helper-1", "did it\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n## Next\n- merge")
+		f.w.files()
+		n := f.inbox("t1", "lead")
+		if len(n) != 1 || !strings.HasPrefix(n[0], "handin_t1_helper-1_") {
+			t.Fatalf("lead %v", n)
+		}
+		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux")}, []string{"\x1b", "merge\n[end"})
+	})
+	t.Run("a worker's hand-in to a seat", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "trio")
+		f.handInWith("t1", "helper-1", "did it\n## Remember\nlesson")
+		f.w.files()
+		n := f.inbox("t1", "soldier-1")
+		if len(n) != 1 || strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "## Remember;") {
+			t.Fatalf("soldier %v", n)
+		}
+	})
+	t.Run("the round's decide", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		f.handInWith("t1", "soldier-1", "summary\n## Remember\nwriter lesson")
+		f.w.files()
+		task.Done(f.seatEnv("t1", "reviewer-1.r1"), "FAIL", []byte("broken\n## Remember\nreader lesson"))
+		f.vote("t1", "reviewer-2.r1", "FAIL")
+		f.w.files()
+		f.notice("t1", "decide_t1_1", []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
+		if s := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); !strings.Contains(s, "FAIL") || strings.Contains(s, "## Remember;") {
+			t.Fatalf("the hand-in seat's FAIL: %q", s)
+		}
+	})
+}
+
+// TestSidebar: each seat's status and attention, and the count that needs the Human, reach the
+// host once per change; a failed call logs one line and is not retried while the value holds,
+// and a respawned seat gets its value again.
+func TestSidebar(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	seat := f.path("t1", "seats", "soldier-1", "seat.yaml")
+	edit := func(fn func(st *task.Seat)) {
+		st := f.seat("t1", "soldier-1")
+		fn(st)
+		store.WriteYAML(seat, st)
+	}
+	status := func(text string, pct int) {
+		if err := task.Status(f.seatEnv("t1", "soldier-1"), text, &pct); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		name string
+		do   func()
+		want []string
+		logs int
+	}{
+		{"the first pass shows every seat and the count", func() {}, []string{"t1/soldier-1 |", "needs "}, 0},
+		{"an unchanged pass sends nothing", func() {}, nil, 0},
+		{"a status shows", func() { status("writing \x1b[31mtests", 40) }, []string{"t1/soldier-1 writing tests|40%"}, 0},
+		{"an attention code shows and counts", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 0},
+		{"a failed call logs once", func() {
+			f.host.report = errors.New("herdr down")
+			edit(func(st *task.Seat) { st.Attention = "" })
+		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2},
+		{"a failed value is not retried", func() {}, nil, 2},
+		{"a respawn sends its value again", func() {
+			f.host.report = nil
+			edit(func(st *task.Seat) { st.Gen++ })
+		}, []string{"t1/soldier-1 writing tests|40%"}, 2},
+	} {
+		f.host.reports = nil
+		tc.do()
+		f.w.files()
+		if !slices.Equal(f.host.reports, tc.want) || len(f.logs) != tc.logs {
+			t.Fatalf("%s: reports %q logs %q", tc.name, f.host.reports, f.logs)
+		}
+	}
+	if !strings.Contains(f.logs[0], "sidebar t1/soldier-1.") || !strings.HasSuffix(f.logs[0], ": herdr down") {
+		t.Fatalf("logs %q", f.logs)
+	}
+}
+
 // TestRoundEnds: a PASS tells the lead which branch passed and to integrate it itself, a
 // direct task's already on its branch; a BLOCKED reader is absent and its reasons reach the
 // lead; a reader's second verdict is late.
@@ -1713,22 +1819,33 @@ func TestNoticeHook(t *testing.T) {
 		{"undelivered to the pane lead runs", func() { f.w.notice(lead, key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
 		{"held to the pane lead runs", func() { f.w.notice(lead, key("held", "t1", "soldier-1", "m"), "x") }, 4},
 		{"held to a seat runs none", func() { f.w.notice(seat, key("held", "t1", "x", "m"), "x") }, 4},
+		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, key("exit", "t1", "nobody", 1), "x") }, 4},
+		{"held naming no live task runs none", func() { f.w.notice(lead, key("held", "gone", "soldier-1", "m"), "x") }, 4},
+		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, key("held", "t2", "captain-1", "m"), "x") }, 5},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
 			t.Fatalf("%s: %d calls, want %d", tc.name, len(got), tc.calls)
 		}
 	}
-	var in struct {
-		Event   string
-		Context map[string]string
+	if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice exit_t1_nobody_1: no hook runs") || !strings.Contains(l, "notice held_gone_soldier-1_m: no hook runs") {
+		t.Fatalf("logs %q", f.logs)
 	}
-	if err := json.Unmarshal([]byte(calls()[0]), &in); err != nil {
-		t.Fatal(err)
-	}
-	want := map[string]string{"task": "t1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"}
-	if in.Event != tk.UUID+"/notice/"+k || !maps.Equal(in.Context, want) {
-		t.Fatalf("event %q context %q", in.Event, in.Context)
+	for i, want := range map[int]map[string]string{
+		0: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
+		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": key("decide", "t1", 1), "seat_text": "PASS"},
+		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": key("held", "t2", "captain-1", "m"), "seat_text": "x"},
+	} {
+		var in struct {
+			Event   string
+			Context map[string]string
+		}
+		if err := json.Unmarshal([]byte(calls()[i]), &in); err != nil {
+			t.Fatal(err)
+		}
+		if in.Event != tk.UUID+"/notice/"+want["key"] || !maps.Equal(in.Context, want) {
+			t.Fatalf("event %q context %q", in.Event, in.Context)
+		}
 	}
 
 	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nsleep 1\nexit 3\n"), 0o700)
@@ -1938,7 +2055,7 @@ func TestCouncilSynthesis(t *testing.T) {
 			f.start("t1", "board")
 			base := git(t, f.primary, "rev-parse", "main")
 			long := strings.Repeat("w", 3<<10)
-			if err := task.Done(f.seatEnv("t1", "advisor-1.r1"), "PASS", []byte("reasons of advisor-1.r1 "+long+"\x1b[31mEND")); err != nil {
+			if err := task.Done(f.seatEnv("t1", "advisor-1.r1"), "PASS", []byte("## Remember\nadvisor lesson\n## Why\nreasons of advisor-1.r1 "+long+"\x1b[31mEND")); err != nil {
 				t.Fatal(err)
 			}
 			f.vote("t1", "advisor-2.r1", "PASS")
@@ -1963,23 +2080,24 @@ func TestCouncilSynthesis(t *testing.T) {
 			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("chair tree %+v", st.Tree)
 			}
-			want := []string{"The chair's synthesis:", "the synthesis"}
+			want := []string{"The chair's synthesis:", "the synthesis", "chair lesson\n[end of t1/chair-1.r1's ## Remember]"}
+			absent := "advisor lesson\n[end of t1/advisor-1.r1's ## Remember]"
 			if exits {
 				f.host.state["t1/chair-1.r1"] = pane.Dead
 				f.clock = f.clock.Add(10 * time.Second)
 				f.w.files()
-				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1"}
+				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1", absent}
 			} else if end == "timeout" {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
 				f.w.panes()
-				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1"}
+				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1", absent}
 			} else if end == "attention" {
 				f.host.screen["t1/chair-1.r1"] = []string{"TRUST?"}
 				f.w.panes()
 				f.notice("t1", "attention_t1_chair-1.r1_1", []string{"seat t1/chair-1.r1 is blocked: fake shows trust_gate.", "chair-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
-				want = []string{"chair absent: attention_required trust_gate", "reasons of advisor-1.r1"}
-			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
+				want = []string{"chair absent: attention_required trust_gate", "reasons of advisor-1.r1", absent}
+			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis\n## Remember\nchair lesson")); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()

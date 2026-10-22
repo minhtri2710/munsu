@@ -31,7 +31,7 @@ var (
 )
 
 type keyMap struct {
-	Up, Down, PageUp, PageDown, Attach, Send, Review, Restart, Stop, Filter, Events, Notices, Quit, Submit, Newline, Keep, Cancel key.Binding
+	Up, Down, PageUp, PageDown, Attach, Send, Next, Review, Restart, Stop, Filter, Events, Notices, Quit, Submit, Newline, Keep, Cancel key.Binding
 }
 
 var keys = keyMap{
@@ -41,6 +41,7 @@ var keys = keyMap{
 	PageDown: key.NewBinding(key.WithKeys("pgdown")),
 	Attach:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "attach")),
 	Send:     key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "send")),
+	Next:     key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "send next")),
 	Review:   key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "review")),
 	Restart:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "restart")),
 	Stop:     key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop")),
@@ -62,7 +63,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 	events, notices := k.Events, k.Notices
 	events.SetHelp("e", "events pane")
 	notices.SetHelp("n", "notices pane")
-	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Stop}, {k.Review, k.Restart, k.Filter}, {events, notices}}
+	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
 }
 
 // TaskLine is a task's line in ls and the dashboard.
@@ -102,6 +103,12 @@ func Flags(s Seat) (urgent, rest []string) {
 	}
 	if s.Held > 0 {
 		rest = append(rest, Warn.Render(fmt.Sprintf("%d held", s.Held)))
+	}
+	if s.Percent != nil {
+		rest = append(rest, fmt.Sprintf("%d%%", *s.Percent))
+	}
+	if s.Status != "" {
+		rest = append(rest, s.Status)
 	}
 	return urgent, rest
 }
@@ -145,7 +152,7 @@ func PluginLine(p Plugin) string {
 
 // grow builds the task tree: each task, its seats, rounds and plugins,
 // then its children. It lists every seat as <id>/<seat>, in drawing order, with its first line.
-// With m it draws m's spinner on a busy seat and m's timers.
+// With m it draws m's spinner on a busy seat, m's timers, and the selected seat's Next lines.
 func grow(label func(string) string, m *model, snap Snapshot) (roots []*tree.Tree, seats []string, at []int) {
 	ids, kids, top := map[string]bool{}, map[string][]Task{}, []Task{}
 	for _, t := range snap.Tasks {
@@ -175,7 +182,13 @@ func grow(label func(string) string, m *model, snap Snapshot) (roots []*tree.Tre
 				}
 				clock = m.clock(t.ID+"/"+s.Name, "silent in %s", "silent")
 			}
-			tn.Child(node(seatLine(label, s, mark, clock)))
+			sn := node(seatLine(label, s, mark, clock))
+			if m != nil && m.sel == t.ID+"/"+s.Name {
+				for i, l := range s.Next {
+					sn.Child(node(Dim.Render(fmt.Sprintf("%d %s", i+1, l))))
+				}
+			}
+			tn.Child(sn)
 		}
 		for _, r := range t.Rounds {
 			line := RoundLine(r)

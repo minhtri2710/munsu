@@ -118,6 +118,9 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), []byte("from: fix.login/soldier-1\nto: fix.login/lead\n\nagain\n"))
 	write(t, filepath.Join(d, "seats", "soldier-2", "hold"), []byte{})
+	write(t, filepath.Join(d, "seats", "soldier-1", "rw", "status"), []byte("text: \"tests \\e[31mred\\e[0m\\nsecond line\"\npercent: 40\n"))
+	write(t, filepath.Join(d, "seats", "soldier-2", "rw", "status"), []byte("text: waiting\npercent: 140\n"))
+	write(t, filepath.Join(d, "seats", "soldier-1", "files", "h1.md"), []byte("done\n\n## Next\n- Merge the PR\n2. Fix \x1b[1mlint\x1b[0m\n\n## Remember\n- keep\n"))
 	if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r1", "transcript"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -231,35 +234,50 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
-// TestRefusals holds each cli refusal's blocking row and its nearest valid row.
+// TestRefusals holds each cli refusal's blocking row and its nearest valid row. A row with a
+// seat runs as that seat of fix.login.
 func TestRefusals(t *testing.T) {
 	for _, c := range []struct {
-		name, host string
-		args       []string
-		refusal    string
+		name, host, seat string
+		args             []string
+		refusal          string
 	}{
-		{"ls unknown seat", "tmux", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
-		{"ls known seat", "tmux", []string{"ls", "fix.login/soldier-1"}, ""},
-		{"ls transcript of a task", "tmux", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls \\u003cid\\u003e/\\u003cseat\\u003e --transcript"},
-		{"ls transcript of a seat", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
-		{"ls transcript of a seat without one", "tmux", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
-		{"ls transcript of a seat with one", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
-		{"ls transcript that is not a regular file", "tmux", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file"},
-		{"ls transcript that is a regular file", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
-		{"hold unknown seat", "tmux", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
-		{"hold off a known seat", "tmux", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
-		{"release unknown seat", "tmux", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
-		{"release known seat", "tmux", []string{"release", "fix.login/soldier-1"}, ""},
-		{"doctor missing host", "herdr", []string{"doctor"}, "pane host herdr is missing"},
-		{"doctor host present", "tmux", []string{"doctor"}, ""},
-		{"bad arguments", "tmux", []string{"send", "x"}, "usage: munsu send \\u003cto\\u003e"},
-		{"good arguments", "tmux", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
-		{"verify unknown layout", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, "open builtin/layouts/nope.yaml"},
-		{"verify named layout", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
+		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "munsu status runs inside a seat; read the seats' status with munsu ls"},
+		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, ""},
+		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101; give 0 to 100"},
+		{"status percent 100", "tmux", "soldier-1", []string{"status", "--percent", "100"}, ""},
+		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1; give 0 to 100"},
+		{"status percent 0", "tmux", "soldier-1", []string{"status", "--percent", "0"}, ""},
+		{"status over the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 201)}, "the -m text is 201 bytes, over the 200-byte cap; shorten it"},
+		{"status at the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 200)}, ""},
+		{"status with a line break", "tmux", "soldier-1", []string{"status", "-m", "a\nb"}, "the -m text holds a line break; a status is one line"},
+		{"status on one line", "tmux", "soldier-1", []string{"status", "-m", "a b"}, ""},
+		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
+		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, ""},
+		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls \\u003cid\\u003e/\\u003cseat\\u003e --transcript"},
+		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
+		{"ls transcript of a seat with one", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file"},
+		{"ls transcript that is a regular file", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
+		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
+		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
+		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
+		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is missing"},
+		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
+		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send \\u003cto\\u003e"},
+		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
+		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, "open builtin/layouts/nope.yaml"},
+		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			if c.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", c.seat)
+			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host},
 				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			code := r.run(c.args...)
@@ -268,6 +286,29 @@ func TestRefusals(t *testing.T) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, c.refusal, got)
 			}
 		})
+	}
+}
+
+// TestStatus: a seat's status reaches ls, and munsu status alone clears it.
+func TestStatus(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	t.Setenv("MUNSU_TASK", "fix.login")
+	t.Setenv("MUNSU_SEAT", "soldier-2")
+	for _, c := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"status", "-m", "writing tests", "--percent", "40"}, `"held": 0, "status": "writing tests", "percent": 40 }`},
+		{[]string{"status"}, `"held": 0 }`},
+	} {
+		if code := r.run(c.args...); code != 0 {
+			t.Fatalf("%v: exit %d %s", c.args, code, r.err.String())
+		}
+		r.run("ls", "fix.login")
+		if _, after, _ := strings.Cut(strings.Join(strings.Fields(r.out.String()), " "), `"name": "soldier-2"`); !strings.Contains(after, c.want) {
+			t.Errorf("%v: ls %s", c.args, after)
+		}
 	}
 }
 

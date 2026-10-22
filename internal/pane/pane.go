@@ -38,6 +38,10 @@ type Host interface {
 	Read(tag string, lines int) ([]string, error)
 	Ring(tag string) error
 	Notify(tag, text string) error
+	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many
+	// seats need the Human beside munsu's workspace; "" clears one. Only herdr has a sidebar.
+	Report(tag, summary, progress string) error
+	ReportNeeds(text string) error
 	Kill(tag string, id Ident) error
 	Attach(tag string) error
 	// AttachCmd is the shell line that does what Attach does.

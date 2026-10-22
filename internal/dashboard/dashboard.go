@@ -58,6 +58,10 @@ type Seat struct {
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"` // its messages the mail cap holds
+	// The seat's own munsu status, and the `## Next` lines of its latest body.
+	Status  string   `json:"status,omitempty"`
+	Percent *int     `json:"percent,omitempty"`
+	Next    []string `json:"next,omitempty"`
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
 	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
 	Busy        bool          `json:"-"`
@@ -413,20 +417,39 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(k, keys.Send):
 		m.ta.Placeholder = "message to " + m.sel
 		return m.ta.Focus()
+	case key.Matches(k, keys.Next):
+		st := m.selected()
+		i := int(k.String()[0] - '1')
+		if i >= len(st.Next) {
+			m.note = fmt.Sprintf("%s has no Next line %d", m.sel, i+1)
+			return nil
+		}
+		m.ta.Placeholder = "message to " + m.sel
+		m.ta.SetValue(st.Next[i])
+		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
 		return m.do(id+" review opened", "review", id)
 	case key.Matches(k, keys.Restart):
 		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
-		if !slices.ContainsFunc(m.snap.Tasks, func(t Task) bool {
-			return t.ID == id && slices.ContainsFunc(t.Seats, func(s Seat) bool { return s.Name == seat && s.Dynamic })
-		}) {
+		if !m.selected().Dynamic {
 			m.note = "only a spawned seat can be stopped; stop the whole task with munsu stop " + id
 			return nil
 		}
 		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "stop", id, "--seat", seat))
 	}
 	return nil
+}
+
+// selected is the selected seat in the snapshot.
+func (m *model) selected() Seat {
+	id, seat, _ := strings.Cut(m.sel, "/")
+	for _, t := range m.snap.Tasks {
+		if i := slices.IndexFunc(t.Seats, func(s Seat) bool { return s.Name == seat }); t.ID == id && i >= 0 {
+			return t.Seats[i]
+		}
+	}
+	return Seat{}
 }
 
 // shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
@@ -496,7 +519,7 @@ func (m *model) click(x, y int) tea.Cmd {
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
 		return nil
 	}
-	_, seats, at := grow(m.label, nil, m.shown())
+	_, seats, at := grow(m.label, m, m.shown())
 	if i := slices.Index(at, m.list.YOffset()+y-by-1); i >= 0 {
 		return m.pick(seats[i])
 	}

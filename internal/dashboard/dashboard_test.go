@@ -30,9 +30,9 @@ func fixture() Snapshot {
 		{ID: "fix.login", Project: "munsu", Layout: "solo", Lead: "lead:%1", Unacked: 1,
 			Seats: []Seat{
 				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true, Dynamic: true,
-					Busy: true, Quiet: 140 * time.Second, SilentAfter: 20 * time.Minute},
+					Busy: true, Quiet: 140 * time.Second, SilentAfter: 20 * time.Minute, Status: "writing tests", Percent: new(40)},
 				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Level: "off", Attention: "permission prompt", Unacked: 2,
-					Quiet: 25 * time.Minute, SilentAfter: 20 * time.Minute},
+					Quiet: 25 * time.Minute, SilentAfter: 20 * time.Minute, Next: []string{"Add the missing tests", "Fix lint"}},
 			},
 			Rounds: []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}},
 				{N: 2, Sha: "fedcba9876543210", Outcome: "open", Reasons: []Reason{}, Age: 5 * time.Minute, Timeout: 45 * time.Minute}},
@@ -152,6 +152,11 @@ func TestUpdate(t *testing.T) {
 		{name: "s sends the typed lines on ctrl+s", keys: []string{"s", "h", "i", "x", "backspace", "enter", "q", "j", "e", "n", "ctrl+s"}, sel: "fix.login/soldier-1",
 			runs: [][]string{{"send", "fix.login/soldier-1", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
+		{name: "a digit fills the text with that Next line and sends nothing", keys: []string{"j", "1"}, sel: "fix.login/reviewer-1.r1",
+			foot: "send to fix.login/reviewer-1.r1  ctrl+s send  ⏎ new line  esc cancel\n┃ Add the missing tests"},
+		{name: "ctrl+s sends the filled Next line", keys: []string{"j", "2", "ctrl+s"}, sel: "fix.login/reviewer-1.r1",
+			runs: [][]string{{"send", "fix.login/reviewer-1.r1", "Fix lint"}}, note: "sent to fix.login/reviewer-1.r1"},
+		{name: "a digit past the Next lines fills nothing", keys: []string{"j", "3"}, sel: "fix.login/reviewer-1.r1", note: "fix.login/reviewer-1.r1 has no Next line 3"},
 		{name: "a paste goes into the text", keys: []string{"s", "paste:a\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
 			runs: [][]string{{"send", "fix.login/soldier-1", "a\nb"}}, note: "sent to fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s send  ⏎ new line  esc cancel\n┃ h"},
@@ -377,6 +382,27 @@ func TestClick(t *testing.T) {
 		r.land(tea.MouseClickMsg{X: tc.x, Y: tc.y, Button: tc.button})
 		if r.m.sel != tc.sel || !slices.Equal(r.m.screen, screenOf(tc.sel)) {
 			t.Errorf("click %d,%d: sel %q screen %q\n%s", tc.x, tc.y, r.m.sel, r.m.screen, frame(t, r.m))
+		}
+	}
+}
+
+// TestClickBelowNext: the selected seat's Next lines push the rows under it down, and a click
+// still lands on the seat drawn there; a click on a Next line selects nothing new.
+func TestClickBelowNext(t *testing.T) {
+	for _, tc := range []struct {
+		y   int
+		sel string
+	}{
+		{12, "fix.child/soldier-1"},
+		{5, "fix.login/reviewer-1.r1"},
+	} {
+		r := newRig(t, fixture())
+		r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+		r.press("j")
+		frame(t, r.m)
+		r.land(tea.MouseClickMsg{X: 4, Y: tc.y, Button: tea.MouseLeft})
+		if r.m.sel != tc.sel {
+			t.Errorf("click 4,%d: sel %q\n%s", tc.y, r.m.sel, frame(t, r.m))
 		}
 	}
 }

@@ -248,6 +248,14 @@ func TestCommands(t *testing.T) {
 			{"tmux", "-S", sock, "send-keys", "-t", "%7", "-l", Doorbell}, {"tmux", "-S", sock, "send-keys", "-t", "%7", "Enter"}}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2") }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
+		{"herdr", func(h Host) error { return h.Report(seatTag, "needs you: trust_gate", "40%") }, append(resolveH,
+			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
+		{"herdr", func(h Host) error { return h.Report(seatTag, "", "") }, append(resolveH,
+			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--clear-token", "summary", "--clear-token", "progress"})},
+		{"herdr", func(h Host) error { return h.ReportNeeds("2 need you") }, [][]string{{"herdr", "workspace", "list"},
+			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--token", "summary=2 need you"}}},
+		{"herdr", func(h Host) error { return h.ReportNeeds("") }, [][]string{{"herdr", "workspace", "list"},
+			{"herdr", "workspace", "report-metadata", "w9", "--source", "munsu", "--clear-token", "summary"}}},
 	}
 	for i, r := range rows {
 		h, f := fakeHost(t, r.kind, 4242, nil, nil, nil)
@@ -266,6 +274,37 @@ func TestCommands(t *testing.T) {
 		}
 		if !reflect.DeepEqual(f.tty, tty) {
 			t.Errorf("row %d %s: terminal handed over on calls %v, want %v", i, r.kind, f.tty, tty)
+		}
+	}
+}
+
+// TestSidebarOnlyHerdr: tmux has no sidebar, and herdr writes the count only to the workspace
+// its record names on this server.
+func TestSidebarOnlyHerdr(t *testing.T) {
+	for _, r := range []struct {
+		name, kind, record string
+		want               int
+	}{
+		{"tmux reports nothing", "tmux", "", 0},
+		{"herdr with no record for this server reports nothing", "herdr", "format: munsu-herdr/1\nworkspaces: [{socket: /other, workspace: w9}]\n", 0},
+		{"herdr with the server's record reports", "herdr", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", 1},
+	} {
+		h, f := fakeHost(t, r.kind, 4242, nil, nil, nil)
+		if hd, ok := h.(*herdr); ok {
+			os.WriteFile(hd.record, []byte(r.record), 0o600)
+		}
+		err := h.ReportNeeds("1 need you")
+		if r.kind == "tmux" {
+			err = errors.Join(err, h.Report(seatTag, "x", "1%"))
+		}
+		n := 0
+		for _, c := range f.calls {
+			if slices.Contains(c, "report-metadata") && slices.Contains(c, "workspace") {
+				n++
+			}
+		}
+		if err != nil || n != r.want || r.kind == "tmux" && len(f.calls) != 0 {
+			t.Errorf("%s: err %v calls %q", r.name, err, f.calls)
 		}
 	}
 }
