@@ -1102,7 +1102,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, plugins; idempotent |
-| `munsu start <id> ...` | create or resume a task (`--dry-run` validates); in a seat, request a child |
+| `munsu start <id> ...` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all]` | print and ack messages |
@@ -1123,9 +1123,15 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state |
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
 | `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop) |
+| `munsu config show\|edit [--project P] [--editor]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
 refuses readers of an ended round and absent readers.
+
+**Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`,
+`stop`, `restart`, `review`, `hold`, `release` and `ls --transcript`, and pick it from the
+live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands.
+`start`, `spawn`, `restart` and `review` draw a spinner on a TTY, never in JSON.
 
 **`doctor`** reads state and changes nothing; it only reads the pane hosts. It reports a seat
 that exited and was never reported, a pane tagged as a seat of a stopped task or a retired
@@ -1139,6 +1145,23 @@ any.
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
 runs no harness, host or plugin. A file that does not parse or validate is an error; a harness
 with no live pass, or a `prompts` role no layout has, is a warning. Any error exits 1.
+
+**`config`.** `show` prints `config.yaml` as munsu reads it, highlighted on a TTY and as one
+JSON object otherwise. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
+provider and layout, or a project's host, provider, layout and `fence`, each of which may take
+the default, and plugins to enable through `plugin enable`. `edit --editor` opens a temp copy
+of the file in `$VISUAL` or `$EDITOR`, even when the file does not parse. Either writes
+`config.yaml` whole (§5 Writes) unless `check` with the new file in place reports an error it
+does not report with the current one; then it refuses with those errors and changes nothing,
+and a refused `--editor` copy is kept and named. `edit` refuses without a TTY unless
+`--editor`, a `--project` not in the file, and `--editor` with neither variable set.
+
+**`harness list`** runs each adapter's `version_cmd` on a TTY and prints the version,
+`min_version`, each live pass with its date, and, for each provider and level a configured
+project's layout needs, what the §7 start gate would refuse or warn. With `--json` it prints
+the adapter names. **`harness show`** and **`layout show`** print the YAML highlighted on a
+TTY, and otherwise one JSON object with the YAML's keys. `harness verify` shows a spinner on a
+TTY.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -1159,13 +1182,20 @@ Plugins add their own commands. `exec-seat` and
 `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
 
-Dependencies: `cobra`, `charm.land/lipgloss/v2` (with its `table` for `ls`),
-`charm.land/huh/v2` (the `init` prompts on a TTY and the `dashboard`'s stop and restart
-confirm), `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
-scrolling panes, `send` text area, filter input, spinner, timers and key help),
+Help groups the commands as tasks, seats, review and admin, each with examples. On a TTY a
+usage error shows the command's examples, and every error names its `--help`. `--version`
+prints the module version and VCS commit, or the linker's when the build has no VCS stamp.
+
+Dependencies: `cobra`, `charm.land/fang/v2` (help, errors, `--version` and the hidden `man`
+page), `charm.land/lipgloss/v2` (with its `table` for `ls`),
+`charm.land/huh/v2` (the `init` and `config edit` forms on a TTY, the task and seat pickers
+when a TTY command lacks its argument, and the `dashboard`'s stop and restart confirm),
+`charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
+scrolling panes, `send` text area, filter input, spinner, timers and key help, and the CLI
+spinner for `start`, `spawn`, `restart`, `review` and `harness verify`),
 `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
 `Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
-`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. The text area,
+`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. Fang, the text area,
 spinner, timers, filter, confirm, click and `ls` table:
 `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`.
 
@@ -1218,6 +1248,9 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 **Words records.**
 
 Core:
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "cái giao diện TUI sao rồi, phần --help, config và nhiều thứ khác mình không làm luôn đi"`:
+  `munsu config` and its `edit` refusals (§10): a new file with an error `check` did not report, the
+  form without a TTY, an unknown `--project`, and `--editor` with no editor set.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sửa harness verify luôn"`:
   `harness verify` runs in fixed paths under `verify.lock`, and refuses a held lock, a `verify` symlink, an
   earlier run's seat it cannot check, an earlier run whose `task.yaml` holds no verify id or does not parse,

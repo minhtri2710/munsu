@@ -25,9 +25,16 @@ const unconfinedLine = "unconfined seat present: isolation guarantees void for t
 
 func (a *app) lsCmd() *cobra.Command {
 	var tr bool
-	c := &cobra.Command{Use: "ls [<id>[/<seat>]] [--json] [--transcript]", Short: "Show tasks, seats, rounds and a seat's screen or transcript", Args: args(0, 1),
+	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds and a seat's screen or transcript", Args: args(0, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
+			if tr && seat == "" && a.prompt && a.e.Seat == "" {
+				picked, err := a.target(nil, 1, "Read which seat's transcript?", true, id)
+				if err != nil {
+					return err
+				}
+				id, seat, _ = strings.Cut(picked[0], "/")
+			}
 			if tr && seat == "" {
 				return fmt.Errorf("--transcript reads one seat; run munsu ls <id>/<seat> --transcript")
 			}

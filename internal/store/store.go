@@ -139,11 +139,16 @@ type Project struct {
 
 // LoadConfig reads config.yaml; a missing or empty file is an empty config.
 func LoadConfig(h Home) (*Config, error) {
-	c := &Config{}
 	data, err := os.ReadFile(h.Path("config.yaml"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
+	return ParseConfig(h, data)
+}
+
+// ParseConfig decodes data as the content of h's config.yaml.
+func ParseConfig(h Home, data []byte) (*Config, error) {
+	c := &Config{}
 	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
 		return nil, fmt.Errorf("%s: %w", h.Path("config.yaml"), err)
 	}

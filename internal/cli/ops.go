@@ -41,7 +41,7 @@ func (a *app) checkCmd() *cobra.Command {
 func (a *app) gcCmd() *cobra.Command {
 	var older time.Duration
 	var dry bool
-	c := &cobra.Command{Use: "gc [--older D] [--dry-run]", Short: "Remove the state of tasks stopped longer ago than D", Args: args(0, 0),
+	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
 			gone, err := task.GC(a.e, older, dry)
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]

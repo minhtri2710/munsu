@@ -7,14 +7,13 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 
-	"charm.land/huh/v2"
-	"github.com/minhtri2710/munsu/internal/layout"
+	"charm.land/lipgloss/v2"
+	"charm.land/lipgloss/v2/table"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -24,11 +23,13 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// repoProject returns the git toplevel of the cwd and the recorded project with that path.
+// repoProject returns the git toplevel of the cwd and the recorded project with that path,
+// or one whose path resolves to it: git resolves symlinks in the toplevel.
 func (a *app) repoProject() (name, top string, err error) {
 	top, err = a.e.Git("", nil).Run(context.Background(), "rev-parse", "--show-toplevel")
 	for n, p := range a.e.Config.Projects {
-		if err == nil && p.Path == top {
+		real, rerr := filepath.EvalSymlinks(p.Path)
+		if err == nil && (p.Path == top || rerr == nil && real == top) {
 			name = n
 		}
 	}
@@ -42,7 +43,7 @@ func optInLine(project string) string {
 func (a *app) initCmd() *cobra.Command {
 	var project, host, wt, ly string
 	var plugins []string
-	c := &cobra.Command{Use: "init [--project NAME] [--host tmux|herdr] [--worktree P] [--layout L] [--plugin NAME]...",
+	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
 			c, d := a.e.Config, &a.e.Config.Defaults
@@ -53,34 +54,25 @@ func (a *app) initCmd() *cobra.Command {
 				name = cmp.Or(project, filepath.Base(top))
 			}
 			hv, wv, lv := cmp.Or(host, d.Host, pane.Detect()), cmp.Or(wt, d.Worktree, "direct"), cmp.Or(ly, d.Layout, "solo")
-			var offer []string
-			ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
-			for _, e := range ents {
-				if n := e.Name(); e.IsDir() && !slices.Contains(c.Plugins.Enabled, n) && !slices.Contains(c.Plugins.Disabled, n) {
-					offer = append(offer, n)
-				}
-			}
 			if a.prompt {
-				var fs []huh.Field
+				s := settings{offer: a.offer("")}
 				if add && project == "" {
-					fs = append(fs, huh.NewInput().Title("Project name").Value(&name))
+					s.name = &name
 				}
 				if d.Host == "" && host == "" {
-					fs = append(fs, huh.NewSelect[string]().Title("Pane host").Options(huh.NewOptions("herdr", "tmux")...).Value(&hv))
+					s.host = &hv
 				}
 				if d.Worktree == "" && wt == "" {
-					fs = append(fs, huh.NewSelect[string]().Title("Worktree provider").Options(huh.NewOptions("direct", "git-worktree", "clone")...).Value(&wv))
+					s.worktree = &wv
 				}
 				if d.Layout == "" && ly == "" {
-					fs = append(fs, huh.NewSelect[string]().Title("Layout").Options(huh.NewOptions(layout.List(a.e.Home.Path("layouts"))...)...).Value(&lv))
+					s.layout = &lv
 				}
-				if len(offer) > 0 && plugins == nil {
-					fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(offer...)...).Value(&plugins))
+				if plugins == nil {
+					s.plugins = &plugins
 				}
-				if len(fs) > 0 {
-					if err := huh.NewForm(huh.NewGroup(fs...)).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run(); err != nil {
-						return err
-					}
+				if err := a.settingsForm(s); err != nil {
+					return err
 				}
 			}
 			d.Host, d.Worktree, d.Layout = hv, wv, lv
@@ -138,6 +130,8 @@ type check struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
+	// Fix is the TTY hint for a failed check.
+	Fix string `json:"-"`
 }
 
 func (a *app) doctorCmd() *cobra.Command {
@@ -159,7 +153,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	if !pluginsOnly {
 		for _, tool := range []string{"git", "ps", "lsof"} {
 			_, err := exec.LookPath(tool)
-			cs = append(cs, check{"tool " + tool, err == nil, errText(err)})
+			cs = append(cs, check{"tool " + tool, err == nil, errText(err), "install " + tool})
 		}
 		seen := map[string]bool{}
 		for _, p := range projects {
@@ -171,13 +165,14 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				if err != nil {
 					refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
 				}
-				cs = append(cs, check{"host " + host, err == nil, errText(err)})
+				cs = append(cs, check{"host " + host, err == nil, errText(err), "install " + host + " or set host with munsu config edit"})
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
 			if !ok {
 				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p))
 			}
-			cs = append(cs, check{"provider " + wt + " for project " + p, ok, map[bool]string{false: "no core provider or enabled plugin has this name"}[ok]})
+			cs = append(cs, check{"provider " + wt + " for project " + p, ok, map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
+				"munsu plugin enable " + wt + " or set worktree with munsu config edit"})
 			if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(p)); iso == "" && p != "" {
 				notes = append(notes, optInLine(p))
 			}
@@ -188,12 +183,12 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
-			cs = append(cs, check{"plugin " + r.Plugin + " for project " + p, r.OK && r.Failed == nil, strings.Trim(plugin.Strip(detail), "; ")})
+			cs = append(cs, check{"plugin " + r.Plugin + " for project " + p, r.OK && r.Failed == nil, strings.Trim(plugin.Strip(detail), "; "), ""})
 		}
 	}
 	for _, s := range a.e.Plugins.List() {
 		if s.State == "quarantined" && (only == "" || s.Name == only) {
-			cs = append(cs, check{"plugin " + s.Name + " quarantined", false, s.Cause + "; clear it with munsu plugin enable " + s.Name})
+			cs = append(cs, check{"plugin " + s.Name + " quarantined", false, s.Cause + "; clear it with munsu plugin enable " + s.Name, ""})
 		}
 	}
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
@@ -208,15 +203,25 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		refusal = cmp.Or(refusal, err)
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
+		t := plainTable("", "CHECK", "DETAIL", "FIX")
+		failed := 0
 		for _, ch := range cs {
-			mark := good.Render("ok  ")
-			if !ch.OK {
-				mark = bad.Render("FAIL")
+			if ch.OK {
+				t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
+			} else {
+				failed++
+				t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
 			}
-			fmt.Fprintf(w, "%s %s %s\n", mark, ch.Name, dim.Render(ch.Detail))
 		}
 		for _, f := range fs {
-			fmt.Fprintf(w, "%s %s %s\n     next: %s\n", bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
+			t.Row(bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
+		}
+		fmt.Fprintln(w, t.String())
+		sum := fmt.Sprintf("%d ok, %d failed, %d stuck", len(cs)-failed, failed, len(fs))
+		if failed+len(fs) == 0 {
+			fmt.Fprintln(w, good.Render(sum))
+		} else {
+			fmt.Fprintln(w, bad.Render(sum))
 		}
 		for _, n := range notes {
 			fmt.Fprintln(w, warn.Render(n))
@@ -230,4 +235,19 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+// plainTable is a borderless table with a dim header row.
+func plainTable(head ...string) *table.Table {
+	return table.New().BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
+		StyleFunc(func(row, col int) lipgloss.Style {
+			st := lipgloss.NewStyle().PaddingRight(2)
+			if col == len(head)-1 {
+				st = st.PaddingRight(0)
+			}
+			if row == table.HeaderRow {
+				return st.Inherit(dim)
+			}
+			return st
+		}).Headers(head...)
 }

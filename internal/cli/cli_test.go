@@ -254,7 +254,7 @@ func TestRefusals(t *testing.T) {
 		{"status on one line", "tmux", "soldier-1", []string{"status", "-m", "a b"}, ""},
 		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
 		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, ""},
-		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls \\u003cid\\u003e/\\u003cseat\\u003e --transcript"},
+		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls <id>/<seat> --transcript"},
 		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
 		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
 		{"ls transcript of a seat with one", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
@@ -266,7 +266,7 @@ func TestRefusals(t *testing.T) {
 		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
 		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is missing"},
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
-		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send \\u003cto\\u003e"},
+		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, "open builtin/layouts/nope.yaml"},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
@@ -474,7 +474,7 @@ func TestStartDefaultProject(t *testing.T) {
 			for _, args := range [][]string{{"start", "t1", "-m", "hi", "--dry-run"}, {"harness", "verify", "nope"}} {
 				r.err.Reset()
 				r.run(args...)
-				refused := strings.Contains(r.err.String(), `no project \"\" in config.yaml; pass --project`)
+				refused := strings.Contains(r.err.String(), "is not inside any project; run munsu init there or pass --project")
 				if refused != c.outside {
 					t.Errorf("%v refused %v, want %v: %s", args, refused, c.outside, r.err.String())
 				}

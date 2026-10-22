@@ -1,0 +1,45 @@
+name: solo
+standing: false
+roles:
+    reviewer:
+        harness:
+            - pi
+        count: 1
+        access: read
+        hand_in: false
+        prompt: reviewer.md
+        reports_to: ""
+        can_spawn: []
+        can_start: false
+        can_manage: []
+        args: []
+        model: ""
+        effort: ""
+        worktree: ""
+        project_config: false
+        fence: ""
+    soldier:
+        harness:
+            - claude
+        count: 1
+        access: write
+        hand_in: true
+        prompt: soldier.md
+        reports_to: ""
+        can_spawn: []
+        can_start: false
+        can_manage: []
+        args: []
+        model: ""
+        effort: ""
+        worktree: ""
+        project_config: false
+        fence: ""
+limits:
+    max_seats: 2
+    max_depth: 0
+watch:
+    silent_after: 20m0s
+    review_timeout: 45m0s
+council: null
+children: null

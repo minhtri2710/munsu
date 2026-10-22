@@ -1,0 +1,151 @@
+package cli
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+)
+
+type attachHost struct {
+	fakeHost
+	got *string
+}
+
+func (h attachHost) Attach(tag string) error { *h.got = tag; return nil }
+
+// TestPickers: on a TTY the lead may leave out a command's target and pick it; a seat, --json
+// or no TTY keeps the usage refusal. Accessible huh reads the pick as an option number: tasks
+// list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2.
+func TestPickers(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		tty, seat bool
+		args      []string
+		in        string
+		want      string
+	}{
+		{"attach picks a seat", true, false, []string{"attach"}, "2\n", "attached fix.login/soldier-1"},
+		{"attach without a TTY", false, false, []string{"attach"}, "", "usage: munsu attach"},
+		{"send picks the recipient of the text", true, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
+		{"send without a TTY", false, false, []string{"send", "hi"}, "", "usage: munsu send"},
+		{"stop picks a task", true, false, []string{"stop", "--seat", "soldier-9"}, "1\n", "seat soldier-9 is the hand-in seat"},
+		{"stop without a TTY", false, false, []string{"stop"}, "", "usage: munsu stop"},
+		{"restart picks a seat", true, false, []string{"restart", "--harness", "nope"}, "2\n", "harness nope"},
+		{"restart without a TTY", false, false, []string{"restart"}, "", "usage: munsu restart"},
+		{"review picks a task", true, false, []string{"review"}, "1\n", "opening a round on fix.login"},
+		{"review without a TTY", false, false, []string{"review"}, "", "usage: munsu review"},
+		{"hold picks a seat", true, false, []string{"hold"}, "2\n", "fix.login/soldier-1 is on hold"},
+		{"hold without a TTY", false, false, []string{"hold"}, "", "usage: munsu hold"},
+		{"release picks a seat", true, false, []string{"release"}, "2\n", "1 held messages of fix.login/soldier-1 released"},
+		{"release without a TTY", false, false, []string{"release"}, "", "usage: munsu release"},
+		{"ls transcript picks a seat", true, false, []string{"ls", "--transcript"}, "2\n", "typed bold"},
+		{"ls transcript picks a seat of the task", true, false, []string{"ls", "fix.login", "--transcript"}, "2\n", "typed bold"},
+		{"ls transcript without a TTY", false, false, []string{"ls", "fix.login", "--transcript"}, "", "--transcript reads one seat"},
+		{"hold in a seat never picks", true, true, []string{"hold"}, "2\n", "usage: munsu hold"},
+		{"hold with --json never picks", true, false, []string{"hold", "--json"}, "2\n", "usage: munsu hold"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			r.fixture(t)
+			var attached string
+			r.a.host = func(string, string) (pane.Host, error) {
+				return attachHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}}, &attached}, nil
+			}
+			r.a.prompt, r.a.accessible = c.tty, true
+			if c.in != "" {
+				r.a.in = strings.NewReader(c.in)
+			}
+			if c.seat {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", "soldier-2")
+			}
+			r.run(c.args...)
+			got := r.out.String() + r.err.String()
+			if attached != "" {
+				got += "attached " + attached
+			}
+			if !strings.Contains(got, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+		})
+	}
+}
+
+// TestPickerRefusals: a picker run refuses when there is nothing to pick.
+func TestPickerRefusals(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		tasks   bool
+		refusal string
+	}{
+		{"no live task", false, "nothing to pick: no live task has a seat; start one with munsu start <id> -m TEXT"},
+		{"one live task", true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.fixture(t)
+			if !c.tasks {
+				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r.a.prompt, r.a.accessible, r.a.in = true, true, strings.NewReader("2\n")
+			code := r.run("hold")
+			if c.refusal == "" && code != 0 || c.refusal != "" && !strings.Contains(r.err.String(), c.refusal) {
+				t.Errorf("exit %d, want refusal %q, got %s%s", code, c.refusal, r.out.String(), r.err.String())
+			}
+		})
+	}
+}
+
+// TestPickerGolden pins the seat picker as accessible huh prints it.
+func TestPickerGolden(t *testing.T) {
+	r := newRig(t, true)
+	r.fixture(t)
+	r.a.prompt, r.a.accessible, r.a.in = true, true, strings.NewReader("2\n")
+	if code := r.run("hold"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	golden(t, "picker-hold.tty.golden", r.out.String())
+}
+
+// TestSpinner: a TTY run shows the spinner and holds warnings until it ends; --json and a
+// non-TTY run show none.
+func TestSpinner(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		tty  bool
+		args []string
+		spin bool
+	}{
+		{"tty", true, []string{"review", "fix.login"}, true},
+		{"json", true, []string{"review", "fix.login", "--json"}, false},
+		{"no tty", false, []string{"review", "fix.login"}, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			r.fixture(t)
+			r.a.prompt, r.a.accessible = c.tty, true
+			r.run(c.args...)
+			if got := strings.Contains(r.out.String(), "opening a round on fix.login"); got != c.spin {
+				t.Errorf("spinner shown %v, want %v: %q", got, c.spin, r.out.String())
+			}
+		})
+	}
+	r := newRig(t, true)
+	r.a.accessible = true
+	r.a.e.Warn = r.a.warn
+	err := r.a.spin("working", func() error {
+		r.a.e.Warn("late")
+		if r.err.Len() != 0 {
+			t.Errorf("warning printed under the spinner: %q", r.err.String())
+		}
+		return nil
+	})
+	if err != nil || !strings.Contains(r.err.String(), "warning: late") {
+		t.Errorf("err %v, held warning not printed: %q", err, r.err.String())
+	}
+}

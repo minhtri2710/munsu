@@ -1,0 +1,6 @@
+[1;38;2;90;86;224mHold which seat?[m 
+1. fix.login/reviewer-1.r1  (dead, reviewer)
+2. fix.login/soldier-1  (alive, soldier)
+3. fix.login/soldier-2  (dead, soldier)
+Enter a number between 1 and 3: 
+fix.login/soldier-1 is on hold; its mail waits until munsu hold --off fix.login/soldier-1

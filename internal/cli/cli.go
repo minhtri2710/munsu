@@ -2,14 +2,15 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"runtime/debug"
 	"slices"
 	"strings"
 
+	"charm.land/fang/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -51,21 +52,18 @@ func (a *app) run(args []string) int {
 	root.SetArgs(args)
 	root.SetOut(a.out)
 	root.SetErr(a.err)
-	err := root.Execute()
-	if err == nil {
-		return 0
+	c, _, err := root.Find(args)
+	if err != nil {
+		c = root
 	}
-	if a.tty {
-		lipgloss.Fprintln(a.err, bad.Render("munsu: ")+err.Error())
-	} else {
-		writeJSON(a.err, map[string]string{"error": err.Error()})
+	if fang.Execute(context.Background(), root, fang.WithVersion(version()), fang.WithErrorHandler(a.fail(c))) != nil {
+		return 1
 	}
-	return 1
+	return 0
 }
 
 func (a *app) root() *cobra.Command {
-	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes", Version: version(),
-		SilenceUsage: true, SilenceErrors: true,
+	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
 		PersistentPreRunE: func(*cobra.Command, []string) error { return a.open() }}
 	root.PersistentFlags().Bool("json", false, "print JSON")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
@@ -73,7 +71,8 @@ func (a *app) root() *cobra.Command {
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
 		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
-		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.execSeatCmd(), a.pluginRunCmd())
+		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.execSeatCmd(), a.pluginRunCmd())
+	describe(root)
 	return root
 }
 
@@ -103,6 +102,7 @@ func (a *app) warn(s string) {
 func writeJSON(w io.Writer, v any) {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
+	enc.SetEscapeHTML(false)
 	enc.Encode(v)
 }
 
@@ -117,19 +117,12 @@ func (a *app) emit(v any, text func(w io.Writer)) {
 	lipgloss.Fprint(a.out, b.String())
 }
 
-// args bounds the positional arguments; the refusal prints the usage line.
+// args bounds the positional arguments.
 func args(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
 		if len(as) < lo || len(as) > hi {
-			return fmt.Errorf("usage: %s", c.UseLine())
+			return usageError{c}
 		}
 		return nil
 	}
-}
-
-func version() string {
-	if bi, ok := debug.ReadBuildInfo(); ok {
-		return bi.Main.Version
-	}
-	return "(devel)"
 }

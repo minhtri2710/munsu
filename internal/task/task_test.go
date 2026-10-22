@@ -309,7 +309,9 @@ func TestStartRefusals(t *testing.T) {
 			p.Worktree = "gate"
 			f.e.Config.Projects["p"] = p
 		}, "t1", "worktree provider gate is missing"},
-		{"no project", func(f *fixture) { f.project = "" }, "t1", `no project "" in config.yaml; pass --project`},
+		{"no project", func(f *fixture) { f.project = "" }, "t1", "is not inside any project; run munsu init there or pass --project"},
+		{"unknown project", func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project`},
+		{"recorded project", func(f *fixture) { f.project = "p" }, "t1", ""},
 		{"role prompt missing", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
 		}, "t1", "role reviewer prompt"},
