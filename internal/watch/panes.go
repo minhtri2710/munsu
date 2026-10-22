@@ -23,6 +23,8 @@ const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
 	rings  = 4 // the first ring and three re-rings
+	// mailCap is the messages a seat may send a minute; the rest are held until released.
+	mailCap = 10
 )
 
 // seen is what the watcher knows of one seat generation.
@@ -275,7 +277,8 @@ const (
 	retired
 )
 
-// bells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring ladder).
+// doorbells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring
+// ladder). A seat on hold is never rung, and its ladder starts over when the hold ends.
 func (w *watcher) doorbells(t *task.Task) {
 	var boxes []box
 	if t.Parent == "" {
@@ -287,7 +290,7 @@ func (w *watcher) doorbells(t *task.Task) {
 	for _, b := range boxes {
 		n := w.unacked(b)
 		bl := w.bells[b.addr()]
-		if n == 0 {
+		if _, err := os.Lstat(w.seatPath(t, b.seat, "hold")); n == 0 || err == nil {
 			delete(w.bells, b.addr())
 			continue
 		}

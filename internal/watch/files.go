@@ -42,23 +42,29 @@ func (w *watcher) files() {
 }
 
 // route links each outbox message into its recipient's inbox once its route checks (§6
-// Messages). The outbox's location names the sender.
+// Messages). The outbox's location names the sender. A seat's outbox is capped; the lead's,
+// and the messages the Human released, are not.
 func (w *watcher) route(t *task.Task) {
-	outs := map[string]string{w.seatPath(t, "lead", "outbox"): "lead"}
-	for _, s := range w.seatNames(t) {
-		outs[w.seatPath(t, s, "rw", "outbox")] = s
+	type out struct {
+		from   string
+		capped bool
 	}
-	for dir, from := range outs {
+	outs := map[string]out{w.seatPath(t, "lead", "outbox"): {"lead", false}}
+	for _, s := range w.seatNames(t) {
+		outs[w.seatPath(t, s, "rw", "outbox")] = out{s, true}
+		outs[w.seatPath(t, s, "released")] = out{s, false}
+	}
+	for dir, o := range outs {
 		ents, _ := os.ReadDir(dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
-				w.deliver(t, from, filepath.Join(dir, d.Name()))
+				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
 			}
 		}
 	}
 }
 
-func (w *watcher) deliver(t *task.Task, from, p string) {
+func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	refuse := func(why string) {
 		w.once("message "+p, fmt.Sprintf("message %s refused: %s", p, why))
 		if os.RemoveAll(p) == nil {
@@ -103,6 +109,15 @@ func (w *watcher) deliver(t *task.Task, from, p string) {
 		refuse(why)
 		return
 	}
+	if capped {
+		k := t.ID + "/" + from
+		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return now().Sub(at) >= time.Minute })
+		if len(w.sent[k]) >= mailCap {
+			w.hold(t, from, p, fi)
+			return
+		}
+		w.sent[k] = append(w.sent[k], now())
+	}
 	dst := filepath.Join(w.inbox(b), filepath.Base(p))
 	if err := os.MkdirAll(w.inbox(b), 0o700); err != nil {
 		w.once("deliver "+p, err.Error())
@@ -122,6 +137,26 @@ func (w *watcher) deliver(t *task.Task, from, p string) {
 		return
 	}
 	os.Remove(p)
+}
+
+// hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
+// for munsu release. The lead gets one notice per hold: the message that starts one names it.
+func (w *watcher) hold(t *task.Task, s, p string, fi os.FileInfo) {
+	dir := w.seatPath(t, s, "held")
+	ents, _ := os.ReadDir(dir)
+	dst := filepath.Join(dir, filepath.Base(p))
+	if err := cmp.Or(os.MkdirAll(dir, 0o700), os.Rename(p, dst)); err != nil {
+		w.once("hold "+p, err.Error())
+		return
+	}
+	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
+		os.RemoveAll(dst)
+		w.log(fmt.Sprintf("message %s refused: it changed while it was held", p))
+		return
+	}
+	if len(ents) == 0 {
+		w.toLead(t, key("held", t.ID, s, filepath.Base(p)), fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
+	}
 }
 
 // check is the watcher's route check: from is "lead" or a seat of t, to is <id>/<seat>.

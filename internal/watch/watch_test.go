@@ -32,7 +32,7 @@ type fakeHost struct {
 	fail     string // a tag whose spawn fails
 }
 
-func (h *fakeHost) Spawn(tag, cwd string, argv []string) error {
+func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	if tag == h.fail {
 		return fmt.Errorf("spawn of %s failed", tag)
 	}
@@ -848,6 +848,75 @@ func TestRoute(t *testing.T) {
 		if !strings.Contains(strings.Join(f.logs, "\n"), want) {
 			t.Fatalf("log %d: %v", i, f.logs)
 		}
+	}
+}
+
+// TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
+// dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
+// The lead's own mail is never held.
+func TestMailCap(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	send := func(e task.Env, to string, n int) {
+		for range n {
+			if _, err := task.Send(e, to, []byte("x"), false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		f.w.files()
+	}
+	held := func() int {
+		ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "held"))
+		return len(ents)
+	}
+	notices := func() []string {
+		return slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "held_") })
+	}
+	soldier := f.seatEnv("t1", "soldier-1")
+	send(soldier, "lead", mailCap+2)
+	send(f.e, "t1/soldier-1", mailCap+2)
+	send(soldier, "lead", 1)
+	if n := notices(); len(f.inbox("t1", "lead")) != mailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != mailCap+2 {
+		t.Fatalf("lead %v, held %d, soldier %v", f.inbox("t1", "lead"), held(), f.inbox("t1", "soldier-1"))
+	}
+	f.notice("t1", notices()[0], []string{"t1/soldier-1 sent over 10 messages in a minute", f.path("t1", "seats", "soldier-1", "held"), "munsu release t1/soldier-1"}, nil)
+	if n, err := task.Release(f.e, "t1/soldier-1"); n != 3 || err != nil {
+		t.Fatalf("released %d: %v", n, err)
+	}
+	f.w.files()
+	if len(f.inbox("t1", "lead")) != mailCap+4 || held() != 0 {
+		t.Fatalf("after release: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+	f.clock = f.clock.Add(time.Minute)
+	send(soldier, "lead", 1)
+	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
+		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+}
+
+// TestHoldMode: a held seat's pane is never rung and its mail waits without climbing the
+// ladder; unhold rings it.
+func TestHoldMode(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	f.host.screen["t1/soldier-1"] = []string{"READY"}
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+	if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
+		t.Fatal(err)
+	}
+	for range 10 {
+		f.w.files()
+		f.clock = f.clock.Add(reRing)
+	}
+	if len(f.host.rings) != 0 || len(f.inbox("t1", "lead")) != 0 {
+		t.Fatalf("held: rings %v, lead %v", f.host.rings, f.inbox("t1", "lead"))
+	}
+	if err := task.Hold(f.e, "t1/soldier-1", false); err != nil {
+		t.Fatal(err)
+	}
+	f.w.files()
+	if len(f.host.rings) != 1 {
+		t.Fatalf("unheld: rings %v", f.host.rings)
 	}
 }
 

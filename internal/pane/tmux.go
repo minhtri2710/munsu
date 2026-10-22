@@ -17,11 +17,12 @@ type tmux struct {
 	bin string // the tmux munsu runs, resolved by New
 }
 
-// keep is the /bin/sh script a seat pane runs, with tmux as $0 and the seat's argv after it.
-// The pane sets its own options before it execs the seat, so its pid stays the seat's; a
-// failed set starts nothing. An empty remain-on-exit-format leaves the harness's last line
-// at the bottom of a dead pane.
-const keep = `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && exec "$@"`
+// keep is the /bin/sh script a seat pane runs, with tmux as $0, the transcript pipe as $1 and
+// the seat's argv after it. The pane sets its own options and pipes its output before it
+// execs the seat, so its pid stays the seat's and no output is missed; a failed step starts
+// nothing. An empty remain-on-exit-format leaves the harness's last line at the bottom of a
+// dead pane.
+const keep = `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" pipe-pane -t "$TMUX_PANE" "$1" && shift && exec "$@"`
 
 var seatServer = []string{"tmux", "-L", "munsu"}
 
@@ -71,7 +72,17 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 	return tpane{}, errGone
 }
 
-func (t *tmux) Spawn(tag, cwd string, argv []string) error {
+// transcriptCap bounds what one spawn appends to its transcript: head exits at the cap, which
+// closes the pipe, and tmux stops piping.
+const transcriptCap = 64 << 20
+
+// pipeTo is the pipe-pane command that appends a pane's output to p. tmux expands formats
+// in it, so # is doubled.
+func pipeTo(p string) string {
+	return strings.ReplaceAll(fmt.Sprintf("exec /usr/bin/head -c %d >> %s", transcriptCap, quote(p)), "#", "##")
+}
+
+func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) error {
 	// A dead pane left under this tag would shadow the new one.
 	if p, err := t.resolve(tag); err == nil && p.dead {
 		if _, err := t.tm(p.srv, "kill-pane", "-t", p.id); err != nil {
@@ -82,7 +93,7 @@ func (t *tmux) Spawn(tag, cwd string, argv []string) error {
 	var out []byte
 	var err error
 	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
-		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin)
+		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, pipeTo(transcript))
 		if out, err = t.tm(seatServer, append(args, argv...)...); err == nil {
 			break
 		}
