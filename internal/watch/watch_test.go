@@ -1119,9 +1119,9 @@ func TestReportUp(t *testing.T) {
 	}
 }
 
-// TestRemember: a body's ## Remember section reaches the task's lead, framed and with who may
-// keep it, in every notice that carries the body, and the hand-in seat's in the round's decide;
-// a seat that gets the same notice gets no Remember section.
+// TestRemember: a body's ## Remember section reaches the task's lead once, framed and with who
+// may keep it, in every notice that carries the body, and the hand-in seat's in the round's
+// decide; a seat that gets the same notice gets the rest of the body but none of the section.
 func TestRemember(t *testing.T) {
 	const curate = "The lead or the Human may curate it into ~/.munsu/prompts/<file>; seats never write there, and neither does munsu."
 	block := func(seat, lesson string) string {
@@ -1137,16 +1137,22 @@ func TestRemember(t *testing.T) {
 		if len(n) != 1 || !strings.HasPrefix(n[0], "handin_t1_helper-1_") {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux")}, []string{"\x1b", "merge\n[end"})
+		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux"), "did it"}, []string{"\x1b", "merge\n[end"})
+		if c := strings.Count(f.read("t1", "seats", "lead", "inbox", n[0]), "need tmux"); c != 1 {
+			t.Fatalf("the lesson appears %d times", c)
+		}
 	})
 	t.Run("a worker's hand-in to a seat", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "trio")
-		f.handInWith("t1", "helper-1", "did it\n## Remember\nlesson")
+		f.handInWith("t1", "helper-1", "did it\n## Remember\nhelper lesson\n## Next\n- merge")
 		f.w.files()
 		n := f.inbox("t1", "soldier-1")
-		if len(n) != 1 || strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "## Remember;") {
+		if len(n) != 1 {
 			t.Fatalf("soldier %v", n)
+		}
+		if s := f.read("t1", "seats", "soldier-1", "inbox", n[0]); !strings.Contains(s, "did it") || !strings.Contains(s, "- merge") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
+			t.Fatalf("the soldier's notice: %q", s)
 		}
 	})
 	t.Run("the round's decide", func(t *testing.T) {
@@ -1158,15 +1164,19 @@ func TestRemember(t *testing.T) {
 		f.vote("t1", "reviewer-2.r1", "FAIL")
 		f.w.files()
 		f.notice("t1", "decide_t1_1", []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
-		if s := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); !strings.Contains(s, "FAIL") || strings.Contains(s, "## Remember;") {
+		if s := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") {
 			t.Fatalf("the hand-in seat's FAIL: %q", s)
+		}
+		if lead := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); strings.Count(lead, "reader lesson") != 1 || strings.Count(lead, "writer lesson") != 1 {
+			t.Fatalf("the lead's decide: %q", lead)
 		}
 	})
 }
 
 // TestSidebar: each seat's status and attention, and the count that needs the Human, reach the
-// host once per change; a failed call logs one line and is not retried while the value holds,
-// and a respawned seat gets its value again.
+// host once per change, the count down to none once the host's last task ends; a failed call
+// logs one line and is not retried while the value holds, and a respawned seat gets its value
+// again.
 func TestSidebar(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
@@ -1200,6 +1210,9 @@ func TestSidebar(t *testing.T) {
 			f.host.report = nil
 			edit(func(st *task.Seat) { st.Gen++ })
 		}, []string{"t1/soldier-1 writing tests|40%"}, 2},
+		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2},
+		{"the last task ends, the count clears", func() { os.RemoveAll(f.path("t1")) }, []string{"needs "}, 2},
+		{"a cleared count is not sent again", func() {}, nil, 2},
 	} {
 		f.host.reports = nil
 		tc.do()
@@ -2074,8 +2087,8 @@ func TestCouncilSynthesis(t *testing.T) {
 					t.Fatalf("chair notice lacks %q: %q", s, in)
 				}
 			}
-			if strings.Contains(in, "\x1b") {
-				t.Fatalf("chair notice carries control bytes: %q", in)
+			if strings.Contains(in, "\x1b") || strings.Contains(in, "advisor lesson") || strings.Contains(in, "## Remember") {
+				t.Fatalf("chair notice carries control bytes or a Remember section: %q", in)
 			}
 			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("chair tree %+v", st.Tree)

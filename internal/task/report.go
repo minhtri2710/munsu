@@ -54,18 +54,34 @@ func ReadStatus(h store.Home, id, seat string) SeatStatus {
 
 // Section is the text under a body's `## <name>` heading, up to the next heading.
 func Section(body, name string) string {
-	var out []string
-	in := false
+	in, _ := split(body, name)
+	return strings.TrimSpace(in)
+}
+
+// Without is the body with its `## <name>` sections, headings included, left out.
+func Without(body, name string) string {
+	_, out := split(body, name)
+	return out
+}
+
+// split parts a body's lines into those of its `## <name>` sections, headings dropped, and the
+// rest, in order. Any heading ends a section.
+func split(body, name string) (in, out string) {
+	var ins, outs []string
+	inside := false
 	for _, l := range strings.Split(body, "\n") {
 		if strings.HasPrefix(l, "#") {
-			in = strings.TrimSpace(l) == "## "+name
-			continue
+			if inside = strings.TrimSpace(l) == "## "+name; inside {
+				continue
+			}
 		}
-		if in {
-			out = append(out, l)
+		if inside {
+			ins = append(ins, l)
+		} else {
+			outs = append(outs, l)
 		}
 	}
-	return strings.TrimSpace(strings.Join(out, "\n"))
+	return strings.Join(ins, "\n"), strings.Join(outs, "\n")
 }
 
 // NextLines are the first nine lines of a body's `## Next` section, one action each, list

@@ -202,11 +202,12 @@ of this spec).
 - A body's `## Next` section lists one action per line. `ls --json` carries the first nine
   lines of each seat's latest body, and the `dashboard` lists them under the selected seat; a
   key 1-9 puts that line in the send text area for that seat, which `ctrl+s` sends.
-- A body's `## Remember` section holds lessons for later seats. Every notice to a task's lead
-  that carries a body, and the `decide` or `stalled` notice for the hand-in seat's body that
-  opened the round, adds that section, framed as data and capped at 2 KiB, with one line saying
-  the lead or the Human may curate it into `~/.munsu/prompts/<file>`. Seats never write there,
-  and neither does munsu.
+- A body's `## Remember` section holds lessons for later seats, and only the task's lead gets
+  it. Every notice to the lead that carries a body, and the round's `decide`, `stalled` or
+  `council` notice for the hand-in seat's body that opened the round, adds that section, framed
+  as data and capped at 2 KiB, with one line saying the lead or the Human may curate it into
+  `~/.munsu/prompts/<file>`. Every preview and text a seat gets leaves it out. Seats never write
+  there, and neither does munsu.
   *Borrowed from herdr-projects `skill/THREAD.md:10,21` and `src/thread.rs:263-300`
   (`origin/legacy`).*
 - A hand-in seat's sha equal to the current round's is a duplicate. A worker's hand-in is
