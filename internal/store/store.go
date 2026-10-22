@@ -207,3 +207,113 @@ func Under(p string, roots []string) bool {
 	}
 	return false
 }
+
+// Inside proves that path, which munsu read from state, lies strictly inside root before
+// munsu hands it to git or a worktree provider (§8 Containment), and returns the proven path,
+// which the caller acts on instead of path. path must be clean and absolute; root and path
+// have their parents' links resolved, root itself is not inside it, and neither leaf may be a
+// link, since git and a plugin may follow one. A missing path wraps fs.ErrNotExist and comes
+// with its proven location when its parent exists.
+func Inside(path, root string) (string, error) {
+	r, rel, err := inside(path, root)
+	if r == "" {
+		return "", err
+	}
+	p := filepath.Join(r, rel)
+	if err != nil {
+		return p, err
+	}
+	if err := notLink(p, path); err != nil {
+		return "", fmt.Errorf("%s is not provably inside %s: %w", path, root, err)
+	}
+	return p, nil
+}
+
+// RootError is a refusal caused by root itself, a link or not a dir, and not by the path.
+type RootError struct{ error }
+
+// RemoveAll removes path, inside root as Inside proves, through os.Root, so a link swapped in
+// after the check still cannot take the removal out of root. A leaf link is removed, never
+// followed. A missing path is not an error.
+func RemoveAll(root, path string) error {
+	r, rel, err := inside(path, root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	rt, err := os.OpenRoot(r)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return rt.RemoveAll(rel)
+}
+
+// Rename moves oldpath to newpath, both inside root, through os.Root as RemoveAll does.
+func Rename(root, oldpath, newpath string) error {
+	r, from, err := inside(oldpath, root)
+	if err != nil {
+		return err
+	}
+	_, to, err := inside(newpath, root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	rt, err := os.OpenRoot(r)
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+	return rt.Rename(from, to)
+}
+
+// inside returns the resolved root and path relative to it. The error wraps fs.ErrNotExist
+// only when nothing is at path; r is empty then when path's parent is missing too.
+func inside(path, root string) (string, string, error) {
+	p, err := resolve(path)
+	if p == "" && errors.Is(err, fs.ErrNotExist) {
+		return "", "", err
+	}
+	if p == "" {
+		return "", "", fmt.Errorf("%s is not provably inside %s: %v", path, root, err)
+	}
+	r, rerr := resolve(root)
+	if rerr == nil {
+		rerr = notLink(r, root)
+	}
+	if rerr != nil && !errors.Is(rerr, fs.ErrNotExist) {
+		return "", "", RootError{fmt.Errorf("%s is not a real dir: %v", root, rerr)}
+	}
+	if rel, relErr := filepath.Rel(r, p); rerr == nil && relErr == nil && rel != "." && filepath.IsLocal(rel) {
+		return r, rel, err
+	}
+	return "", "", fmt.Errorf("%s is not inside %s", path, root)
+}
+
+// resolve resolves a clean absolute path's parent links, never the leaf. A path that Clean
+// would change refuses: the kernel walks .. after a link, not before it. It returns "" when
+// the parent is missing, and the path with fs.ErrNotExist when only the leaf is.
+func resolve(path string) (string, error) {
+	switch {
+	case !filepath.IsAbs(path):
+		return "", fmt.Errorf("%s is not an absolute path", path)
+	case filepath.Clean(path) != path:
+		return "", fmt.Errorf("%s is not a clean path", path)
+	}
+	dir, err := filepath.EvalSymlinks(filepath.Dir(path))
+	if err != nil {
+		return "", err
+	}
+	p := filepath.Join(dir, filepath.Base(path))
+	_, err = os.Lstat(p)
+	return p, err
+}
+
+func notLink(p, named string) error {
+	if fi, err := os.Lstat(p); err != nil || fi.Mode()&fs.ModeSymlink != 0 {
+		return cmp.Or(err, fmt.Errorf("%s is a link", named))
+	}
+	return nil
+}

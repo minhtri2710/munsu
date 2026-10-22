@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -161,6 +162,246 @@ func TestStopRefusals(t *testing.T) {
 			want(t, Stop(f.e, "t1", StopOpts{}), "")
 		})
 	}
+}
+
+// TestStopContainment holds one blocking row and its nearest valid row per containment
+// refusal (§8 Containment). Stop proves every path seat.yaml names before it kills or deletes
+// anything; a refusal leaves the task, the seat and everything outside untouched.
+func TestStopContainment(t *testing.T) {
+	for _, tc := range []struct {
+		name, provider string
+		forge          func(f *fixture, w *Seat, out string)
+		err            string
+	}{
+		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t") + "/.." },
+			"seat t1/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
+		{"tmp inside t", "git-worktree", func(*fixture, *Seat, string) {}, ""},
+		{"tmp root t is a link", "git-worktree", func(f *fixture, w *Seat, out string) {
+			moved := filepath.Join(filepath.Dir(out), "t")
+			os.Rename(f.e.Home.Path("t"), moved)
+			os.Symlink(moved, f.e.Home.Path("t"))
+		}, "seat t1/soldier-1: HOME/t is not a real dir: HOME/t is a link; nothing deleted; make it a real dir again, then run munsu stop again"},
+		{"home reached through a link", "git-worktree", func(f *fixture, w *Seat, out string) {
+			link := filepath.Join(filepath.Dir(out), "home")
+			os.Symlink(f.e.Home.Root, link)
+			f.e.Home = store.Home{Root: link}
+		}, ""},
+		{"clone tree outside the trees dir", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out }, "OUT is not inside HOME/trees/t1"},
+		{"clone tree inside the trees dir", "clone", func(*fixture, *Seat, string) {}, ""},
+		{"clone tree through a link then ..", "clone", func(f *fixture, w *Seat, out string) {
+			os.MkdirAll(filepath.Join(out, "sub"), 0o700)
+			os.Symlink(filepath.Join(out, "sub"), f.e.Home.Path("trees", "t1", "lnk"))
+			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk") + "/../keep"
+		}, "HOME/trees/t1/lnk/../keep is not a clean path"},
+		{"tree under a parent linked out", "clone", func(f *fixture, w *Seat, out string) {
+			os.Symlink(filepath.Dir(out), f.e.Home.Path("trees", "t1", "lnk"))
+			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk", "outside")
+		}, "HOME/trees/t1/lnk/outside is not inside HOME/trees/t1"},
+		{"tree under a parent linked back in", "clone", func(f *fixture, w *Seat, _ string) {
+			os.Symlink(f.e.Home.Path("trees", "t1"), f.e.Home.Path("trees", "t1", "lnk"))
+			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk", "soldier-1")
+		}, ""},
+		{"tree is a link", "clone", func(f *fixture, w *Seat, out string) {
+			os.Symlink(out, f.e.Home.Path("trees", "t1", "leaf"))
+			w.Tree.Path = f.e.Home.Path("trees", "t1", "leaf")
+		}, "HOME/trees/t1/leaf is not provably inside HOME/trees/t1: HOME/trees/t1/leaf is a link"},
+		{"tree is a real dir beside a link", "clone", func(f *fixture, w *Seat, out string) {
+			os.Symlink(out, f.e.Home.Path("trees", "t1", "leaf"))
+		}, ""},
+		{"branch is not the seat's", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Branch = "feature" },
+			"branch feature is not the seat's branch munsu/t1-soldier-1"},
+		{"branch is the seat's", "git-worktree", func(*fixture, *Seat, string) {}, ""},
+		{"git dir is not the primary's", "git-worktree", func(f *fixture, w *Seat, out string) {
+			git(f.t, out, "init", "-q")
+			w.Tree.CommonDir = filepath.Join(out, ".git")
+		}, "git dir OUT/.git is not the primary's"},
+		{"git dir is the primary's through a link", "git-worktree", func(f *fixture, w *Seat, out string) {
+			os.Symlink(filepath.Join(f.primary, ".git"), filepath.Join(out, "git"))
+			w.Tree.CommonDir = filepath.Join(out, "git")
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			p := f.e.Config.Projects["p"]
+			p.Worktree = tc.provider
+			f.e.Config.Projects["p"] = p
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			out := filepath.Join(dir, "outside")
+			os.MkdirAll(out, 0o700)
+			os.WriteFile(filepath.Join(out, "keep"), nil, 0o600)
+			os.WriteFile(f.e.Home.Path("sentinel"), nil, 0o600)
+			git(t, f.primary, "branch", "feature")
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			honest := *w
+			tc.forge(f, w, out)
+			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w); err != nil {
+				t.Fatal(err)
+			}
+			err := Stop(f.e, "t1", StopOpts{Discard: true})
+			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
+			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
+				if _, err := os.Lstat(p); err != nil {
+					t.Fatalf("%s lost: %v", p, err)
+				}
+			}
+			if git(t, f.primary, "branch", "--list", "feature") == "" {
+				t.Fatal("branch feature lost")
+			}
+			_, terr := os.Lstat(tk.dir)
+			_, wterr := os.Lstat(honest.Tree.Path)
+			_, tmperr := os.Lstat(honest.Tmp)
+			if tc.err != "" && (terr != nil || wterr != nil || tmperr != nil || len(f.host.killed) != 0) {
+				t.Fatalf("refusal touched something: task %v tree %v tmp %v killed %v", terr, wterr, tmperr, f.host.killed)
+			}
+			if tc.err == "" && (terr == nil || wterr == nil || tmperr == nil || len(f.stopped("t1")) != 1) {
+				t.Fatalf("after stop: task %v tree %v tmp %v done %v", terr, wterr, tmperr, f.stopped("t1"))
+			}
+		})
+	}
+}
+
+// gitRepo makes dir a one-commit repo with a lock file older than boot in its git dir.
+func (f *fixture) gitRepo(dir string) string {
+	f.t.Helper()
+	git(f.t, dir, "init", "-q", "-b", "main")
+	f.commit(dir, "o.txt")
+	lock := filepath.Join(dir, ".git", "index.lock")
+	os.WriteFile(lock, nil, 0o600)
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(lock, old, old)
+	return lock
+}
+
+// TestSpawnContainment holds one blocking row and its nearest valid row per containment
+// refusal outside stop (§8 Containment): a provider's tree at acquire, a writer tree at
+// adoption, and a clone writer's branch fetched into the primary. A direct tree is always
+// the primary, whatever seat.yaml says.
+func TestSpawnContainment(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		run  func(f *fixture, out string) error
+		err  string
+	}{
+		{"plugin tree outside the trees dir", func(f *fixture, out string) error {
+			f.treePlugin(out)
+			_, err := f.start("t1")
+			return err
+		}, "seat t1/soldier-1: worktree provider tree returned a tree munsu cannot release: OUT is not inside HOME/trees/t1; nothing recorded; remove that tree by hand, and have tree place it at HOME/trees/t1/soldier-1"},
+		{"plugin tree at dest", func(f *fixture, out string) error {
+			os.MkdirAll(f.e.Home.Path("trees", "t1", "soldier-1"), 0o700)
+			f.treePlugin(f.e.Home.Path("trees", "t1", "soldier-1"))
+			_, err := f.start("t1")
+			return err
+		}, ""},
+		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
+			f.forgeTree(out)
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "seat t1/soldier-1: OUT is not inside HOME/trees/t1; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml"},
+		{"writer tree inside the trees dir at adoption", func(f *fixture, out string) error {
+			f.mustStart("t1")
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
+		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
+			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
+			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
+			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Path("trees", "t1", "lnk"))
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "seat t1/soldier-1: HOME/trees/t1/lnk/../outside is not provably inside HOME/trees/t1: HOME/trees/t1/lnk/../outside is not a clean path"},
+		{"clone tree's .git links to another repo at adoption", func(f *fixture, out string) error {
+			_, w := f.cloneWriter()
+			os.RemoveAll(filepath.Join(w.Tree.Path, ".git"))
+			os.Symlink(filepath.Join(out, ".git"), filepath.Join(w.Tree.Path, ".git"))
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "is neither in its tree nor in the primary's worktrees"},
+		{"clone tree's own .git at adoption", func(f *fixture, out string) error {
+			f.cloneWriter()
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
+		{"git-worktree tree's .git names another git dir at adoption", func(f *fixture, out string) error {
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(out, ".git")+"\n"), 0o644)
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "is neither in its tree nor in the primary's worktrees"},
+		{"direct tree elsewhere adopts the primary", func(f *fixture, out string) error {
+			f.e.Config.Defaults.Worktree = ""
+			f.forgeTree(out)
+			if err := Restart(f.e, "t1", "soldier-1", false, ""); err != nil {
+				return err
+			}
+			tk, _ := Load(f.e, "t1")
+			if w, _ := tk.seat("soldier-1"); w.Tree.Path != f.primary {
+				return fmt.Errorf("respawned in %q", w.Tree.Path)
+			}
+			return nil
+		}, ""},
+		{"clone branch is not the seat's", func(f *fixture, out string) error {
+			tk, w := f.cloneWriter()
+			git(f.t, w.Tree.Path, "branch", "feature")
+			w.Branch = "feature"
+			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+			_, err := tk.Tip(f.e, "soldier-1")
+			return err
+		}, "seat t1/soldier-1: branch feature is not the seat's branch munsu/t1-soldier-1"},
+		{"clone branch is the seat's", func(f *fixture, out string) error {
+			tk, w := f.cloneWriter()
+			tip, err := tk.Tip(f.e, "soldier-1")
+			if want := git(f.t, w.Tree.Path, "rev-parse", "HEAD"); err == nil && tip != want {
+				err = fmt.Errorf("tip %s, want %s", tip, want)
+			}
+			return err
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			out := filepath.Join(dir, "outside")
+			os.MkdirAll(out, 0o700)
+			lock := f.gitRepo(out)
+			git(t, f.primary, "branch", "feature")
+			feature := git(t, f.primary, "rev-parse", "feature")
+			err := tc.run(f, out)
+			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
+			if _, err := os.Lstat(lock); err != nil {
+				t.Fatalf("lock outside the trees dir removed: %v", err)
+			}
+			if got := git(t, f.primary, "rev-parse", "feature"); got != feature {
+				t.Fatalf("primary branch feature moved to %s", got)
+			}
+		})
+	}
+}
+
+// treePlugin enables a worktree provider plugin "tree" whose every op answers path, and
+// makes it the project's provider.
+func (f *fixture) treePlugin(path string) {
+	f.fakePlugin("tree", "hooks: [worktree]", map[string]string{"worktree": fmt.Sprintf(`{"ok":true,"path":%q}`, path)})
+	p := f.e.Config.Projects["p"]
+	p.Worktree = "tree"
+	f.e.Config.Projects["p"] = p
+	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, level: \"off\"}\n"...), 0o600)
+}
+
+// forgeTree starts t1 and records out as its writer's tree, with the seat dead.
+func (f *fixture) forgeTree(out string) {
+	tk := f.mustStart("t1")
+	w, _ := tk.seat("soldier-1")
+	w.Tree.Path = out
+	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
+	f.host.state["t1/soldier-1"] = pane.Dead
+}
+
+// cloneWriter starts t1 with a clone writer that has committed once.
+func (f *fixture) cloneWriter() (*Task, *Seat) {
+	p := f.e.Config.Projects["p"]
+	p.Worktree = "clone"
+	f.e.Config.Projects["p"] = p
+	tk := f.mustStart("t1")
+	w, _ := tk.seat("soldier-1")
+	f.commit(w.Tree.Path, "b.txt")
+	return tk, w
 }
 
 // sleepIn runs a process with its cwd in dir for the length of the test.

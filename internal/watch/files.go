@@ -120,10 +120,17 @@ func (w *watcher) route(t *task.Task) {
 	}
 }
 
+// A message stays inside its sender's seat dir: one in an outbox that is a link is refused
+// and never touched (§8 Containment).
 func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
+	own := w.seatPath(t, from)
+	if _, err := store.Inside(filepath.Dir(p), own); err != nil {
+		w.once("message "+p, fmt.Sprintf("message %s refused: %v", p, err))
+		return
+	}
 	refuse := func(why string) {
 		w.once("message "+p, fmt.Sprintf("message %s refused: %s", p, why))
-		if os.RemoveAll(p) == nil {
+		if store.RemoveAll(own, p) == nil {
 			delete(w.logged, "message "+p)
 		}
 	}
@@ -169,7 +176,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		k := t.ID + "/" + from
 		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return now().Sub(at) >= time.Minute })
 		if len(w.sent[k]) >= mailCap {
-			w.hold(t, from, p, fi)
+			w.hold(t, from, own, p, fi)
 			return
 		}
 		w.sent[k] = append(w.sent[k], now())
@@ -192,22 +199,22 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		refuse(dst + " holds another file")
 		return
 	}
-	os.Remove(p)
+	store.RemoveAll(own, p)
 }
 
 // hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
 // for munsu release. The root lead, who alone can release, gets one notice per hold: the
 // message that starts one names it.
-func (w *watcher) hold(t *task.Task, s, p string, fi os.FileInfo) {
+func (w *watcher) hold(t *task.Task, s, own, p string, fi os.FileInfo) {
 	dir := w.seatPath(t, s, "held")
 	ents, _ := os.ReadDir(dir)
 	dst := filepath.Join(dir, filepath.Base(p))
-	if err := cmp.Or(os.MkdirAll(dir, 0o700), os.Rename(p, dst)); err != nil {
+	if err := cmp.Or(os.MkdirAll(dir, 0o700), store.Rename(own, p, dst)); err != nil {
 		w.once("hold "+p, err.Error())
 		return
 	}
 	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
-		os.RemoveAll(dst)
+		store.RemoveAll(own, dst)
 		w.log(fmt.Sprintf("message %s refused: it changed while it was held", p))
 		return
 	}
@@ -270,7 +277,7 @@ type backoff struct {
 // handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
 // hand-in with no result (§3 Hand-in). The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
-	if err := os.Rename(w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := store.Rename(w.seatPath(t, s), w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once("consume "+t.ID+"/"+s, err.Error())
 	}
 	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
@@ -317,10 +324,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 	}
 }
 
-// record writes a consumed file whole; a seat-planted dir in its place is removed first.
+// record writes a consumed file whole, p in a seat dir's handin/ or req/; a seat-planted dir
+// in its place is removed first.
 func (w *watcher) record(p string, v any) {
 	if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
-		os.RemoveAll(p)
+		store.RemoveAll(filepath.Dir(filepath.Dir(p)), p)
 	}
 	if err := store.WriteYAML(p, v); err != nil {
 		w.once("record "+p, fmt.Sprintf("record %s: %v", p, err))
@@ -523,7 +531,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 		}
 		src, p := w.seatPath(t, s, "rw", "req", name), w.seatPath(t, s, "req", name)
 		act, data, why := w.validate(t, s, name, src)
-		if err := cmp.Or(os.MkdirAll(filepath.Dir(p), 0o700), os.Rename(src, p)); err != nil {
+		if err := cmp.Or(os.MkdirAll(filepath.Dir(p), 0o700), store.Rename(w.seatPath(t, s), src, p)); err != nil {
 			w.once("request "+src, err.Error())
 			continue
 		}

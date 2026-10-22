@@ -8,8 +8,9 @@ core runs.
 
 It provides the `treehouse` worktree provider through the `worktree` hook.
 - **Acquire:** `treehouse get --lease --lease-holder munsu:<id>/<seat>` with `--root
-  <munsu-owned dir>`, `--worktree-path <path>` and `--include-file <empty file>`, so repo
-  config cannot place or seed slots, then `git <git_argv> switch -c <branch> <sha>`.
+  <munsu-owned dir>`, `--worktree-path <dest>`, which lies under the task's trees dir (core §8
+  Containment), and `--include-file <empty file>`, so repo config cannot place or seed slots,
+  then `git <git_argv> switch -c <branch> <sha>`.
 - **Clean slots only:** a slot holding any untracked or ignored file is returned and refused.
 - **Release:** `treehouse return`.
 - **Writers only:** the core gives readers only core providers.

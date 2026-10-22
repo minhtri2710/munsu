@@ -696,21 +696,23 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 - A pass runs in fixed paths, so the Human answers a folder trust prompt once per path: the
   task in `~/.munsu/verify/task`, the scratch repo, which is a `direct` writer's cwd, in
   `~/.munsu/verify/repo`, and every other seat's tree in `~/.munsu/verify/trees/<seat>`, named
-  by its layout seat, never by the random task id. A worktree plugin gets that path as `dest`,
-  and its seat's cwd stays fixed only if the plugin keeps it there. A run first ends the seats
-  an interrupted run left there, through the identity-checked kill, and refuses, naming the
-  pid, a seat whose identity it cannot read. It refuses an earlier run it cannot read, reach or
-  tear down: a `task.yaml` that holds no verify id or does not parse, a task that does not load,
-  a pane host that is not installed, since its server may still hold live panes, or a failed
-  kill, tree release or branch delete. That refusal, and a run's own failed teardown, names the
-  earlier seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and
-  run again; munsu removes nothing then. Otherwise it removes `~/.munsu/verify` whole,
-  refusing it when it is a symlink and unlinking, never following, a symlink inside it, and
-  teardown removes it again. A run holds `~/.munsu/verify.lock`, outside `verify/`, and a
-  second `harness verify` refuses while it is held. Every command that loads a task refuses
-  one whose `task.yaml` holds another id, so a seat left from an earlier run cannot act on the
-  next run's task through them; `munsu inbox` in a seat reads its seat dir without that check
-  (words: §12, "sửa harness verify luôn").
+  by its layout seat, never by the random task id. A worktree plugin gets that path as `dest`;
+  a plugin tree must lie under the task's trees dir (§8 Containment), and its seat's cwd stays
+  fixed only if the plugin keeps it at `dest`. A run first ends the seats an interrupted run
+  left there, through the identity-checked kill, and refuses, naming the pid, a seat whose
+  identity it cannot read. It refuses an earlier run it cannot read, reach or tear down: a
+  `task.yaml` that holds no verify id or does not parse, a task that does not load, a pane host
+  that is not installed, since its server may still hold live panes, or a failed kill, tree
+  release or branch delete. That refusal, and a run's own failed teardown, names the earlier
+  seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and run
+  again; munsu removes nothing then. A `seat.yaml` path it cannot prove contained (§8
+  Containment) is refused before any kill, naming that `seat.yaml` to correct before running
+  again. Otherwise it removes `~/.munsu/verify` whole, refusing it when it is a symlink and
+  unlinking, never following, a symlink inside it, and teardown removes it again. A run holds
+  `~/.munsu/verify.lock`, outside `verify/`, and a second `harness verify` refuses while it is
+  held. Every command that loads a task refuses one whose `task.yaml` holds another id, so a
+  seat left from an earlier run cannot act on the next run's task through them; `munsu inbox`
+  in a seat reads its seat dir without that check (words: §12, "sửa harness verify luôn").
 - A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
   claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
   project settings and `.mcp.json` never load, trusted or not. pi and omp rest on their own
@@ -902,6 +904,30 @@ A writer gets the role's `worktree:`, else the project's, else `defaults.worktre
 - munsu and every plugin exec with `PATH` stripped of relative entries and of entries under a
   seat-writable root.
 - Seats run with `gc.auto=0`, and the watcher runs `git gc --auto` in the primary.
+
+**Containment.** Before munsu deletes, moves or renames a path it read from state (`seat.yaml`,
+`task.yaml`, a listing of a seat-writable dir), or runs git on one, read-only calls included,
+it proves the path: it must be absolute and clean (one with `..` or `.` refuses, since the
+kernel walks `..` after a link), its parent's links are resolved, its leaf is never followed,
+and the result must lie strictly inside the path's root; the root itself is not inside. munsu
+then acts on the proven path, never the recorded string. A path that does not exist has
+nothing to prove. Otherwise munsu refuses, naming the path, the root and the next step, and
+deletes nothing. A tree given to git or a provider must not be a link; every removal or move
+munsu makes itself, a `clone` release included, goes through `os.Root`, which unlinks a leaf
+link and never leaves the root (words: §12, "Duyệt, thêm guard (Recommended)"). A root must
+be a real dir: when one is a link the refusal names the root, not `seat.yaml`, so `t/`,
+`cache/` and `trees/<id>/` cannot be links, while the home and `trees/` can. The roots:
+- a `git-worktree`, `clone` or plugin tree: the task's trees dir, `trees/<id>/` (for a harness
+  verify, `verify/trees/`). A provider that returns a tree outside it refuses the spawn;
+- the git dir an adopted tree reports, where stale lock files are removed (§5 Recovery 4):
+  the tree itself, or the primary's common dir's `worktrees/`;
+- a TMPDIR: `t/`; a seat cache: `cache/`; a `tasks/.done` dir in `gc`: `tasks/`;
+- a seat's outbox, requests, hand-ins and held messages: that seat's dir, so an `rw/` dir the
+  seat replaced with a link is refused and what it points at is never touched;
+- the branch `stop` deletes or a hand-in fetches must be the seat's `munsu/<id>-<seat>`;
+- the repo git runs in: the configured primary, whose common dir a `git-worktree` tree's must
+  be, or for a harness verify `verify/repo`, which must be a real dir inside `verify/`. A
+  `direct` tree is always the primary, whatever `seat.yaml` records.
 
 ## 9. Plugin protocol
 
@@ -1197,6 +1223,12 @@ Core:
   earlier run's seat it cannot check, an earlier run whose `task.yaml` holds no verify id or does not parse,
   whose task does not load, whose host is not installed or whose teardown fails, and a task whose
   `task.yaml` holds another id (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Duyệt, thêm guard (Recommended)"`:
+  the containment refusals (§8): a path read from state that is not clean or lies outside its
+  root, a root that is not a real dir, a tree that is a link, a branch other than the seat's, a
+  `git-worktree` common dir other than the primary's, an adopted tree's git dir outside its tree
+  and the primary's `worktrees/`, a verify repo that is a link, a provider tree outside the
+  trees dir at acquire, and a seat outbox or requests dir that is a link.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

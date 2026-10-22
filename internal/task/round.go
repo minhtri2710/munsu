@@ -70,12 +70,15 @@ func (t *Task) Branch(seat string) string {
 // Tip returns the tip of the seat's branch in the primary, fetched there first from a
 // clone tree.
 func (t *Task) Tip(e Env, seat string) (string, error) {
-	proj := e.Config.Projects[t.Project]
-	g, ctx := e.Git(proj.Path, proj.CacheEnv), context.Background()
-	s, err := t.seat(seat)
+	primary, err := t.primary(e)
+	g, ctx := e.Git(primary, e.Config.Projects[t.Project].CacheEnv), context.Background()
+	s, serr := t.seat(seat)
 	ref := "refs/heads/" + s.Branch
-	if err == nil && s.Provider == "clone" {
-		_, err = g.Run(ctx, "fetch", "--no-tags", "--", s.Tree.Path, "+"+ref+":"+ref)
+	if err = cmp.Or(err, serr); err == nil && s.Provider == "clone" {
+		var tree worktree.Tree
+		if tree, err = t.owned(e, seat, s); err == nil {
+			_, err = g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref)
+		}
 	}
 	if err != nil {
 		return "", err
@@ -159,7 +162,6 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 	if err := store.WriteFile(path, fmt.Appendf(data, "%d %s open\n", n, sha), 0o600); err != nil {
 		return 0, err
 	}
-	ctx := context.Background()
 	for _, name := range t.Readers(n - 1) {
 		s, err := t.seat(name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -169,10 +171,7 @@ func (t *Task) OpenRound(e Env, sha string) (int, error) {
 			err = t.Kill(host, name)
 		}
 		if err == nil && s.Tree.Path != "" {
-			var p worktree.Provider
-			if _, p, err = t.provider(e, s.Provider, name); err == nil {
-				err = p.Release(ctx, s.Tree)
-			}
+			err = t.release(e, name, s)
 		}
 		if err != nil {
 			return n, err

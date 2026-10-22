@@ -42,11 +42,14 @@ func TestGC(t *testing.T) {
 		dry   bool
 		err   string
 		gone  []string
+		// linked: tasks/.done is a link to a dir outside the home.
+		linked bool
 	}{
-		{"negative --older", -time.Hour, false, "--older -1h0m0s is negative; pass a duration such as 720h", nil},
-		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}},
-		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}},
-		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}},
+		{"negative --older", -time.Hour, false, "--older -1h0m0s is negative; pass a duration such as 720h", nil, false},
+		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, false},
+		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, false},
+		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, false},
+		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -62,8 +65,13 @@ func TestGC(t *testing.T) {
 			os.Symlink(outside, f.e.Home.Path("tasks", ".done", "link.1700000000"))
 			old := time.Unix(1700000000, 0)
 			os.Chtimes(f.e.Home.Path("tasks", ".done", "acc1"), old, old)
+			if tc.linked {
+				moved := filepath.Join(t.TempDir(), "done")
+				os.Rename(f.e.Home.Path("tasks", ".done"), moved)
+				os.Symlink(moved, f.e.Home.Path("tasks", ".done"))
+			}
 			gone, err := GC(f.e, tc.older, tc.dry)
-			want(t, err, tc.err)
+			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
 			if !slices.Equal(gone, tc.gone) {
 				t.Fatalf("removed %v, want %v", gone, tc.gone)
 			}

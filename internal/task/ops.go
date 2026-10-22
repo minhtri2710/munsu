@@ -110,8 +110,8 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 			continue
 		}
 		if !dry {
-			if err := os.RemoveAll(p); err != nil {
-				return gone, err
+			if err := store.RemoveAll(e.Home.Path("tasks"), p); err != nil {
+				return gone, fmt.Errorf("%w; check %s, then run munsu gc again", err, dir)
 			}
 		}
 		gone = append(gone, d.Name())

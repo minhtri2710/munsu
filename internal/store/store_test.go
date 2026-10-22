@@ -280,3 +280,68 @@ func TestPath(t *testing.T) {
 		t.Fatalf("%+v %v", h, err)
 	}
 }
+
+// TestInside: one blocking row and its nearest valid row per containment refusal. A refused
+// RemoveAll removes nothing; a leaf link is refused by Inside, and RemoveAll unlinks it only.
+func TestInside(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, root string
+		err, removeErr   string
+		gone             string
+	}{
+		{"inside", "r/t/x", "r/t", "", "", "r/t/x"},
+		{"the root itself", "r/t", "r/t", "R/t is not inside R/t", "is not inside", ""},
+		{"the reviewer's probe t/..", "r/t/..", "r/t", "R/t/.. is not a clean path", "R/t/.. is not a clean path", ""},
+		{"a link then ..", "r/t/out/../victim", "r/t", "R/t/out/../victim is not a clean path", "R/t/out/../victim is not a clean path", ""},
+		{"parent is a link out", "r/t/out/keep", "r/t", "R/t/out/keep is not inside R/t", "is not inside", ""},
+		{"parent is a link back in", "r/t/in/x", "r/t", "", "", "r/t/x"},
+		{"leaf is a link", "r/t/leaf", "r/t", "R/t/leaf is not provably inside R/t: R/t/leaf is a link", "", "r/t/leaf"},
+		{"root is a link", "r/rt/x", "r/rt", "R/rt is a link", "R/rt is a link", ""},
+		{"root under a linked parent", "r/in/t/x", "r/in/t", "", "", "r/t/x"},
+		{"relative path", "x", "r/t", "x is not an absolute path", "x is not an absolute path", ""},
+		{"missing path", "r/t/none", "r/t", "no such file or directory", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, _ := filepath.EvalSymlinks(t.TempDir())
+			abs := func(p string) string {
+				if p == "x" {
+					return p
+				}
+				return dir + "/" + p
+			}
+			for _, d := range []string{"r/t/x", "o"} {
+				os.MkdirAll(abs(d), 0o700)
+			}
+			os.WriteFile(abs("o/keep"), nil, 0o600)
+			os.WriteFile(abs("r/sentinel"), nil, 0o600)
+			os.MkdirAll(abs("victim"), 0o700)
+			os.WriteFile(abs("victim/keep"), nil, 0o600)
+			os.Symlink(abs("o"), abs("r/t/out"))
+			os.Symlink(abs("r/t"), abs("r/t/in"))
+			os.Symlink(abs("o"), abs("r/t/leaf"))
+			os.Symlink(abs("r/t"), abs("r/rt"))
+			os.Symlink(abs("r"), abs("r/in"))
+			sub := strings.NewReplacer("R", abs("r"))
+			check := func(err error, want string) {
+				t.Helper()
+				if want == "" && err != nil || want != "" && (err == nil || !strings.Contains(err.Error(), sub.Replace(want))) {
+					t.Fatalf("err %v, want %q", err, sub.Replace(want))
+				}
+			}
+			got, err := Inside(abs(tc.path), abs(tc.root))
+			check(err, tc.err)
+			if err == nil && got != abs("r/t/x") {
+				t.Fatalf("proven path %s, want %s", got, abs("r/t/x"))
+			}
+			if tc.name == "missing path" && !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("missing path: %v is not fs.ErrNotExist", err)
+			}
+			check(RemoveAll(abs(tc.root), abs(tc.path)), tc.removeErr)
+			for _, p := range []string{"r/t/x", "r/t/leaf", "o/keep", "r/sentinel", "victim/keep"} {
+				if _, err := os.Lstat(abs(p)); (err == nil) == (p == tc.gone) {
+					t.Errorf("%s: present %v, want gone %v", p, err == nil, p == tc.gone)
+				}
+			}
+		})
+	}
+}

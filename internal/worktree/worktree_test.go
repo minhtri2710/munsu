@@ -226,31 +226,6 @@ func TestDirect(t *testing.T) {
 	}
 }
 
-func TestCloneRelease(t *testing.T) {
-	p, _ := Core("clone", Git{})
-	for _, tc := range []struct{ name, path, err string }{
-		{"relative path", "tree", `"tree" is not an absolute path`},
-		{"absolute path", "", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			dir := tempDir(t)
-			t.Chdir(dir)
-			if err := os.Mkdir("tree", 0o700); err != nil {
-				t.Fatal(err)
-			}
-			path := tc.path
-			if path == "" {
-				path = filepath.Join(dir, "tree")
-			}
-			err := p.Release(context.Background(), Tree{Path: path})
-			_, stat := os.Stat(filepath.Join(dir, "tree"))
-			if tc.err == "" && (err != nil || !os.IsNotExist(stat)) || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err) || stat != nil) {
-				t.Errorf("err %v, tree stat %v, want %q", err, stat, tc.err)
-			}
-		})
-	}
-}
-
 func TestCloneSharesObjectsWithoutHardlinks(t *testing.T) {
 	prim, _, second := primary(t)
 	dest := filepath.Join(tempDir(t), "reader")

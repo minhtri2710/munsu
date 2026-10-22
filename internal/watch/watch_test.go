@@ -952,6 +952,44 @@ func TestRoute(t *testing.T) {
 	}
 }
 
+// TestSeatDirContainment holds one blocking row and its nearest valid row per seat-dir
+// containment refusal (§8 Containment): an outbox or req dir the seat replaced with a link is
+// refused and nothing it points at is removed or moved.
+func TestSeatDirContainment(t *testing.T) {
+	for _, tc := range []struct {
+		name, dir string
+		link      bool
+		log       string
+	}{
+		{"outbox is a link out", "outbox", true, "rw/outbox is a link"},
+		{"outbox is a real dir", "outbox", false, "keep refused: its name is not a uuid"},
+		{"req is a link out", "req", true, "rw/req/keep is not inside"},
+		{"req is a real dir", "req", false, "the file name is not <uuid>.yaml"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			dir := f.path("t1", "seats", "soldier-1", "rw", tc.dir)
+			at := dir
+			if tc.link {
+				at = filepath.Join(t.TempDir(), "outside")
+				os.MkdirAll(at, 0o700)
+				os.RemoveAll(dir)
+				os.Symlink(at, dir)
+			}
+			os.WriteFile(filepath.Join(at, "keep"), []byte("from: t1/soldier-1\nto: t1/lead\n\nx"), 0o600)
+			os.MkdirAll(filepath.Join(at, "sub", "x"), 0o700)
+			f.w.files()
+			f.w.files()
+			_, kerr := os.Lstat(filepath.Join(at, "keep"))
+			_, serr := os.Lstat(filepath.Join(at, "sub", "x"))
+			if (kerr == nil) != tc.link || (serr == nil) != tc.link || !strings.Contains(strings.Join(f.logs, "\n"), tc.log) {
+				t.Fatalf("keep %v sub %v logs %v", kerr, serr, f.logs)
+			}
+		})
+	}
+}
+
 // TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
 // dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
 // The lead's own mail is never held.

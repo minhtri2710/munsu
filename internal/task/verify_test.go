@@ -380,6 +380,22 @@ func TestVerifyRefusals(t *testing.T) {
 		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 		}, "", false},
+		{"an earlier verify's repo links to a real repo", func(t *testing.T, f *fixture, outside string) {
+			crashRun(t, f)
+			s := &Seat{}
+			store.ReadYAML(f.e.Home.Path("verify", "task", "seats", "soldier-1", "seat.yaml"), 1<<20, s)
+			git(t, outside, "init", "-q", "-b", "main")
+			f.commit(outside, "o.txt")
+			git(t, outside, "branch", s.Branch)
+			os.RemoveAll(f.e.Home.Path("verify", "trees", "soldier-1"))
+			os.RemoveAll(f.e.Home.Path("verify", "repo"))
+			os.Symlink(outside, f.e.Home.Path("verify", "repo"))
+			t.Cleanup(func() {
+				if git(t, outside, "branch", "--list", s.Branch) == "" {
+					t.Errorf("branch %s lost from the linked repo", s.Branch)
+				}
+			})
+		}, "an earlier harness verify in HOME/verify: the verify repo HOME/verify/repo is not provably inside HOME/verify: HOME/verify/repo is a link; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's task.yaml holds a non-verify id", func(t *testing.T, f *fixture, _ string) {
 			os.MkdirAll(f.e.Home.Path("verify", "task"), 0o700)
 			os.WriteFile(f.e.Home.Path("verify", "task", "task.yaml"), []byte("id: realtask\n"), 0o600)
