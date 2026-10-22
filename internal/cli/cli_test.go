@@ -91,9 +91,10 @@ func write(t *testing.T, path string, v any) {
 
 // fixture writes task fix.login on solo: a live unfenced soldier with a transcript and a held
 // message, a spawned soldier on hold, a passed round with one reason holding control bytes,
-// one unacked lead message and a plugin dropped since start.
+// one unacked lead message and a plugin dropped since start. A watcher runs.
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
+	r.watcher(t)
 	d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
 	l, err := layout.Load("solo", "")
 	if err != nil {
@@ -122,6 +123,16 @@ func (r *rig) fixture(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(d, "seats", "soldier-1", "rw", "req"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// watcher writes the watch.beat of a running watcher: this test process.
+func (r *rig) watcher(t *testing.T) {
+	t.Helper()
+	id, err := pane.Probe(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
 }
 
 func golden(t *testing.T, name, got string) {

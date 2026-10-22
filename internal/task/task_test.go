@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -229,6 +230,15 @@ func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) stri
 	return dir
 }
 
+// load sets max_load and makes the host read perCPU per CPU, or fail with err.
+func (f *fixture) load(max, perCPU float64, err error) {
+	f.e.Config.MaxLoad = max
+	loadAvg = func() (float64, error) { return perCPU * float64(runtime.NumCPU()), err }
+	f.t.Cleanup(func() { loadAvg = realLoad })
+}
+
+var realLoad = loadAvg
+
 func want(t *testing.T, err error, sub string) {
 	t.Helper()
 	if sub == "" && err != nil {
@@ -307,6 +317,18 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
 		}, "t1", ""},
 		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for clone at level off; run munsu harness verify fake"},
+		{"host over max_load", func(f *fixture) { f.load(1, 2, nil) }, "t1", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu start t1 again"},
+		{"host under max_load", func(f *fixture) { f.load(1, 0.5, nil) }, "t1", ""},
+		{"load unreadable with max_load set", func(f *fixture) { f.load(1, 0, errors.New("no sysctl")) }, "t1", "host_busy: the load average is unreadable (no sysctl) and max_load is 1"},
+		{"load unreadable with max_load unset", func(f *fixture) { f.load(0, 0, errors.New("no sysctl")) }, "t1", ""},
+		{"prompts file missing", func(f *fixture) {
+			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
+		}, "t1", "config.yaml prompts file rules.md for role reviewer: open"},
+		{"prompts file present", func(f *fixture) {
+			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
+			os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
+			os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("rules"), 0o600)
+		}, "t1", ""},
 	} {
 		for _, dry := range []bool{true, false} {
 			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {

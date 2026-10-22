@@ -131,12 +131,20 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - a stopped task with that id has a pending apply (§3 Stop) (words: pending Human approval
     of this spec);
   - the host or provider is missing;
+  - the host is busy: with the global `max_load` set, its 1-minute load average per CPU is
+    over it or cannot be read (`host_busy`) (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). `spawn` of a
+    dynamic seat refuses the same way; resume, `restart` and a round's readers never check
+    it, so rounds always spawn (§4). An unset key checks nothing;
   - a `start` hook refuses (§9).
-- Under the task flock it writes three files:
+- Under the task flock it writes these files:
   - `task.yaml`: a task uuid, project, base branch and base sha, lead (the caller's pane or
     `parent: <task>/<seat>`), and the enabled plugin set (§9 Snapshot);
   - `brief.md`: the protocol, then the task;
-  - `layout.yaml`.
+  - `layout.yaml`;
+  - `roles/<role>.md`: the role's prompt, then, under a `## <file>` heading, each
+    `config.yaml` `prompts: [{file, roles}]` file that names the role, read from
+    `~/.munsu/prompts/<file>` (a plain name). A file that cannot be read refuses start
+    (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). Resume keeps the prompts written at creation.
 - It acquires a tree for each writer and spawns each writer and `access: none` seat. Readers
   spawn only when a round opens. The first prompt is a constant line telling the seat to read
   `$MUNSU_BRIEF`.
@@ -215,6 +223,10 @@ forge plugin's `munsu merge`.
 - `stop` is idempotent.
 - `--seat` retires one dynamic seat, but never the hand-in seat. Seat indices are never
   reused.
+- `munsu gc [--older D] [--dry-run]`, run only by the Human, removes each
+  `tasks/.done/<id>.<UTC seconds>` dir stamped more than D ago (default 720h, 30 days) whose
+  `task.yaml` names that id, and prints what it removed. It never removes one holding a
+  pending-apply record, a name of another form, or a link. A negative D refuses (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 
 ## 4. Layouts
 
@@ -364,12 +376,13 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ## 5. State and recovery
 
 ```
-~/.munsu/config.yaml           defaults, labels, max_tasks, plugins (enabled, disabled, pins);
+~/.munsu/config.yaml           defaults, labels, max_tasks, max_load, prompts, plugins (enabled, disabled, pins);
                                per project: path, base, host, worktree, layout, cache_env,
                                fence, fence_roles, plugin keys
 ~/.munsu/plugins/<name>/       plugin.yaml and executable (Human-installed)
 ~/.munsu/secrets/<plugin>/     each plugin's secrets, 0700
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
+~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
 ~/.munsu/watch.*               probe, lock, pid, log
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
@@ -913,10 +926,25 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
-| `munsu doctor` | tools, host, provider, then every plugin's `doctor` |
+| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state |
+| `munsu check [--json]` | validate every user file in `~/.munsu` offline |
+| `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop) |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
 refuses readers of an ended round and absent readers.
+
+**`doctor`** reads state and changes nothing; it only reads the pane hosts. It reports a seat
+that exited and was never reported, a pane tagged as a seat of a stopped task or a retired
+seat, a pending-apply record, and, while no watcher runs, every live task, each consumed
+request with no result and each round open past `review_timeout`. It judges the watcher by
+the `watch.beat` ident under the §5 identity rule and takes no lock; an unknown watcher is not
+a missing one. Each finding prints its next command, and `doctor` exits non-zero when it finds
+any.
+
+**`check`** validates `config.yaml` with its `prompts` entries, the user layouts with their
+prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
+runs no harness, host or plugin. A file that does not parse or validate is an error; a harness
+with no live pass, or a `prompts` role no layout has, is a warning. Any error exits 1.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -1071,6 +1099,10 @@ Core:
   a tmux seat's transcript and `ls --transcript`, with its refusals, and none on herdr (§5, §8,
   §10); the lead-only `hold` and `release`, with their refusals, and the mail cap of 10 a minute
   (§6, §10).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
+  `doctor` reports stuck state, and `check` and `gc` exist (§3 Stop, §10); `start` and
+  `spawn` refuse `host_busy` over `max_load`, `start` refuses an unreadable `prompts` file,
+  and `gc` refuses a negative `--older` (§3, §5).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
   and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.
