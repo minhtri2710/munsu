@@ -18,7 +18,9 @@ func (h attachHost) Attach(tag string) error { *h.got = tag; return nil }
 
 // TestPickers: on a TTY the lead may leave out a command's target and pick it; a seat, --json
 // or no TTY keeps the usage refusal. Accessible huh reads the pick as an option number: tasks
-// list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2.
+// list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2. A lone send argument
+// that resolves as an address is the target, and the body is asked. The lead's outbox is
+// appended to the output.
 func TestPickers(t *testing.T) {
 	for _, c := range []struct {
 		name      string
@@ -30,7 +32,11 @@ func TestPickers(t *testing.T) {
 		{"attach picks a seat", true, false, []string{"attach"}, "2\n", "attached fix.login/soldier-1"},
 		{"attach without a TTY", false, false, []string{"attach"}, "", "usage: munsu attach"},
 		{"send picks the recipient of the text", true, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
-		{"send without a TTY", false, false, []string{"send", "hi"}, "", "usage: munsu send"},
+		{"send asks the body for a lone address", true, false, []string{"send", "fix.login/soldier-1"}, "hello\n", "to: fix.login/soldier-1\n\nhello"},
+		{"send asks again for an empty body", true, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
+		{"send sends a typed - as the body", true, false, []string{"send", "fix.login/soldier-1"}, "-\n", "to: fix.login/soldier-1\n\n-"},
+		{"send dry-run of a lone address asks nothing", true, false, []string{"send", "fix.login/soldier-1", "--dry-run"}, "", "route to fix.login/soldier-1:"},
+		{"send without a TTY", false, false, []string{"send", "fix.login/soldier-1"}, "", "usage: munsu send"},
 		{"stop picks a task", true, false, []string{"stop", "--seat", "soldier-9"}, "1\n", "seat soldier-9 is the hand-in seat"},
 		{"stop without a TTY", false, false, []string{"stop"}, "", "usage: munsu stop"},
 		{"restart picks a seat", true, false, []string{"restart", "--harness", "nope"}, "2\n", "harness nope"},
@@ -66,6 +72,15 @@ func TestPickers(t *testing.T) {
 			got := r.out.String() + r.err.String()
 			if attached != "" {
 				got += "attached " + attached
+			}
+			outbox := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "outbox")
+			msgs, _ := os.ReadDir(outbox)
+			for _, m := range msgs {
+				b, err := os.ReadFile(filepath.Join(outbox, m.Name()))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got += string(b)
 			}
 			if !strings.Contains(got, c.want) {
 				t.Errorf("want %q in:\n%s", c.want, got)

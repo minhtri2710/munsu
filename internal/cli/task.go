@@ -126,16 +126,29 @@ func (a *app) sendCmd() *cobra.Command {
 	var dry bool
 	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2),
 		RunE: func(_ *cobra.Command, as []string) error {
-			as, err := a.target(as, 2, "Send to which seat?", true, "")
+			lone := len(as) == 1
+			if lone {
+				_, _, err := task.Resolve(a.e, as[0])
+				lone = err == nil
+			}
+			var body []byte
+			var err error
+			if lone {
+				// A lone address is the target with the text forgotten, never the text.
+				var text string
+				if !dry {
+					err = huh.NewForm(huh.NewGroup(huh.NewText().Title("Message to " + as[0]).Value(&text).Validate(huh.ValidateNotEmpty()))).
+						WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
+				}
+				body = []byte(text)
+			} else if as, err = a.target(as, 2, "Send to which seat?", true, ""); err == nil {
+				body = []byte(as[1])
+				if as[1] == "-" {
+					body, err = io.ReadAll(a.in)
+				}
+			}
 			if err != nil {
 				return err
-			}
-			body := []byte(as[1])
-			if as[1] == "-" {
-				var err error
-				if body, err = io.ReadAll(a.in); err != nil {
-					return err
-				}
 			}
 			why, err := task.Send(a.e, as[0], body, dry)
 			if err == nil && !dry {

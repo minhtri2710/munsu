@@ -4,12 +4,12 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
-	"io"
 	"runtime/debug"
 	"strings"
 
-	"charm.land/fang/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var groups = []*cobra.Group{{ID: "task", Title: "Tasks"}, {ID: "seat", Title: "Seats"}, {ID: "review", Title: "Review"}, {ID: "admin", Title: "Admin"}}
@@ -68,6 +68,14 @@ munsu done FAIL -m "redirect loops on expired sessions"`},
 	"munsu init": {"admin", `munsu init
 munsu init --project app --host tmux --worktree git-worktree --layout council-review
 munsu init --plugin fence-darwin`},
+	"munsu help": {"admin", `munsu help
+munsu help start`},
+	"munsu completion": {"admin", `munsu completion zsh > "${fpath[1]}/_munsu"
+munsu completion fish | source`},
+	"munsu completion bash":       {"", `source <(munsu completion bash)`},
+	"munsu completion zsh":        {"", `munsu completion zsh > "${fpath[1]}/_munsu"`},
+	"munsu completion fish":       {"", `munsu completion fish | source`},
+	"munsu completion powershell": {"", `munsu completion powershell | Out-String | Invoke-Expression`},
 	"munsu config": {"admin", `munsu config show
 munsu config edit`},
 	"munsu config show": {"", `munsu config show
@@ -107,8 +115,6 @@ munsu plugin doctor fence-darwin`},
 // describe sets every command's group and examples from help.
 func describe(root *cobra.Command) {
 	root.AddGroup(groups...)
-	root.SetHelpCommandGroupID("admin")
-	root.SetCompletionCommandGroupID("admin")
 	var walk func(*cobra.Command)
 	walk = func(c *cobra.Command) {
 		h := help[c.CommandPath()]
@@ -120,35 +126,130 @@ func describe(root *cobra.Command) {
 	walk(root)
 }
 
+var errHeader = bad.Bold(true).Reverse(true).Padding(0, 1)
+
+// helpFunc prints c's description, usage, examples, commands by group and flags.
+func (a *app) helpFunc(c *cobra.Command, _ []string) {
+	// A terminal that reports no width gets 80.
+	w := cmp.Or(a.width, 80)
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n  %s\n", strings.ReplaceAll(strings.TrimSpace(cmp.Or(c.Long, c.Short)), "\n", "\n  "))
+	fmt.Fprintf(&b, "\n%s\n    %s\n", title("usage"), usageLine(c))
+	b.WriteString(examples(c))
+	var keys, descs []string
+	byGroup := map[string][]int{}
+	for _, s := range c.Commands() {
+		if s.Hidden {
+			continue
+		}
+		key := s.Use
+		if s.HasAvailableSubCommands() {
+			key += " [command]"
+		}
+		if s.HasAvailableLocalFlags() {
+			key += " [--flags]"
+		}
+		byGroup[s.GroupID] = append(byGroup[s.GroupID], len(keys))
+		keys, descs = append(keys, good.Render(key)), append(descs, s.Short)
+	}
+	nc := len(keys)
+	c.Flags().VisitAll(func(f *pflag.Flag) {
+		if f.Hidden {
+			return
+		}
+		key := "--" + f.Name
+		if f.Shorthand != "" {
+			key = "-" + f.Shorthand + " " + key
+		}
+		desc := strings.ToUpper(f.Usage[:1]) + f.Usage[1:]
+		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" && f.DefValue != "[]" {
+			desc += dim.Render(" (" + f.DefValue + ")")
+		}
+		keys, descs = append(keys, good.Render(key)), append(descs, desc)
+	})
+	space := 10
+	for _, k := range keys {
+		space = max(space, lipgloss.Width(k)+2)
+	}
+	row := func(i int) {
+		d := lipgloss.Wrap(descs[i], w-4-space, "")
+		d = strings.ReplaceAll(d, "\n", "\n"+strings.Repeat(" ", 4+space))
+		fmt.Fprintf(&b, "    %s%s%s\n", keys[i], strings.Repeat(" ", space-lipgloss.Width(keys[i])), d)
+	}
+	for _, g := range append([]*cobra.Group{{Title: "Commands"}}, c.Groups()...) {
+		if len(byGroup[g.ID]) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n%s\n", title(g.Title))
+		for _, i := range byGroup[g.ID] {
+			row(i)
+		}
+	}
+	if len(keys) > nc {
+		fmt.Fprintf(&b, "\n%s\n", title("flags"))
+		for i := nc; i < len(keys); i++ {
+			row(i)
+		}
+	}
+	lipgloss.Fprintln(c.OutOrStdout(), b.String())
+}
+
+// usageLine is c's path and positional arguments, then [command] and [--flags] when it has them.
+func usageLine(c *cobra.Command) string {
+	u := c.CommandPath() + strings.TrimPrefix(c.Use, c.Name())
+	if c.HasAvailableSubCommands() {
+		u += " [command]"
+	}
+	if c.HasAvailableFlags() {
+		u += " [--flags]"
+	}
+	return u
+}
+
+// examples renders c.Example under its title, one line each, comments dim, never wrapped or
+// cut so every line copies whole.
+func examples(c *cobra.Command) string {
+	if c.Example == "" {
+		return ""
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n%s\n", title("examples"))
+	for _, l := range strings.Split(c.Example, "\n") {
+		if strings.HasPrefix(l, "# ") {
+			l = dim.Render(l)
+		}
+		fmt.Fprintf(&b, "    %s\n", l)
+	}
+	return b.String()
+}
+
+func title(s string) string { return "  " + bold.Render(strings.ToUpper(s)) }
+
 // usageError keeps the refusal text one line; on a TTY the error also shows the command's examples.
 type usageError struct{ c *cobra.Command }
 
 func (e usageError) Error() string { return "usage: " + e.c.UseLine() }
 
 // fail prints err as JSON, or on a TTY styled with the next command to try.
-func (a *app) fail(c *cobra.Command) fang.ErrorHandler {
-	return func(w io.Writer, s fang.Styles, err error) {
-		if !a.tty {
-			writeJSON(a.err, map[string]string{"error": err.Error()})
-			return
-		}
-		u := usageError{}
-		usage := errors.As(err, &u)
-		if usage {
-			c = u.c
-		}
-		var b strings.Builder
-		fmt.Fprintln(&b, s.ErrorHeader.String())
-		fmt.Fprintln(&b, s.ErrorText.UnsetTransform().Render(err.Error()))
-		if usage && c.Example != "" {
-			fmt.Fprintln(&b, s.Title.Render("examples"))
-			fmt.Fprintln(&b, s.Codeblock.Base.PaddingTop(0).PaddingBottom(0).Render(c.Example)+"\n")
-		}
-		if !strings.Contains(err.Error(), "--help") {
-			fmt.Fprintln(&b, s.ErrorText.UnsetTransform().Render(dim.Render("run ")+s.Program.Command.Render(c.CommandPath()+" --help")+dim.Render(" for usage and examples")))
-		}
-		fmt.Fprintln(w, b.String())
+func (a *app) fail(c *cobra.Command, err error) {
+	if !a.tty {
+		writeJSON(a.err, map[string]string{"error": err.Error()})
+		return
 	}
+	u := usageError{}
+	usage := errors.As(err, &u)
+	if usage {
+		c = u.c
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", errHeader.Render("ERROR"), err.Error())
+	if usage {
+		b.WriteString(examples(c))
+	}
+	if !strings.Contains(err.Error(), "--help") {
+		fmt.Fprintf(&b, "\n  %s%s%s\n", dim.Render("run "), good.Render(c.CommandPath()+" --help"), dim.Render(" for usage and examples"))
+	}
+	lipgloss.Fprintln(a.err, b.String())
 }
 
 // Set with -ldflags -X where the build carries no VCS stamp (-buildvcs=false, a source tarball).

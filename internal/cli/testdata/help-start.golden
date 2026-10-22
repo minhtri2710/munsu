@@ -1,21 +1,18 @@
 
-  Create or resume a task                                                                           
-         
-  USAGE  
-         
-    munsu start <id> [--flags]                                                    
-            
-  EXAMPLES  
-            
-    # start a task from a one-line brief                                          
-    munsu start fix.login --project app -m "fix the login redirect"               
-    # start from a brief file with another layout                                 
-    munsu start fix.login --project app --brief brief.md --layout council-review  
-    # validate only                                                               
-    munsu start fix.login --project app -m "fix it" --dry-run                     
-         
-  FLAGS  
-         
+  Create or resume a task
+
+  USAGE
+    munsu start <id> [--flags]
+
+  EXAMPLES
+    # start a task from a one-line brief
+    munsu start fix.login --project app -m "fix the login redirect"
+    # start from a brief file with another layout
+    munsu start fix.login --project app --brief brief.md --layout council-review
+    # validate only
+    munsu start fix.login --project app -m "fix it" --dry-run
+
+  FLAGS
     --brief       Read the task text from a file
     --dry-run     Validate only
     -h --help     Help for start
