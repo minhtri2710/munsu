@@ -48,12 +48,13 @@ type watcher struct {
 	undel  map[string]time.Time
 	backs  map[string]*backoff
 	seen   map[string]*seen
+	sent   map[string][]time.Time // each seat's capped sends in the last minute
 	later  []func()
 }
 
 func newWatcher(e task.Env) *watcher {
 	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]bool{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}}
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}}
 }
 
 // beat is watch.beat: the watcher's identity, binary version and last heartbeat.

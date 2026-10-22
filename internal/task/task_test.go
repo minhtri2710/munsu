@@ -33,7 +33,7 @@ type fakeHost struct {
 	exits bool
 }
 
-func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
+func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
 	lf, err := os.Open(f.e.Home.Path("spawn.lock"))
 	if err == nil {
 		defer lf.Close()
@@ -49,6 +49,9 @@ func (f *fakeHost) Spawn(tag, cwd string, argv []string) error {
 	}
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
 		return &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
+	}
+	if t, err := Load(*f.e, argv[2]); err != nil || transcript != t.seatDir(argv[3], "transcript") {
+		return fmt.Errorf("spawn of %s: transcript %q, %v", tag, transcript, err)
 	}
 	return ExecSeat(*f.e, argv[2], argv[3])
 }

@@ -270,7 +270,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	if err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX); err == nil {
-		err = host.Spawn(t.tag(name), sp.Cwd, []string{"munsu", "exec-seat", t.ID, name})
+		err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
 	}
 	lf.Close()
 	if err != nil {

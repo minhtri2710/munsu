@@ -89,9 +89,9 @@ func write(t *testing.T, path string, v any) {
 	}
 }
 
-// fixture writes task fix.login on solo: a live unfenced soldier, a spawned soldier, a passed
-// round with one reason holding control bytes, one unacked lead message and a plugin dropped
-// since start. A watcher runs.
+// fixture writes task fix.login on solo: a live unfenced soldier with a transcript and a held
+// message, a spawned soldier on hold, a passed round with one reason holding control bytes,
+// one unacked lead message and a plugin dropped since start. A watcher runs.
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	r.watcher(t)
@@ -114,6 +114,12 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("looks \x1b[1mgood\x1b[0m\nsecond line\n"))
 	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), []byte("from: fix.login/soldier-1\n\nhi\n"))
+	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
+	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), []byte("from: fix.login/soldier-1\nto: fix.login/lead\n\nagain\n"))
+	write(t, filepath.Join(d, "seats", "soldier-2", "hold"), []byte{})
+	if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r1", "transcript"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(d, "seats", "soldier-1", "rw", "req"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +162,7 @@ func TestLsGolden(t *testing.T) {
 		{"ls.json.golden", false, []string{"ls"}},
 		{"ls-seat.tty.golden", true, []string{"ls", "fix.login/soldier-1"}},
 		{"ls-seat.json.golden", true, []string{"ls", "fix.login/soldier-1", "--json"}},
+		{"ls-transcript.tty.golden", true, []string{"ls", "fix.login/soldier-1", "--transcript"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
@@ -232,6 +239,16 @@ func TestRefusals(t *testing.T) {
 	}{
 		{"ls unknown seat", "tmux", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
 		{"ls known seat", "tmux", []string{"ls", "fix.login/soldier-1"}, ""},
+		{"ls transcript of a task", "tmux", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls \\u003cid\\u003e/\\u003cseat\\u003e --transcript"},
+		{"ls transcript of a seat", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript of a seat without one", "tmux", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
+		{"ls transcript of a seat with one", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript that is not a regular file", "tmux", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file"},
+		{"ls transcript that is a regular file", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"hold unknown seat", "tmux", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
+		{"hold off a known seat", "tmux", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
+		{"release unknown seat", "tmux", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
+		{"release known seat", "tmux", []string{"release", "fix.login/soldier-1"}, ""},
 		{"doctor missing host", "herdr", []string{"doctor"}, "pane host herdr is missing"},
 		{"doctor host present", "tmux", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", []string{"send", "x"}, "usage: munsu send \\u003cto\\u003e"},
@@ -324,7 +341,7 @@ type spawnHost struct {
 	home string
 }
 
-func (h spawnHost) Spawn(tag, _ string, _ []string) error {
+func (h spawnHost) Spawn(tag, _, _ string, _ []string) error {
 	id, seat, _ := strings.Cut(tag, "/")
 	return store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
 }
