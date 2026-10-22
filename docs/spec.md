@@ -200,15 +200,13 @@ The first outcome is written once under the flock.
 
 **Integrate.** A PASS tells the lead which branch and sha passed and that the Human
 integrates by hand. "Merge is Human-only" is then a convention, and the core does not check
-the branch tip at merge time. A plugin command may gate and integrate instead, for example a
-forge plugin's `munsu merge`.
+the branch tip at merge time.
 
 **Stop.** `munsu stop <id> [--seat S] [--discard] [--children stop|reparent]`.
 - Unmerged work needs `--discard`. Work is merged once
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary, with the base branch
-  ref resolved at stop time, or once a `stop` hook reports it merged. A squash or rebase
-  merge done by hand still needs `--discard`. Council and standing tasks need no `--discard`.
-- A `stop` check that errors, or whose plugin is quarantined, reads as "not known merged".
+  ref resolved at stop time. A squash or rebase merge done by hand still needs `--discard`.
+  Council and standing tasks need no `--discard`.
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
@@ -812,7 +810,6 @@ name: acme-forge
 version: 1
 exec: acme-forge                  # inside the plugin dir
 hooks: [start, spawn_wrap, done, tick, stop, doctor]
-commands: [merge]                 # adds `munsu merge`
 config: {repo: string}
 platforms: [darwin, linux]
 isolation: false                  # true only for an isolation plugin (below)
@@ -869,7 +866,7 @@ through a shell.
 | `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
 | `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: task, kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
-| `stop` | phase `check` (merged?), then phase `apply` after local cleanup | merged, refuse | `check`: "not known merged"; `apply`: pending-apply record | all run |
+| `stop` | after local cleanup, with `discard` | ok or refuse | pending-apply record | all run |
 | `doctor` | `munsu doctor` and `plugin doctor` | checks | reported | all run |
 | `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir | fail closed | exactly one plugin per provider name |
 
@@ -916,7 +913,7 @@ deny-read set, and try to create `watch.probe` in `seat_probe`.
 
 **Events.** Each call carries the event id `<task uuid>/<hook>/<key>`. The key is:
 - `done`: the hand-in request id;
-- `stop`: `check` or `apply`, since a task stops once;
+- `stop`: `apply`, since a task stops once;
 - `spawn_wrap` and `seat_probe`: `<seat>.<MUNSU_GEN>`;
 - `tick`: the tick time; `start`: `create`; `worktree`: `<seat>.<op>`; `notice`: the
   notice's key; commands: a fresh UUID.
@@ -952,8 +949,8 @@ enabled list. A plugin on both lists runs once, at its global position.
   the manifest bytes and of the exec. Built-ins carry no pin: they are the binary.
 - A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
   plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
-  clears its quarantine. `notify` is built in (`plugins/notify.md`); `github`, `fence-darwin`
-  and `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
+  clears its quarantine. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
+  `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
   giá vào luôn đi").
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
   ctime. Only integrity failures **quarantine** the plugin: a pin or manifest mismatch, a
@@ -1019,7 +1016,7 @@ the unacked notices in each lead's inbox (notices). It acks nothing. Without a T
 that needs the Human or runs unfenced says so first, in reverse. Pane titles show the scroll
 position, and the footer lists the keys, in groups on a wide screen.
 
-Plugins add their own commands, for example a forge plugin's `merge`. `exec-seat` and
+Plugins add their own commands. `exec-seat` and
 `plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
 `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
@@ -1095,8 +1092,7 @@ Plugin budgets live in their own specs.
   grok, cursor-agent and linux are deferred and stay open. codex ships an adapter file without a
   live pass, so `squad` keeps refusing until the Human takes codex's live pass.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
-- **M5.** First-party plugins, built from `plugins/github.md`, `plugins/fence-darwin.md` and
-  `plugins/treehouse.md`.
+- **M5.** First-party plugins, built from `plugins/fence-darwin.md` and `plugins/treehouse.md`.
 
 ## 12. Decisions
 
@@ -1177,6 +1173,12 @@ Core:
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
   the `notice` hook, its kinds and event key (§6, §9), built-ins run by `plugin-run` (§9
   Trust), and the built-in `notify` plugin with its refusals (`plugins/notify.md`).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "thế thì github có các cli lệnh như git/gh/gh-axi lo rồi mà, còn dùng tool như nào cũng theo dạng plugin"`
+  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Anh hoặc lead (Recommended)"`:
+  munsu ships no `github` plugin. The Human, or a lead outside the fence, pushes and merges with
+  git, gh and gh-axi; writers still commit and never push. `stop` knows work merged only by
+  `merge-base --is-ancestor`, and the `stop` hook is apply only (§3 Stop, §9). Item 7 of the 1-9
+  list, a fetch in the `github` `start` hook, is dropped.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
   and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.
@@ -1219,7 +1221,7 @@ Core:
   in §4 and `stop` in the fleet captain's `can_manage`.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
 
-Plugin-owned records live in `plugins/github.md` and `plugins/fence-darwin.md`.
+Plugin-owned records live in `plugins/fence-darwin.md`.
 
 Spec approval:
 - `Words: Human, typed, 2026-10-19: "oki cho teammate chạy làm đi, xóa nhưng các cũ đi"`: the Human's approval of this spec,
@@ -1267,8 +1269,6 @@ Spec approval:
   - a per-role reader opt-in on every platform;
   - no `_` in ids;
   - one request dir;
-  - a `stop` check that cannot answer reads as "not known merged", rather than requiring
-    `plugin disable`, which the snapshot would ignore;
   - a full `seat_probe` before each seat, not a per-spawn subset;
   - `exec` inside the plugin dir, never absolute;
   - `spawn_wrap` gitconfig additions as a `gitconfig` output field (P, Q), not `GIT_CONFIG_*`

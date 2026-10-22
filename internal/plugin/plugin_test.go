@@ -102,8 +102,8 @@ func TestEnableRefusals(t *testing.T) {
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
 		}},
 		{name: "exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
-		{name: "reserved name refused", plugin: "github", refuse: `plugin name "github" is reserved`},
-		{name: "unreserved name allowed", plugin: "githubx"},
+		{name: "reserved name refused", plugin: "fence-darwin", refuse: `plugin name "fence-darwin" is reserved`},
+		{name: "unreserved name allowed", plugin: "fence-darwinx"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
 		{name: "plain plugin name allowed", plugin: "a"},
@@ -372,8 +372,8 @@ func TestBuiltin(t *testing.T) {
 	if st := e.p.List(); st[0].State != "enabled" || len(e.c.Plugins.Pins) != 0 {
 		t.Fatalf("after enable: %+v pins %+v", st, e.c.Plugins.Pins)
 	}
-	contains(t, RunBuiltin("github", nil, nil, nil), `no built-in plugin "github"`)
-	contains(t, e.p.Enable("github", ""), `plugin name "github" is reserved`)
+	contains(t, RunBuiltin("treehouse", nil, nil, nil), `no built-in plugin "treehouse"`)
+	contains(t, e.p.Enable("treehouse", ""), `plugin name "treehouse" is reserved`)
 }
 
 func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
@@ -441,7 +441,7 @@ func TestErrorRules(t *testing.T) {
 			os.WriteFile(e.file("a", "run.exit"), []byte(tc.exit), 0o600)
 			rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
 			r := rs[0]
-			if r.Failed == nil || r.OK || r.Merged || (r.Refuse != "") != tc.refuse || r.Retry != tc.retry {
+			if r.Failed == nil || r.OK || (r.Refuse != "") != tc.refuse || r.Retry != tc.retry {
 				t.Fatalf("result %+v", r)
 			}
 			if q := e.c.Plugins.Pins["a"].Quarantine; (q != "") != (tc.exit == "0") {

@@ -92,8 +92,8 @@ Every path is canonical (`/private/...`), because a `/tmp` or `/var` spelling de
   Events query, each under a 10s timeout where a hang counts as refused.
 
 The probe fails closed only on what munsu controls: a readable `$GH_CONFIG_DIR` or
-`hosts.yml`, or a `GH_TOKEN` or `GITHUB_TOKEN` in the seat other than the read token in the
-composed env (words: pending Human approval of this spec). Keychain storage never fails it:
+`hosts.yml`, or a `GH_TOKEN` or `GITHUB_TOKEN` in the seat (words: pending Human approval of
+this spec). Keychain storage never fails it:
 the `gh auth token` keychain probe was dropped under the keychain words ("này chỉ là workflow
 sao lại liên quan keychain?"). Every step fits inside the core's 60s `seat_probe` cap.
 `git credential fill` must return nothing, or only a token already in the composed env. It
@@ -138,11 +138,11 @@ acceptance; CI runs the fence probes on macos.
 **Words records.**
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3)`: delete the git shim and
   the shell lexer, if the invariants hold. The condition spans core (isolate, the git rule),
-  `fence-darwin` (invariants 1-6) and `github` (push rules), and the keychain premise (Push and merge, above).
+  `fence-darwin` (invariants 1-6), and the keychain premise (Push and merge, above).
 - `Words: Human, typed, 2026-10-19: "này chỉ là workflow sao lại liên quan keychain?"`: no
   keychain checks.
 - `Words: Human, typed, 2026-10-19: "Token gh chỉ-đọc cho seat (Recommended), Ba mức fence theo project"`:
-  the read token (here) and the fence levels (`fence-darwin`).
+  the fence levels. The read token half is void: no `github` plugin (Human, 2026-10-22, §12).
 - `Words: Human, typed, 2026-10-19: "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)"`.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 2/3 deny: env-unset bypass; the fence's gh deny is the real boundary)`:
   no MUNSU_SEAT merge refusal. Premise: the fence's gh deny, and no gh token in the keychain.

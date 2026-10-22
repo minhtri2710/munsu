@@ -20,8 +20,8 @@ type doctorCheck struct {
 func (r *rig) order() map[string][]string {
 	out := map[string][]string{}
 	for _, l := range r.calls("") {
-		if f := strings.Fields(l); len(f) == 4 {
-			out[f[1]] = append(out[f[1]], f[3])
+		if f := strings.Fields(l); len(f) == 3 {
+			out[f[1]] = append(out[f[1]], f[2])
 		}
 	}
 	return out
@@ -55,7 +55,7 @@ func TestHookOrder(t *testing.T) {
 		if got := read(r.fake("ord1", "soldier-1", "wrap")); got != "1 1 1 1\n" {
 			t.Fatalf("the soldier saw both plugins' env and gitconfig as %q", got)
 		}
-		r.git(r.root, "--git-dir", "remote.git", "update-ref", "refs/heads/main", sha)
+		r.git(r.repo, "merge", "-q", "--no-edit", sha)
 		r.must("stop", "ord1")
 		seen := map[string]bool{}
 		for ev, ps := range r.order() {
@@ -125,14 +125,13 @@ func TestSpawnWrapComposition(t *testing.T) {
 
 // TestHookErrors: each hook's error rule, a failing call beside the same call passing.
 // start, spawn_wrap and seat_probe fail closed. tick fails open. done retries with backoff
-// and the same event id. A stop check that errors reads as not known merged. doctor
-// reports the failure.
+// and the same event id. doctor reports the failure.
 func TestHookErrors(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
 		marker := func(name string) { r.write("h/.munsu/plugins/fake/"+name, "") }
 		clear := func() {
-			for _, m := range []string{"fail.start", "fail.spawn_wrap", "fail.seat_probe", "fail.tick", "fail.stop.check", "fail.doctor"} {
+			for _, m := range []string{"fail.start", "fail.spawn_wrap", "fail.seat_probe", "fail.tick", "fail.doctor"} {
 				os.Remove(r.path("h", ".munsu", "plugins", "fake", m))
 			}
 		}
@@ -174,24 +173,6 @@ func TestHookErrors(t *testing.T) {
 		if len(r.calls("tick "+uuid+"/tick/")) == 0 {
 			t.Fatalf("tick never ran:\n%s", strings.Join(r.calls(""), "\n"))
 		}
-		_, sha := r.outcome("loop1", 1)
-		r.git(r.root, "--git-dir", "remote.git", "update-ref", "refs/heads/main", sha)
-		for _, tc := range []struct {
-			name, marker string
-			refused      bool
-		}{
-			{"a stop check that errors is not known merged", "fail.stop.check", true},
-			{"the stop check reports merged", "", false},
-		} {
-			clear()
-			if tc.marker != "" {
-				marker(tc.marker)
-			}
-			_, err := r.munsu("stop", "loop1")
-			if (err != nil) != tc.refused || tc.refused && !strings.Contains(err.Error(), "--discard") {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-		}
 
 		for _, tc := range []struct {
 			name, marker string
@@ -209,7 +190,7 @@ func TestHookErrors(t *testing.T) {
 			var d struct{ Checks []doctorCheck }
 			json.Unmarshal([]byte(out), &d)
 			i := slices.IndexFunc(d.Checks, func(c doctorCheck) bool { return c.Name == "plugin fake for project app" })
-			if i < 0 || d.Checks[i].OK != tc.ok || tc.ok && (d.Checks[i].Detail != "fake ok" || len(calls) == 0 || !strings.HasSuffix(calls[len(calls)-1], "/doctor/run <nil> fake")) {
+			if i < 0 || d.Checks[i].OK != tc.ok || tc.ok && (d.Checks[i].Detail != "fake ok" || len(calls) == 0 || !strings.HasSuffix(calls[len(calls)-1], "/doctor/run fake")) {
 				t.Fatalf("%s: %s\ncalls %q", tc.name, out, calls)
 			}
 		}
