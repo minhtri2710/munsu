@@ -52,7 +52,15 @@ func (a *app) releaseCmd() *cobra.Command {
 				return err
 			}
 			a.emit(map[string]any{"seat": as[0], "released": n}, func(w io.Writer) {
-				fmt.Fprintf(w, "%d held messages of %s %s%s\n", n, bold.Render(as[0]), good.Render("released"), dim.Render("; the watcher delivers them"))
+				if n == 0 {
+					fmt.Fprintf(w, "%s %s\n", bold.Render(as[0]), dim.Render("has no held messages"))
+					return
+				}
+				msgs := "messages"
+				if n == 1 {
+					msgs = "message"
+				}
+				fmt.Fprintf(w, "%s %s %d held %s%s\n", bold.Render(as[0]), good.Render("released"), n, msgs, dim.Render("; the watcher delivers them"))
 			})
 			return nil
 		}}

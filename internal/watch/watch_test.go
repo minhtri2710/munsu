@@ -1923,8 +1923,8 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	task.Stop(f.e, "t1", task.StopOpts{Discard: true})
 	os.Remove(filepath.Join(dir, "stop.pid"))
 	os.Remove(filepath.Join(dir, "stop.out"))
-	if err := Run(f.e, true); err != nil {
-		t.Fatal(err)
+	if ran, err := Run(f.e, true); !ran || err != nil {
+		t.Fatal(ran, err)
 	}
 	pid, _ := os.ReadFile(filepath.Join(dir, "stop.pid"))
 	if string(pid) != fmt.Sprintf("%d\n", os.Getpid()) {
@@ -1940,12 +1940,35 @@ func TestRunProbe(t *testing.T) {
 		if blocked {
 			os.Symlink(filepath.Join(f.e.Home.Root, "nowhere"), f.e.Home.Path("watch.probe"))
 		}
-		err := Run(f.e, true)
+		_, err := Run(f.e, true)
 		if blocked != (err != nil && strings.Contains(err.Error(), "cannot create")) {
 			t.Fatalf("blocked=%v: %v", blocked, err)
 		}
 		if _, err := os.Stat(f.e.Home.Path("watch.beat")); blocked == (err == nil) {
 			t.Fatalf("blocked=%v: beat %v", blocked, err)
+		}
+	}
+}
+
+// TestRunLockHeld: Run reports ran false and runs no pass while another holds watch.lock.
+func TestRunLockHeld(t *testing.T) {
+	for _, held := range []bool{true, false} {
+		f := newFixture(t)
+		os.MkdirAll(f.e.Home.Root, 0o700)
+		if held {
+			lk, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer lk.Close()
+			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ran, err := Run(f.e, true)
+		_, beat := os.Stat(f.e.Home.Path("watch.beat"))
+		if err != nil || ran == held || (beat == nil) == held {
+			t.Fatalf("held=%v: ran %v, err %v, beat %v", held, ran, err, beat)
 		}
 	}
 }

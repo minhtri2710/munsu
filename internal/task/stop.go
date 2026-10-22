@@ -488,7 +488,7 @@ func retryApply(e Env, id string) error {
 	dir, stopped, err := pending(e.Home, id)
 	if err != nil || dir == "" {
 		if !stopped && err == nil {
-			err = fmt.Errorf("no task %s", id)
+			err = store.NoTask(id)
 		}
 		return err
 	}

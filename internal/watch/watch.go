@@ -70,40 +70,41 @@ type beat struct {
 }
 
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
-// and polls files every 1s and panes and tick hooks every 30s. once runs one pass.
-func Run(e task.Env, once bool) error {
+// and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
+// false when another watcher holds watch.lock.
+func Run(e task.Env, once bool) (ran bool, err error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return err
+		return false, err
 	}
 	f, err := os.OpenFile(h.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
+		return false, fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
 	}
 	f.Close()
 	lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer lk.Close()
 	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return nil
+		return false, nil
 	} else if err != nil {
-		return err
+		return false, err
 	}
 	id, err := probe(os.Getpid())
 	if err != nil {
-		return err
+		return true, err
 	}
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
-		return err
+		return true, err
 	}
 	w := newWatcher(e)
 	var next time.Time
 	for first := true; ; sleep(filePoll) {
 		if t := now(); !t.Before(next) {
 			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
-				return err
+				return true, err
 			}
 			if first {
 				w.recover()
@@ -117,7 +118,7 @@ func Run(e task.Env, once bool) error {
 		}
 		if once {
 			w.hooks.Wait()
-			return nil
+			return true, nil
 		}
 	}
 }

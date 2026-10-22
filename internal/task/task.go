@@ -158,7 +158,7 @@ func Load(e Env, id string) (*Task, error) {
 	t := &Task{dir: dir}
 	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("no task %s; start it with munsu start %s -m TEXT", id, id)
+			return nil, store.NoTask(id)
 		}
 		return nil, err
 	}

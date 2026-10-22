@@ -1,10 +1,17 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -19,15 +26,6 @@ func group(use, short string, cmds ...*cobra.Command) *cobra.Command {
 	c := &cobra.Command{Use: use, Short: short, Args: args(0, 0)}
 	c.AddCommand(cmds...)
 	return c
-}
-
-// list prints names as a JSON array or one per line.
-func (a *app) list(names []string) {
-	a.emit(names, func(w io.Writer) {
-		for _, n := range names {
-			fmt.Fprintln(w, n)
-		}
-	})
 }
 
 // show prints v as highlighted YAML on a TTY, or as one JSON object with v's YAML keys.
@@ -68,7 +66,8 @@ func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("layouts") }
 	return group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
-			a.list(layout.List(dir()))
+			names := layout.List(dir())
+			a.emit(names, func(w io.Writer) { fmt.Fprintln(w, layoutTable(names, dir())) })
 			return nil
 		}},
 		&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
@@ -78,6 +77,45 @@ func (a *app) layoutCmd() *cobra.Command {
 			}
 			return a.show(l)
 		}})
+}
+
+// layoutTable shows each layout's source (built-in, a user file, or a user file shadowing the
+// built-in of that name), writer seats, harnesses and roles, then why each invalid one fails.
+func layoutTable(names []string, dir string) string {
+	builtins := layout.List("")
+	t := plainTable("NAME", "SOURCE", "WRITERS", "HARNESSES", "ROLES")
+	var errs []string
+	for _, n := range names {
+		src := "built-in"
+		if _, err := os.Stat(filepath.Join(dir, n+".yaml")); err == nil {
+			src = "user"
+			if slices.Contains(builtins, n) {
+				src = "user, shadows built-in"
+			}
+		}
+		l, err := layout.Load(n, dir)
+		if err != nil {
+			t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), bad.Render("invalid"), "", "")
+			errs = append(errs, "\n"+bad.Render(plugin.Strip(err.Error())+"; fix it, then run munsu check"))
+			continue
+		}
+		var hs []string
+		writers := 0
+		for _, r := range l.Roles {
+			for _, h := range r.Harness {
+				if !slices.Contains(hs, h) {
+					hs = append(hs, h)
+				}
+			}
+			if r.Access == "write" {
+				writers += r.Count
+			}
+		}
+		slices.Sort(hs)
+		t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
+			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", ")))
+	}
+	return t.String() + strings.Join(errs, "")
 }
 
 func (a *app) harnessCmd() *cobra.Command {
@@ -142,8 +180,14 @@ func (a *app) harnessLines(w io.Writer, n, dir string, v *harness.Verified, need
 	}
 	ver, err := ad.Version()
 	head := good.Render(ver)
-	if err != nil {
-		head = warn.Render("not installed: " + err.Error())
+	var pe *fs.PathError
+	switch {
+	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+		head = warn.Render("not installed") + dim.Render("; install "+plugin.Strip(ad.VersionCmd[0]))
+	case errors.As(err, &pe):
+		head = warn.Render(plugin.Strip(strings.Join(ad.VersionCmd, " ") + ": " + pe.Err.Error()))
+	case err != nil:
+		head = warn.Render(plugin.Strip(err.Error()))
 	}
 	if ad.MinVersion != "" {
 		head += dim.Render("  min_version " + ad.MinVersion)
@@ -217,11 +261,20 @@ func (a *app) pluginCmd() *cobra.Command {
 	var project string
 	toggle := func(use, short string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+			n := plugin.Strip(as[0])
 			if err := f(a.e.Plugins, as[0], project); err != nil {
+				if use == "enable" && errors.Is(err, plugin.ErrNotInstalled) {
+					return fmt.Errorf("%w; install it there, then run munsu plugin enable %s", err, n)
+				}
 				return err
 			}
 			a.emit(map[string]string{"plugin": as[0], "project": project, "state": use + "d"}, func(w io.Writer) {
-				fmt.Fprintf(w, "plugin %s %sd\n", as[0], use)
+				scope := " for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""]
+				line := good.Render("enabled") + dim.Render(scope+"; check it with munsu plugin doctor "+n)
+				if use == "disable" {
+					line = dim.Render("disabled" + scope)
+				}
+				fmt.Fprintf(w, "plugin %s %s\n", bold.Render(n), line)
 			})
 			return nil
 		}}

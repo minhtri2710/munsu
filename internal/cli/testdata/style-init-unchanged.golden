@@ -1,0 +1,4 @@
+[1mconfig[m $HOME/.munsu/config.yaml
+[2mproject [mnone[2m, host [mtmux[2m, provider [mdirect[2m, layout [msolo
+[2mnothing changed[m
+[33mnot in a git repository: no project recorded; run munsu init inside one to add it[m

@@ -108,7 +108,12 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s\nproject %s, host %s, provider %s, layout %s\n", bold.Render("config"), a.e.Home.Path("config.yaml"), cmp.Or(name, "none"), hv, wv, lv)
+				head := bold.Render("config")
+				if changed {
+					head = good.Render("wrote")
+				}
+				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), dim.Render("project "), cmp.Or(name, "none"),
+					dim.Render(", host "), hv, dim.Render(", provider "), wv, dim.Render(", layout "), lv)
 				if !changed {
 					fmt.Fprintln(w, dim.Render("nothing changed"))
 				}
@@ -203,25 +208,31 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		refusal = cmp.Or(refusal, err)
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
-		t := plainTable("", "CHECK", "DETAIL", "FIX")
-		failed := 0
-		for _, ch := range cs {
-			if ch.OK {
-				t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
-			} else {
-				failed++
-				t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
-			}
-		}
-		for _, f := range fs {
-			t.Row(bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
-		}
-		fmt.Fprintln(w, t.String())
-		sum := fmt.Sprintf("%d ok, %d failed, %d stuck", len(cs)-failed, failed, len(fs))
-		if failed+len(fs) == 0 {
-			fmt.Fprintln(w, good.Render(sum))
+		if len(cs)+len(fs) == 0 && only != "" {
+			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" is not enabled"))
+		} else if len(cs)+len(fs) == 0 {
+			fmt.Fprintln(w, dim.Render("no plugins enabled"))
 		} else {
-			fmt.Fprintln(w, bad.Render(sum))
+			t := plainTable("", "CHECK", "DETAIL", "FIX")
+			failed := 0
+			for _, ch := range cs {
+				if ch.OK {
+					t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
+				} else {
+					failed++
+					t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
+				}
+			}
+			for _, f := range fs {
+				t.Row(bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
+			}
+			fmt.Fprintln(w, t.String())
+			sum := fmt.Sprintf("%d ok, %d failed, %d stuck", len(cs)-failed, failed, len(fs))
+			if failed+len(fs) == 0 {
+				fmt.Fprintln(w, good.Render(sum))
+			} else {
+				fmt.Fprintln(w, bad.Render(sum))
+			}
 		}
 		for _, n := range notes {
 			fmt.Fprintln(w, warn.Render(n))

@@ -1,0 +1,7 @@
+
+  [7;31m [m[1;7;31mERROR[m[7;31m [m
+
+  editor nosuch-editor is not installed; set $VISUAL or $EDITOR to one that is, then run munsu config edit --editor
+
+  [2mrun [m[32mmunsu config edit --help[m[2m for usage and examples[m
+

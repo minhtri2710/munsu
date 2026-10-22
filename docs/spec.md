@@ -1159,12 +1159,15 @@ does not report with the current one; then it refuses with those errors and chan
 and a refused `--editor` copy is kept and named. `edit` refuses without a TTY unless
 `--editor`, a `--project` not in the file, and `--editor` with neither variable set.
 
-**`harness list`** runs each adapter's `version_cmd` on a TTY and prints the version,
-`min_version`, each live pass with its date, and, for each provider and level a configured
-project's layout needs, what the §7 start gate would refuse or warn. With `--json` it prints
-the adapter names. **`harness show`** and **`layout show`** print the YAML highlighted on a
-TTY, and otherwise one JSON object with the YAML's keys. `harness verify` shows a spinner on a
-TTY.
+**`harness list`** runs each adapter's `version_cmd` on a TTY and prints the version, or
+`not installed` with the binary to install, `min_version`, each live pass with its date, and,
+for each provider and level a configured project's layout needs, what the §7 start gate would
+refuse or warn. With `--json` it prints the adapter names. **`layout list`** prints a table on
+a TTY: each layout's source (built-in, user, or a user file shadowing a built-in), writer
+seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`layout show`**
+print the YAML highlighted on a TTY, and otherwise one JSON object with the YAML's keys.
+`harness verify` shows a spinner on a TTY. **`plugin doctor`** with no enabled plugin says so
+in one line on a TTY.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints

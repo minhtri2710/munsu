@@ -29,7 +29,7 @@ func (a *app) startCmd() *cobra.Command {
 			if file != "" {
 				b, err := os.ReadFile(file)
 				if err != nil {
-					return err
+					return fmt.Errorf("--brief %s: %w; pass a readable file, or the text with -m", file, errors.Unwrap(err))
 				}
 				o.Brief = string(b)
 			}
@@ -92,7 +92,7 @@ func (a *app) request(req map[string]any) error {
 		return err
 	}
 	a.emit(map[string]string{"request": name}, func(w io.Writer) {
-		fmt.Fprintf(w, "request %s sent; munsu inbox shows the result\n", name)
+		fmt.Fprintf(w, "%s %s %s%s\n", dim.Render("request"), bold.Render(name), good.Render("sent"), dim.Render("; munsu inbox shows the result"))
 	})
 	return nil
 }
@@ -213,7 +213,7 @@ func (a *app) doneCmd() *cobra.Command {
 			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
 			}
-			a.emit(map[string]bool{"done": true}, func(w io.Writer) { fmt.Fprintln(w, "handed in; the watcher records it") })
+			a.emit(map[string]bool{"done": true}, func(w io.Writer) { fmt.Fprintln(w, good.Render("handed in")+dim.Render("; the watcher records it")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "summary or reasons")
@@ -232,7 +232,7 @@ func (a *app) statusCmd() *cobra.Command {
 			if err := task.Status(a.e, msg, p); err != nil {
 				return err
 			}
-			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, "status recorded; munsu ls shows it") })
+			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, good.Render("status recorded")+dim.Render("; munsu ls shows it")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "what the seat is doing, one line")
@@ -357,7 +357,18 @@ func (a *app) attachCmd() *cobra.Command {
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0),
-		RunE: func(*cobra.Command, []string) error { return watch.Run(a.e, once) }}
+		RunE: func(*cobra.Command, []string) error {
+			ran, err := watch.Run(a.e, once)
+			if err != nil || !a.tty {
+				return err
+			}
+			if !ran {
+				lipgloss.Fprintln(a.out, dim.Render("a watcher already runs for "+a.e.Home.Root))
+			} else if once {
+				lipgloss.Fprintln(a.out, good.Render("watcher ran one pass"))
+			}
+			return nil
+		}}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
 	return c
 }
