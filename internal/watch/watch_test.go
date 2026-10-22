@@ -2223,9 +2223,9 @@ func TestChairSpawnFails(t *testing.T) {
 		{"pane host fails before seat.yaml", func(f *fixture) {
 			host = f.w.e.Host
 			f.w.e.Host = func(string) (pane.Host, error) {
-				return nil, errors.New("pane host tmux is not installed; install it, or set host with munsu config edit")
+				return nil, pane.NotInstalled("tmux")
 			}
-		}, func(f *fixture) { f.w.e.Host = host }, "the chair did not start: pane host tmux is not installed; install it, or set host with munsu config edit"},
+		}, func(f *fixture) { f.w.e.Host = host }, "the chair did not start: pane host tmux is not installed; install it\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

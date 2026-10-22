@@ -172,7 +172,7 @@ func newFixture(t *testing.T) *fixture {
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
-			return nil, fmt.Errorf("pane host %s is not installed; install it, or set host with munsu config edit", name)
+			return nil, pane.NotInstalled(name)
 		}
 		return f.host, nil
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }}
@@ -745,7 +745,11 @@ func TestDone(t *testing.T) {
 		{"body over 256 KiB", "soldier-1", "", maxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
 		{"body at the cap", "soldier-1", "", maxBody, nil, ""},
 		{"writer tree without git", "soldier-1", "", 10, func(tree string) { os.Remove(filepath.Join(tree, ".git")) },
-			"HEAD: fatal: not a git repository (or any of the parent directories): .git; commit your work there, then run munsu done again"},
+			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead"},
+		{"writer tree gone", "soldier-1", "", 10, func(tree string) { os.RemoveAll(tree) },
+			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead"},
+		{"writer tree without a commit", "soldier-1", "", 10, func(tree string) { exec.Command("git", "-C", tree, "checkout", "-q", "--orphan", "empty").Run() },
+			"/soldier-1 has no commit yet; commit your work there, then run munsu done again"},
 		{"reader without verdict", "reviewer-1.r1", "", 10, nil, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
 		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, nil, ""},
 		{"writer with verdict", "soldier-1", "PASS", 10, nil, "a writer hands in with munsu done -m summary"},

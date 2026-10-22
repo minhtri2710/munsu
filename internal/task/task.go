@@ -86,6 +86,15 @@ func (t *Task) gone(e Env, err error) error {
 	return err
 }
 
+// configHost adds the config fix to a missing pane host that config.yaml chose; a task's
+// recorded host cannot be changed there.
+func configHost(err error) error {
+	if errors.Is(err, pane.ErrNotInstalled) {
+		return fmt.Errorf("%w, or set host with munsu config edit", err)
+	}
+	return err
+}
+
 func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.Roots()}
 }

@@ -36,7 +36,7 @@ func Status(e Env, text string, percent *int) error {
 	}
 	err := store.WriteYAML(e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "status"), SeatStatus{text, percent})
 	if errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", e.Task, e.Seat)
+		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", plugin.Strip(e.Task), plugin.Strip(e.Seat))
 	}
 	return err
 }

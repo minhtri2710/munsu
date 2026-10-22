@@ -70,7 +70,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return nil, err
+		return nil, configHost(err)
 	}
 	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
 		return nil, err

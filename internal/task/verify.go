@@ -81,7 +81,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	}
 	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
 	if err != nil {
-		return nil, err
+		return nil, configHost(err)
 	}
 	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -234,6 +234,10 @@ func stuck(vdir, again string, err error) error {
 	end := ""
 	if len(pids) > 0 {
 		end = fmt.Sprintf("end its seats if they still run (pids %s), then ", strings.Join(pids, ", "))
+	}
+	// Installing the host lets the next verify end the seats through it and remove vdir.
+	if errors.Is(err, pane.ErrNotInstalled) {
+		return fmt.Errorf("%w, then run %s, or %srm -r %s, then run %s", err, again, end, vdir, again)
 	}
 	return fmt.Errorf("%w; %srm -r %s, then run %s", err, end, vdir, again)
 }

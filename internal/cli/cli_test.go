@@ -3,7 +3,6 @@ package cli
 import (
 	"bytes"
 	"cmp"
-	"errors"
 	"flag"
 	"io"
 	"os"
@@ -59,7 +58,7 @@ func newRig(t *testing.T, tty bool) *rig {
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,
 		host: func(name, _ string) (pane.Host, error) {
 			if name != "tmux" {
-				return nil, errors.New("pane host " + name + " is not installed")
+				return nil, pane.NotInstalled(name)
 			}
 			return host, nil
 		},
@@ -267,7 +266,7 @@ func TestRefusals(t *testing.T) {
 		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
 		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
 		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
-		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is missing"},
+		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit, then run munsu doctor"},
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},

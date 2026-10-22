@@ -31,12 +31,13 @@ func TestNextLines(t *testing.T) {
 
 func TestStatus(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		gone bool
-		err  string
+		name, seat string
+		gone       bool
+		err        string
 	}{
-		{"seat gone", true, "seat t1/soldier-1 no longer exists, so there is no status to set; check the task with munsu ls"},
-		{"live seat", false, ""},
+		{"seat gone", "soldier-1", true, "seat t1/soldier-1 no longer exists, so there is no status to set; check the task with munsu ls"},
+		{"seat name with an escape", "soldier-1\x1b[2J", false, "seat t1/soldier-1 no longer exists"},
+		{"live seat", "soldier-1", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -45,7 +46,7 @@ func TestStatus(t *testing.T) {
 				os.RemoveAll(tk.seatDir("soldier-1"))
 			}
 			e := f.e
-			e.Task, e.Seat = "t1", "soldier-1"
+			e.Task, e.Seat = "t1", tc.seat
 			want(t, Status(e, "working", nil), tc.err)
 		})
 	}

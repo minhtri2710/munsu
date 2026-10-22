@@ -8,6 +8,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 const maxBody = 256 << 10
@@ -48,8 +49,16 @@ func Done(e Env, verdict string, body []byte) error {
 		if err != nil {
 			return err
 		}
-		if h.Sha, err = e.Git(s.Tree.Path, nil).Run(context.Background(), "rev-parse", "--verify", "HEAD"); err != nil {
-			return fmt.Errorf("cannot read the hand-in commit in your tree %s: %w; commit your work there, then run munsu done again; if it is not a git checkout, tell the lead with munsu send lead", s.Tree.Path, err)
+		g, ctx := e.Git(s.Tree.Path, nil), context.Background()
+		h.Sha, err = g.Run(ctx, "rev-parse", "--verify", "HEAD")
+		switch {
+		case errors.Is(err, worktree.ErrNoDir):
+			return fmt.Errorf("your tree %s no longer exists, so there is nothing to hand in; tell the lead with munsu send lead", s.Tree.Path)
+		case err != nil:
+			if _, gerr := g.Run(ctx, "rev-parse", "--git-dir"); gerr != nil {
+				return fmt.Errorf("your tree %s is not a git checkout (%v), so there is nothing to hand in; tell the lead with munsu send lead", s.Tree.Path, gerr)
+			}
+			return fmt.Errorf("your tree %s has no commit yet; commit your work there, then run munsu done again", s.Tree.Path)
 		}
 	}
 	return store.WriteYAML(t.seatDir(e.Seat, "rw", "done"), h)
