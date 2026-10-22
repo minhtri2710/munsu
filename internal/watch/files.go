@@ -140,7 +140,8 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 }
 
 // hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
-// for munsu release. The lead gets one notice per hold: the message that starts one names it.
+// for munsu release. The root lead, who alone can release, gets one notice per hold: the
+// message that starts one names it.
 func (w *watcher) hold(t *task.Task, s, p string, fi os.FileInfo) {
 	dir := w.seatPath(t, s, "held")
 	ents, _ := os.ReadDir(dir)
@@ -154,9 +155,24 @@ func (w *watcher) hold(t *task.Task, s, p string, fi os.FileInfo) {
 		w.log(fmt.Sprintf("message %s refused: it changed while it was held", p))
 		return
 	}
-	if len(ents) == 0 {
-		w.toLead(t, key("held", t.ID, s, filepath.Base(p)), fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
+	if root, err := w.rootLead(t); err == nil && len(ents) == 0 {
+		w.notice(root, key("held", t.ID, s, filepath.Base(p)), fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
 	}
+}
+
+// rootLead is the root pane lead's inbox above t, up its parent links.
+func (w *watcher) rootLead(t *task.Task) (box, error) {
+	for range 32 {
+		if t.Parent == "" {
+			return box{t, "lead"}, nil
+		}
+		id, _, _ := strings.Cut(t.Parent, "/")
+		var err error
+		if t, err = task.Load(w.e, id); err != nil {
+			return box{}, err
+		}
+	}
+	return box{}, fmt.Errorf("task %s: the parent chain is over 32 links", t.ID)
 }
 
 // check is the watcher's route check: from is "lead" or a seat of t, to is <id>/<seat>.

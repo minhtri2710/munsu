@@ -278,7 +278,8 @@ const (
 )
 
 // doorbells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring
-// ladder). A seat on hold is never rung, and its ladder starts over when the hold ends.
+// ladder). A held seat's live pane is never rung, and its ladder starts over when the hold
+// ends.
 func (w *watcher) doorbells(t *task.Task) {
 	var boxes []box
 	if t.Parent == "" {
@@ -290,7 +291,7 @@ func (w *watcher) doorbells(t *task.Task) {
 	for _, b := range boxes {
 		n := w.unacked(b)
 		bl := w.bells[b.addr()]
-		if _, err := os.Lstat(w.seatPath(t, b.seat, "hold")); n == 0 || err == nil {
+		if n == 0 || w.held(b) {
 			delete(w.bells, b.addr())
 			continue
 		}
@@ -329,6 +330,16 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(panePoll)
 		}
 	}
+}
+
+// held reports a seat on hold whose pane is neither dead nor retired; those still escalate
+// at once (§6).
+func (w *watcher) held(b box) bool {
+	if _, err := os.Lstat(w.seatPath(b.t, b.seat, "hold")); err != nil {
+		return false
+	}
+	_, st, s := w.alive(b)
+	return !st.Retired && s != pane.Dead
 }
 
 func (w *watcher) unacked(b box) int {

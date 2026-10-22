@@ -894,29 +894,81 @@ func TestMailCap(t *testing.T) {
 	}
 }
 
-// TestHoldMode: a held seat's pane is never rung and its mail waits without climbing the
-// ladder; unhold rings it.
-func TestHoldMode(t *testing.T) {
+// TestChildHeld: a child task's held notice climbs to the root lead, who can release it,
+// past the parent seats that lead it.
+func TestChildHeld(t *testing.T) {
 	f := newFixture(t)
-	f.start("t1", "")
-	f.host.screen["t1/soldier-1"] = []string{"READY"}
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
-	if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
-		t.Fatal(err)
-	}
-	for range 10 {
-		f.w.files()
-		f.clock = f.clock.Add(reRing)
-	}
-	if len(f.host.rings) != 0 || len(f.inbox("t1", "lead")) != 0 {
-		t.Fatalf("held: rings %v, lead %v", f.host.rings, f.inbox("t1", "lead"))
-	}
-	if err := task.Hold(f.e, "t1/soldier-1", false); err != nil {
-		t.Fatal(err)
+	f.child()
+	for range mailCap + 1 {
+		if _, err := task.Send(f.seatEnv("gk", "soldier-1"), "lead", []byte("x"), false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	f.w.files()
-	if len(f.host.rings) != 1 {
-		t.Fatalf("unheld: rings %v", f.host.rings)
+	held := func(id, s string) []string {
+		ents, _ := os.ReadDir(f.path(id, "seats", s, "inbox"))
+		var n []string
+		for _, d := range ents {
+			if strings.HasPrefix(d.Name(), "held_") {
+				n = append(n, d.Name())
+			}
+		}
+		return n
+	}
+	if root, kid, boss := held("boss", "lead"), held("kid", "soldier-1"), held("boss", "captain-1"); len(root) != 1 || len(kid) != 0 || len(boss) != 0 {
+		t.Fatalf("held notices: root lead %v, kid/soldier-1 %v, boss/captain-1 %v", root, kid, boss)
+	}
+	f.notice("boss", held("boss", "lead")[0], []string{"munsu release gk/soldier-1"}, nil)
+}
+
+// TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
+// ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
+// escalates its mail at once (§6).
+func TestHoldMode(t *testing.T) {
+	for _, tc := range []struct {
+		row, undelivered string
+		end              func(f *fixture)
+	}{
+		{"live", "", func(*fixture) {}},
+		{"dead", "its pane is gone", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
+		{"retired", "it is retired", func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.Retired = true
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
+				t.Fatal(err)
+			}
+			tc.end(f)
+			if tc.undelivered != "" {
+				f.w.files()
+				if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 0 {
+					t.Fatalf("lead %v, rings %v", n, f.host.rings)
+				}
+				f.notice("t1", f.inbox("t1", "lead")[0], []string{tc.undelivered}, nil)
+				return
+			}
+			for range 10 {
+				f.w.files()
+				f.clock = f.clock.Add(reRing)
+			}
+			if len(f.host.rings) != 0 || len(f.inbox("t1", "lead")) != 0 {
+				t.Fatalf("held: rings %v, lead %v", f.host.rings, f.inbox("t1", "lead"))
+			}
+			if err := task.Hold(f.e, "t1/soldier-1", false); err != nil {
+				t.Fatal(err)
+			}
+			f.w.files()
+			if len(f.host.rings) != 1 {
+				t.Fatalf("unheld: rings %v", f.host.rings)
+			}
+		})
 	}
 }
 

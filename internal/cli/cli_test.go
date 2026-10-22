@@ -116,6 +116,9 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), []byte("from: fix.login/soldier-1\nto: fix.login/lead\n\nagain\n"))
 	write(t, filepath.Join(d, "seats", "soldier-2", "hold"), []byte{})
+	if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r1", "transcript"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.MkdirAll(filepath.Join(d, "seats", "soldier-1", "rw", "req"), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -227,6 +230,10 @@ func TestRefusals(t *testing.T) {
 		{"ls known seat", "tmux", []string{"ls", "fix.login/soldier-1"}, ""},
 		{"ls transcript of a task", "tmux", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls \\u003cid\\u003e/\\u003cseat\\u003e --transcript"},
 		{"ls transcript of a seat", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript of a seat without one", "tmux", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
+		{"ls transcript of a seat with one", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
+		{"ls transcript that is not a regular file", "tmux", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file"},
+		{"ls transcript that is a regular file", "tmux", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
 		{"hold unknown seat", "tmux", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
 		{"hold off a known seat", "tmux", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
 		{"release unknown seat", "tmux", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},

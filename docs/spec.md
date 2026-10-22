@@ -408,8 +408,10 @@ no screen (words: §12, "Gộp vào PR này (Recommended)").
 munsu-chosen path, quoted, so each spawn appends at most 64 MiB: at the cap `head` exits, the
 pipe closes and tmux stops piping, so a chatty seat cannot fill the disk under `~/.munsu`. A
 respawn appends again, the file is never trimmed, and it moves with the task to `tasks/.done`,
-where it stays greppable. `ls <id>/<seat> --transcript` prints its last MiB in place of the
-screen, stripped of control bytes, and refuses without a seat or a transcript.
+where it stays greppable. `head` buffers, so a live seat's transcript may lag by a few KiB
+until the pane exits. `ls <id>/<seat> --transcript` prints its last MiB in place of the
+screen, stripped of control bytes, and refuses without a seat, without a transcript, or when
+the transcript is not a regular file.
 It is a flag because a transcript can run to megabytes, and a raw `cat` of it would replay
 seat-written escape sequences into the Human's terminal (words: §12, "làm 1-9 thêm các giá trị
 đáng giá vào luôn đi"). herdr has no server-side pipe: `herdr terminal session observe` is a
@@ -488,15 +490,17 @@ composer markers would get a claude lead typed into mid-turn. Composer markers a
 off the screen, so a UI change breaks them.
 
 **Hold.** `munsu hold <id>/<seat>` puts a seat on hold so the Human can type in its pane, and
-`munsu hold --off <id>/<seat>` ends it. While a seat is held, the watcher never rings its pane,
-and its unacked mail waits without climbing the ladder, which starts over when the hold ends.
+`munsu hold --off <id>/<seat>` ends it. While a seat is held, the watcher never rings its live
+pane, and its unacked mail waits without climbing the ladder, which starts over when the hold
+ends. A held seat whose pane is dead, or that is retired, is still a dead endpoint and
+escalates at once (words: §12, "B: có, báo lead ngay (Recommended)").
 Its messages stay in its inbox, and `ls` shows the hold. A hold is set only by hand (words:
 §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 *Borrowed from openrig `packages/cli/src/commands/seat.ts:304-351`.*
 
 **Mail cap.** A seat may send 10 messages a minute. The watcher moves the rest into
-`seats/<s>/held/`, neither delivered nor dropped, and the lead gets one notice per hold, naming
-that dir. The Human delivers them with `munsu release <id>/<seat>`, which moves them to
+`seats/<s>/held/`, neither delivered nor dropped, and the root pane lead gets one notice per
+hold, naming that dir: a child's notice climbs past the parent seats, which cannot release. The Human delivers them with `munsu release <id>/<seat>`, which moves them to
 `released/`; the watcher delivers those past the cap. The cap is fixed, the count restarts
 with the watcher, and munsu's notices and the lead's messages are never capped (words: §12,
 "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
@@ -512,7 +516,7 @@ giá vào luôn đi").
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
-| `held` | a seat's mail starts a hold over the mail cap | the seat's task lead |
+| `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (words: pending Human approval of this spec) |
 
 **Watcher.**
