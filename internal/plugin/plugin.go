@@ -132,7 +132,11 @@ func (p *Host) load(name string) (*Manifest, error) {
 	if m.exec, err = filepath.EvalSymlinks(file); errors.Is(err, fs.ErrNotExist) {
 		return m, fmt.Errorf("plugin %s: exec %s does not exist", name, file)
 	} else if err != nil {
-		return m, fmt.Errorf("plugin %s: exec %s: %w", name, file, errors.Unwrap(err))
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return m, fmt.Errorf("plugin %s: exec %s: %w", name, file, err)
 	}
 	if rel, _ := filepath.Rel(m.dir, m.exec); rel == ".." || strings.HasPrefix(rel, "../") {
 		return m, outside

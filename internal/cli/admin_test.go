@@ -31,6 +31,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-plugin-list.tty.golden", []string{"plugin", "list"}, 0, false},
 		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false},
 		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false},
+		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false},
 		{"admin-plugin-enable-noexec.tty.golden", []string{"plugin", "enable", "p3"}, 1, false},
 		{"admin-plugin-disable.tty.golden", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false},
 		{"admin-plugin-doctor-empty.tty.golden", []string{"plugin", "doctor"}, 0, true},

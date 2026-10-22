@@ -55,6 +55,38 @@ func TestNoTask(t *testing.T) {
 	}
 }
 
+// TestPluginDoctorEmpty: plugin doctor that runs no check says whether no plugin is enabled,
+// the named one is not, or the enabled ones have no doctor hook. p1 hooks only tick.
+func TestPluginDoctorEmpty(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		enable bool
+		args   []string
+		want   string
+	}{
+		{"none enabled", false, []string{"plugin", "doctor"}, "no plugins enabled"},
+		{"enabled without doctor", true, []string{"plugin", "doctor"}, "no enabled plugin has a doctor check"},
+		{"named enabled without doctor", true, []string{"plugin", "doctor", "p1"}, "plugin p1 has no doctor check"},
+		{"named not enabled", true, []string{"plugin", "doctor", "p9"}, "plugin p9 is not enabled"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, true)
+			d := filepath.Join(r.home, ".munsu", "plugins", "p1")
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}})
+			write(t, filepath.Join(d, "plugin.yaml"), []byte("name: p1\nversion: 1\nexec: run\nhooks: [tick]\nplatforms: [darwin, linux]\n"))
+			write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
+			if c.enable {
+				if code := r.run("plugin", "enable", "p1"); code != 0 {
+					t.Fatalf("enable: exit %d %s", code, r.err.String())
+				}
+			}
+			if code, got := r.run(c.args...), r.out.String(); code != 0 || got != c.want+"\n" {
+				t.Errorf("exit %d, got %q, want %q", code, got, c.want+"\n")
+			}
+		})
+	}
+}
+
 // reviewRepo points project app at a repo holding soldier-1's branch at a FAIL round's head,
 // so munsu review fix.login reaches the round's reader opt-in.
 func reviewRepo(t *testing.T, r *rig) {

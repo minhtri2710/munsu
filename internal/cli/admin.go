@@ -264,7 +264,7 @@ func (a *app) pluginCmd() *cobra.Command {
 			n := plugin.Strip(as[0])
 			if err := f(a.e.Plugins, as[0], project); err != nil {
 				if use == "enable" && errors.Is(err, plugin.ErrNotInstalled) {
-					return fmt.Errorf("%w; install it there, then run munsu plugin enable %s", err, n)
+					return fmt.Errorf("%w; install it there, then run munsu plugin enable %s%s", err, n, map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""])
 				}
 				return err
 			}

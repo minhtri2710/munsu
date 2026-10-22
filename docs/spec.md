@@ -1166,8 +1166,9 @@ refuse or warn. With `--json` it prints the adapter names. **`layout list`** pri
 a TTY: each layout's source (built-in, user, or a user file shadowing a built-in), writer
 seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`layout show`**
 print the YAML highlighted on a TTY, and otherwise one JSON object with the YAML's keys.
-`harness verify` shows a spinner on a TTY. **`plugin doctor`** with no enabled plugin says so
-in one line on a TTY.
+`harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
+in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
+`doctor` hook.
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints

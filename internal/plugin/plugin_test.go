@@ -111,6 +111,10 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "plain plugin name allowed", plugin: "a"},
 		{name: "unknown manifest key refused", plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
+		{name: "exec in a symlink loop refused", plugin: "a", refuse: "too many links", setup: func(e *env) {
+			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
+			os.Symlink("run", e.file("a", "run"))
+		}},
 		{name: "non-regular exec refused", plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
 		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `unknown project "nope"`},
 		{name: "known project allowed", plugin: "a", project: "p"},

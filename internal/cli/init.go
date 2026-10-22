@@ -183,8 +183,10 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 		}
 	}
+	enabled := false
 	for _, p := range projects {
 		active := slices.DeleteFunc(a.e.Plugins.Active(p), func(n string) bool { return only != "" && n != only })
+		enabled = enabled || len(active) > 0
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
@@ -208,11 +210,17 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		refusal = cmp.Or(refusal, err)
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
-		if len(cs)+len(fs) == 0 && only != "" {
+		empty := len(cs)+len(fs) == 0
+		switch {
+		case empty && only != "" && enabled:
+			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" has no doctor check"))
+		case empty && only != "":
 			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" is not enabled"))
-		} else if len(cs)+len(fs) == 0 {
+		case empty && enabled:
+			fmt.Fprintln(w, dim.Render("no enabled plugin has a doctor check"))
+		case empty:
 			fmt.Fprintln(w, dim.Render("no plugins enabled"))
-		} else {
+		default:
 			t := plainTable("", "CHECK", "DETAIL", "FIX")
 			failed := 0
 			for _, ch := range cs {
