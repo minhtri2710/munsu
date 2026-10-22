@@ -116,8 +116,6 @@ The words deleting the git shim and the shell lexer, and the denial of the MUNSU
 refusal, rest on this plugin at `strict` or `standard`. Both also rest on the keychain
 premise above, which holds only for setups where gh keeps its token in `hosts.yml`.
 
-**Budget:** 900 lines.
-
 **Moved from the core threat model (rev 8):**
 
 **Push and merge.** Seats cannot push or merge only while `fence-darwin` is enabled and the

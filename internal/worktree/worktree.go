@@ -40,6 +40,8 @@ type Provider interface {
 // Core returns a core provider whose git calls run through g (Dir is set per call).
 func Core(name string, g Git) (Provider, bool) {
 	switch name {
+	case "direct":
+		return direct{core{g}}, true
 	case "git-worktree":
 		return gitWorktree{core{g}}, true
 	case "clone":
@@ -134,6 +136,14 @@ func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
 	}
 	return Tree{Path: path, GitDir: dirs[0], CommonDir: dirs[1]}, nil
 }
+
+// direct is the writer default: a seat works in the primary itself, so Acquire changes
+// nothing there and Release leaves it alone.
+type direct struct{ core }
+
+func (d direct) Acquire(ctx context.Context, s Spec) (Tree, error) { return d.Inspect(ctx, s.Primary) }
+
+func (direct) Release(context.Context, Tree) error { return nil }
 
 type gitWorktree struct{ core }
 

@@ -19,8 +19,9 @@ launch-only. munsu's adapter file also carries sessions, readiness and attention
 
 ## 1. Goal and non-goals
 
-The core starts agent seats from adapter files in tmux or herdr panes. It gives each writer
-its own tree, relays messages, runs review rounds, and recovers after a crash.
+The core starts agent seats from adapter files in tmux or herdr panes. Writers work in the
+project's own checkout by default, or each in its own tree when config says so. The core
+relays messages, runs review rounds, and recovers after a crash.
 
 Without plugins, munsu is purely local:
 - writers commit;
@@ -116,6 +117,10 @@ Accepted exposures:
   prompt files, such as `CLAUDE.md`, and follow them. munsu neither blocks nor reports them.
 - **`project_config` writers.** They run without `isolate` on a live pass taken isolated
   (§7), so no pass shows the harness on the repo's own config.
+- **Direct writers.** In a direct task (§8) the writers share one checkout and its branch.
+  munsu cannot tell which seat wrote a file; it checks only the committer identity at hand-in
+  (§3), which any seat can forge. Real write enforcement waits for `fence-darwin` (M5) (words:
+  §12, "Seat tự chia, munsu chặn tối thiểu (Recommended)").
 
 ## 3. Core loop
 
@@ -135,10 +140,21 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     over it or cannot be read (`host_busy`) (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). `spawn` of a
     dynamic seat refuses the same way; resume, `restart` and a round's readers never check
     it, so rounds always spawn (§4). An unset key checks nothing;
-  - a `start` hook refuses (§9).
+  - a `start` hook refuses (§9);
+  - for a direct task, one with a `direct` writer (§8): the primary has a detached HEAD, so
+    there is no branch to work on; `git status --porcelain` prints anything, untracked files
+    included; or another live task has a `direct` writer in the same primary. Any number of
+    writers may share one task's checkout. These run with the base, so `--dry-run` shows them,
+    and the last runs again once `task.yaml` is written, under `~/.munsu/spawn.lock` taken after
+    the task flock, so two starts on one primary never both pass; that refusal removes the new
+    task dir. Resume never checks them (words: §12, "Default
+    là `direct` còn có config thì thể worktree").
 - Under the task flock it writes these files:
   - `task.yaml`: a task uuid, project, base branch and base sha, lead (the caller's pane or
-    `parent: <task>/<seat>`), and the enabled plugin set (§9 Snapshot);
+    `parent: <task>/<seat>`), and the enabled plugin set (§9 Snapshot). The base branch is the
+    project's `base:`, else the primary's checked-out branch; a direct task always takes the
+    primary's checked-out branch and its sha (words: §12, "manager ở nhánh nào thì làm trên
+    nhánh đó, xong việc thì về nhánh main");
   - `brief.md`: the protocol, then the task;
   - `layout.yaml`;
   - `roles/<role>.md`: the role's prompt, then, under a `## <file>` heading, each
@@ -156,6 +172,10 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
 - on `: munsu message waiting`, run `munsu inbox` and read any file it names;
 - writers commit and never push, update with `git merge`, never rebase, and never rewrite a
   commit they have handed in;
+- in a direct task only the hand-in seat commits. Every other writer edits only the files the
+  hand-in seat assigned it and never runs a git command that writes (add, commit, merge,
+  stash, checkout, switch, reset, rebase) (words: §12, "sao không được writer trên cùng 1
+  nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer");
 - readers end with `munsu done PASS|FAIL|BLOCKED -m reasons`, where BLOCKED means the
   environment failed;
 - captains run `munsu ls` after a restart;
@@ -171,11 +191,18 @@ of this spec).
 - A sha equal to the current round's is a duplicate.
 - A writer's hand-in notifies the seat it reports to, unless it is the hand-in seat.
 - For the hand-in seat, the watcher:
-  1. checks the sha is the tip of `munsu/<id>-<seat>` in the primary, importing it first from
-     a clone tree;
-  2. runs the `done` hooks, if any. A refusal goes to the seat and the lead, and no round
-     starts. A `retry` backs off from 30s, doubling up to 10m, and after 1h the lead is told;
-  3. starts the next round on the sha.
+  1. checks the sha is the tip of the seat's branch (§4 Branches) in the primary, importing it
+     first from a clone tree;
+  2. for a direct hand-in seat, refuses when a commit in
+     `git log --first-parent <base sha>..<sha>` has a committer other than the hand-in seat's
+     identity (§6). Commits a `git merge` brings in from another branch are off that line, so a
+     worker's branch is merged with `--no-ff`, never fast-forwarded. This is the only
+     multi-writer check munsu makes (words: §12, "Seat tự chia, munsu chặn tối thiểu
+     (Recommended)");
+  3. runs the `done` hooks, if any. A refusal here or in step 1 or 2 goes to the seat and the
+     lead, and no round starts. A `retry` backs off from 30s, doubling up to 10m, and after 1h
+     the lead is told;
+  4. starts the next round on the sha.
 
 **Review round.** For round n+1, the watcher:
 1. appends `n+1 sha open` to `round`;
@@ -206,16 +233,27 @@ the branch tip at merge time.
 - Unmerged work needs `--discard`. Work is merged once
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary, with the base branch
   ref resolved at stop time. A squash or rebase merge done by hand still needs `--discard`.
-  Council and standing tasks need no `--discard`.
+  Council and standing tasks need no `--discard`. A direct writer's work is on the task's base
+  branch, so it is always merged and never needs `--discard`.
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
   2. kills each seat whose identity matches;
-  3. refuses while a process has its cwd in a tree;
+  3. refuses while a process has its cwd in a tree, never counting the primary;
   4. releases the trees;
   5. deletes local branches and caches without following links;
   6. runs the `stop` apply hooks, passing `discard`;
   7. moves the task to `tasks/.done/<id>.<UTC seconds>`.
+- For a direct task, the primary keeps every file, commit and branch: stop releases nothing
+  there, and `restart` and `--fresh` never reset it. When the primary is dirty, stop prints
+  that the uncommitted changes stay for the Human. With `--discard` it prints
+  "commits <base sha>..<tip> stay on <branch>; undo by hand (git revert)" when there are any.
+  Last, it runs `git switch <home>` in the primary, where home is the project's `base:`
+  (default `main`), only when the task branch is not home, the primary is still on the task
+  branch, and `git status --porcelain` is empty. Otherwise, or when the switch fails, it does
+  not switch, finishes the stop, and prints why plus `git -C <primary> switch <home>`. It never
+  merges, forces, stashes, resets or rewrites history (words: §12, "Duyệt (Recommended)",
+  "Đúng, chỉ chuyển nhánh (Recommended)").
 - A failed apply leaves a pending-apply record (plugins, `discard`, event ids) in the `.done`
   dir. `stop <id>` finds it and retries only the apply.
 - `stop` is idempotent.
@@ -237,8 +275,7 @@ overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` a
 name: squad
 roles:
   sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
-  soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md,
-             worktree: clone}
+  soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md}
   reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
 limits: {max_seats: 8, max_depth: 1}
 watch: {silent_after: 20m, review_timeout: 45m}
@@ -264,9 +301,10 @@ Role keys:
 
 *Borrowed from piggery's `why <from> <to>`.*
 
-**Branches.** Every writer's branch is `munsu/<id>-<seat>`. The hand-in seat's branch forks
-from the base. A worker's branch forks from the hand-in seat's, and the hand-in seat merges
-worker branches from the primary.
+**Branches.** A `direct` writer has no branch of its own: it works on the task's base branch
+in the primary. Every other writer's branch is `munsu/<id>-<seat>`. A hand-in seat's own
+branch forks from the base. A worker's branch forks from the hand-in seat's, which in a direct
+task is the base branch, and the hand-in seat merges worker branches from the primary.
 
 **Seat requests.** With `MUNSU_SEAT` set, `spawn`, `start`, `review`, `restart` and `stop`
 write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
@@ -298,7 +336,7 @@ role lists `<role>` in `can_spawn`.
 - at most one `hand_in: true` role, with count 1 and `access: write`;
 - any write role means exactly one hand-in role and at least one read role;
 - read roles have no `reports_to`, `can_spawn` or `project_config`, need an `isolate`
-  harness, and use only the core providers `clone` or `git-worktree`;
+  harness, and use only the core providers `clone` or `git-worktree`, never `direct`;
 - the graph has no cycles, and every seat fits in `max_seats`;
 - every harness is verified;
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
@@ -313,9 +351,11 @@ role lists `<role>` in `can_spawn`.
 - `solo`: a `soldier` and one `reviewer`.
 - `council-review`: a `soldier` and three `reviewer`s.
 - `squad`: the example above. Every seat reports to the lead, so the general supervises the
-  soldiers directly and spawns extra ones. The `sergeant` writes its own scope, merges a
-  soldier's branch when the general says so (one at a time, undone on a failed check), then
-  hands in.
+  soldiers directly and spawns extra ones. By default the soldiers share the sergeant's
+  checkout: the `sergeant` partitions the files among the soldiers for their briefs, gives a
+  file two soldiers would touch to one of them, commits their work, then hands in. A soldier
+  with its own tree gets a branch, which the sergeant merges with `--no-ff` when the general
+  says so (one at a time, undone on a failed check).
 - `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
   modes:
   - `vote`: the majority goes to the lead;
@@ -351,7 +391,9 @@ captain, sergeant or soldier.
   - at most `max_tasks` tasks in the home (default 16);
   - a depth of at most the minimum `children.depth` over all ancestors (default 1).
 
-  An existing id that descends from the requester is resumed, not refused.
+  An existing id that descends from the requester is resumed, not refused. Children on one
+  primary with `direct` writers refuse from the second (§3 Start), so children that run in
+  parallel need a `worktree:` setting, such as `git-worktree`, for their project or roles.
 - **Child data.** A child records `parent:`, plus any `plugin_data` the hooks return. That
   data is written once and survives resume, restart and reparent.
 - **Descent** is by seat. A target qualifies only if its `parent:` links reach exactly the
@@ -394,7 +436,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
 ~/.munsu/watch.*               probe, lock, pid, log
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
-~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees
+~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml (uuid, plugin set, plugin_data), layout.yaml,
                                brief.md, round, status/<plugin>
   seats/<s>/                   seat.yaml (provider, wrap and probe results), ident, last.txt,
@@ -466,7 +508,11 @@ on the seat is ever typed. The hidden `exec-seat`:
    - `TMUX_TMPDIR` set to the seat's TMPDIR;
    - the adapter's `env`, `env_pass` and isolate env;
    - `GIT_CONFIG_NOSYSTEM=1`, with `GIT_CONFIG_GLOBAL` pointing at a munsu-made gitconfig
-     that carries the Human's identity and aliases, with `credential.helper` reset.
+     that carries the Human's identity and aliases, with `credential.helper` reset;
+   - for a writer, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and
+     `GIT_COMMITTER_EMAIL` set to its own identity, `munsu <id>/<seat>` and
+     `<seat>@<id>.munsu.invalid`. git's env beats every config, the repo's own included, so the
+     hand-in check (§3) can tell the seats' commits apart.
 
    Everything else is dropped, including harness markers such as `CLAUDECODE`.
 3. applies the composed `spawn_wrap` result from watcher-owned `seat.yaml`, read with
@@ -784,12 +830,14 @@ that, without the seat's screen (words: §12, "T1: ghi yêu cầu vào spec (Rec
 
 **Worktree provider interface:** `Acquire`, `Release` and `Inspect` (the path, git dir and
 common dir). Adopting a tree is `Inspect` plus the core's `rev-parse` and `fsck`. The core
-ships two providers, and plugins add more through the `worktree` hook. Readers use only the
-core providers.
+ships three providers, and plugins add more, such as `treehouse`, through the `worktree` hook.
+A writer gets the role's `worktree:`, else the project's, else `defaults.worktree`, else
+`direct`. Readers use only `clone` or `git-worktree`.
 
 | Provider | Acquire | Notes |
 |---|---|---|
-| `git-worktree` (writer default) | `git worktree add` | shares the primary's common dir |
+| `direct` (writer default) | nothing: the tree is the primary itself | Release does nothing; writers share the primary's branch (§4 Branches) |
+| `git-worktree` (opt-in) | `git worktree add` | shares the primary's common dir |
 | `clone` (reader default) | `git clone --shared --no-checkout` (never hardlinked), then munsu checks out the round sha | reads the primary through alternates and writes only its own store. Writer branches reach the primary by a watcher fetch plus a tip check |
 
 - munsu runs git as `git -c core.hooksPath=/dev/null -c core.fsmonitor=false`, without cache
@@ -971,7 +1019,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 
 | Command | Does |
 |---|---|
-| `munsu init [--project NAME] [--host tmux\|herdr] [--worktree P] [--layout L] [--plugin NAME]...` | config, project, host, provider, layout, plugins; idempotent |
+| `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, plugins; idempotent |
 | `munsu start <id> ...` | create or resume a task (`--dry-run` validates); in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
@@ -1053,30 +1101,7 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 
 # Part II: Build
 
-## 11. Budget and milestones
-
-Lines are production code. Each PR reports `wc -l`, and an overrun of more than 25% goes to
-the council.
-
-| cli | task | watch | pane | worktree | harness | layout | plugin host | store | core total | dashboard |
-|---|---|---|---|---|---|---|---|---|---|---|
-| 1040 | 2350 | 1510 | 680 | 190 | 800 | 380 | 800 | 200 | 7740 | 710 |
-
-The 2026-10-20 cells hold the measured code, rounded up to ten:
-
-- **cli, 1000 to 1040.** It was 1012 when M1 closed; M2's spawn and child tasks added 30, and the dashboard
-  split took 5.
-- **watch, 1300 to 1510.** It was 1434 when M1 closed. M2 added 139: councils 97, spawning 34,
-  council stop 19, less 11 from standing. The lead ring path (28) and repeated code (38) are
-  removed.
-- **pane, 670 to 680.** The herdr workspace record (§8) added 80.
-- **core total, 7690 to 7740.** The measured core, below the sum of its cells, so growth in
-  one package is paid for in another.
-- **dashboard, 700 to 710.** The lipgloss drawing the Human asked for added 142.
-
-`go test -run TestBudget -v .` prints the report and fails on an overrun of more than 25%.
-
-Plugin budgets live in their own specs.
+## 11. Milestones
 
 - **M0.** The spec is approved, and the repo and CI exist.
 - **M1.** The core loop with no plugins:
@@ -1099,17 +1124,11 @@ Plugin budgets live in their own specs.
 **Words records.**
 
 Core:
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL)`: the core budget
-  is 7225, rebalanced from 6600 by measured size (task 1700, pane 700, worktree 200, harness
-  925, plugin 800, store 200).
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: RAISE-TOTAL, M2)`: the core
-  budget is 7690, the per-package median of the three votes (task 2350, pane 670, worktree 190,
-  harness 800, layout 380); harness verify lives in task.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt ô mới"` (asked
-  whether to raise the §11 cells to cli 1040, watch 1510, pane 680, core 7740, dashboard 710):
-  the 2026-10-20 cells in §11.
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "đừng quan tâm budget lines nữa"`:
+  munsu sets no line-count limit on its packages or plugins, and no test or PR rule counts
+  lines.
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt cả 3 mục, kể cả refusal resume"`:
-  the omp adapter in §7, its resume refusal, the `session_dir` key, and the §11 cli reason.
+  the omp adapter in §7, its resume refusal, and the `session_dir` key.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-20: "không cần siết"`
   (asked about omp's project plugins, which load in every seat and cannot be turned off): omp
   runs in reader seats, with that route an accepted exposure (§2, §7).
@@ -1179,6 +1198,23 @@ Core:
   git, gh and gh-axi; writers still commit and never push. `stop` knows work merged only by
   `merge-base --is-ancestor`, and the `stop` hook is apply only (§3 Stop, §9). Item 7 of the 1-9
   list, a fetch in the `github` `start` hook, is dropped.
+- ``Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "Default là `direct` còn có config thì thể worktree"``:
+  `direct` is the writer default and `git-worktree`, `clone` and plugin providers are opt-in
+  (§8, §10); a direct task's start refusals: a detached HEAD, a dirty primary, another live
+  direct task on the primary (§3 Start); readers never use `direct` (§4 Validation).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "manager ở nhánh nào thì làm trên nhánh đó, xong việc thì về nhánh main"`:
+  a direct task's base is the primary's checked-out branch, and stop switches back to home
+  (§3 Start, Stop).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sao không được writer trên cùng 1 nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer"`:
+  several direct writers share one checkout and branch, partitioned by file, and only the
+  hand-in seat commits (§3 Protocol, §4 squad).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Duyệt (Recommended)"`:
+  a direct task's stop and discard semantics (§3 Stop).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Đúng, chỉ chuyển nhánh (Recommended)"`:
+  stop only switches the primary back to home, when that is safe (§3 Stop).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Seat tự chia, munsu chặn tối thiểu (Recommended)"`:
+  the per-seat committer identity and the first-parent hand-in refusal are munsu's only
+  multi-writer enforcement, an accepted exposure until `fence-darwin` (§2, §3 Hand-in, §6).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
   the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
   and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.

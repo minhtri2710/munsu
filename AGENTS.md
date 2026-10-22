@@ -18,8 +18,6 @@ CI runs the last three on ubuntu and macos, with tmux installed.
 - **Words.** A commit that adds or widens a refusal, including a new `refuse` path in a
   first-party plugin, carries a `Words:` trailer: grantor, channel, verbatim quote, e.g.
   `Words: Human, typed, 2026-10-19: "..."`. No words, no refusal.
-- **Budget.** Each PR reports production `wc -l` (non-test `.go`) per package against the
-  spec §11 table. More than 25% over goes to the council.
 - **Refusal tests.** Each refusal gets two rows, one blocking and one for the nearest valid
   case, in one shared table per group.
 - **Dependencies.** Only those spec §10 names: cobra, `charm.land/lipgloss/v2`,

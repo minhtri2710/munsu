@@ -418,3 +418,62 @@ func TestRestartSession(t *testing.T) {
 		}
 	}
 }
+
+// TestStopDirect: a direct task's stop keeps every commit, file and branch in the primary,
+// ignores a process there, and switches back to the home branch only when that is safe.
+func TestStopDirect(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture) StopOpts
+		head  string
+		warns []string
+	}{
+		{"committed work", func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{} }, "main", nil},
+		{"uncommitted work", func(f *fixture) StopOpts {
+			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
+			return StopOpts{}
+		}, "feat",
+			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; switch it with git -C %s switch main"}},
+		{"discard with commits", func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{Discard: true} }, "main",
+			[]string{"stay on feat; undo by hand (git revert)"}},
+		{"discard without commits", func(f *fixture) StopOpts { return StopOpts{Discard: true} }, "main", nil},
+		{"process with its cwd in the primary", func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil},
+		{"primary on another branch", func(f *fixture) StopOpts {
+			git(f.t, f.primary, "switch", "-q", "-c", "other")
+			f.commit(f.primary, "c.txt")
+			return StopOpts{}
+		}, "other",
+			[]string{`the primary stays off main: it is on "other", not the task's branch feat; switch it with git -C %s switch main`}},
+		{"config moved off direct after start", func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil},
+		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			cwdWait = 300 * time.Millisecond
+			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			f.e.Config.Defaults.Worktree = ""
+			git(t, f.primary, "switch", "-q", "-c", "feat")
+			tk := f.mustStart("t1")
+			o := tc.setup(f)
+			tip := git(t, f.primary, "rev-parse", "feat")
+			f.warns = nil
+			want(t, Stop(f.e, "t1", o), "")
+			var warns []string
+			for _, w := range tc.warns {
+				warns = append(warns, strings.ReplaceAll(w, "%s", f.primary))
+			}
+			if git(t, f.primary, "rev-parse", "feat") != tip || git(t, f.primary, "branch", "--show-current") != tc.head || len(f.stopped("t1")) != 1 {
+				t.Fatalf("feat %s want %s, head %q want %q, done %v", git(t, f.primary, "rev-parse", "feat"), tip, git(t, f.primary, "branch", "--show-current"), tc.head, f.stopped("t1"))
+			}
+			if tc.name == "discard with commits" {
+				warns = []string{"commits " + tk.BaseSha + ".." + tip + " " + warns[0]}
+			}
+			if !slices.Equal(f.warns, warns) {
+				t.Fatalf("warns %q, want %q", f.warns, warns)
+			}
+			if _, err := os.Lstat(filepath.Join(f.primary, "b.txt")); tc.name == "uncommitted work" && err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

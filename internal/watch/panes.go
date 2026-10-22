@@ -218,7 +218,7 @@ func (w *watcher) tick(t *task.Task) {
 	}
 	c := map[string]any{"task": t.ID, "project": t.Project, "primary": w.e.Config.Projects[t.Project].Path, "base_branch": t.BaseBranch}
 	if hs := t.HandinSeat(); hs != "" {
-		c["branch"] = "munsu/" + t.ID + "-" + hs
+		c["branch"] = t.Branch(hs)
 	}
 	rs := w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, now().Unix()), Project: t.Project, Context: c})
 	w.locked(t.ID, func(t *task.Task) {

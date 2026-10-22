@@ -107,7 +107,7 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
 	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
+	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
 	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
@@ -187,7 +187,7 @@ func TestInitPrompting(t *testing.T) {
 		args   []string
 		layout string
 	}{
-		// Accessible huh: project name, host, provider, layout (6 = solo after advisor, council, council-review, fleet, scout).
+		// Accessible huh: project name, host, provider (1 = direct), layout (6 = solo after advisor, council, council-review, fleet, scout).
 		{"tty prompts", true, iotest.OneByteReader(strings.NewReader("demo\n2\n1\n6\n")), nil, "solo"},
 		{"no tty never prompts", false, nil, []string{"--layout", "council-review"}, "council-review"},
 		{"--json never prompts", true, nil, []string{"--json"}, "solo"},
@@ -206,7 +206,7 @@ func TestInitPrompting(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if cfg.Defaults.Layout != c.layout || cfg.Labels["lead"] != "general" || cfg.Defaults.Worktree == "" {
+			if cfg.Defaults.Layout != c.layout || cfg.Labels["lead"] != "general" || cfg.Defaults.Worktree != "direct" {
 				t.Errorf("config %+v", cfg)
 			}
 			if c.in != nil && cfg.Defaults.Host != "tmux" || len(cfg.Projects) != 1 {
@@ -391,7 +391,7 @@ func TestSpawnLead(t *testing.T) {
 	write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
 	write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
 	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
-	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree"})
+	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 	r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())

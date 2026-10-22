@@ -52,7 +52,7 @@ func (a *app) initCmd() *cobra.Command {
 			if add {
 				name = cmp.Or(project, filepath.Base(top))
 			}
-			hv, wv, lv := cmp.Or(host, d.Host, pane.Detect()), cmp.Or(wt, d.Worktree, "git-worktree"), cmp.Or(ly, d.Layout, "solo")
+			hv, wv, lv := cmp.Or(host, d.Host, pane.Detect()), cmp.Or(wt, d.Worktree, "direct"), cmp.Or(ly, d.Layout, "solo")
 			var offer []string
 			ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
 			for _, e := range ents {
@@ -69,7 +69,7 @@ func (a *app) initCmd() *cobra.Command {
 					fs = append(fs, huh.NewSelect[string]().Title("Pane host").Options(huh.NewOptions("herdr", "tmux")...).Value(&hv))
 				}
 				if d.Worktree == "" && wt == "" {
-					fs = append(fs, huh.NewSelect[string]().Title("Worktree provider").Options(huh.NewOptions("git-worktree", "clone")...).Value(&wv))
+					fs = append(fs, huh.NewSelect[string]().Title("Worktree provider").Options(huh.NewOptions("direct", "git-worktree", "clone")...).Value(&wv))
 				}
 				if d.Layout == "" && ly == "" {
 					fs = append(fs, huh.NewSelect[string]().Title("Layout").Options(huh.NewOptions(layout.List(a.e.Home.Path("layouts"))...)...).Value(&lv))
@@ -128,7 +128,7 @@ func (a *app) initCmd() *cobra.Command {
 		}}
 	c.Flags().StringVar(&project, "project", "", "project name (default: the repo directory name)")
 	c.Flags().StringVar(&host, "host", "", "pane host: tmux or herdr (default: herdr when present)")
-	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: git-worktree)")
+	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: direct)")
 	c.Flags().StringVar(&ly, "layout", "", "default layout (default: solo)")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
@@ -164,7 +164,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		seen := map[string]bool{}
 		for _, p := range projects {
 			pc := c.Projects[p]
-			host, wt := cmp.Or(pc.Host, c.Defaults.Host), cmp.Or(pc.Worktree, c.Defaults.Worktree, "git-worktree")
+			host, wt := cmp.Or(pc.Host, c.Defaults.Host), cmp.Or(pc.Worktree, c.Defaults.Worktree, "direct")
 			if !seen["host "+host] {
 				seen["host "+host] = true
 				_, err := a.e.Host(host)

@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -60,12 +61,19 @@ func (t *Task) HandinSeat() string {
 	return ""
 }
 
+// Branch is the writer seat's recorded branch.
+func (t *Task) Branch(seat string) string {
+	s, _ := t.seat(seat)
+	return s.Branch
+}
+
 // Tip returns the tip of the seat's branch in the primary, fetched there first from a
 // clone tree.
 func (t *Task) Tip(e Env, seat string) (string, error) {
-	proj, ref := e.Config.Projects[t.Project], "refs/heads/munsu/"+t.ID+"-"+seat
+	proj := e.Config.Projects[t.Project]
 	g, ctx := e.Git(proj.Path, proj.CacheEnv), context.Background()
 	s, err := t.seat(seat)
+	ref := "refs/heads/" + s.Branch
 	if err == nil && s.Provider == "clone" {
 		_, err = g.Run(ctx, "fetch", "--no-tags", "--", s.Tree.Path, "+"+ref+":"+ref)
 	}
@@ -73,6 +81,36 @@ func (t *Task) Tip(e Env, seat string) (string, error) {
 		return "", err
 	}
 	return g.Run(ctx, "rev-parse", "--verify", ref)
+}
+
+// Identity is the committer name and email every writer seat commits with (§6).
+func (t *Task) Identity(seat string) (name, email string) {
+	return "munsu " + t.tag(seat), seat + "@" + t.ID + ".munsu.invalid"
+}
+
+// Strangers refuses a direct hand-in seat's sha while a commit on its first-parent line since
+// the base has another committer: in a direct task only the hand-in seat commits (§3 Hand-in).
+func (t *Task) Strangers(e Env, seat, sha string) error {
+	s, err := t.seat(seat)
+	if err != nil || s.Provider != "direct" {
+		return err
+	}
+	proj := e.Config.Projects[t.Project]
+	out, err := e.Git(proj.Path, proj.CacheEnv).Run(context.Background(), "log", "--first-parent", "--format=%h %ce", t.BaseSha+".."+sha)
+	if err != nil {
+		return err
+	}
+	_, me := t.Identity(seat)
+	var odd []string
+	for _, l := range strings.Split(out, "\n") {
+		if h, who, _ := strings.Cut(l, " "); l != "" && who != me {
+			odd = append(odd, h)
+		}
+	}
+	if len(odd) == 0 {
+		return nil
+	}
+	return fmt.Errorf("hand-in %s: commits %s were not committed by %s, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again", sha, strings.Join(odd, ", "), t.tag(seat))
 }
 
 // convene opens a council's one round on the base sha, once (§4 council).

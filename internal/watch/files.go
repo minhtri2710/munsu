@@ -286,7 +286,7 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 		p := w.seatPath(t, s, "handin", req)
 		if err != nil {
 			first, _, _ := strings.Cut(err.Error(), "\n")
-			why := fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s (%s); commit, then run munsu done again", h.Sha, id, s, first)
+			why := fmt.Sprintf("hand-in %s is not the tip of %s (%s); commit, then run munsu done again", h.Sha, t.Branch(s), first)
 			w.record(p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, key("refused", id, s, req), why)
 			return
@@ -337,11 +337,13 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	}
 	refusal, retry := "", false
 	if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
-		refusal = fmt.Sprintf("hand-in %s is not the tip of munsu/%s-%s; commit, then run munsu done again", h.Sha, id, s)
+		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
+	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
+		refusal = err.Error()
 	} else {
 		proj := w.e.Config.Projects[t.Project]
 		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
-			Context: map[string]any{"task": id, "seat": s, "branch": "munsu/" + id + "-" + s, "sha": h.Sha, "base_branch": t.BaseBranch,
+			Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
 			w.pluginNotices(t, r)
 			if r.Refuse != "" {

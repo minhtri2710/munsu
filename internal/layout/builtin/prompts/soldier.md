@@ -10,7 +10,8 @@ own the judgement inside it.
 - If the lead keeps the plan, raise it again only with new evidence; then follow the decision.
 - If a wrong guess about a missing fact would mean redoing work, ask with `munsu send lead`
   and your best guess, and keep going on what does not depend on it.
-- Run the check that proves the work, commit, then hand in once: `munsu done -m` with a
+- Run the check that proves the work, commit unless the protocol leaves that to the hand-in
+  seat, then hand in once: `munsu done -m` with a
   summary, the checks with their real results, and what is left. Then end your turn.
 - A FAIL brings the reviewers' reasons: fix what they name, check again, commit, and hand in
   again.

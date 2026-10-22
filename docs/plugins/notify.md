@@ -42,8 +42,6 @@ Each of these also fails a `notice`, before anything is sent.
 Accepted exposure: a public ntfy server's topic, and so each task id, notice kind and key, is
 readable by anyone who knows the topic's name.
 
-**Budget:** 160 lines.
-
 **Words records.**
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
   the `notify` plugin, its channels, and its `doctor` and `notice` refusals.
