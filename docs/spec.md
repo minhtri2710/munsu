@@ -27,7 +27,7 @@ Without plugins, munsu is purely local:
 - writers commit;
 - `munsu done` records the sha;
 - a round of readers decides on it;
-- the Human integrates the branch by hand.
+- the Human, or a lead outside the fence, integrates the branch with git, gh and gh-axi.
 
 Plugins add outside integrations through the protocol in §9.
 
@@ -226,9 +226,10 @@ The first outcome is written once under the flock.
 - Readers are killed, late verdicts are ignored, and ended rounds never respawn.
 - The lead gets `decide`/`stalled`. A FAIL also goes to the hand-in seat with every reason.
 
-**Integrate.** A PASS tells the lead which branch and sha passed and that the Human
-integrates by hand. "Merge is Human-only" is then a convention, and the core does not check
-the branch tip at merge time.
+**Integrate.** A PASS tells the lead which branch and sha passed, and to integrate them with
+its own git, gh or gh-axi: push, PR, merge. For a direct task it says the sha is already on
+the task branch in the primary. munsu itself never pushes, and the core does not check the
+branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
 
 **Stop.** `munsu stop <id> [--seat S] [--discard] [--children stop|reparent]`.
 - Unmerged work needs `--discard`. Work is merged once
@@ -1031,11 +1032,11 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, rounds, unacked, attention, fence, hold, held mail, plugin status; a seat's screen or transcript |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree with each task's seats in a table, rounds, unacked, attention, fence, hold, held mail, plugin status; a seat's screen or transcript |
 | `munsu attach <id>/<seat>` | take over a seat |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
-| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send`, `review`, `restart` and `stop` (`x`, then `y`); `pgup` and `pgdn` scroll the screen |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat |
 | `munsu watch [--once]` | the watcher |
 | `munsu layout list\|show` | layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
@@ -1064,19 +1065,29 @@ with no live pass, or a `prompts` role no layout has, is a warning. Any error ex
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
 `ls`. It draws the same tree as `ls`, the selected seat's row reversed, and marks each seat
 `●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name unless alive; a seat
-that needs the Human or runs unfenced says so first, in reverse. Pane titles show the scroll
-position, and the footer lists the keys, in groups on a wide screen.
+that needs the Human or runs unfenced says so first, in reverse. A live seat whose hook state is
+busy shows a spinner for its mark. A live seat the watcher can call silent (§6) counts down to
+`silent_after` from its `last.txt` time, then says `silent`; an open round counts down to
+`review_timeout` from its `round` file time, then says `past review_timeout`. `/` filters the
+tree as typed to the tasks whose id matches and the seats whose `<id>/<seat>` matches; enter
+keeps the filter and esc clears it. Pane titles show the scroll position and the filter, and
+the footer lists the keys, in groups on a wide screen. `ls` draws each task's seats as a table
+of mark, seat, state, role, harness, fence and notes, what needs the Human first.
 
 Plugins add their own commands. `exec-seat` and
 `plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
 `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
 
-Dependencies: `cobra`, `charm.land/lipgloss/v2`, `charm.land/huh/v2` (the `init` prompts on a
-TTY), `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
-scrolling panes, `send` input and key help), `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
+Dependencies: `cobra`, `charm.land/lipgloss/v2` (with its `table` for `ls`),
+`charm.land/huh/v2` (the `init` prompts on a TTY and the `dashboard`'s stop and restart
+confirm), `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
+scrolling panes, `send` text area, filter input, spinner, timers and key help),
+`golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
 `Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
-`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`.
+`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. The text area,
+spinner, timers, filter, confirm, click and `ls` table:
+`Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`.
 
 The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
 `refuse` path in a first-party plugin, carries a `Words:` trailer.
@@ -1279,7 +1290,8 @@ Spec approval:
 **Standing rulings.**
 - **Council:**
   - a platform with no isolation plugin is unfenced by opt-in;
-  - merge is Human-only (amended for munsu's own PRs, below);
+  - merge is Human-only (amended for munsu's own PRs, below, and by "Anh hoặc lead
+    (Recommended)": the Human or a lead outside the fence merges, see the `github` record);
   - auto review runs on each new hand-in sha;
   - the repo stays private until M4.
 - **Human:**
@@ -1293,7 +1305,7 @@ Spec approval:
   - `Words: Human, typed, 2026-10-20: "Duyệt + cho tự merge sau này"`: the agent merges a
     munsu PR itself once an independent reviewer has passed that exact head and the local lanes
     pass. If either is missing, it asks. This amends the council's "merge is Human-only" for
-    munsu's own PRs; §3 Integrate is unchanged. Spec content, new refusals and scope stay with
+    munsu's own PRs. Spec content, new refusals and scope stay with
     the Human, who may revoke this at any time.
 - **Lead decision 2026-10-19:** built-in plugins carry no pin. It reverses the lead's rev 7
   pin; nothing is refused, so it needs no words.

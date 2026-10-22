@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"flag"
 	"io"
@@ -450,6 +451,61 @@ func TestUnconfinedIsHomeWide(t *testing.T) {
 		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), `"unconfined": true`) {
 			t.Errorf("%v: exit %d, home-wide unconfined missing: %s%s", args, code, r.out.String(), r.err.String())
 		}
+	}
+}
+
+// TestClocks: a live seat that is not idle and has access counts toward silent_after from its
+// last.txt; an idle seat or one without access does not; only an open round runs its timer.
+func TestClocks(t *testing.T) {
+	for _, tc := range []struct {
+		name, seat, busy, access string
+		busyOut, silent          bool
+		round                    string
+	}{
+		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
+		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy", busyOut: true},
+		{name: "idle", busy: "gen=0 state=idle"},
+		{name: "no hook state yet", silent: true},
+		{name: "no access", busy: "gen=0 state=busy", access: "none", busyOut: true},
+		{name: "open round", round: "1 sha open\n", silent: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+			if tc.access != "" {
+				l, _ := layout.Load("solo", "")
+				role := l.Roles["soldier"]
+				role.Access = tc.access
+				l.Roles["soldier"] = role
+				write(t, filepath.Join(d, "layout.yaml"), l)
+			}
+			seat := cmp.Or(tc.seat, "soldier-1")
+			if tc.busy != "" {
+				write(t, filepath.Join(d, "seats", seat, "rw", "busy"), []byte(tc.busy))
+			}
+			if tc.round != "" {
+				write(t, filepath.Join(d, "round"), []byte(tc.round))
+			}
+			ago := time.Now().Add(-2 * time.Minute)
+			write(t, filepath.Join(d, "seats", seat, "last.txt"), []byte("screen\n"))
+			os.Chtimes(filepath.Join(d, "seats", seat, "last.txt"), ago, ago)
+			os.Chtimes(filepath.Join(d, "round"), ago, ago)
+			if err := r.a.open(); err != nil {
+				t.Fatal(err)
+			}
+			s, err := r.a.snapshot("fix.login", seat)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sv, rv := s.Tasks[0].Seats[0], s.Tasks[0].Rounds[0]
+			if sv.Busy != tc.busyOut || (sv.SilentAfter == 20*time.Minute) != tc.silent || tc.silent && (sv.Quiet < 2*time.Minute || sv.Quiet > 2*time.Minute+5*time.Second) {
+				t.Errorf("busy %v quiet %s of %s", sv.Busy, sv.Quiet, sv.SilentAfter)
+			}
+			if open := tc.round != ""; (rv.Timeout == 45*time.Minute) != open || open && (rv.Age < 2*time.Minute || rv.Age > 2*time.Minute+5*time.Second) {
+				t.Errorf("round %s age %s of %s", rv.Outcome, rv.Age, rv.Timeout)
+			}
+		})
 	}
 }
 

@@ -102,7 +102,13 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	hs := t.HandinSeat()
 	msg := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	if out == Pass && hs != "" {
-		msg += fmt.Sprintf(" Branch %s at %s passed; the Human integrates it by hand.", t.Branch(hs), rd.Sha)
+		b := t.Branch(hs)
+		msg += fmt.Sprintf(" Branch %s at %s passed.\n", b, rd.Sha)
+		if st, _, _ := w.seat(t, hs); st.Provider == "direct" {
+			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, b)
+		} else {
+			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it; munsu never pushes.", b, t.BaseBranch)
+		}
 	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
 	kind := "decide"

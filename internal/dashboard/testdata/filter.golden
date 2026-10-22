@@ -1,0 +1,24 @@
+ munsu   needs you 1  unconfined seat  2 tasks  ● 2 alive  ✕ 1 dead  3 unacked
+┏━ Seats 1/1 /ch ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
+┃ fix.child  solo  munsu  general fix.login/soldier-1                          ┃
+┃ └── ✕ soldier-1  dead  soldier  claude  fence strict                         ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┃                                                                              ┃
+┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+╭─ Screen fix.child/soldier-1 ─────────────────────────────────────────────────╮
+│ $ go test ./...                                                              │
+│ ok  fix.child/soldier-1                                                      │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+│                                                                              │
+╰──────────────────────────────────────────────────────────────────────────────╯
+/ch                                                           ⏎ keep  esc cancel

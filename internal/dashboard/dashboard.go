@@ -4,7 +4,9 @@ package dashboard
 
 import (
 	"cmp"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -13,9 +15,13 @@ import (
 
 	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
+	"charm.land/bubbles/v2/timer"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
+	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -52,6 +58,11 @@ type Seat struct {
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"` // its messages the mail cap holds
+	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
+	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
+	Busy        bool          `json:"-"`
+	Quiet       time.Duration `json:"-"`
+	SilentAfter time.Duration `json:"-"`
 }
 
 type Round struct {
@@ -59,6 +70,9 @@ type Round struct {
 	Sha     string   `json:"sha"`
 	Outcome string   `json:"outcome"`
 	Reasons []Reason `json:"reasons"`
+	// An open round's timer, not in ls --json: open for Age out of review_timeout.
+	Age     time.Duration `json:"-"`
+	Timeout time.Duration `json:"-"`
 }
 
 type Reason struct {
@@ -93,9 +107,16 @@ type model struct {
 	events, notices []string
 	sel             string // the selected seat, <id>/<seat>
 	showEv, showNo  bool
-	asking          string // the seat x asked to stop, until the next key
-	ti              textinput.Model
+	ta              textarea.Model
+	find            textinput.Model // the / filter over tasks and seats
+	form            *huh.Form       // the confirm of a stop or a restart
+	yes             bool
+	then            tea.Cmd // what a confirmed form runs
+	spin            spinner.Model
+	spinning        bool
+	timers          map[string]timer.Model
 	list, scr       viewport.Model
+	box             [4]int // the seat list pane's x, y, w, h, for a click
 	help            help.Model
 	note            string
 	w, h            int
@@ -130,10 +151,16 @@ func Run(d Deps) error {
 }
 
 func newModel(d Deps) *model {
-	m := &model{d: d, w: 80, h: 24, ti: textinput.New(), list: viewport.New(), scr: viewport.New(), help: help.New()}
-	st := m.ti.Styles()
-	st.Cursor.Blink = false
-	m.ti.SetStyles(st)
+	m := &model{d: d, w: 80, h: 24, ta: textarea.New(), find: textinput.New(), spin: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(Good)),
+		timers: map[string]timer.Model{}, list: viewport.New(), scr: viewport.New(), help: help.New()}
+	ts := m.ta.Styles()
+	ts.Cursor.Blink = false
+	m.ta.SetStyles(ts)
+	m.ta.ShowLineNumbers = false
+	fs := m.find.Styles()
+	fs.Cursor.Blink = false
+	m.find.SetStyles(fs)
+	m.find.Prompt = "/"
 	m.help.ShortSeparator = "  "
 	m.help.Styles.ShortKey, m.help.Styles.FullKey = Bold, Bold
 	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = Dim, Dim
@@ -242,7 +269,7 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.sel == msg.sel {
 			m.screen = msg.screen
 		}
-		return m, tea.Tick(every, func(time.Time) tea.Msg { return tick{} })
+		return m, tea.Batch(tea.Tick(every, func(time.Time) tea.Msg { return tick{} }), m.reselect(), m.clocks(), m.spinIf())
 	case tick:
 		return m, m.fetch()
 	case screened:
@@ -251,40 +278,102 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	case ran:
 		m.note = msg.note
+	case spinner.TickMsg:
+		if m.spinning = busy(m.snap); m.spinning {
+			var c tea.Cmd
+			m.spin, c = m.spin.Update(msg)
+			return m, c
+		}
+	case timer.TickMsg:
+		for k, t := range m.timers {
+			if t.ID() == msg.ID {
+				var c tea.Cmd
+				m.timers[k], c = t.Update(msg)
+				return m, c
+			}
+		}
+	case tea.MouseClickMsg:
+		if m.form == nil && !m.ta.Focused() && msg.Button == tea.MouseLeft {
+			return m, m.click(msg.X, msg.Y)
+		}
 	case tea.PasteMsg:
 		var c tea.Cmd
-		m.ti, c = m.ti.Update(msg)
+		switch {
+		case m.ta.Focused():
+			m.ta, c = m.ta.Update(msg)
+		case m.find.Focused():
+			m.find, c = m.find.Update(msg)
+			return m, tea.Batch(c, m.reselect())
+		}
 		return m, c
 	case tea.KeyPressMsg:
-		return m, m.key(msg)
+		if m.form == nil {
+			return m, m.key(msg)
+		}
+		return m, m.confirm(msg)
+	default:
+		if m.form != nil {
+			return m, m.confirm(msg)
+		}
 	}
 	return m, nil
 }
 
+// ask opens a confirm that runs then on yes; anything else, esc included, drops it.
+func (m *model) ask(title string, then tea.Cmd) tea.Cmd {
+	km := huh.NewDefaultKeyMap()
+	km.Quit = key.NewBinding(key.WithKeys("esc", "ctrl+c"))
+	m.yes, m.then = false, then
+	m.form = huh.NewForm(huh.NewGroup(huh.NewConfirm().Title(title).Inline(true).Value(&m.yes))).WithKeyMap(km).WithShowHelp(false)
+	return m.form.Init()
+}
+
+func (m *model) confirm(msg tea.Msg) tea.Cmd {
+	f, c := m.form.Update(msg)
+	m.form = f.(*huh.Form)
+	switch m.form.State {
+	case huh.StateCompleted:
+		if m.form = nil; m.yes {
+			return m.then
+		}
+		return nil
+	case huh.StateAborted:
+		m.form = nil
+		return nil
+	}
+	return c
+}
+
 func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
-	if m.ti.Focused() {
+	if m.ta.Focused() {
 		switch {
 		case key.Matches(k, keys.Submit):
-			text, to := m.ti.Value(), m.sel
-			m.ti.Blur()
-			m.ti.Reset()
+			text, to := m.ta.Value(), m.sel
+			m.ta.Blur()
+			m.ta.Reset()
 			return m.do("sent to "+to, "send", to, text)
 		case key.Matches(k, keys.Cancel):
-			m.ti.Blur()
-			m.ti.Reset()
+			m.ta.Blur()
+			m.ta.Reset()
 			return nil
 		}
 		var c tea.Cmd
-		m.ti, c = m.ti.Update(k)
+		m.ta, c = m.ta.Update(k)
 		return c
 	}
-	if ask := m.asking; ask != "" {
-		m.asking, m.note = "", ""
-		if key.Matches(k, keys.Yes) {
-			id, seat, _ := strings.Cut(ask, "/")
-			return m.do(ask+" stopped", "stop", id, "--seat", seat)
+	if m.find.Focused() {
+		switch {
+		case key.Matches(k, keys.Cancel):
+			m.find.Blur()
+			m.find.Reset()
+		case key.Matches(k, keys.Keep):
+			m.find.Blur()
+		default:
+			var c tea.Cmd
+			m.find, c = m.find.Update(k)
+			return tea.Batch(c, m.reselect())
 		}
-		return nil
+		return m.reselect()
 	}
 	m.note = ""
 	id, seat, _ := strings.Cut(m.sel, "/")
@@ -303,6 +392,11 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.showEv = !m.showEv
 	case key.Matches(k, keys.Notices):
 		m.showNo = !m.showNo
+	case key.Matches(k, keys.Filter):
+		return m.find.Focus()
+	case key.Matches(k, keys.Cancel) && m.find.Value() != "":
+		m.find.Reset()
+		return m.reselect()
 	}
 	if m.sel == "" {
 		return nil
@@ -317,40 +411,141 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			return ran{}
 		})
 	case key.Matches(k, keys.Send):
-		m.ti.Prompt = "send to " + m.sel + ": "
-		return m.ti.Focus()
+		m.ta.Placeholder = "message to " + m.sel
+		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
 		return m.do(id+" review opened", "review", id)
 	case key.Matches(k, keys.Restart):
-		return m.do(m.sel+" restarted", "restart", m.sel)
+		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
-		m.asking = m.sel
 		if !slices.ContainsFunc(m.snap.Tasks, func(t Task) bool {
 			return t.ID == id && slices.ContainsFunc(t.Seats, func(s Seat) bool { return s.Name == seat && s.Dynamic })
 		}) {
-			m.asking, m.note = "", "only a spawned seat can be stopped; stop the whole task with munsu stop "+id
+			m.note = "only a spawned seat can be stopped; stop the whole task with munsu stop " + id
+			return nil
 		}
+		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "stop", id, "--seat", seat))
 	}
 	return nil
 }
 
+// shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
+// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. Ids and
+// seat names are lowercase.
+func (m *model) shown() Snapshot {
+	q := strings.ToLower(m.find.Value())
+	if q == "" {
+		return m.snap
+	}
+	s := m.snap
+	s.Tasks = nil
+	for _, t := range m.snap.Tasks {
+		if !strings.Contains(t.ID, q) {
+			t.Seats = slices.DeleteFunc(slices.Clone(t.Seats), func(st Seat) bool { return !strings.Contains(t.ID+"/"+st.Name, q) })
+			if len(t.Seats) == 0 {
+				continue
+			}
+		}
+		s.Tasks = append(s.Tasks, t)
+	}
+	return s
+}
+
 // seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
 func seatsOf(s Snapshot) []string {
-	_, seats, _ := grow(func(r string) string { return r }, s)
+	_, seats, _ := grow(func(r string) string { return r }, nil, s)
 	return seats
 }
 
-// move changes the selection and reads the new seat's screen at once.
+// move changes the selection among the shown seats.
 func (m *model) move(d int) tea.Cmd {
-	seats := seatsOf(m.snap)
+	seats := seatsOf(m.shown())
 	i := slices.Index(seats, m.sel)
 	if i < 0 {
 		return nil
 	}
-	sel := seats[min(max(i+d, 0), len(seats)-1)]
+	return m.pick(seats[min(max(i+d, 0), len(seats)-1)])
+}
+
+// reselect moves the selection to the first shown seat when the filter hides it.
+func (m *model) reselect() tea.Cmd {
+	seats := seatsOf(m.shown())
+	if slices.Contains(seats, m.sel) {
+		return nil
+	}
+	if len(seats) == 0 {
+		m.sel, m.screen = "", nil
+		return nil
+	}
+	return m.pick(seats[0])
+}
+
+// pick selects a seat and reads its screen at once.
+func (m *model) pick(sel string) tea.Cmd {
+	if sel == m.sel {
+		return nil
+	}
 	m.sel, m.screen = sel, nil
 	m.scr.GotoBottom()
 	return func() tea.Msg { return screened{sel, m.read(sel)} }
+}
+
+// click selects the seat on the clicked row of the seat list.
+func (m *model) click(x, y int) tea.Cmd {
+	bx, by, bw, bh := m.box[0], m.box[1], m.box[2], m.box[3]
+	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
+		return nil
+	}
+	_, seats, at := grow(m.label, nil, m.shown())
+	if i := slices.Index(at, m.list.YOffset()+y-by-1); i >= 0 {
+		return m.pick(seats[i])
+	}
+	return nil
+}
+
+func busy(s Snapshot) bool {
+	return slices.ContainsFunc(s.Tasks, func(t Task) bool {
+		return slices.ContainsFunc(t.Seats, func(st Seat) bool { return st.Busy && st.State == "alive" })
+	})
+}
+
+// spinIf starts the spinner when a seat is busy; it stops on its own once none is.
+func (m *model) spinIf() tea.Cmd {
+	if m.spinning || !busy(m.snap) {
+		return nil
+	}
+	m.spinning = true
+	return m.spin.Tick
+}
+
+// clocks sets each live seat's silent timer and each open round's timer from the snapshot.
+func (m *model) clocks() tea.Cmd {
+	left := map[string]time.Duration{}
+	for _, t := range m.snap.Tasks {
+		for _, s := range t.Seats {
+			if s.SilentAfter > 0 && s.State == "alive" {
+				left[t.ID+"/"+s.Name] = s.SilentAfter - s.Quiet
+			}
+		}
+		for _, r := range t.Rounds {
+			if r.Timeout > 0 && r.Outcome == "open" {
+				left[fmt.Sprintf("%s round %d", t.ID, r.N)] = r.Timeout - r.Age
+			}
+		}
+	}
+	maps.DeleteFunc(m.timers, func(k string, _ timer.Model) bool { _, ok := left[k]; return !ok })
+	var cs []tea.Cmd
+	for k, d := range left {
+		t, ok := m.timers[k]
+		if ok {
+			t.Timeout = d
+			m.timers[k] = t
+			continue
+		}
+		m.timers[k] = timer.New(d)
+		cs = append(cs, m.timers[k].Init())
+	}
+	return tea.Batch(cs...)
 }
 
 func (m *model) label(role string) string { return cmp.Or(m.d.Labels[role], role) }
