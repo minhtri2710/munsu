@@ -697,11 +697,13 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   task in `~/.munsu/verify/task`, the scratch repo, which is a `direct` writer's cwd, in
   `~/.munsu/verify/repo`, and every other seat's tree in `~/.munsu/verify/trees/<seat>`, named
   by its layout seat, never by the random task id. A worktree plugin gets that path as `dest`,
-  and its seat's cwd stays fixed only if the plugin keeps it there. A run first removes
-  `~/.munsu/verify` whole, refusing it when it is a symlink and unlinking, never following, a
-  symlink inside it, and teardown removes it again. A run holds `~/.munsu/verify.lock`,
-  outside `verify/`, and a second `harness verify` refuses while it is held (words: §12,
-  "sửa harness verify luôn").
+  and its seat's cwd stays fixed only if the plugin keeps it there. A run first ends the seats
+  an interrupted run left there, through the identity-checked kill, and refuses, naming the
+  pid, a seat whose identity it cannot read. It then removes `~/.munsu/verify` whole, refusing
+  it when it is a symlink and unlinking, never following, a symlink inside it, and teardown
+  removes it again. A run holds `~/.munsu/verify.lock`, outside `verify/`, and a second
+  `harness verify` refuses while it is held. A task id is checked against its `task.yaml`, so a
+  seat left from an earlier run finds no task (words: §12, "sửa harness verify luôn").
 - A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
   claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
   project settings and `.mcp.json` never load, trusted or not. pi and omp rest on their own
@@ -1184,7 +1186,8 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 
 Core:
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sửa harness verify luôn"`:
-  `harness verify` runs in fixed paths under `verify.lock`, and refuses a held lock or a `verify` symlink (§7).
+  `harness verify` runs in fixed paths under `verify.lock`, and refuses a held lock, a `verify` symlink, an
+  earlier run's seat it cannot check, and a task whose `task.yaml` holds another id (§7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

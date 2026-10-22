@@ -149,6 +149,9 @@ func Load(e Env, id string) (*Task, error) {
 		}
 		return nil, err
 	}
+	if t.ID != id {
+		return nil, fmt.Errorf("no task %s: %s holds task %s; the seat that asked outlived its task, so end it", id, t.dir, t.ID)
+	}
 	data, err := store.ReadNoFollow(filepath.Join(t.dir, "layout.yaml"), 1<<20)
 	if err == nil {
 		t.Layout, err = layout.Parse(data)

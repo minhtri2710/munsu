@@ -55,11 +55,16 @@ type simHost struct {
 	answer int
 	reads  map[string]int
 	cwds   []string
+	// crash makes Read panic, as an interrupted verify stops with its seats alive.
+	crash bool
 }
 
 func (h *simHost) Read(tag string, n int) ([]string, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.crash {
+		panic("verify interrupted")
+	}
 	if h.reads[tag]++; h.answer > 0 && h.reads[tag] > h.answer {
 		return []string{"last screen"}, nil
 	}
@@ -267,15 +272,23 @@ func TestVerify(t *testing.T) {
 	}
 }
 
-// verifyRun runs one verify of fake on layout duo, every seat taking every step, and
-// returns the cwds its seats spawned in.
-func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
+// verifyHost sets f up for a verify of fake on layout duo, with no verified rows, and
+// returns the host its seats run on.
+func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(plantHarness), 0o600)
+	os.Remove(f.e.Home.Path("verified.yaml"))
 	f.e.Config.Projects["p"] = store.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
 	verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	f.e.Host = func(string) (pane.Host, error) { return h, nil }
+	return h
+}
+
+// verifyRun runs one verify, every seat taking every step, and returns the cwds its seats
+// spawned in.
+func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
+	h := verifyHost(t, f, worktree)
 	stop := make(chan struct{})
 	var sawTasks atomic.Bool
 	go allSteps.run(f.e, h, stop, &sawTasks)
@@ -306,31 +319,58 @@ func TestVerifyFixedCwd(t *testing.T) {
 	}
 }
 
-// TestVerifyRefusals: verify.lock keeps a second verify out of the fixed paths, and stale
-// contents are cleared without following a link, but a verify dir that is a link is refused.
+// crashRun is a verify interrupted after its first spawn, which leaves that seat alive.
+func crashRun(t *testing.T, f *fixture) {
+	verifyHost(t, f, "git-worktree").crash = true
+	defer func() {
+		recover()
+		if len(f.host.spawned) != 1 || f.host.state[f.host.spawned[0]] != pane.Alive {
+			t.Fatalf("interrupted verify left panes %v", f.host.state)
+		}
+	}()
+	Verify(f.e, "p", "", "fake")
+	t.Fatal("verify was not interrupted")
+}
+
+// TestVerifyRefusals: verify.lock keeps a second verify out of the fixed paths; a run ends
+// the seats an interrupted one left, unless one cannot be checked, then clears stale contents
+// without following a link, but a verify dir that is a link is refused.
 func TestVerifyRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		setup func(f *fixture, outside string)
+		setup func(t *testing.T, f *fixture, outside string)
 		err   string
 	}{
-		{"verify.lock held", func(f *fixture, _ string) {
+		{"verify.lock held", func(t *testing.T, f *fixture, _ string) {
 			lk, _ := os.OpenFile(f.e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 			t.Cleanup(func() { lk.Close() })
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 				t.Fatal(err)
 			}
 		}, "another munsu harness verify holds " + "HOME/verify.lock; wait for it to end, then run munsu harness verify fake --project p"},
-		{"verify.lock free", func(f *fixture, _ string) {
+		{"verify.lock free", func(t *testing.T, f *fixture, _ string) {
 			os.WriteFile(f.e.Home.Path("verify.lock"), nil, 0o600)
 		}, ""},
-		{"verify is a symlink", func(f *fixture, outside string) {
+		{"verify is a symlink", func(t *testing.T, f *fixture, outside string) {
 			os.Symlink(outside, f.e.Home.Path("verify"))
-		}, "HOME/verify is a symlink; remove it, then run munsu harness verify again"},
-		{"verify holds stale trees and a planted link", func(f *fixture, outside string) {
+		}, "HOME/verify is a symlink; remove it, then run munsu harness verify fake --project p"},
+		{"verify holds stale trees and a planted link", func(t *testing.T, f *fixture, outside string) {
 			os.MkdirAll(f.e.Home.Path("verify", "repo", "stale"), 0o700)
 			os.MkdirAll(f.e.Home.Path("verify", "trees"), 0o700)
 			os.Symlink(outside, f.e.Home.Path("verify", "trees", "soldier-1"))
+		}, ""},
+		{"an earlier verify's seat cannot be checked", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			f.host.state[f.host.spawned[0]] = pane.Unknown
+		}, "an earlier harness verify in HOME/verify: seat OLD (pid PID) cannot be checked; end pid PID, then run munsu harness verify fake --project p"},
+		{"a process has its cwd in an earlier verify's tree", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			cwdWait = 300 * time.Millisecond
+			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			f.sleepIn(f.e.Home.Path("verify", "trees", "soldier-1"))
+		}, "an earlier harness verify in HOME/verify: a process has its cwd in a tree (pid "},
+		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -338,15 +378,44 @@ func TestVerifyRefusals(t *testing.T) {
 			outside := filepath.Join(t.TempDir(), "outside")
 			os.MkdirAll(outside, 0o700)
 			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
-			tc.setup(f, outside)
+			tc.setup(t, f, outside)
+			old := slices.Clone(f.host.spawned)
 			ps, cwds, err := verifyRun(t, f, "git-worktree")
-			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
-			if (tc.err == "") != (len(ps) == 2 && len(cwds) == 2) {
-				t.Fatalf("passes %d, spawns %q", len(ps), cwds)
+			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OLD", strings.Join(old, ""), "PID", fmt.Sprint(f.host.pid)).Replace(tc.err))
+			v, _ := harness.LoadVerified(f.e.Home)
+			if (tc.err == "") != (len(ps) == 2 && len(cwds) == 2 && len(v.Rows) == 2) {
+				t.Fatalf("passes %d, spawns %q, verified rows %d", len(ps), cwds, len(v.Rows))
+			}
+			for _, tag := range old {
+				if st := f.host.state[tag]; st == pane.Alive {
+					t.Fatalf("earlier seat %s left alive", tag)
+				}
+			}
+			if strings.Contains(fmt.Sprint(err), "munsu stop") {
+				t.Fatalf("verify advises munsu stop: %v", err)
 			}
 			if _, err := os.Lstat(filepath.Join(outside, "keep")); err != nil {
 				t.Fatalf("link target lost: %v", err)
 			}
+		})
+	}
+}
+
+// TestLoadTaskID: a task dir holding another task's task.yaml is refused, as a seat of an
+// earlier harness verify finds the next one's task in verify/task.
+func TestLoadTaskID(t *testing.T) {
+	for _, tc := range []struct{ name, id, err string }{
+		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
+		{"task.yaml holds the id", "verify-00000001", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.e.Home.Path("verify", "task")
+			os.MkdirAll(dir, 0o700)
+			os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: verify-00000001\nproject: p\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "layout.yaml"), []byte(duo), 0o600)
+			_, err := Load(f.e, tc.id)
+			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
 		})
 	}
 }

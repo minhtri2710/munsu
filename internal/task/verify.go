@@ -92,8 +92,8 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	} else if err != nil {
 		return nil, err
 	}
-	vdir := e.Home.Path("verify")
-	if err := clearVerify(vdir); err != nil {
+	vdir, again := e.Home.Path("verify"), fmt.Sprintf("munsu harness verify %s --project %s", h, project)
+	if err := reap(e, vdir, again); err != nil {
 		return nil, err
 	}
 	b := make([]byte, 4)
@@ -102,12 +102,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		BaseBranch: "main", Plugins: e.Plugins.Active(project), PluginData: map[string]any{}, Layout: l}
 	t.dir = filepath.Join(vdir, "task")
 	repo := filepath.Join(vdir, "repo")
-	// The scratch repo is the primary; levels and fences stay the project's.
-	cfg := *e.Config
-	cfg.Projects = maps.Clone(cfg.Projects)
-	proj.Path, proj.Base = repo, "main"
-	cfg.Projects[project] = proj
-	e.Config = &cfg
+	e = scratchEnv(e, project, repo)
 
 	// One role per provider and level among the roles that list h, each with one seat of h.
 	// An access none role is verified as a writer, which gets a tree of the same provider.
@@ -156,8 +151,8 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		role, _, _ := t.role(s)
 		passes = append(passes, Pass{Harness: h, Version: ver, Provider: pairs[role][0], Level: pairs[role][1], Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
 	}
-	if err := t.discard(e, host, vdir); err != nil {
-		return passes, fmt.Errorf("verify teardown: %w; end the seats, then remove %s", err, vdir)
+	if err := t.discard(e, host, vdir, again); err != nil {
+		return passes, fmt.Errorf("verify teardown: %w", err)
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -175,6 +170,48 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		return passes, fmt.Errorf("%s %s failed its live pass for %s; fix the failed checks, then run munsu harness verify %s --project %s", h, ver, strings.Join(failed, ", "), h, project)
 	}
 	return passes, nil
+}
+
+// scratchEnv makes repo the primary of project; levels and fences stay the project's.
+func scratchEnv(e Env, project, repo string) Env {
+	cfg := *e.Config
+	cfg.Projects = maps.Clone(cfg.Projects)
+	proj := cfg.Projects[project]
+	proj.Path, proj.Base = repo, "main"
+	cfg.Projects[project] = proj
+	e.Config = &cfg
+	return e
+}
+
+// reap ends the seats an interrupted verify left in vdir, then removes vdir whole. It
+// refuses a vdir that is a symlink; RemoveAll unlinks a symlink inside it without following it.
+func reap(e Env, vdir, again string) error {
+	if fi, err := os.Lstat(vdir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		return fmt.Errorf("%s is a symlink; remove it, then run %s", vdir, again)
+	}
+	var old Task
+	err := store.ReadYAML(filepath.Join(vdir, "task", "task.yaml"), 1<<20, &old)
+	if errors.Is(err, fs.ErrNotExist) {
+		return os.RemoveAll(vdir)
+	}
+	if err == nil && !verifyRE.MatchString(old.ID) {
+		err = fmt.Errorf("it holds task %q, not a verify task", old.ID)
+	}
+	var t *Task
+	if err == nil {
+		t, err = Load(e, old.ID)
+	}
+	var host pane.Host
+	if err == nil {
+		host, err = e.Host(t.Host)
+	}
+	if err == nil {
+		err = t.discard(scratchEnv(e, t.Project, filepath.Join(vdir, "repo")), host, vdir, again)
+	}
+	if err != nil {
+		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, err)
+	}
+	return nil
 }
 
 // scratchRepo makes repo a one-commit repo holding a's plant, past any ignore rule or
@@ -292,23 +329,21 @@ func waitFor(f func() (bool, error)) error {
 	}
 }
 
-// discard tears the verify task's seats down, then clears vdir.
-func (t *Task) discard(e Env, host pane.Host, vdir string) error {
+// discard tears the verify task's seats down, then removes vdir whole. A seat whose
+// identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
+func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 	ss := map[string]*Seat{}
 	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
 	for _, d := range ents {
 		if s, err := t.seat(d.Name()); err == nil {
 			ss[d.Name()] = s
 		}
+		if id, err := t.ident(d.Name()); err == nil && host.Alive(t.tag(d.Name()), id) == pane.Unknown {
+			return fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)
+		}
 	}
-	return errors.Join(t.teardown(e, host, ss), clearVerify(vdir))
-}
-
-// clearVerify removes vdir whole, refusing a vdir that is a symlink. RemoveAll unlinks a
-// symlink inside it without following it.
-func clearVerify(vdir string) error {
-	if fi, err := os.Lstat(vdir); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		return fmt.Errorf("%s is a symlink; remove it, then run munsu harness verify again", vdir)
+	if err := t.teardown(e, host, ss, again); err != nil {
+		return err
 	}
 	return os.RemoveAll(vdir)
 }
