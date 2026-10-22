@@ -72,7 +72,7 @@ func (t *Task) primary(e Env) (string, error) {
 	if !verifyRE.MatchString(t.ID) {
 		return p, nil
 	}
-	if err := store.Inside(p, filepath.Dir(t.dir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if _, err := store.Inside(p, filepath.Dir(t.dir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return "", fmt.Errorf("the verify repo %w", err)
 	}
 	return p, nil

@@ -306,11 +306,16 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	s.Provider = prov
 	if r.Access == "write" && s.Tree.Path != "" {
 		// A direct tree is the primary, whatever seat.yaml says; any other is proven first.
-		path := s.Tree.Path
+		var path string
 		if prov == "direct" {
 			path, err = t.primary(e)
 		} else {
-			err = t.owned(e, name, s)
+			var tree worktree.Tree
+			tree, err = t.owned(e, name, s)
+			path = tree.Path
+		}
+		if err == nil && path == "" {
+			err = fmt.Errorf("seat %s/%s tree failed adoption: %s is gone", t.ID, name, s.Tree.Path)
 		}
 		if err != nil {
 			return err
@@ -318,7 +323,11 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
 			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
 		}
-		return clearLocks(s.Tree.GitDir)
+		gitDir, err := t.gitDir(e, name, s.Tree)
+		if err != nil {
+			return err
+		}
+		return clearLocks(gitDir)
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
@@ -354,7 +363,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		return err
 	}
 	if prov != "direct" {
-		if err := store.Inside(s.Tree.Path, t.treesDir(e)); err != nil {
+		if _, err := store.Inside(s.Tree.Path, t.treesDir(e)); err != nil {
 			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
 		}
 	}
@@ -370,7 +379,7 @@ func clearLocks(gitDir string) error {
 	locks, _ := filepath.Glob(filepath.Join(gitDir, "*.lock"))
 	for _, l := range locks {
 		if fi, err := os.Lstat(l); err == nil && fi.ModTime().Before(boot.Start) {
-			if err := os.Remove(l); err != nil {
+			if err := store.RemoveAll(gitDir, l); err != nil {
 				return err
 			}
 		}

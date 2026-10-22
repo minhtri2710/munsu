@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
@@ -74,8 +75,9 @@ func (t *Task) Tip(e Env, seat string) (string, error) {
 	s, serr := t.seat(seat)
 	ref := "refs/heads/" + s.Branch
 	if err = cmp.Or(err, serr); err == nil && s.Provider == "clone" {
-		if err = t.owned(e, seat, s); err == nil {
-			_, err = g.Run(ctx, "fetch", "--no-tags", "--", s.Tree.Path, "+"+ref+":"+ref)
+		var tree worktree.Tree
+		if tree, err = t.owned(e, seat, s); err == nil {
+			_, err = g.Run(ctx, "fetch", "--no-tags", "--", tree.Path, "+"+ref+":"+ref)
 		}
 	}
 	if err != nil {

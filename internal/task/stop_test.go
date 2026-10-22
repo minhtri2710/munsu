@@ -174,10 +174,25 @@ func TestStopContainment(t *testing.T) {
 		err            string
 	}{
 		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t") + "/.." },
-			"seat t1/soldier-1: HOME/t/.. is not inside HOME/t; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
+			"seat t1/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
 		{"tmp inside t", "git-worktree", func(*fixture, *Seat, string) {}, ""},
+		{"tmp root t is a link", "git-worktree", func(f *fixture, w *Seat, out string) {
+			moved := filepath.Join(filepath.Dir(out), "t")
+			os.Rename(f.e.Home.Path("t"), moved)
+			os.Symlink(moved, f.e.Home.Path("t"))
+		}, "seat t1/soldier-1: HOME/t is not a real dir: HOME/t is a link; nothing deleted; make it a real dir again, then run munsu stop again"},
+		{"home reached through a link", "git-worktree", func(f *fixture, w *Seat, out string) {
+			link := filepath.Join(filepath.Dir(out), "home")
+			os.Symlink(f.e.Home.Root, link)
+			f.e.Home = store.Home{Root: link}
+		}, ""},
 		{"clone tree outside the trees dir", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out }, "OUT is not inside HOME/trees/t1"},
 		{"clone tree inside the trees dir", "clone", func(*fixture, *Seat, string) {}, ""},
+		{"clone tree through a link then ..", "clone", func(f *fixture, w *Seat, out string) {
+			os.MkdirAll(filepath.Join(out, "sub"), 0o700)
+			os.Symlink(filepath.Join(out, "sub"), f.e.Home.Path("trees", "t1", "lnk"))
+			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk") + "/../keep"
+		}, "HOME/trees/t1/lnk/../keep is not a clean path"},
 		{"tree under a parent linked out", "clone", func(f *fixture, w *Seat, out string) {
 			os.Symlink(filepath.Dir(out), f.e.Home.Path("trees", "t1", "lnk"))
 			w.Tree.Path = f.e.Home.Path("trees", "t1", "lnk", "outside")
@@ -287,6 +302,28 @@ func TestSpawnContainment(t *testing.T) {
 			f.mustStart("t1")
 			return Restart(f.e, "t1", "soldier-1", false, "")
 		}, ""},
+		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
+			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
+			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
+			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Path("trees", "t1", "lnk"))
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "seat t1/soldier-1: HOME/trees/t1/lnk/../outside is not provably inside HOME/trees/t1: HOME/trees/t1/lnk/../outside is not a clean path"},
+		{"clone tree's .git links to another repo at adoption", func(f *fixture, out string) error {
+			_, w := f.cloneWriter()
+			os.RemoveAll(filepath.Join(w.Tree.Path, ".git"))
+			os.Symlink(filepath.Join(out, ".git"), filepath.Join(w.Tree.Path, ".git"))
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "is neither in its tree nor in the primary's worktrees"},
+		{"clone tree's own .git at adoption", func(f *fixture, out string) error {
+			f.cloneWriter()
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
+		{"git-worktree tree's .git names another git dir at adoption", func(f *fixture, out string) error {
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(out, ".git")+"\n"), 0o644)
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "is neither in its tree nor in the primary's worktrees"},
 		{"direct tree elsewhere adopts the primary", func(f *fixture, out string) error {
 			f.e.Config.Defaults.Worktree = ""
 			f.forgeTree(out)

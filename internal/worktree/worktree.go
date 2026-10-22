@@ -181,4 +181,7 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	return c.Inspect(ctx, s.Dest)
 }
 
-func (clone) Release(_ context.Context, t Tree) error { return os.RemoveAll(t.Path) }
+// Release removes the clone through os.Root at its parent, so it never follows a link there.
+func (clone) Release(_ context.Context, t Tree) error {
+	return store.RemoveAll(filepath.Dir(t.Path), t.Path)
+}

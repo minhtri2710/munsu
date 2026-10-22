@@ -906,14 +906,21 @@ A writer gets the role's `worktree:`, else the project's, else `defaults.worktre
 - Seats run with `gc.auto=0`, and the watcher runs `git gc --auto` in the primary.
 
 **Containment.** Before munsu deletes, moves or renames a path it read from state (`seat.yaml`,
-`task.yaml`, a listing of a seat-writable dir), or runs git on one, it cleans the path,
-resolves its parent's links, never follows the leaf, and proves the result lies strictly
-inside the path's root; the root itself is not inside. Otherwise it refuses, naming the path,
-the root and the next step, and deletes nothing. A tree given to git or a provider must not be
-a link; a removal or move munsu makes itself goes through `os.Root`, which unlinks a leaf link
-and never leaves the root (words: §12, "Duyệt, thêm guard (Recommended)"). The roots:
+`task.yaml`, a listing of a seat-writable dir), or runs git on one, read-only calls included,
+it proves the path: it must be absolute and clean (one with `..` or `.` refuses, since the
+kernel walks `..` after a link), its parent's links are resolved, its leaf is never followed,
+and the result must lie strictly inside the path's root; the root itself is not inside. munsu
+then acts on the proven path, never the recorded string. A path that does not exist has
+nothing to prove. Otherwise munsu refuses, naming the path, the root and the next step, and
+deletes nothing. A tree given to git or a provider must not be a link; every removal or move
+munsu makes itself, a `clone` release included, goes through `os.Root`, which unlinks a leaf
+link and never leaves the root (words: §12, "Duyệt, thêm guard (Recommended)"). A root must
+be a real dir: when one is a link the refusal names the root, not `seat.yaml`, so `t/`,
+`cache/` and `trees/<id>/` cannot be links, while the home and `trees/` can. The roots:
 - a `git-worktree`, `clone` or plugin tree: the task's trees dir, `trees/<id>/` (for a harness
   verify, `verify/trees/`). A provider that returns a tree outside it refuses the spawn;
+- the git dir an adopted tree reports, where stale lock files are removed (§5 Recovery 4):
+  the tree itself, or the primary's common dir's `worktrees/`;
 - a TMPDIR: `t/`; a seat cache: `cache/`; a `tasks/.done` dir in `gc`: `tasks/`;
 - a seat's outbox, requests, hand-ins and held messages: that seat's dir, so an `rw/` dir the
   seat replaced with a link is refused and what it points at is never touched;
@@ -1217,10 +1224,11 @@ Core:
   whose task does not load, whose host is not installed or whose teardown fails, and a task whose
   `task.yaml` holds another id (§7).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Duyệt, thêm guard (Recommended)"`:
-  the containment refusals (§8): a path read from state outside its root, a tree that is a link,
-  a branch other than the seat's, a `git-worktree` common dir other than the primary's, a verify
-  repo that is a link, a provider tree outside the trees dir at acquire, and a seat outbox or
-  requests dir that is a link.
+  the containment refusals (§8): a path read from state that is not clean or lies outside its
+  root, a root that is not a real dir, a tree that is a link, a branch other than the seat's, a
+  `git-worktree` common dir other than the primary's, an adopted tree's git dir outside its tree
+  and the primary's `worktrees/`, a verify repo that is a link, a provider tree outside the
+  trees dir at acquire, and a seat outbox or requests dir that is a link.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

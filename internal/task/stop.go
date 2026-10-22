@@ -261,10 +261,14 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		if s.Branch == "" || s.Provider == "direct" {
 			continue
 		}
+		tree, err := t.owned(e, name, s)
+		if err != nil {
+			return stepped{fmt.Errorf("%w, then run munsu stop again", err)}
+		}
 		var tip string
-		_, err := os.Lstat(s.Tree.Path)
-		if s.Tree.Path != "" && err == nil {
-			tip, err = e.Git(s.Tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+		_, err = os.Lstat(tree.Path)
+		if tree.Path != "" && err == nil {
+			tip, err = e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
 		} else if tip, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err != nil {
 			continue // the tree and the branch are both gone: no work is left
 		}
@@ -290,7 +294,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
-		if err := t.owned(e, name, ss[name]); err != nil {
+		if _, err := t.owned(e, name, ss[name]); err != nil {
 			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
 	}
@@ -310,10 +314,8 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
 	for name, s := range ss {
-		if _, err := os.Lstat(s.Tree.Path); s.Tree.Path != "" && err == nil {
-			if err := t.release(e, name, s); err != nil {
-				return err
-			}
+		if err := t.release(e, name, s); err != nil {
+			return err
 		}
 		// A direct seat's branch is the task's base branch, which stays.
 		if _, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && s.Provider != "direct" && err == nil {
@@ -334,65 +336,99 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 // owned proves that what seat.yaml records for seat name lies where munsu put it before
 // munsu deletes it or runs git on it (§8 Containment): a tree inside the task's trees dir,
 // whose git-worktree common dir is the primary's; the branch munsu/<id>-<seat>; a TMPDIR
-// inside t/; and the seat's cache inside cache/. A missing path has nothing to prove.
-func (t *Task) owned(e Env, name string, s *Seat) error {
-	prove := func(p, root string) error {
-		if err := store.Inside(p, root); !errors.Is(err, fs.ErrNotExist) {
-			return err
+// inside t/; and the seat's cache inside cache/. It returns the tree with its proven path and
+// common dir, which callers act on; the path is empty when nothing is there.
+func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
+	prove := func(p, root string) (string, error) {
+		q, err := store.Inside(p, root)
+		if errors.Is(err, fs.ErrNotExist) {
+			return q, nil
 		}
-		return nil
+		return q, err
 	}
+	tree := s.Tree
 	var err error
 	if s.Tree.Path != "" && s.Provider != "direct" {
-		err = prove(s.Tree.Path, t.treesDir(e))
+		tree.Path, err = prove(s.Tree.Path, t.treesDir(e))
 		if role, _, _ := t.role(name); err == nil && cmp.Or(s.Provider, t.defaultProvider(e, role)) == "git-worktree" {
-			err = t.primaryGitDir(e, s.Tree.CommonDir)
+			tree.CommonDir, err = t.primaryGitDir(e, s.Tree.CommonDir)
 		}
 	}
 	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && s.Provider != "direct" && s.Branch != b {
 		err = fmt.Errorf("branch %s is not the seat's branch %s", s.Branch, b)
 	}
 	if err == nil && s.Tmp != "" {
-		err = prove(s.Tmp, e.Home.Path("t"))
+		_, err = prove(s.Tmp, e.Home.Path("t"))
 	}
 	if err == nil {
-		err = prove(e.Home.Path("cache", t.ID, name), e.Home.Path("cache"))
+		_, err = prove(e.Home.Path("cache", t.ID, name), e.Home.Path("cache"))
+	}
+	if errors.As(err, new(store.RootError)) {
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
 	}
 	if err != nil {
-		return fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
 	}
-	return nil
+	return tree, nil
 }
 
-// primaryGitDir refuses a git-worktree common dir other than the primary's, where git
-// worktree remove runs.
-func (t *Task) primaryGitDir(e Env, dir string) error {
+// commonDir is the primary's git common dir.
+func (t *Task) commonDir(e Env) (string, error) {
 	primary, err := t.primary(e)
-	var want string
-	if err == nil {
-		want, err = e.Git(primary, nil).Run(context.Background(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
 	}
+	return e.Git(primary, nil).Run(context.Background(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+}
+
+// primaryGitDir proves a git-worktree common dir is the primary's, where git worktree remove
+// runs, and returns it resolved.
+func (t *Task) primaryGitDir(e Env, dir string) (string, error) {
+	want, err := t.commonDir(e)
 	a, aerr := filepath.EvalSymlinks(dir)
 	b, berr := filepath.EvalSymlinks(want)
 	if err = cmp.Or(err, aerr, berr); err != nil {
-		return fmt.Errorf("git dir %s cannot be checked against the primary's: %w", dir, err)
+		return "", fmt.Errorf("git dir %s cannot be checked against the primary's: %w", dir, err)
 	}
 	if a != b {
-		return fmt.Errorf("git dir %s is not the primary's %s", dir, want)
+		return "", fmt.Errorf("git dir %s is not the primary's %s", dir, want)
 	}
-	return nil
+	return b, nil
 }
 
-// release proves the seat's paths, then hands its tree back to its provider.
+// gitDir proves the git dir an adopted tree reports is its own before munsu removes locks
+// there: inside the tree, as a clone's or the primary's is, or inside the primary's
+// worktrees/, as a git-worktree's is. The tree's .git is seat-writable.
+func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
+	p, err := store.Inside(tr.GitDir, tr.Path)
+	if err != nil {
+		var common string
+		if common, err = t.commonDir(e); err == nil {
+			p, err = store.Inside(tr.GitDir, filepath.Join(common, "worktrees"))
+		}
+	}
+	if err != nil {
+		return "", fmt.Errorf("seat %s/%s: git dir %s is neither in its tree nor in the primary's worktrees: %w; no lock removed; restore %s, then run the command again",
+			t.ID, name, tr.GitDir, err, filepath.Join(tr.Path, ".git"))
+	}
+	return p, nil
+}
+
+// release proves the seat's paths, then hands the proven tree back to its provider. A tree
+// that is gone has nothing to release.
 func (t *Task) release(e Env, name string, s *Seat) error {
 	_, p, err := t.provider(e, s.Provider, name)
+	var tree worktree.Tree
 	if err == nil {
-		err = t.owned(e, name, s)
+		tree, err = t.owned(e, name, s)
 	}
-	if err == nil {
-		err = p.Release(context.Background(), s.Tree)
+	if err != nil {
+		return err
 	}
-	return err
+	if _, err := os.Lstat(tree.Path); tree.Path == "" || err != nil {
+		return nil
+	}
+	return p.Release(context.Background(), tree)
 }
 
 // stepped is a refusal that already names the Human's next command.

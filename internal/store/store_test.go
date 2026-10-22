@@ -291,7 +291,8 @@ func TestInside(t *testing.T) {
 	}{
 		{"inside", "r/t/x", "r/t", "", "", "r/t/x"},
 		{"the root itself", "r/t", "r/t", "R/t is not inside R/t", "is not inside", ""},
-		{"the reviewer's probe t/..", "r/t/..", "r/t", "R/t/.. is not inside R/t", "is not inside", ""},
+		{"the reviewer's probe t/..", "r/t/..", "r/t", "R/t/.. is not a clean path", "R/t/.. is not a clean path", ""},
+		{"a link then ..", "r/t/out/../victim", "r/t", "R/t/out/../victim is not a clean path", "R/t/out/../victim is not a clean path", ""},
 		{"parent is a link out", "r/t/out/keep", "r/t", "R/t/out/keep is not inside R/t", "is not inside", ""},
 		{"parent is a link back in", "r/t/in/x", "r/t", "", "", "r/t/x"},
 		{"leaf is a link", "r/t/leaf", "r/t", "R/t/leaf is not provably inside R/t: R/t/leaf is a link", "", "r/t/leaf"},
@@ -313,6 +314,8 @@ func TestInside(t *testing.T) {
 			}
 			os.WriteFile(abs("o/keep"), nil, 0o600)
 			os.WriteFile(abs("r/sentinel"), nil, 0o600)
+			os.MkdirAll(abs("victim"), 0o700)
+			os.WriteFile(abs("victim/keep"), nil, 0o600)
 			os.Symlink(abs("o"), abs("r/t/out"))
 			os.Symlink(abs("r/t"), abs("r/t/in"))
 			os.Symlink(abs("o"), abs("r/t/leaf"))
@@ -325,13 +328,16 @@ func TestInside(t *testing.T) {
 					t.Fatalf("err %v, want %q", err, sub.Replace(want))
 				}
 			}
-			err := Inside(abs(tc.path), abs(tc.root))
+			got, err := Inside(abs(tc.path), abs(tc.root))
 			check(err, tc.err)
+			if err == nil && got != abs("r/t/x") {
+				t.Fatalf("proven path %s, want %s", got, abs("r/t/x"))
+			}
 			if tc.name == "missing path" && !errors.Is(err, os.ErrNotExist) {
 				t.Fatalf("missing path: %v is not fs.ErrNotExist", err)
 			}
 			check(RemoveAll(abs(tc.root), abs(tc.path)), tc.removeErr)
-			for _, p := range []string{"r/t/x", "r/t/leaf", "o/keep", "r/sentinel"} {
+			for _, p := range []string{"r/t/x", "r/t/leaf", "o/keep", "r/sentinel", "victim/keep"} {
 				if _, err := os.Lstat(abs(p)); (err == nil) == (p == tc.gone) {
 					t.Errorf("%s: present %v, want gone %v", p, err == nil, p == tc.gone)
 				}

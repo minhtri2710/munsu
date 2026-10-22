@@ -124,7 +124,7 @@ func (w *watcher) route(t *task.Task) {
 // and never touched (§8 Containment).
 func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	own := w.seatPath(t, from)
-	if err := store.Inside(filepath.Dir(p), own); err != nil {
+	if _, err := store.Inside(filepath.Dir(p), own); err != nil {
 		w.once("message "+p, fmt.Sprintf("message %s refused: %v", p, err))
 		return
 	}
