@@ -188,7 +188,8 @@ plus that path. Verdict and synthesis bodies, including a scout's report, take t
 and cap, and reach the lead through the `decide` or `council` notice. A body over the cap
 refuses `done` with a message to shorten it or attach a file (words: pending Human approval
 of this spec).
-- A sha equal to the current round's is a duplicate.
+- A hand-in seat's sha equal to the current round's is a duplicate. A worker's hand-in is
+  always checked and reported, since a direct worker's sha is the primary's HEAD.
 - A writer's hand-in notifies the seat it reports to, unless it is the hand-in seat.
 - For the hand-in seat, the watcher:
   1. checks the sha is the tip of the seat's branch (§4 Branches) in the primary, importing it
@@ -248,9 +249,11 @@ the branch tip at merge time.
   there, and `restart` and `--fresh` never reset it. When the primary is dirty, stop prints
   that the uncommitted changes stay for the Human. With `--discard` it prints
   "commits <base sha>..<tip> stay on <branch>; undo by hand (git revert)" when there are any.
-  Last, it runs `git switch <home>` in the primary, where home is the project's `base:`
-  (default `main`), only when the task branch is not home, the primary is still on the task
-  branch, and `git status --porcelain` is empty. Otherwise, or when the switch fails, it does
+  Last, it runs `git switch --no-overwrite-ignore <home>` in the primary, where home is the
+  project's `base:` (default `main`), only when the task branch is not home, the primary is
+  still on the task branch, and `git status --porcelain` is empty; the flag makes the switch
+  fail rather than overwrite an ignored file that home tracks. Otherwise, or when the switch
+  fails, it does
   not switch, finishes the stop, and prints why plus `git -C <primary> switch <home>`. It never
   merges, forces, stashes, resets or rewrites history (words: §12, "Duyệt (Recommended)",
   "Đúng, chỉ chuyển nhánh (Recommended)").

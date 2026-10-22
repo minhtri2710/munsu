@@ -455,13 +455,38 @@ func TestHandinRefusals(t *testing.T) {
 			os.RemoveAll(f.seat("tr", "helper-1").Tree.Path)
 			return "helper-1"
 		}, "refused: hand-in *does not appear to be a git repository); commit, then run munsu done again"},
-		{"worker sha is the round's", func(f *fixture) string {
+		{"hand-in seat sha is the round's", func(f *fixture) string {
+			sha := f.handIn("t1")
+			if tk, err := task.Load(f.e, "t1"); err != nil {
+				f.t.Fatal(err)
+			} else if _, err := tk.OpenRound(f.e, sha); err != nil {
+				f.t.Fatal(err)
+			}
+			return "soldier-1"
+		}, "duplicate"},
+		{"worker in the primary at the round's sha", func(f *fixture) string {
+			os.WriteFile(f.e.Home.Path("layouts", "dtrio.yaml"), []byte(strings.Replace(trio, "reports_to: soldier, prompt: soldier.md, worktree: clone", "prompt: soldier.md", 1)), 0o600)
+			f.e.Config.Defaults.Worktree = ""
+			f.start("tr", "dtrio")
+			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
+			f.asSeat("tr", "soldier-1", "add", "b.txt")
+			f.asSeat("tr", "soldier-1", "commit", "-q", "-m", "b")
+			if err := task.Done(f.seatEnv("tr", "soldier-1"), "", []byte("x")); err != nil {
+				f.t.Fatal(err)
+			}
+			f.w.files()
+			if err := task.Done(f.seatEnv("tr", "helper-1"), "", []byte("x")); err != nil {
+				f.t.Fatal(err)
+			}
+			return "helper-1"
+		}, "ok"},
+		{"worker clone at the round's sha, not its tip", func(f *fixture) string {
 			f.start("tr", "trio")
 			sha := f.handInAs("tr", "soldier-1")
 			f.w.files()
 			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
 			return "helper-1"
-		}, "duplicate"},
+		}, "refused: hand-in *is not the tip of munsu/tr-helper-1"},
 		{"worker with a new commit", func(f *fixture) string {
 			f.start("tr", "trio")
 			f.handInAs("tr", "soldier-1")
@@ -538,9 +563,13 @@ func TestHandinRefusals(t *testing.T) {
 				t.Fatalf("results %v, want %q; logs %v", rs, tc.result, f.logs)
 			}
 			if s == "soldier-1" {
-				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok") != (err == nil) {
+				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok" || tc.result == "duplicate") != (err == nil) {
 					t.Fatalf("round file %v", err)
 				}
+			}
+			if tc.result == "ok" && id == "tr" && !slices.ContainsFunc(f.inbox(id, "lead"), func(n string) bool { return strings.HasPrefix(n, "handin_tr_"+s+"_") }) &&
+				strings.Contains(tc.name, "primary") {
+				t.Fatalf("lead inbox %v", f.inbox(id, "lead"))
 			}
 			if refused := slices.ContainsFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, "refused_"+id+"_"+s+"_") }); refused != strings.HasPrefix(tc.result, "refused") {
 				t.Fatalf("seat inbox %v", f.inbox(id, s))

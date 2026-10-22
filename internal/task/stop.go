@@ -244,7 +244,7 @@ func (t *Task) leave(e Env, discard bool) {
 	case dirty != "":
 		why = errors.New("it has uncommitted changes")
 	default:
-		if _, why = g.Run(ctx, "switch", home); why == nil {
+		if _, why = g.Run(ctx, "switch", "--no-overwrite-ignore", home); why == nil {
 			return
 		}
 	}

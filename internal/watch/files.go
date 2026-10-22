@@ -248,11 +248,11 @@ func (w *watcher) handins(t *task.Task, s string) {
 			h.Result = w.conclude(t, s, "SYNTHESIS "+req)
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
-		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
-			h.Result = "duplicate"
 		} else if !r.HandIn {
 			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
 			continue
+		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+			h.Result = "duplicate"
 		} else {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue

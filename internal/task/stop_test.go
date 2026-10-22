@@ -444,6 +444,18 @@ func TestStopDirect(t *testing.T) {
 			return StopOpts{}
 		}, "other",
 			[]string{`the primary stays off main: it is on "other", not the task's branch feat; switch it with git -C %s switch main`}},
+		{"ignored file the home branch tracks", func(f *fixture) StopOpts {
+			git(f.t, f.primary, "switch", "-q", "main")
+			f.commit(f.primary, "cfg")
+			git(f.t, f.primary, "switch", "-q", "feat")
+			git(f.t, f.primary, "merge", "-q", "main")
+			git(f.t, f.primary, "rm", "-q", "--cached", "cfg")
+			os.WriteFile(filepath.Join(f.primary, ".gitignore"), []byte("cfg\n"), 0o644)
+			git(f.t, f.primary, "add", ".gitignore")
+			git(f.t, f.primary, "commit", "-q", "-m", "untrack cfg")
+			os.WriteFile(filepath.Join(f.primary, "cfg"), []byte("precious\n"), 0o644)
+			return StopOpts{}
+		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}},
 		{"config moved off direct after start", func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil},
 		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil},
 	} {
@@ -468,8 +480,15 @@ func TestStopDirect(t *testing.T) {
 			if tc.name == "discard with commits" {
 				warns = []string{"commits " + tk.BaseSha + ".." + tip + " " + warns[0]}
 			}
-			if !slices.Equal(f.warns, warns) {
+			// A "*" in a wanted warning stands for git's own error text.
+			if !slices.EqualFunc(f.warns, warns, func(got, w string) bool {
+				pre, suf, _ := strings.Cut(w, "*")
+				return strings.HasPrefix(got, pre) && strings.HasSuffix(got, suf)
+			}) {
 				t.Fatalf("warns %q, want %q", f.warns, warns)
+			}
+			if b, _ := os.ReadFile(filepath.Join(f.primary, "cfg")); tc.name == "ignored file the home branch tracks" && string(b) != "precious\n" {
+				t.Fatalf("cfg %q", b)
 			}
 			if _, err := os.Lstat(filepath.Join(f.primary, "b.txt")); tc.name == "uncommitted work" && err != nil {
 				t.Fatal(err)
