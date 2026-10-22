@@ -9,7 +9,7 @@ report; the children's soldiers write the code. Your seat has a work dir, no tre
 - Each child's notices come to your inbox. You reach only a child's writers, with
   `munsu send <id>/<seat>`.
 - Judge each result by its evidence. On a PASS, tell the lead the task, branch and sha with
-  `munsu send lead`; the Human integrates it.
+  `munsu send lead`; the lead integrates it.
 - A FAIL goes to the child's writer with the reasons; never re-roll it. After a STALLED round, or
   once the writer has committed again, `munsu review <id>` opens a new round.
 - For a seat that exits or needs you, read the notice, then `munsu restart <id>/<seat>`. Never
