@@ -60,7 +60,10 @@ func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 				continue
 			}
 			b, err := userPrompt(e.Home, u.File)
-			if err != nil {
+			switch {
+			case errors.Is(err, fs.ErrNotExist), errors.Is(err, store.ErrNotRegular):
+				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w", u.File, role, err)
+			case err != nil:
 				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w; fix it, then run munsu check", u.File, role, err)
 			}
 			p = fmt.Appendf(p, "\n## %s\n\n%s", u.File, b)
@@ -73,8 +76,20 @@ func userPrompt(h store.Home, file string) ([]byte, error) {
 	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
 		return nil, fmt.Errorf("%q is not a plain file name in %s", file, h.Path("prompts"))
 	}
-	return store.ReadNoFollow(h.Path("prompts", file), 1<<20)
+	b, err := store.ReadNoFollow(h.Path("prompts", file), 1<<20)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, noPrompt{file, h.Path("prompts")}
+	}
+	return b, err
 }
+
+type noPrompt struct{ file, dir string }
+
+func (e noPrompt) Error() string {
+	return e.file + " is not in " + e.dir + "/; add it there, or drop it from prompts with munsu config edit"
+}
+
+func (noPrompt) Is(target error) bool { return target == fs.ErrNotExist }
 
 // doneName splits a tasks/.done entry named <id>.<UTC seconds>.
 func doneName(name string) (id string, sec int64, ok bool) {

@@ -49,7 +49,7 @@ func Done(e Env, verdict string, body []byte) error {
 			return err
 		}
 		if h.Sha, err = e.Git(s.Tree.Path, nil).Run(context.Background(), "rev-parse", "--verify", "HEAD"); err != nil {
-			return err
+			return fmt.Errorf("cannot read the hand-in commit in your tree %s: %w; commit your work there, then run munsu done again; if it is not a git checkout, tell the lead with munsu send lead", s.Tree.Path, err)
 		}
 	}
 	return store.WriteYAML(t.seatDir(e.Seat, "rw", "done"), h)

@@ -35,6 +35,10 @@ var crashPoint = func() {}
 // WriteFile replaces path whole: CreateTemp in the same dir, fsync, then rename.
 func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &fs.PathError{Op: "write", Path: path, Err: pe.Err}
+	}
 	if err != nil {
 		return err
 	}
@@ -53,15 +57,52 @@ func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
 	return os.Rename(f.Name(), path)
 }
 
-func ReadNoFollow(path string, max int64) ([]byte, error) {
+// ErrNotRegular matches the refusal for a path that is a symbolic link or another non-regular file.
+var ErrNotRegular = errors.New("not a regular file")
+
+type notRegular struct {
+	path string
+	link bool
+}
+
+func (e notRegular) Error() string {
+	if e.link {
+		return e.path + " is a symbolic link, not a regular file; replace it with a regular file"
+	}
+	return e.path + " is not a regular file; replace it with a regular file"
+}
+
+func (notRegular) Is(target error) bool { return target == ErrNotRegular }
+
+func (e notRegular) Unwrap() error {
+	if e.link {
+		return syscall.ELOOP
+	}
+	return nil
+}
+
+// OpenNoFollow opens the regular file at path without following a link or blocking on a fifo.
+func OpenNoFollow(path string) (*os.File, error) {
 	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, notRegular{path, true}
+	}
+	if err != nil {
+		return nil, err
+	}
+	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
+		f.Close()
+		return nil, cmp.Or(err, error(notRegular{path, false}))
+	}
+	return f, nil
+}
+
+func ReadNoFollow(path string, max int64) ([]byte, error) {
+	f, err := OpenNoFollow(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	if fi, err := f.Stat(); err != nil || !fi.Mode().IsRegular() {
-		return nil, cmp.Or(err, fmt.Errorf("%s is not a regular file", path))
-	}
 	data, err := io.ReadAll(io.LimitReader(f, max+1))
 	if err != nil {
 		return nil, err
@@ -183,10 +224,10 @@ func DecodeYAML(data []byte, v any) error {
 // ReadYAML decodes the regular file at path, read without following links, into v.
 func ReadYAML(path string, max int64, v any) error {
 	data, err := ReadNoFollow(path, max)
-	if err == nil {
-		err = DecodeYAML(data, v)
-	}
 	if err != nil {
+		return err
+	}
+	if err := DecodeYAML(data, v); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil

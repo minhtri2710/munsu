@@ -93,12 +93,13 @@ const iso = "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard
 func TestEnableRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, plugin, manifest, project, refuse string
+		broken                                  bool
 		setup                                   func(e *env)
 	}{
-		{name: "exec outside the plugin dir refused", plugin: "a", manifest: "exec: ../b/run",
+		{name: "exec outside the plugin dir refused", broken: true, plugin: "a", manifest: "exec: ../b/run",
 			setup: func(e *env) { e.install("b") }, refuse: `exec "../b/run" is outside the plugin dir`},
-		{name: "absolute exec refused", plugin: "a", manifest: "exec: /bin/sh", refuse: "is outside the plugin dir"},
-		{name: "exec symlinked outside refused", plugin: "a", refuse: "is outside the plugin dir", setup: func(e *env) {
+		{name: "absolute exec refused", broken: true, plugin: "a", manifest: "exec: /bin/sh", refuse: "is outside the plugin dir"},
+		{name: "exec symlinked outside refused", broken: true, plugin: "a", refuse: "is outside the plugin dir", setup: func(e *env) {
 			e.install("b")
 			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
@@ -109,17 +110,17 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
 		{name: "plain plugin name allowed", plugin: "a"},
-		{name: "unknown manifest key refused", plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
+		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
-		{name: "exec in a symlink loop refused", plugin: "a", refuse: "too many links", setup: func(e *env) {
+		{name: "exec in a symlink loop refused", broken: true, plugin: "a", refuse: "too many links", setup: func(e *env) {
 			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
 			os.Symlink("run", e.file("a", "run"))
 		}},
-		{name: "non-regular exec refused", plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
-		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `unknown project "nope"`},
+		{name: "non-regular exec refused", broken: true, plugin: "a", manifest: "exec: .", refuse: "is not a regular file"},
+		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `no project "nope" in config.yaml; list them with munsu config show`},
 		{name: "known project allowed", plugin: "a", project: "p"},
-		{name: "core command collision refused", plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
-		{name: "dashboard command collision refused", plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
+		{name: "core command collision refused", broken: true, plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
+		{name: "dashboard command collision refused", broken: true, plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x`,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
@@ -133,7 +134,7 @@ func TestEnableRefusals(t *testing.T) {
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
 		{name: "global isolation plugin disabled where another is enabled allowed", plugin: "a", manifest: iso,
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p"); e.p.Disable("a", "p") }},
-		{name: "isolation without seat_probe refused", plugin: "a", manifest: "isolation: true\nhooks: [spawn_wrap]",
+		{name: "isolation without seat_probe refused", broken: true, plugin: "a", manifest: "isolation: true\nhooks: [spawn_wrap]",
 			refuse: "isolation plugin a does not implement seat_probe"},
 		{name: "isolation with seat_probe allowed", plugin: "a", manifest: iso},
 	} {
@@ -149,6 +150,9 @@ func TestEnableRefusals(t *testing.T) {
 			}
 			err := e.p.Enable(tc.plugin, tc.project)
 			contains(t, err, tc.refuse)
+			if errors.Is(err, ErrBroken) != tc.broken {
+				t.Fatalf("errors.Is(%v, ErrBroken) != %v", err, tc.broken)
+			}
 			_, pinned := e.c.Plugins.Pins[tc.plugin]
 			if active := slices.Contains(e.p.Active(tc.project), tc.plugin); pinned != (tc.refuse == "") || active != pinned {
 				t.Fatalf("pinned %v active %v after err %v", pinned, active, err)
@@ -525,7 +529,7 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	if err := e.p.Disable("a", ""); err != nil || slices.Contains(e.c.Plugins.Enabled, "a") || !slices.Equal(e.c.Plugins.Disabled, []string{"a"}) {
 		t.Fatalf("global disable: %+v %v", e.c.Plugins, err)
 	}
-	contains(t, e.p.Disable("a", "nope"), `unknown project "nope"`)
+	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
 	want := []Status{{"b", "", "enabled", ""}, {"a", "", "disabled", ""}, {"c", "p", "enabled", ""}, {"a", "p", "enabled", ""}, {"b", "p", "enabled", ""}, {"d", "q", "enabled", ""}}
 	if got := e.p.List(); !slices.Equal(got, want) {
 		t.Fatalf("list %+v", got)

@@ -242,6 +242,9 @@ func TestRefusals(t *testing.T) {
 		args             []string
 		refusal          string
 	}{
+		{"spawn request from a seat that is gone", "tmux", "soldier-9", []string{"spawn", "fix.login", "soldier"},
+			"MUNSU_TASK and MUNSU_SEAT name fix.login/soldier-9, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead"},
+		{"spawn request from a live seat", "tmux", "soldier-1", []string{"spawn", "fix.login", "soldier"}, ""},
 		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "munsu status runs inside a seat; read the seats' status with munsu ls"},
 		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, ""},
 		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101; give 0 to 100"},
@@ -268,7 +271,8 @@ func TestRefusals(t *testing.T) {
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
-		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, "open builtin/layouts/nope.yaml"},
+		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
+		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list`},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

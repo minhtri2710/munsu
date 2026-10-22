@@ -142,3 +142,63 @@ func TestHarnessVersionReason(t *testing.T) {
 		}
 	}
 }
+
+// TestAdminErrors: each refusal of layout show, harness show and plugin enable names what
+// failed and the next step, beside its nearest valid row. b1 to b6 are broken plugins.
+func TestAdminErrors(t *testing.T) {
+	const fix = "; fix it, then run munsu plugin enable "
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"layout show unknown", []string{"layout", "show", "nope"}, `no layout "nope" in $HOME/.munsu/layouts/ or the built-in layouts; list them with munsu layout list`},
+		{"layout show broken", []string{"layout", "show", "broken"}, "layout broken: yaml: line 1: did not find expected node content; fix it, then run munsu check"},
+		{"layout show known", []string{"layout", "show", "solo"}, ""},
+		{"harness show unknown", []string{"harness", "show", "nope"}, `unknown harness "nope"; list adapters with munsu harness list`},
+		{"harness show broken", []string{"harness", "show", "broken"}, "harness broken: yaml: unmarshal errors:\n  line 1: field colour not found in type harness.Adapter; fix it, then run munsu check"},
+		{"harness show known", []string{"harness", "show", "pi"}, ""},
+		{"enable without exec for a project", []string{"plugin", "enable", "b1", "--project", "app"}, "plugin b1: exec $HOME/.munsu/plugins/b1/run does not exist" + fix + "b1 --project app"},
+		{"enable with a bad manifest", []string{"plugin", "enable", "b2"}, "plugin b2 manifest: yaml: unmarshal errors:\n  line 1: field hook not found in type plugin.Manifest" + fix + "b2"},
+		{"enable with an exec outside", []string{"plugin", "enable", "b3"}, `plugin b3: exec "/bin/sh" is outside the plugin dir` + fix + "b3"},
+		{"enable with a dir as exec", []string{"plugin", "enable", "b4"}, "plugin b4: exec $HOME/.munsu/plugins/b4 is not a regular file" + fix + "b4"},
+		{"enable with a core command", []string{"plugin", "enable", "b5"}, `plugin b5 command "stop" collides with a core command` + fix + "b5"},
+		{"enable isolation without seat_probe", []string{"plugin", "enable", "b6"}, "isolation plugin b6 does not implement seat_probe" + fix + "b6"},
+		{"enable for an unknown project", []string{"plugin", "enable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
+		{"disable for an unknown project", []string{"plugin", "disable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
+		{"enable a sound plugin", []string{"plugin", "enable", "p1", "--project", "app"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.plugin(t)
+			munsu := filepath.Join(r.home, ".munsu")
+			write(t, filepath.Join(munsu, "config.yaml"), store.Config{Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			write(t, filepath.Join(munsu, "layouts", "broken.yaml"), []byte("roles: [\n"))
+			write(t, filepath.Join(munsu, "harnesses", "broken.yaml"), []byte("colour: red\n"))
+			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
+				"b5": "exec: run\ncommands: [stop]\n", "b6": "exec: run\nisolation: true\nhooks: [spawn_wrap]\n"} {
+				if name != "b1" {
+					write(t, filepath.Join(munsu, "plugins", name, "run"), []byte("#!/bin/sh\n"))
+				}
+				write(t, filepath.Join(munsu, "plugins", name, "plugin.yaml"), []byte(m+"name: "+name+"\nplatforms: [darwin, linux]\n"))
+			}
+			code := r.run(c.args...)
+			var got struct{ Error string }
+			if c.want != "" {
+				json.Unmarshal(r.err.Bytes(), &got)
+			}
+			resolved, err := filepath.EvalSymlinks(r.home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The plugin dir is resolved, so its paths carry the resolved home.
+			want := strings.ReplaceAll(c.want, "$HOME", r.home)
+			if strings.Contains(c.want, "/plugins/") {
+				want = strings.ReplaceAll(c.want, "$HOME", resolved)
+			}
+			if code != map[bool]int{true: 0, false: 1}[c.want == ""] || got.Error != want {
+				t.Errorf("exit %d, error %q, want %q\n%s", code, got.Error, want, r.err.String())
+			}
+		})
+	}
+}

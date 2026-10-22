@@ -2,6 +2,7 @@ package store
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,6 +11,21 @@ import (
 	"testing"
 	"time"
 )
+
+// TestWriteFileNamesTarget: a write into a missing dir names the file it writes, not its temp
+// file, and is still a missing-file error.
+func TestWriteFileNamesTarget(t *testing.T) {
+	dir := t.TempDir()
+	for _, c := range []struct{ path, want string }{
+		{filepath.Join(dir, "gone", "f"), "write " + filepath.Join(dir, "gone", "f") + ": no such file or directory"},
+		{filepath.Join(dir, "f"), ""},
+	} {
+		err := WriteFile(c.path, nil, 0o600)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || err.Error() != c.want || !errors.Is(err, fs.ErrNotExist)) {
+			t.Errorf("WriteFile(%s): %v, want %q", c.path, err, c.want)
+		}
+	}
+}
 
 func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	dir := t.TempDir()
@@ -59,9 +75,9 @@ func TestReadNoFollow(t *testing.T) {
 		max        int64
 		refuse     string
 	}{
-		{"symlink refused", link, 64, "too many levels of symbolic links"},
+		{"symlink refused", link, 64, link + " is a symbolic link, not a regular file; replace it with a regular file"},
 		{"regular file read", file, 64, ""},
-		{"fifo refused", fifo, 64, fifo + " is not a regular file"},
+		{"fifo refused", fifo, 64, fifo + " is not a regular file; replace it with a regular file"},
 		{"regular seat file read", done, 64, ""},
 		{"over cap refused", file, 3, "is over 3 bytes"},
 		{"at cap read", file, 4, ""},
@@ -343,5 +359,24 @@ func TestInside(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestReadYAMLNamesPathOnce: a read refusal already names its path; only a decode error gets
+// the path prefix.
+func TestReadYAMLNamesPathOnce(t *testing.T) {
+	dir := t.TempDir()
+	file, link := filepath.Join(dir, "f.yaml"), filepath.Join(dir, "link.yaml")
+	os.WriteFile(file, []byte("a: 1\n"), 0o600)
+	os.Symlink(file, link)
+	for _, c := range []struct{ path, want string }{
+		{link, link + " is a symbolic link, not a regular file; replace it with a regular file"},
+		{file, ""},
+	} {
+		var v map[string]int
+		err := ReadYAML(c.path, 64, &v)
+		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || err.Error() != c.want) {
+			t.Errorf("ReadYAML(%s): %v, want %q", c.path, err, c.want)
+		}
 	}
 }

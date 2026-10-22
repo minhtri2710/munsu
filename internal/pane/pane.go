@@ -77,8 +77,11 @@ func New(name, home string) (Host, error) {
 		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
 	}
 	bin, err := exec.LookPath(name)
+	if errors.Is(err, exec.ErrNotFound) {
+		return nil, fmt.Errorf("pane host %s is not installed; install it, or set host with munsu config edit", name)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("pane host %s is not installed: %w", name, err)
+		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
 	d := deps{execRun, Probe, os.Getenv}
 	if name == "tmux" {

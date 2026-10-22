@@ -172,7 +172,7 @@ func newFixture(t *testing.T) *fixture {
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
-			return nil, os.ErrNotExist
+			return nil, fmt.Errorf("pane host %s is not installed; install it, or set host with munsu config edit", name)
 		}
 		return f.host, nil
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }}
@@ -295,7 +295,7 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
-		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host missing"},
+		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit"},
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
 		{"provider clone", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", func(f *fixture) {
@@ -312,6 +312,8 @@ func TestStartRefusals(t *testing.T) {
 		{"no project", func(f *fixture) { f.project = "" }, "t1", "is not inside any project; run munsu init there or pass --project"},
 		{"unknown project", func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project`},
 		{"recorded project", func(f *fixture) { f.project = "p" }, "t1", ""},
+		{"recorded project whose path is gone", func(f *fixture) { os.Rename(f.primary, f.primary+".gone") }, "t1",
+			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
 		{"role prompt missing", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
 		}, "t1", "role reviewer prompt"},
@@ -340,6 +342,8 @@ func TestStartRefusals(t *testing.T) {
 		{"direct on a detached HEAD", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
 		{"direct on a branch", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
+		{"direct whose path is gone", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.Rename(f.primary, f.primary+".gone") }, "t1",
+			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
 		{"direct on an untracked file", func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
@@ -354,7 +358,7 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a git-worktree task", func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
-		}, "t1", "config.yaml prompts file rules.md for role reviewer: open"},
+		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit"},
 		{"prompts file present", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
@@ -372,6 +376,10 @@ func TestStartRefusals(t *testing.T) {
 					wantErr = ""
 				}
 				want(t, err, wantErr)
+				// The host's own refusal reaches the Human whole, with no prefix or second step.
+				if tc.name == "host missing" && err.Error() != wantErr {
+					t.Fatalf("err %q, want exactly %q", err, wantErr)
+				}
 				if tc.name == "task exists" {
 					return
 				}
@@ -509,17 +517,19 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 func TestExecSeatRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
-		probe func(path string)
+		setup func(f *fixture)
 		err   string
 	}{
-		{"watch.probe cannot be created", func(p string) { os.Mkdir(p, 0o700) }, "exec-seat refuses to run inside a fence: cannot create"},
-		{"watch.probe exists", func(p string) { os.WriteFile(p, nil, 0o600) }, ""},
+		{"watch.probe cannot be created", func(f *fixture) { os.Mkdir(f.e.Home.Path("watch.probe"), 0o700) }, "exec-seat refuses to run inside a fence: cannot create"},
+		{"watch.probe exists", func(f *fixture) { os.WriteFile(f.e.Home.Path("watch.probe"), nil, 0o600) }, ""},
+		{"harness command not installed", func(f *fixture) { os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")) },
+			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.mustStart("t1")
 			os.Remove(f.e.Home.Path("watch.probe"))
-			tc.probe(f.e.Home.Path("watch.probe"))
+			tc.setup(f)
 			delete(f.execs, "soldier-1")
 			err := ExecSeat(f.e, "t1", "soldier-1")
 			want(t, err, tc.err)
@@ -697,11 +707,19 @@ func TestResumeRefusals(t *testing.T) {
 			os.MkdirAll(filepath.Join(f.primary, ".git", "objects"), 0o755)
 		}, "tree failed adoption"},
 		{"intact tree", func(*fixture, *Task) {}, ""},
+		{"git-worktree tree, primary gone", func(f *fixture, _ *Task) { os.Rename(f.primary, f.primary+".gone") },
+			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit"},
+		{"direct tree, primary gone", func(f *fixture, _ *Task) { os.Rename(f.primary, f.primary+".gone") },
+			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
+		{"direct tree, primary intact", func(*fixture, *Task) {}, ""},
 		{"session dir with no session file", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"session dir with a session file", withSessionDir("fake", "s.jsonl"), ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if strings.HasPrefix(tc.name, "direct") {
+				f.e.Config.Defaults.Worktree = ""
+			}
 			tk := f.mustStart("t1")
 			tc.setup(f, tk)
 			f.host.state["t1/soldier-1"] = pane.Dead
@@ -719,15 +737,18 @@ func TestDone(t *testing.T) {
 	for _, tc := range []struct {
 		name, seat, verdict string
 		size                int
+		setup               func(tree string)
 		err                 string
 	}{
-		{"access none seat", "captain-1", "", 10, "seat captain-1 has access none, which refuses munsu done"},
-		{"outside a seat", "", "", 10, "munsu done runs inside a seat"},
-		{"body over 256 KiB", "soldier-1", "", maxBody + 1, "over the 256 KiB cap; shorten it, or write it to a file"},
-		{"body at the cap", "soldier-1", "", maxBody, ""},
-		{"reader without verdict", "reviewer-1.r1", "", 10, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
-		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, ""},
-		{"writer with verdict", "soldier-1", "PASS", 10, "a writer hands in with munsu done -m summary"},
+		{"access none seat", "captain-1", "", 10, nil, "seat captain-1 has access none, which refuses munsu done"},
+		{"outside a seat", "", "", 10, nil, "munsu done runs inside a seat"},
+		{"body over 256 KiB", "soldier-1", "", maxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
+		{"body at the cap", "soldier-1", "", maxBody, nil, ""},
+		{"writer tree without git", "soldier-1", "", 10, func(tree string) { os.Remove(filepath.Join(tree, ".git")) },
+			"HEAD: fatal: not a git repository (or any of the parent directories): .git; commit your work there, then run munsu done again"},
+		{"reader without verdict", "reviewer-1.r1", "", 10, nil, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
+		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, nil, ""},
+		{"writer with verdict", "soldier-1", "PASS", 10, nil, "a writer hands in with munsu done -m summary"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -737,6 +758,10 @@ func TestDone(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				s, _ := tk.seat(tc.seat)
+				tc.setup(s.Tree.Path)
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat

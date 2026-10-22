@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,7 +34,11 @@ func Status(e Env, text string, percent *int) error {
 	case len(text) > StatusCap:
 		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), StatusCap)
 	}
-	return store.WriteYAML(e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "status"), SeatStatus{text, percent})
+	err := store.WriteYAML(e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "status"), SeatStatus{text, percent})
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("seat %s/%s no longer exists, so there is no status to set; check the task with munsu ls", e.Task, e.Seat)
+	}
+	return err
 }
 
 // ReadStatus reads a seat's rw/status, which the seat may also write by hand: a file that does

@@ -89,7 +89,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+		return nil, err
 	}
 	seats := []string{o.Seat}
 	if o.Seat == "" {
@@ -366,6 +366,9 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 	if errors.As(err, new(store.RootError)) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
 	}
+	if errors.Is(err, worktree.ErrNoDir) {
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with munsu config edit", t.ID, name, err, t.Project)
+	}
 	if err != nil {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
 	}
@@ -443,7 +446,7 @@ func cwdFree(trees []string, again string) error {
 	for end := time.Now().Add(cwdWait); ; time.Sleep(100 * time.Millisecond) {
 		out, err := exec.Command("lsof", "-n", "-d", "cwd", "-Fpn").Output()
 		if err != nil && len(out) == 0 {
-			return fmt.Errorf("list process cwds: %w", err)
+			return stepped{fmt.Errorf("lsof could not list process cwds (%v), so no tree is proven free; install or fix lsof, then run %s again", err, again)}
 		}
 		var pid string
 		var hits []string
@@ -579,7 +582,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return fmt.Errorf("pane host missing: %w", err)
+		return err
 	}
 	if err := t.Kill(host, name); err != nil {
 		return err

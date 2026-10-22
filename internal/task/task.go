@@ -78,6 +78,14 @@ func (t *Task) primary(e Env) (string, error) {
 	return p, nil
 }
 
+// gone names the project whose configured path no longer exists, and the fix.
+func (t *Task) gone(e Env, err error) error {
+	if errors.Is(err, worktree.ErrNoDir) {
+		return fmt.Errorf("path %s of project %s does not exist; fix it with munsu config edit, then run the command again", e.Config.Projects[t.Project].Path, t.Project)
+	}
+	return err
+}
+
 func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.Roots()}
 }

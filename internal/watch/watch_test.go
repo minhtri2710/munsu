@@ -710,7 +710,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"non-UUID name", captain, "restart.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name without .yaml", captain, strings.TrimSuffix(name, ".yaml"), validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name", captain, name, validReq, "", false, nil, ""},
-		{"symlink", captain, name, validReq, "too many levels of symbolic links", true, nil, ""},
+		{"symlink", captain, name, validReq, name + " is a symbolic link, not a regular file; replace it with a regular file", true, nil, ""},
 		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
 		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
@@ -2222,8 +2222,10 @@ func TestChairSpawnFails(t *testing.T) {
 		{"pane spawn fails after seat.yaml", func(f *fixture) { f.host.fail = "t1/chair-1.r1" }, func(f *fixture) { f.host.fail = "" }, "spawn of t1/chair-1.r1 failed"},
 		{"pane host fails before seat.yaml", func(f *fixture) {
 			host = f.w.e.Host
-			f.w.e.Host = func(string) (pane.Host, error) { return nil, errors.New("down") }
-		}, func(f *fixture) { f.w.e.Host = host }, "pane host missing: down"},
+			f.w.e.Host = func(string) (pane.Host, error) {
+				return nil, errors.New("pane host tmux is not installed; install it, or set host with munsu config edit")
+			}
+		}, func(f *fixture) { f.w.e.Host = host }, "the chair did not start: pane host tmux is not installed; install it, or set host with munsu config edit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

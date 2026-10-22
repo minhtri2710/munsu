@@ -62,13 +62,13 @@ type Composer struct {
 // Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
 func Load(name, userDir string) (*Adapter, error) {
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
-		return nil, fmt.Errorf("unknown harness %q", name)
+		return nil, unknown(name)
 	}
 	data, err := os.ReadFile(filepath.Join(userDir, name+".yaml"))
 	if errors.Is(err, fs.ErrNotExist) {
 		data, err = builtin.ReadFile("builtin/" + name + ".yaml")
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("unknown harness %q", name)
+			return nil, unknown(name)
 		}
 	}
 	if err != nil {
@@ -92,6 +92,17 @@ func Load(name, userDir string) (*Adapter, error) {
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")
 	return a, nil
 }
+
+// ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.
+var ErrNoHarness = errors.New("no such harness")
+
+type unknown string
+
+func (u unknown) Error() string {
+	return fmt.Sprintf("unknown harness %q; list adapters with munsu harness list", string(u))
+}
+
+func (unknown) Is(target error) bool { return target == ErrNoHarness }
 
 // Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets go.
 type Spawn struct {

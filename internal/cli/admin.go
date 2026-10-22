@@ -72,8 +72,11 @@ func (a *app) layoutCmd() *cobra.Command {
 		}},
 		&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			l, err := layout.Load(as[0], dir())
+			if errors.Is(err, layout.ErrNoLayout) {
+				return err
+			}
 			if err != nil {
-				return fmt.Errorf("%w; list layouts with munsu layout list", err)
+				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
 			return a.show(l)
 		}})
@@ -158,8 +161,11 @@ func (a *app) harnessCmd() *cobra.Command {
 		}},
 		&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			ad, err := harness.Load(as[0], dir())
+			if errors.Is(err, harness.ErrNoHarness) {
+				return err
+			}
 			if err != nil {
-				return fmt.Errorf("%w; list adapters with munsu harness list", err)
+				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
 			rows, err := passes(as[0])
 			if err != nil {
@@ -263,8 +269,13 @@ func (a *app) pluginCmd() *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			n := plugin.Strip(as[0])
 			if err := f(a.e.Plugins, as[0], project); err != nil {
-				if use == "enable" && errors.Is(err, plugin.ErrNotInstalled) {
-					return fmt.Errorf("%w; install it there, then run munsu plugin enable %s%s", err, n, map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""])
+				again := "munsu plugin enable " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]
+				switch {
+				case use != "enable":
+				case errors.Is(err, plugin.ErrNotInstalled):
+					return fmt.Errorf("%w; install it there, then run %s", err, again)
+				case errors.Is(err, plugin.ErrBroken):
+					return fmt.Errorf("%w; fix it, then run %s", err, again)
 				}
 				return err
 			}

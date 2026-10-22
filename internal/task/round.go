@@ -81,9 +81,10 @@ func (t *Task) Tip(e Env, seat string) (string, error) {
 		}
 	}
 	if err != nil {
-		return "", err
+		return "", t.gone(e, err)
 	}
-	return g.Run(ctx, "rev-parse", "--verify", ref)
+	sha, err := g.Run(ctx, "rev-parse", "--verify", ref)
+	return sha, t.gone(e, err)
 }
 
 // Identity is the committer name and email every writer seat commits with (§6).
@@ -129,7 +130,7 @@ func (t *Task) convene(e Env) error {
 func (t *Task) OpenChair(e Env) error {
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return fmt.Errorf("pane host missing: %w", err)
+		return err
 	}
 	return t.spawn(e, host, t.Layout.ChairSeat(), false)
 }
@@ -140,7 +141,7 @@ func (t *Task) OpenChair(e Env) error {
 func (t *Task) OpenRound(e Env, sha string) (int, error) {
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return 0, fmt.Errorf("pane host missing: %w", err)
+		return 0, err
 	}
 	rs, err := t.Rounds()
 	if err != nil {

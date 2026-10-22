@@ -70,7 +70,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+		return nil, err
 	}
 	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
 		return nil, err
@@ -83,11 +83,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
-			return nil, err
+			return nil, t.gone(e, err)
 		}
 	}
 	if t.BaseSha, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
-		return nil, err
+		return nil, t.gone(e, err)
 	}
 	if out, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*"); err != nil {
 		return nil, err
@@ -233,7 +233,7 @@ func resume(e Env, id string) (*Task, error) {
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
-		return nil, fmt.Errorf("pane host missing: %w", err)
+		return nil, err
 	}
 	if t.Parent == "" {
 		if t.Lead, err = adopt(host); err != nil {
@@ -374,7 +374,9 @@ func (t *Task) primaryFree(e Env) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var err error
-	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); err != nil {
+	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
+		return t.gone(e, err)
+	} else if err != nil {
 		return fmt.Errorf("the primary %s has a detached HEAD, so a direct task has no branch to work on; check out one with git -C %s switch <branch>, then run munsu start again", proj.Path, proj.Path)
 	}
 	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {

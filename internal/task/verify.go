@@ -81,7 +81,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	}
 	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
 	if err != nil {
-		return nil, fmt.Errorf("pane host missing: %w; install it or set host in config.yaml", err)
+		return nil, err
 	}
 	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
@@ -386,7 +386,9 @@ func Needs(e Env, h string) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
 		l, err := layout.Load(cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
-		if err != nil {
+		if errors.Is(err, layout.ErrNoLayout) {
+			return nil, fmt.Errorf("project %s: %w", p, err)
+		} else if err != nil {
 			return nil, fmt.Errorf("project %s: %w; fix it, then run munsu check", p, err)
 		}
 		l.AddChair()
