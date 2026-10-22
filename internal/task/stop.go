@@ -282,8 +282,18 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 }
 
 // teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,
-// which a refusal tells the Human to run again.
+// which a refusal tells the Human to run again. Every path it deletes or runs git on is
+// proven first, so a refusal stops and deletes nothing.
 func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string) error {
+	primary, err := t.primary(e)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		if err := t.owned(e, name, ss[name]); err != nil {
+			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+		}
+	}
 	var trees []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		if err := t.Kill(host, name); err != nil {
@@ -298,14 +308,10 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 		return err
 	}
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
-	g := e.Git(proj.Path, proj.CacheEnv)
+	g := e.Git(primary, proj.CacheEnv)
 	for name, s := range ss {
 		if _, err := os.Lstat(s.Tree.Path); s.Tree.Path != "" && err == nil {
-			_, p, err := t.provider(e, s.Provider, name)
-			if err == nil {
-				err = p.Release(ctx, s.Tree)
-			}
-			if err != nil {
+			if err := t.release(e, name, s); err != nil {
 				return err
 			}
 		}
@@ -315,14 +321,78 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 				return err
 			}
 		}
-		if filepath.Dir(s.Tmp) == e.Home.Path("t") {
-			os.RemoveAll(s.Tmp)
+		if s.Tmp != "" {
+			store.RemoveAll(e.Home.Path("t"), s.Tmp)
 		}
-		os.RemoveAll(e.Home.Path("cache", t.ID, name))
+		store.RemoveAll(e.Home.Path("cache"), e.Home.Path("cache", t.ID, name))
 	}
 	os.Remove(e.Home.Path("cache", t.ID))
 	os.Remove(t.treesDir(e))
 	return nil
+}
+
+// owned proves that what seat.yaml records for seat name lies where munsu put it before
+// munsu deletes it or runs git on it (§8 Containment): a tree inside the task's trees dir,
+// whose git-worktree common dir is the primary's; the branch munsu/<id>-<seat>; a TMPDIR
+// inside t/; and the seat's cache inside cache/. A missing path has nothing to prove.
+func (t *Task) owned(e Env, name string, s *Seat) error {
+	prove := func(p, root string) error {
+		if err := store.Inside(p, root); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	var err error
+	if s.Tree.Path != "" && s.Provider != "direct" {
+		err = prove(s.Tree.Path, t.treesDir(e))
+		if role, _, _ := t.role(name); err == nil && cmp.Or(s.Provider, t.defaultProvider(e, role)) == "git-worktree" {
+			err = t.primaryGitDir(e, s.Tree.CommonDir)
+		}
+	}
+	if b := "munsu/" + t.ID + "-" + name; err == nil && s.Branch != "" && s.Provider != "direct" && s.Branch != b {
+		err = fmt.Errorf("branch %s is not the seat's branch %s", s.Branch, b)
+	}
+	if err == nil && s.Tmp != "" {
+		err = prove(s.Tmp, e.Home.Path("t"))
+	}
+	if err == nil {
+		err = prove(e.Home.Path("cache", t.ID, name), e.Home.Path("cache"))
+	}
+	if err != nil {
+		return fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
+	}
+	return nil
+}
+
+// primaryGitDir refuses a git-worktree common dir other than the primary's, where git
+// worktree remove runs.
+func (t *Task) primaryGitDir(e Env, dir string) error {
+	primary, err := t.primary(e)
+	var want string
+	if err == nil {
+		want, err = e.Git(primary, nil).Run(context.Background(), "rev-parse", "--path-format=absolute", "--git-common-dir")
+	}
+	a, aerr := filepath.EvalSymlinks(dir)
+	b, berr := filepath.EvalSymlinks(want)
+	if err = cmp.Or(err, aerr, berr); err != nil {
+		return fmt.Errorf("git dir %s cannot be checked against the primary's: %w", dir, err)
+	}
+	if a != b {
+		return fmt.Errorf("git dir %s is not the primary's %s", dir, want)
+	}
+	return nil
+}
+
+// release proves the seat's paths, then hands its tree back to its provider.
+func (t *Task) release(e Env, name string, s *Seat) error {
+	_, p, err := t.provider(e, s.Provider, name)
+	if err == nil {
+		err = t.owned(e, name, s)
+	}
+	if err == nil {
+		err = p.Release(context.Background(), s.Tree)
+	}
+	return err
 }
 
 // stepped is a refusal that already names the Human's next command.

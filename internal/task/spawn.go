@@ -305,7 +305,17 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	}
 	s.Provider = prov
 	if r.Access == "write" && s.Tree.Path != "" {
-		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, s.Tree.Path); err != nil {
+		// A direct tree is the primary, whatever seat.yaml says; any other is proven first.
+		path := s.Tree.Path
+		if prov == "direct" {
+			path, err = t.primary(e)
+		} else {
+			err = t.owned(e, name, s)
+		}
+		if err != nil {
+			return err
+		}
+		if s.Tree, err = worktree.Adopt(ctx, e.Git("", proj.CacheEnv), p, path); err != nil {
 			return fmt.Errorf("seat %s/%s tree failed adoption: %w", t.ID, name, err)
 		}
 		return clearLocks(s.Tree.GitDir)
@@ -319,7 +329,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {
-			if err := p.Release(ctx, s.Tree); err != nil {
+			if err := t.release(e, name, s); err != nil {
 				return err
 			}
 		}
@@ -342,6 +352,11 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	}
 	if s.Tree, err = p.Acquire(ctx, spec); err != nil {
 		return err
+	}
+	if prov != "direct" {
+		if err := store.Inside(s.Tree.Path, t.treesDir(e)); err != nil {
+			return fmt.Errorf("seat %s/%s: worktree provider %s returned a tree munsu cannot release: %w; nothing recorded; remove that tree by hand, and have %s place it at %s", t.ID, name, prov, err, prov, dest)
+		}
 	}
 	return store.WriteYAML(t.seatDir(name, "seat.yaml"), s)
 }

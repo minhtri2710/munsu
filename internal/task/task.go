@@ -65,6 +65,19 @@ func (t *Task) treesDir(e Env) string {
 	return e.Home.Path("trees", t.ID)
 }
 
+// primary is the repo munsu runs git in for t: the configured primary, or for a harness
+// verify the scratch repo, which must be a real dir inside the verify dir.
+func (t *Task) primary(e Env) (string, error) {
+	p := e.Config.Projects[t.Project].Path
+	if !verifyRE.MatchString(t.ID) {
+		return p, nil
+	}
+	if err := store.Inside(p, filepath.Dir(t.dir)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return "", fmt.Errorf("the verify repo %w", err)
+	}
+	return p, nil
+}
+
 func (e Env) Git(dir string, strip []string) worktree.Git {
 	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.Roots()}
 }

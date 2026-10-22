@@ -181,9 +181,4 @@ func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	return c.Inspect(ctx, s.Dest)
 }
 
-func (c clone) Release(ctx context.Context, t Tree) error {
-	if !filepath.IsAbs(t.Path) {
-		return fmt.Errorf("clone release: %q is not an absolute path", t.Path)
-	}
-	return os.RemoveAll(t.Path)
-}
+func (clone) Release(_ context.Context, t Tree) error { return os.RemoveAll(t.Path) }

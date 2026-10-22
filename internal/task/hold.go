@@ -47,7 +47,7 @@ func Release(e Env, addr string) (int, error) {
 		if err != nil {
 			break
 		}
-		if err = os.Rename(t.seatDir(seat, "held", d.Name()), t.seatDir(seat, "released", d.Name())); err == nil {
+		if err = store.Rename(t.seatDir(seat), t.seatDir(seat, "held", d.Name()), t.seatDir(seat, "released", d.Name())); err == nil {
 			n++
 		}
 	}
