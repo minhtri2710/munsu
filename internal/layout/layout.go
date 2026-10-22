@@ -41,6 +41,7 @@ type Role struct {
 	CanStart      bool     `yaml:"can_start"`
 	CanManage     []string `yaml:"can_manage"`
 	Args          []string
+	Model, Effort string
 	Worktree      string
 	ProjectConfig bool `yaml:"project_config"`
 	Fence         string
@@ -83,6 +84,7 @@ const (
 var (
 	roleRE   = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
 	seatRE   = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
+	tokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu", Chair}
 	verbs    = []string{"review", "restart", "stop"}
 )
@@ -132,6 +134,7 @@ type Facts interface {
 	Verified(harness string) bool
 	Isolates(harness string) bool
 	CoreProvider(name string) bool
+	Takes(harness, key string) bool
 }
 
 // Validate applies §4 Validation and reports every violation.
@@ -193,6 +196,16 @@ func (l *Layout) Validate(f Facts) error {
 			}
 			if (r.Access == "read" || r.Access == "none") && !f.Isolates(h) {
 				bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
+			}
+		}
+		for _, o := range [][2]string{{"model", r.Model}, {"effort", r.Effort}} {
+			if o[1] != "" && !tokenRE.MatchString(o[1]) {
+				bad("role %s: %s %q must match %s", name, o[0], o[1], tokenRE)
+			}
+			for _, h := range r.Harness {
+				if o[1] != "" && !f.Takes(h, o[0]) {
+					bad("role %s: harness %s has no %s key; drop %s or pick a harness that has one", name, h, o[0], o[0])
+				}
 			}
 		}
 		if l.cycles(name) {

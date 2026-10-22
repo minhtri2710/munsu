@@ -23,7 +23,7 @@ var builtin embed.FS
 
 // Codes is the closed set of attention codes (§7).
 var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
-	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable"}
+	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit"}
 
 type Adapter struct {
 	Name          string
@@ -37,6 +37,7 @@ type Adapter struct {
 	DenyTools     []string `yaml:"deny_tools"`
 	Isolate       Isolate
 	Args          []string
+	Model, Effort []string
 	PromptArg     []string          `yaml:"prompt_arg"`
 	EnvVars       map[string]string `yaml:"env"`
 	EnvPass       []string          `yaml:"env_pass"`
@@ -95,6 +96,7 @@ func Load(name, userDir string) (*Adapter, error) {
 // Spawn is one seat launch. CfgDir is the seat's cfg/ dir, where assets go.
 type Spawn struct {
 	Session, Cwd, Prompt, CfgDir string
+	Model, Effort                string
 	Resume, Isolate              bool
 	RoleArgs                     []string
 }
@@ -121,7 +123,7 @@ func (x *expander) expand(tmpl string) string {
 }
 
 func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
-	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt}
+	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
 	if v, ok := plain[kind]; ok && !hasArg {
 		if v == "" {
 			return "", errors.New("no value")
@@ -154,7 +156,7 @@ func (x *expander) all(tmpls []string) []string {
 }
 
 // Argv builds the §7 order: command, session flags, approval, deny_tools, isolate.argv,
-// args, the role's args, prompt_arg. Role args are taken literally.
+// args, the role's model and effort, the role's args, prompt_arg. Role args are taken literally.
 func (a *Adapter) Argv(s Spawn) ([]string, error) {
 	x := &expander{a: a, s: s}
 	return x.argv(), x.err
@@ -170,9 +172,26 @@ func (x *expander) argv() []string {
 	if x.s.Isolate {
 		iso = a.Isolate.Argv
 	}
-	out := x.all(slices.Concat(a.Command, session, a.Approval, a.DenyTools, iso, a.Args))
+	out := x.all(slices.Concat(a.Command, session, a.Approval, a.DenyTools, iso, a.Args,
+		x.role("model", x.s.Model, a.Model), x.role("effort", x.s.Effort, a.Effort)))
 	out = append(out, x.s.RoleArgs...)
 	return append(out, x.all(a.PromptArg)...)
+}
+
+// role is the adapter key a role's model or effort fills, and refuses one the adapter lacks.
+func (x *expander) role(key, val string, tmpl []string) []string {
+	if val == "" {
+		return nil
+	}
+	if len(tmpl) == 0 && x.err == nil {
+		x.err = fmt.Errorf("role sets %s, which harness %s has no key for", key, x.a.Name)
+	}
+	return tmpl
+}
+
+// Takes reports whether the adapter has a key for the role key model or effort.
+func (a *Adapter) Takes(key string) bool {
+	return key == "model" && len(a.Model) > 0 || key == "effort" && len(a.Effort) > 0
 }
 
 // Env returns the adapter's env, env_pass from this process, and isolate env.
@@ -221,16 +240,15 @@ func anyMarker(lines, markers []string) bool {
 }
 
 // Window is open through the first poll that sees a hook state, ready match or ack, and at exit (§7).
-type Window struct{ Hooked, Ready, Acked, Exited bool }
+// Ended is a turn's end as the seat's latest hook state; usage_limit matches only then, in or
+// past the window, so a resumed seat's redrawn history never matches before its first turn ends.
+type Window struct{ Hooked, Ready, Acked, Exited, Ended bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
 
 func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
-	if !w.open() {
-		return "", false
-	}
 	for _, code := range Codes {
-		if anyMarker(screen, a.Markers[code]) {
+		if (code == "usage_limit" && w.Ended || code != "usage_limit" && w.open()) && anyMarker(screen, a.Markers[code]) {
 			return code, true
 		}
 	}
@@ -260,19 +278,32 @@ const (
 	Idle
 )
 
-// ParseBusy reads rw/busy, "gen=<n> state=busy|idle". A foreign gen or bad data is Unknown.
+// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn,
+// and failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
 func ParseBusy(data []byte, gen int) Busy {
-	f := strings.Fields(string(data))
-	if len(f) != 2 || f[0] != "gen="+strconv.Itoa(gen) {
-		return Unknown
-	}
-	switch f[1] {
-	case "state=busy":
+	switch state(data, gen) {
+	case "busy":
 		return Working
-	case "state=idle":
+	case "idle", "done":
 		return Idle
 	}
 	return Unknown
+}
+
+// Ended reports a turn's end, done or failed, as generation gen's latest hook state.
+func Ended(data []byte, gen int) bool {
+	s := state(data, gen)
+	return s == "done" || s == "failed"
+}
+
+func state(data []byte, gen int) string {
+	f := strings.Fields(string(data))
+	if len(f) == 2 && f[0] == "gen="+strconv.Itoa(gen) {
+		if s, ok := strings.CutPrefix(f[1], "state="); ok {
+			return s
+		}
+	}
+	return ""
 }
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)

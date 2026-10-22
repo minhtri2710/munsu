@@ -396,6 +396,11 @@ func isolates(e Env, h string) bool {
 	return err == nil && len(a.Isolate.Argv) > 0
 }
 
+func (f facts) Takes(h, key string) bool {
+	a, err := harness.Load(h, f.e.Home.Path("harnesses"))
+	return err == nil && a.Takes(key)
+}
+
 func (facts) CoreProvider(name string) bool {
 	_, ok := worktree.Core(name, worktree.Git{})
 	return ok

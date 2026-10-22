@@ -95,7 +95,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 
 	// One role per provider and level among the roles that list h, each with one seat of h.
 	// An access none role is verified as a writer, which gets a tree of the same provider.
-	// The chair comes last, so a role of its pair runs with that role's args in its stead.
+	// The chair comes last, so a role of its pair runs with that role's args, model and effort in its stead.
 	roles, pairs := map[string]layout.Role{}, map[string][2]string{}
 	for _, name := range append(slices.DeleteFunc(slices.Sorted(maps.Keys(l.Roles)), func(n string) bool { return n == layout.Chair }), layout.Chair) {
 		r, p := l.Roles[name], [2]string{t.defaultProvider(e, name), t.level(e, name)}
@@ -104,7 +104,8 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 			if access == "none" {
 				access = "write"
 			}
-			roles[name], pairs[name] = layout.Role{Harness: layout.Names{h}, Count: 1, Access: access, Args: r.Args, Worktree: r.Worktree, Fence: r.Fence}, p
+			roles[name], pairs[name] = layout.Role{Harness: layout.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
+				Worktree: r.Worktree, Fence: r.Fence}, p
 		}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}

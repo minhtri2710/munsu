@@ -352,7 +352,8 @@ func clearLocks(gitDir string) error {
 func (t *Task) harnessSpawn(name string, s *Seat) harness.Spawn {
 	_, r, _ := t.role(name)
 	return harness.Spawn{Session: s.Session, Cwd: cmp.Or(s.Tree.Path, t.seatDir(name, "work")), Prompt: s.Prompt,
-		CfgDir: t.seatDir(name, "cfg"), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args}
+		CfgDir: t.seatDir(name, "cfg"), Resume: s.Resume, Isolate: r.Access != "write" || !r.ProjectConfig, RoleArgs: r.Args,
+		Model: r.Model, Effort: r.Effort}
 }
 
 // resumeErr names the seat in a resume refusal and gives the fresh restart.

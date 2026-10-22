@@ -8,5 +8,10 @@ isolate:
   argv: [--no-approve, --no-mcp]
   plant: "{asset:pi-plant/}"
 args: [-e, "{asset:pi-busy.ts}"]
+model: [--model, "{model}"]
+effort: [--thinking, "{effort}"]
 prompt_arg: [--, "{prompt}"]
 composer: {border: "", pending: []}
+attention:
+  usage_limit: ["You have hit your ChatGPT usage limit", "You've reached your ChatGPT workspace's usage limit",
+                "subscription_sharing_usage_limit_exceeded", "insufficient_quota"]
