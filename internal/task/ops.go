@@ -1,0 +1,328 @@
+package task
+
+import (
+	"errors"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+// loadAvg reads the 1-minute load average: /proc/loadavg on linux, vm.loadavg on darwin.
+var loadAvg = func() (float64, error) {
+	var b []byte
+	var err error
+	if runtime.GOOS == "linux" {
+		b, err = os.ReadFile("/proc/loadavg")
+	} else {
+		b, err = exec.Command("sysctl", "-n", "vm.loadavg").Output()
+	}
+	if err != nil {
+		return 0, err
+	}
+	return strconv.ParseFloat(append(strings.Fields(strings.TrimLeft(string(b), "{ ")), "")[0], 64)
+}
+
+// headroom is the host_busy refusal (§3 Start): with max_load set, new work waits while the
+// load per CPU is over it or cannot be read.
+func (e Env) headroom(next string) error {
+	if e.Config.MaxLoad == 0 {
+		return nil
+	}
+	l, err := loadAvg()
+	if err != nil {
+		return fmt.Errorf("host_busy: the load average is unreadable (%v) and max_load is %g; fix it or unset max_load in config.yaml, then run %s", err, e.Config.MaxLoad, next)
+	}
+	if per := l / float64(runtime.NumCPU()); per > e.Config.MaxLoad {
+		return fmt.Errorf("host_busy: load %.2f per CPU is over max_load %g; wait for the host to quiet down, then run %s", per, e.Config.MaxLoad, next)
+	}
+	return nil
+}
+
+// rolePrompt appends to p each config prompts file that names role (§3 Start).
+func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
+	for _, u := range e.Config.Prompts {
+		for _, r := range u.Roles {
+			if r != role {
+				continue
+			}
+			b, err := userPrompt(e.Home, u.File)
+			if err != nil {
+				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w; fix it, then run munsu check", u.File, role, err)
+			}
+			p = fmt.Appendf(p, "\n## %s\n\n%s", u.File, b)
+		}
+	}
+	return p, nil
+}
+
+func userPrompt(h store.Home, file string) ([]byte, error) {
+	if file != filepath.Base(file) || strings.HasPrefix(file, ".") {
+		return nil, fmt.Errorf("%q is not a plain file name in %s", file, h.Path("prompts"))
+	}
+	return store.ReadNoFollow(h.Path("prompts", file), 1<<20)
+}
+
+// doneName splits a tasks/.done entry named <id>.<UTC seconds>.
+func doneName(name string) (id string, sec int64, ok bool) {
+	i := strings.LastIndex(name, ".")
+	if i < 0 || strings.Trim(name[i+1:], "0123456789") != "" {
+		return "", 0, false
+	}
+	sec, err := strconv.ParseInt(name[i+1:], 10, 64)
+	return name[:i], sec, err == nil && checkID(name[:i]) == nil
+}
+
+// GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending
+// apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
+// and links, and returns what it removed; dry removes nothing.
+func GC(e Env, older time.Duration, dry bool) ([]string, error) {
+	if older < 0 {
+		return nil, fmt.Errorf("--older %s is negative; pass a duration such as 720h", older)
+	}
+	dir := e.Home.Path("tasks", ".done")
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	var gone []string
+	for _, d := range ents {
+		id, sec, ok := doneName(d.Name())
+		p, t := filepath.Join(dir, d.Name()), Task{}
+		if !ok || !d.IsDir() || !time.Unix(sec, 0).Before(time.Now().Add(-older)) ||
+			store.ReadYAML(filepath.Join(p, "task.yaml"), 1<<20, &t) != nil || t.ID != id {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(p, "pending-apply.yaml")); !errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if !dry {
+			if err := os.RemoveAll(p); err != nil {
+				return gone, err
+			}
+		}
+		gone = append(gone, d.Name())
+	}
+	return gone, err
+}
+
+// CheckFiles validates every user file in the home offline: config.yaml and its prompts entries,
+// user layouts with their prompt files and harnesses, adapter files, verified.yaml and plugin
+// manifests. It runs no harness, host or plugin (§10 check).
+func CheckFiles(h store.Home) (errs, warns []string) {
+	bad := func(at string, err error) {
+		for _, l := range strings.Split(err.Error(), "\n") {
+			errs = append(errs, at+": "+l)
+		}
+	}
+	c, err := store.LoadConfig(h)
+	if err != nil {
+		bad(h.Path("config.yaml"), err)
+		c = &store.Config{}
+	}
+	v, err := harness.LoadVerified(h)
+	if err != nil {
+		bad(h.Path("verified.yaml"), err)
+		v = &harness.Verified{}
+	}
+	e, ldir, hdir := Env{Home: h, Config: c}, h.Path("layouts"), h.Path("harnesses")
+	roles, harnesses := map[string]bool{}, map[string]bool{}
+	for _, n := range layout.List(ldir) {
+		path := filepath.Join(ldir, n+".yaml")
+		_, uerr := os.Lstat(path)
+		l, err := layout.Load(n, ldir)
+		if err == nil && uerr == nil {
+			err = l.Validate(facts{e})
+		}
+		if err != nil && uerr == nil {
+			bad(path, err)
+		}
+		if l == nil {
+			continue
+		}
+		l.AddChair()
+		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+			roles[rn] = true
+			if uerr != nil {
+				continue
+			}
+			if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
+				bad(path, fmt.Errorf("role %s prompt: %w", rn, err))
+			}
+			for _, hn := range l.Roles[rn].Harness {
+				harnesses[hn] = true
+			}
+		}
+	}
+	files, _ := filepath.Glob(filepath.Join(hdir, "*.yaml"))
+	for _, f := range files {
+		harnesses[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
+	}
+	for _, n := range slices.Sorted(maps.Keys(harnesses)) {
+		if _, err := harness.Load(n, hdir); err != nil {
+			bad(hdir, err)
+		} else if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }) {
+			warns = append(warns, fmt.Sprintf("harness %s has no live pass; run munsu harness verify %s", n, n))
+		}
+	}
+	for i, p := range c.Prompts {
+		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Path("config.yaml"), i, p.File)
+		if _, err := userPrompt(h, p.File); err != nil {
+			bad(at, err)
+		}
+		for _, r := range p.Roles {
+			if !roles[r] {
+				warns = append(warns, fmt.Sprintf("%s: no layout has role %s", at, r))
+			}
+		}
+	}
+	ps := plugin.Open(h, c).List()
+	for _, s := range ps {
+		if s.State == "quarantined" {
+			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))
+		}
+	}
+	dirs, _ := os.ReadDir(h.Path("plugins"))
+	for _, d := range dirs {
+		var m plugin.Manifest
+		if !slices.ContainsFunc(ps, func(s plugin.Status) bool { return s.Name == d.Name() && s.State != "disabled" }) {
+			if err := store.ReadYAML(h.Path("plugins", d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
+				bad("plugin "+d.Name(), err)
+			}
+		}
+	}
+	return errs, warns
+}
+
+// Finding is one stuck state munsu doctor reports, with the command to run next.
+type Finding struct {
+	Kind   string `json:"kind"`
+	Detail string `json:"detail"`
+	Next   string `json:"next"`
+}
+
+// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read.
+func Diagnose(e Env) ([]Finding, error) {
+	ts, err := List(e)
+	if err != nil {
+		return nil, err
+	}
+	fs := []Finding{}
+	add := func(kind, next, format string, a ...any) {
+		fs = append(fs, Finding{kind, fmt.Sprintf(format, a...), next})
+	}
+	probed := map[string]bool{}
+	orphan := func(host pane.Host, tag, why string) {
+		if probed[tag] {
+			return
+		}
+		probed[tag] = true
+		if _, err := host.PanePID(tag); err != nil {
+			return
+		}
+		next, err := host.AttachCmd(tag)
+		if err != nil {
+			next = "find the pane by hand"
+		}
+		add("orphan_pane", next+", then close the pane", "a pane is tagged %s, but %s", tag, why)
+	}
+	watching, live := watcher(e.Home) != pane.Dead, map[string]bool{}
+	for _, t := range ts {
+		live[t.ID] = true
+		start := "munsu start " + t.ID
+		if !watching {
+			add("no_watcher", start, "task %s is live and no watcher runs", t.ID)
+			fi, err := os.Stat(filepath.Join(t.dir, "round"))
+			if r, open := t.openRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
+				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
+			}
+			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))
+			for _, p := range reqs {
+				var c struct{ Request, Result string }
+				if store.ReadYAML(p, 1<<20, &c) != nil || c.Result == "" {
+					add("unanswered_request", start, "request %s was consumed and has no result", p)
+				}
+			}
+		}
+		host, err := e.Host(t.Host)
+		if err != nil {
+			continue
+		}
+		inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
+		if pid, ps, ok := strings.Cut(t.Parent, "/"); ok {
+			inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
+		}
+		for _, s := range t.seats() {
+			st, err := t.seat(s)
+			if err == nil && st.Retired {
+				orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired")
+			}
+			id, ierr := t.ident(s)
+			_, verr := os.Lstat(t.seatDir(s, "verdict"))
+			_, nerr := os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
+			if err == nil && ierr == nil && !st.Retired && st.Attention == "" && verr != nil && nerr != nil && host.Alive(t.tag(s), id) == pane.Dead {
+				add("dead_seat", "munsu restart "+t.tag(s), "seat %s exited and was never reported", t.tag(s))
+			}
+		}
+	}
+	ents, _ := os.ReadDir(e.Home.Path("tasks", ".done"))
+	for _, d := range ents {
+		id, _, ok := doneName(d.Name())
+		dir, t := e.Home.Path("tasks", ".done", d.Name()), Task{}
+		if !ok || !d.IsDir() {
+			continue
+		}
+		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
+		}
+		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
+			continue
+		}
+		host, err := e.Host(t.Host)
+		seats, _ := os.ReadDir(filepath.Join(dir, "seats"))
+		for _, s := range seats {
+			if err == nil && s.Name() != "lead" {
+				orphan(host, id+"/"+s.Name(), "task "+id+" is stopped")
+			}
+		}
+	}
+	return fs, nil
+}
+
+// watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
+// beat or a process that is gone or another reads as dead, an unreadable one as unknown.
+func watcher(h store.Home) pane.State {
+	var b struct {
+		Ident   pane.Ident
+		Version string
+		Time    time.Time
+	}
+	if err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b); errors.Is(err, fs.ErrNotExist) {
+		return pane.Dead
+	} else if err != nil {
+		return pane.Unknown
+	}
+	got, err := probe(b.Ident.PID)
+	switch {
+	case errors.Is(err, pane.ErrNoProcess):
+		return pane.Dead
+	case err != nil:
+		return pane.Unknown
+	case !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program:
+		return pane.Dead
+	}
+	return pane.Alive
+}

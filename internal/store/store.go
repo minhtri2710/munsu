@@ -104,8 +104,17 @@ type Config struct {
 	Defaults Defaults
 	Labels   map[string]string
 	MaxTasks int `yaml:"max_tasks"`
+	// MaxLoad is the 1-minute load average per CPU over which start and spawn refuse; 0 is unset.
+	MaxLoad  float64 `yaml:"max_load"`
 	Plugins  PluginConfig
 	Projects map[string]Project
+	Prompts  []Prompt
+}
+
+// Prompt appends ~/.munsu/prompts/<File> to the prompt of each role in Roles, in every layout.
+type Prompt struct {
+	File  string
+	Roles []string
 }
 
 type Defaults struct{ Host, Worktree, Layout string }

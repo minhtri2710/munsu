@@ -73,7 +73,7 @@ func (a *app) root() *cobra.Command {
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.reviewCmd(), a.restartCmd(),
 		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
-		a.execSeatCmd())
+		a.checkCmd(), a.gcCmd(), a.execSeatCmd())
 	return root
 }
 
@@ -85,7 +85,7 @@ func (a *app) open() error {
 	}
 	c, err := store.LoadConfig(h)
 	if err != nil {
-		return fmt.Errorf("%w; fix the file, then run munsu doctor", err)
+		return fmt.Errorf("%w; fix the file, then run munsu check", err)
 	}
 	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },
 		Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
