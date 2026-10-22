@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-j/k move  ⏎ attach  s send  r review  R restart  x stop  e/n panes  q quit
+j/k move  ⏎ attach  s send  r review  R restart  x stop  / filter  q quit …

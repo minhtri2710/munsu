@@ -31,7 +31,7 @@ var (
 )
 
 type keyMap struct {
-	Up, Down, PageUp, PageDown, Attach, Send, Review, Restart, Stop, Events, Notices, Quit, Yes, Submit, Cancel key.Binding
+	Up, Down, PageUp, PageDown, Attach, Send, Review, Restart, Stop, Filter, Events, Notices, Quit, Submit, Newline, Keep, Cancel key.Binding
 }
 
 var keys = keyMap{
@@ -44,23 +44,25 @@ var keys = keyMap{
 	Review:   key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "review")),
 	Restart:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "restart")),
 	Stop:     key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop")),
+	Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 	Events:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e/n", "panes")),
 	Notices:  key.NewBinding(key.WithKeys("n")),
 	Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
-	Yes:      key.NewBinding(key.WithKeys("y")),
-	Submit:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "send")),
+	Submit:   key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "send")),
+	Newline:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "new line")),
+	Keep:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "keep")),
 	Cancel:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Restart, k.Stop, k.Events, k.Quit}
+	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Restart, k.Stop, k.Filter, k.Quit, k.Events}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
 	events, notices := k.Events, k.Notices
 	events.SetHelp("e", "events pane")
 	notices.SetHelp("n", "notices pane")
-	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Stop}, {k.Review, k.Restart}, {events, notices}}
+	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Stop}, {k.Review, k.Restart, k.Filter}, {events, notices}}
 }
 
 // TaskLine is a task's line in ls and the dashboard.
@@ -78,31 +80,45 @@ func TaskLine(label func(string) string, t Task) string {
 	return fmt.Sprintf("%s  %s  %s  %s", Bold.Render(t.ID), t.Layout, Dim.Render(t.Project), lead)
 }
 
-// SeatLine is a seat's line in ls and the dashboard: its state mark and name, then what needs
-// the Human, so a cut line keeps it.
-func SeatLine(label func(string) string, s Seat) string {
-	mark := cmp.Or(map[string]string{"alive": Good.Render("●"), "unknown": Warn.Render("○"), "dead": Bad.Render("✕")}[s.State], Dim.Render("◌"))
-	line := mark + " " + s.Name
-	if s.State != "alive" {
-		line += "  " + Dim.Render(s.State)
-	}
+// Mark is a seat's state mark in ls and the dashboard.
+func Mark(s Seat) string {
+	return cmp.Or(map[string]string{"alive": Good.Render("●"), "unknown": Warn.Render("○"), "dead": Bad.Render("✕")}[s.State], Dim.Render("◌"))
+}
+
+// Flags are what a seat's ls row and dashboard line say about it beyond its columns: first what
+// needs the Human, then its mail and hold.
+func Flags(s Seat) (urgent, rest []string) {
 	if s.Attention != "" {
-		line += "  " + alarm.Render("needs you: "+s.Attention)
+		urgent = append(urgent, alarm.Render("needs you: "+s.Attention))
 	}
 	if !s.Fenced && s.State == "alive" {
-		line += "  " + caution.Render("unfenced")
+		urgent = append(urgent, caution.Render("unfenced"))
 	}
-	line += fmt.Sprintf("  %s  %s  fence %s", label(s.Role), s.Harness, cmp.Or(s.Level, "?"))
 	if s.Unacked > 0 {
-		line += Warn.Render(fmt.Sprintf("  %d unacked", s.Unacked))
+		rest = append(rest, Warn.Render(fmt.Sprintf("%d unacked", s.Unacked)))
 	}
 	if s.Hold {
-		line += "  " + caution.Render("on hold")
+		rest = append(rest, caution.Render("on hold"))
 	}
 	if s.Held > 0 {
-		line += Warn.Render(fmt.Sprintf("  %d held", s.Held))
+		rest = append(rest, Warn.Render(fmt.Sprintf("%d held", s.Held)))
 	}
-	return line
+	return urgent, rest
+}
+
+// seatLine is a seat's dashboard line: its mark and name, then what needs the Human, so a cut
+// line keeps it.
+func seatLine(label func(string) string, s Seat, mark, clock string) string {
+	urgent, rest := Flags(s)
+	parts := []string{mark + " " + s.Name}
+	if s.State != "alive" {
+		parts = append(parts, Dim.Render(s.State))
+	}
+	parts = append(append(parts, urgent...), label(s.Role), s.Harness, "fence "+cmp.Or(s.Level, "?"))
+	if clock != "" {
+		parts = append(parts, clock)
+	}
+	return strings.Join(append(parts, rest...), "  ")
 }
 
 // RoundLine and PluginLine are a round's and a plugin's lines in ls and the dashboard.
@@ -129,7 +145,8 @@ func PluginLine(p Plugin) string {
 
 // grow builds the task tree: each task, its seats, rounds and plugins,
 // then its children. It lists every seat as <id>/<seat>, in drawing order, with its first line.
-func grow(label func(string) string, snap Snapshot) (roots []*tree.Tree, seats []string, at []int) {
+// With m it draws m's spinner on a busy seat and m's timers.
+func grow(label func(string) string, m *model, snap Snapshot) (roots []*tree.Tree, seats []string, at []int) {
 	ids, kids, top := map[string]bool{}, map[string][]Task{}, []Task{}
 	for _, t := range snap.Tasks {
 		ids[t.ID] = true
@@ -151,10 +168,21 @@ func grow(label func(string) string, snap Snapshot) (roots []*tree.Tree, seats [
 		tn := node(TaskLine(label, t))
 		for _, s := range t.Seats {
 			seats, at = append(seats, t.ID+"/"+s.Name), append(at, n)
-			tn.Child(node(SeatLine(label, s)))
+			mark, clock := Mark(s), ""
+			if m != nil {
+				if s.Busy && s.State == "alive" {
+					mark = m.spin.View()
+				}
+				clock = m.clock(t.ID+"/"+s.Name, "silent in %s", "silent")
+			}
+			tn.Child(node(seatLine(label, s, mark, clock)))
 		}
 		for _, r := range t.Rounds {
-			rn := node(RoundLine(r))
+			line := RoundLine(r)
+			if c := m.clock(roundKey(t.ID, r.N), "%s left", "past review_timeout"); m != nil && c != "" {
+				line += "  " + c
+			}
+			rn := node(line)
 			for _, rs := range r.Reasons {
 				rn.Child(node(fmt.Sprintf("%s %s: %s", rs.Seat, rs.Verdict, rs.Text)))
 			}
@@ -174,9 +202,27 @@ func grow(label func(string) string, snap Snapshot) (roots []*tree.Tree, seats [
 	return roots, seats, at
 }
 
+func roundKey(id string, n int) string { return fmt.Sprintf("%s round %d", id, n) }
+
+// clock is a timer's text: the time left in format, or over once it has run out.
+func (m *model) clock(k, format, over string) string {
+	if m == nil {
+		return ""
+	}
+	t, ok := m.timers[k]
+	switch {
+	case !ok:
+		return ""
+	case t.Timedout():
+		return Warn.Render(over)
+	}
+	return Dim.Render(fmt.Sprintf(format, t.View()))
+}
+
 func (m *model) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	return v
 }
 
@@ -205,15 +251,19 @@ func (m *model) render() string {
 		}
 	}
 	title := "Seats"
-	if seats := seatsOf(m.snap); len(seats) > 0 {
+	if seats := seatsOf(m.shown()); len(seats) > 0 {
 		title += fmt.Sprintf(" %d/%d", slices.Index(seats, m.sel)+1, len(seats))
 	}
-	name, typing := strings.TrimSpace("Screen "+m.sel), m.ti.Focused()
+	if q := m.find.Value(); q != "" {
+		title += " /" + q
+	}
+	name, typing := strings.TrimSpace("Screen "+m.sel), m.ta.Focused()
 	lw, lh, sx, sy := w, avail/2, 0, 1+avail/2
 	if w >= 120 {
 		lw, lh, sx, sy = w*11/20, avail, w*11/20, 1
 	}
 	list, at := m.seatRows(lw)
+	m.box = [4]int{0, 1, lw, lh}
 	layers = append(layers, pane(&m.list, list, at, title, 0, 1, lw, lh, !typing)...)
 	layers = append(layers, pane(&m.scr, m.screen, -1, name, sx, sy, w-sx, avail+1-sy, typing)...)
 	y := 1 + max(avail, 0)
@@ -260,10 +310,14 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 // seatRows is the tree's lines for a pane w wide, the selected seat's row reversed across it,
 // and that row's index.
 func (m *model) seatRows(w int) ([]string, int) {
-	if len(m.snap.Tasks) == 0 {
+	shown := m.shown()
+	switch {
+	case len(m.snap.Tasks) == 0:
 		return []string{Dim.Render("no tasks; start one with munsu start <id> -m TEXT")}, 0
+	case len(shown.Tasks) == 0:
+		return []string{Dim.Render("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0
 	}
-	roots, seats, at := grow(m.label, m.snap)
+	roots, seats, at := grow(m.label, m, shown)
 	var lines []string
 	for _, r := range roots {
 		lines = append(lines, strings.Split(r.String(), "\n")...)
@@ -344,18 +398,29 @@ func clip(s string, w int) string {
 	return lipgloss.NewStyle().MaxWidth(w-1).Render(s) + "…"
 }
 
+// footer is the key help, or the note, the confirm, the filter or the send text area; the text
+// area takes up to three rows under its hint, fewer on a short screen.
 func (m *model) footer() string {
 	switch {
-	case m.ti.Focused():
-		hint := "  " + m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Cancel})
-		room := m.w - lipgloss.Width(m.ti.Prompt) - 1
+	case m.ta.Focused():
+		m.ta.SetWidth(max(1, m.w))
+		m.ta.SetHeight(max(1, min(3, m.h-2)))
+		hint := clip("send to "+m.sel+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, keys.Cancel}), m.w)
+		lines := strings.Split(m.ta.View(), "\n")
+		for i := range lines {
+			lines[i] = clip(lines[i], m.w)
+		}
+		return hint + "\n" + strings.Join(lines, "\n")
+	case m.form != nil:
+		return clip(m.form.View(), m.w)
+	case m.find.Focused():
+		hint := "  " + m.help.ShortHelpView([]key.Binding{keys.Keep, keys.Cancel})
+		room := m.w - lipgloss.Width(m.find.Prompt) - 1
 		if room < lipgloss.Width(hint)+8 {
 			hint = ""
 		}
-		m.ti.SetWidth(max(1, room-lipgloss.Width(hint)))
-		return clip(m.ti.View()+hint, m.w)
-	case m.asking != "":
-		return Warn.Render("stop " + m.asking + "? y stops it, any other key cancels")
+		m.find.SetWidth(max(1, room-lipgloss.Width(hint)))
+		return clip(m.find.View()+hint, m.w)
 	case m.note != "":
 		return m.note
 	}

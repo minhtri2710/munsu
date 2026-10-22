@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -12,8 +13,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unsafe"
 
+	"charm.land/bubbles/v2/spinner"
+	"charm.land/bubbles/v2/timer"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -25,10 +29,13 @@ func fixture() Snapshot {
 	return Snapshot{Unconfined: true, Tasks: []Task{
 		{ID: "fix.login", Project: "munsu", Layout: "solo", Lead: "lead:%1", Unacked: 1,
 			Seats: []Seat{
-				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true, Dynamic: true},
-				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Level: "off", Attention: "permission prompt", Unacked: 2},
+				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true, Dynamic: true,
+					Busy: true, Quiet: 140 * time.Second, SilentAfter: 20 * time.Minute},
+				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Level: "off", Attention: "permission prompt", Unacked: 2,
+					Quiet: 25 * time.Minute, SilentAfter: 20 * time.Minute},
 			},
-			Rounds:  []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}}},
+			Rounds: []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}},
+				{N: 2, Sha: "fedcba9876543210", Outcome: "open", Reasons: []Reason{}, Age: 5 * time.Minute, Timeout: 45 * time.Minute}},
 			Plugins: []Plugin{{Name: "fence", State: "enabled", Status: "fenced 1/2"}}},
 		{ID: "fix.child", Project: "munsu", Layout: "solo", Parent: "fix.login/soldier-1",
 			Seats:  []Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "dead", Level: "strict", Fenced: true}},
@@ -70,8 +77,39 @@ func newRig(t *testing.T, snap Snapshot) *rig {
 	return r
 }
 
+// land updates the model with msg and lands what its command returns, a batch or a sequence
+// command by command, as the program would; only key, click and form messages are landed, so
+// no tick runs.
+func (r *rig) land(msg tea.Msg) {
+	if v := reflect.ValueOf(msg); v.Kind() == reflect.Slice && v.Type().Elem() == reflect.TypeFor[tea.Cmd]() {
+		for i := range v.Len() {
+			if c := v.Index(i).Interface().(tea.Cmd); c != nil {
+				r.land(c())
+			}
+		}
+		return
+	}
+	switch msg.(type) {
+	case nil, tea.QuitMsg, spinner.TickMsg, timer.TickMsg:
+		return
+	}
+	if reflect.TypeOf(msg).String() == "tea.execMsg" {
+		v := reflect.New(reflect.TypeOf(msg)).Elem()
+		v.Set(reflect.ValueOf(msg))
+		field := func(n string) any {
+			f := v.FieldByName(n)
+			return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface()
+		}
+		msg = field("fn").(tea.ExecCallback)(field("cmd").(tea.ExecCommand).Run())
+	}
+	_, c := r.m.Update(msg)
+	if _, ok := msg.(fetched); !ok && c != nil {
+		r.land(c())
+	}
+}
+
 func keyMsg(s string) tea.KeyPressMsg {
-	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "backspace": tea.KeyBackspace, "down": tea.KeyDown, "up": tea.KeyUp, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown}
+	codes := map[string]rune{"enter": tea.KeyEnter, "esc": tea.KeyEscape, "backspace": tea.KeyBackspace, "down": tea.KeyDown, "up": tea.KeyUp, "pgup": tea.KeyPgUp, "pgdown": tea.KeyPgDown, "left": tea.KeyLeft}
 	if c, ok := codes[s]; ok {
 		return tea.KeyPressMsg{Code: c}
 	}
@@ -81,27 +119,15 @@ func keyMsg(s string) tea.KeyPressMsg {
 	return tea.KeyPressMsg{Code: []rune(s)[0], Text: s}
 }
 
-// press sends keys and lands each command's message, running tea.Exec's command and callback
-// as the program would.
+// press sends keys, landing each one's commands, tea.Exec's command and callback included; a
+// "paste:" key pastes the rest.
 func (r *rig) press(keys ...string) {
 	for _, k := range keys {
-		_, c := r.m.Update(keyMsg(k))
-		if c == nil {
+		if text, ok := strings.CutPrefix(k, "paste:"); ok {
+			r.land(tea.PasteMsg{Content: text})
 			continue
 		}
-		msg := c()
-		if reflect.TypeOf(msg).String() == "tea.execMsg" {
-			v := reflect.New(reflect.TypeOf(msg)).Elem()
-			v.Set(reflect.ValueOf(msg))
-			field := func(n string) any {
-				f := v.FieldByName(n)
-				return reflect.NewAt(f.Type(), unsafe.Pointer(f.UnsafeAddr())).Elem().Interface()
-			}
-			msg = field("fn").(tea.ExecCallback)(field("cmd").(tea.ExecCommand).Run())
-		}
-		if _, ok := msg.(tea.QuitMsg); !ok {
-			r.m.Update(msg)
-		}
+		r.land(keyMsg(k))
 	}
 }
 
@@ -122,12 +148,15 @@ func TestUpdate(t *testing.T) {
 		{name: "a failed attach shows the refusal", keys: []string{"j", "enter"}, sel: "fix.login/reviewer-1.r1",
 			runs: [][]string{{"attach", "fix.login/reviewer-1.r1"}}, note: "attach refused"},
 		{name: "r reviews the seat's task", keys: []string{"j", "r"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
-		{name: "R restarts and shows the refusal", keys: []string{"R"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
-		{name: "s sends the typed text", keys: []string{"s", "h", "i", "x", "backspace", " ", "q", "j", "e", "n", "enter"}, sel: "fix.login/soldier-1",
-			runs: [][]string{{"send", "fix.login/soldier-1", "hi qjen"}}, note: "sent to fix.login/soldier-1"},
+		{name: "R y restarts and shows the refusal", keys: []string{"R", "y"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
+		{name: "s sends the typed lines on ctrl+s", keys: []string{"s", "h", "i", "x", "backspace", "enter", "q", "j", "e", "n", "ctrl+s"}, sel: "fix.login/soldier-1",
+			runs: [][]string{{"send", "fix.login/soldier-1", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
-		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1: h"},
-		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "stop fix.login/soldier-1? y stops it"},
+		{name: "a paste goes into the text", keys: []string{"s", "paste:a\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
+			runs: [][]string{{"send", "fix.login/soldier-1", "a\nb"}}, note: "sent to fix.login/soldier-1"},
+		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s send  ⏎ new line  esc cancel\n┃ h"},
+		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "┃ stop fix.login/soldier-1?"},
+		{name: "/ filters the seats as typed", keys: []string{"/", "c", "h"}, sel: "fix.child/soldier-1", foot: "/ch"},
 		{name: "no seats: keys do nothing", keys: []string{"j", "k", "enter", "s", "r", "R", "x"}, empty: true},
 		{name: "a screen read error shows as the screen", sel: "fix.login/soldier-1", screenErr: true},
 	} {
@@ -193,22 +222,25 @@ func TestLines(t *testing.T) {
 	}
 }
 
-// TestStopNeedsY: x only asks, and only on a spawned seat; y alone, or any other answer, never
-// stops.
-func TestStopNeedsY(t *testing.T) {
+// TestConfirm: x and R only ask, x only on a spawned seat; only a yes runs the command, and
+// every other answer drops it.
+func TestConfirm(t *testing.T) {
+	stop, restart := [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, [][]string{{"restart", "fix.login/soldier-1"}}
 	for _, tc := range []struct {
 		keys []string
 		runs [][]string
 		note string
 	}{
 		{keys: []string{"j", "j", "x", "y"}, note: "only a spawned seat can be stopped; stop the whole task with munsu stop fix.child"},
-		{keys: []string{"x", "n"}},
-		{keys: []string{"x", "esc"}},
-		{keys: []string{"x", "x"}},
-		{keys: []string{"x", "enter"}},
+		{keys: []string{"x", "y"}, runs: stop, note: "fix.login/soldier-1 stopped"},
 		{keys: []string{"y"}},
-		{keys: []string{"x", "q", "y"}},
-		{keys: []string{"x", "y"}, runs: [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, note: "fix.login/soldier-1 stopped"},
+		{keys: []string{"x", "n"}},
+		{keys: []string{"x", "esc", "y"}},
+		{keys: []string{"x", "enter"}},
+		{keys: []string{"x", "left", "enter"}, runs: stop},
+		{keys: []string{"x", "q", "j"}},
+		{keys: []string{"R", "n"}},
+		{keys: []string{"R", "y"}, runs: restart, note: "restart refused"},
 	} {
 		r := newRig(t, fixture())
 		var notes []string
@@ -221,6 +253,130 @@ func TestStopNeedsY(t *testing.T) {
 		}
 		if tc.note != "" && !slices.Contains(notes, tc.note) {
 			t.Errorf("%q noted %q", tc.keys, notes)
+		}
+	}
+}
+
+// TestFilter: / narrows the tree as typed to the tasks and seats that match, enter keeps the
+// filter, and esc clears it while typing or after.
+func TestFilter(t *testing.T) {
+	for _, tc := range []struct {
+		keys        []string
+		sel, filter string
+		seats       []string
+		typing      bool
+	}{
+		{keys: []string{"/", "c", "h"}, sel: "fix.child/soldier-1", filter: "ch", seats: []string{"fix.child/soldier-1"}, typing: true},
+		{keys: []string{"/", "R", "e", "v"}, sel: "fix.login/reviewer-1.r1", filter: "Rev", seats: []string{"fix.login/reviewer-1.r1"}, typing: true},
+		{keys: []string{"/", "f", "i", "x", ".", "l"}, sel: "fix.login/soldier-1", filter: "fix.l", seats: []string{"fix.login/soldier-1", "fix.login/reviewer-1.r1"}, typing: true},
+		{keys: []string{"/", "z", "z"}, filter: "zz", typing: true},
+		{keys: []string{"/", "paste:child"}, sel: "fix.child/soldier-1", filter: "child", seats: []string{"fix.child/soldier-1"}, typing: true},
+		{keys: []string{"/", "c", "h", "enter", "j", "k"}, sel: "fix.child/soldier-1", filter: "ch", seats: []string{"fix.child/soldier-1"}},
+		{keys: []string{"/", "c", "h", "esc"}, sel: "fix.child/soldier-1", seats: []string{"fix.login/soldier-1", "fix.login/reviewer-1.r1", "fix.child/soldier-1"}},
+		{keys: []string{"/", "c", "h", "enter", "esc", "j"}, sel: "fix.child/soldier-1", seats: []string{"fix.login/soldier-1", "fix.login/reviewer-1.r1", "fix.child/soldier-1"}},
+	} {
+		r := newRig(t, fixture())
+		r.press(tc.keys...)
+		if seats := seatsOf(r.m.shown()); r.m.sel != tc.sel || r.m.find.Value() != tc.filter || r.m.find.Focused() != tc.typing || !slices.Equal(seats, tc.seats) {
+			t.Errorf("%q: sel %q filter %q typing %v seats %q", tc.keys, r.m.sel, r.m.find.Value(), r.m.find.Focused(), seats)
+		}
+		if tc.sel != "" && !slices.Equal(r.m.screen, screenOf(tc.sel)) {
+			t.Errorf("%q: screen %q", tc.keys, r.m.screen)
+		}
+	}
+}
+
+// TestSpinner: the spinner turns on a busy live seat, and stops once no seat is busy.
+func TestSpinner(t *testing.T) {
+	r := newRig(t, fixture())
+	if !r.m.spinning || !strings.Contains(plain(frame(t, r.m)), plain(r.m.spin.View())+" soldier-1") {
+		t.Fatalf("no spinner on a busy seat:\n%s", frame(t, r.m))
+	}
+	if _, c := r.m.Update(r.m.spin.Tick()); c == nil {
+		t.Error("the spinner does not tick on while a seat is busy")
+	}
+	for _, tc := range []struct {
+		busy  bool
+		state string
+		spin  bool
+	}{{true, "alive", true}, {true, "dead", false}, {false, "alive", false}} {
+		snap := fixture()
+		snap.Tasks[0].Seats[0].Busy, snap.Tasks[0].Seats[0].State = tc.busy, tc.state
+		r.snap = snap
+		r.m.Update(r.m.fetch()())
+		if _, c := r.m.Update(r.m.spin.Tick()); (c != nil) != tc.spin || r.m.spinning != tc.spin {
+			t.Errorf("busy %v %s: spinning %v", tc.busy, tc.state, r.m.spinning)
+		}
+	}
+}
+
+// TestTimers: a seat's silent timer and an open round's timer count down from the snapshot,
+// say so once run out, and go with the seat or the round.
+func TestTimers(t *testing.T) {
+	r := newRig(t, fixture())
+	r.m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
+	got := plain(frame(t, r.m))
+	for _, want := range []string{"silent in 17m40s", "round 2  fedcba987654  open  40m0s left", "fence off  silent"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("frame lacks %q:\n%s", want, got)
+		}
+	}
+	k := "fix.login/soldier-1"
+	r.m.Update(timer.TickMsg{ID: r.m.timers[k].ID()})
+	if got := r.m.timers[k].View(); got != "17m39s" {
+		t.Errorf("a tick leaves %s", got)
+	}
+	snap := fixture()
+	snap.Tasks[0].Seats[0].Quiet = 21 * time.Minute
+	snap.Tasks[0].Rounds[1].Age = time.Hour
+	r.snap = snap
+	r.m.Update(r.m.fetch()())
+	if got := plain(frame(t, r.m)); !strings.Contains(got, "claude  fence strict  silent") || !strings.Contains(got, "open  past review_timeout") {
+		t.Errorf("run-out timers:\n%s", got)
+	}
+	snap.Tasks[0].Seats[0].Quiet = 0
+	r.m.Update(r.m.fetch()())
+	if got := plain(frame(t, r.m)); !strings.Contains(got, "silent in 20m0s") {
+		t.Errorf("a seat that spoke again does not count again:\n%s", got)
+	}
+	snap.Tasks[0].Rounds = snap.Tasks[0].Rounds[:1]
+	snap.Tasks[0].Seats[0].SilentAfter = 0
+	r.m.Update(r.m.fetch()())
+	if _, ok := r.m.timers[k]; ok || len(r.m.timers) != 1 {
+		t.Errorf("timers %v outlive their seat and round", slices.Collect(maps.Keys(r.m.timers)))
+	}
+}
+
+// TestClick: a left click on a seat's row selects it, in a scrolled list too; another button,
+// or a click elsewhere in the list, on its border or outside it, changes nothing.
+func TestClick(t *testing.T) {
+	for _, tc := range []struct {
+		x, y   int
+		button tea.MouseButton
+		sel    string
+		h      int
+	}{
+		{4, 4, tea.MouseLeft, "fix.child/soldier-1", 13},
+		{4, 3, tea.MouseLeft, "fix.child/soldier-1", 13},
+		{79, 4, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 4, tea.MouseLeft, "fix.login/reviewer-1.r1", 0},
+		{4, 4, tea.MouseRight, "fix.login/soldier-1", 0},
+		{4, 10, tea.MouseLeft, "fix.child/soldier-1", 0},
+		{4, 2, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 3, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{0, 4, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 1, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 20, tea.MouseLeft, "fix.login/soldier-1", 0},
+	} {
+		r := newRig(t, fixture())
+		if r.press("j", "k"); tc.h > 0 {
+			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: tc.h})
+			r.press("j", "j")
+		}
+		frame(t, r.m)
+		r.land(tea.MouseClickMsg{X: tc.x, Y: tc.y, Button: tc.button})
+		if r.m.sel != tc.sel || !slices.Equal(r.m.screen, screenOf(tc.sel)) {
+			t.Errorf("click %d,%d: sel %q screen %q\n%s", tc.x, tc.y, r.m.sel, r.m.screen, frame(t, r.m))
 		}
 	}
 }
@@ -332,12 +488,13 @@ func frame(t *testing.T, m *model) string {
 		return got
 	}
 	lines := strings.Split(got, "\n")
+	panes := len(lines) - lipgloss.Height(m.footer())
 	for i, l := range lines {
 		if w := lipgloss.Width(l); w > max(m.w, 0) || i >= m.h {
 			t.Errorf("%dx%d: line %d is %d wide: %q", m.w, m.h, i, w, l)
 		}
 		// a pane spans the full width, so each of its lines starts and ends on its border
-		if r := []rune(l); len(r) > 0 && strings.ContainsRune("╭│╰┏┃┗", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯┓┃┛", r[len(r)-1])) {
+		if r := []rune(l); i < panes && len(r) > 0 && strings.ContainsRune("╭│╰┏┃┗", r[0]) && (lipgloss.Width(l) != m.w || !strings.ContainsRune("╮│╯┓┃┛", r[len(r)-1])) {
 			t.Errorf("%dx%d: line %d does not span its pane: %q", m.w, m.h, i, l)
 		}
 	}
@@ -353,17 +510,21 @@ func frame(t *testing.T, m *model) string {
 }
 
 // TestAnySize resizes one dashboard through tiny and odd sizes, with both panes open and the
-// last seat selected, and an empty one; every frame fits.
+// last seat selected, the send text area, the stop confirm or the filter open, and an empty
+// one; every frame fits.
 func TestAnySize(t *testing.T) {
 	sizes := [][2]int{{0, 0}, {1, 1}, {1, 0}, {0, 1}, {3, 3}, {4, 4}, {80, 3}, {80, 5}, {80, 11}, {80, 17},
 		{8, 9}, {9, 10}, {150, 5}, {150, 15}, {119, 30}, {120, 8}, {80, 24}, {1, 24}}
 	for _, snap := range []Snapshot{fixture(), {Tasks: []Task{}}} {
-		r := newRig(t, snap)
-		r.press("e", "n", "j", "j")
-		r.m.screen, r.m.events = []string{"\tx\ttab", strings.Repeat("w", 300)}, []string{"\tx"}
-		for _, s := range sizes {
-			r.m.Update(tea.WindowSizeMsg{Width: s[0], Height: s[1]})
-			frame(t, r.m)
+		for _, open := range [][]string{{"j", "j"}, {"s", "a", "enter", "b"}, {"x"}, {"/", "f"}} {
+			r := newRig(t, snap)
+			r.press("e", "n")
+			r.press(open...)
+			r.m.screen, r.m.events = []string{"\tx\ttab", strings.Repeat("w", 300)}, []string{"\tx"}
+			for _, s := range sizes {
+				r.m.Update(tea.WindowSizeMsg{Width: s[0], Height: s[1]})
+				frame(t, r.m)
+			}
 		}
 	}
 }
@@ -378,6 +539,9 @@ func TestGolden(t *testing.T) {
 		{"150x32", 150, 32, []string{"e", "n"}},
 		{"empty", 80, 24, nil},
 		{"30x9", 30, 9, []string{"j", "j"}},
+		{"send", 80, 24, []string{"s", "h", "i", "enter", "t", "h", "e", "r", "e"}},
+		{"filter", 80, 24, []string{"/", "c", "h"}},
+		{"confirm", 80, 24, []string{"x"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
