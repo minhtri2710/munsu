@@ -7,5 +7,5 @@ export default function (pi) {
   };
   pi.on("session_start", () => put("idle"));
   pi.on("agent_start", () => put("busy"));
-  pi.on("agent_settled", () => put("idle"));
+  pi.on("agent_settled", () => put("done"));
 }

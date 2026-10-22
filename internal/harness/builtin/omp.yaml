@@ -10,6 +10,10 @@ isolate:
   argv: [--no-extensions, --no-skills, --no-rules, --config, "{asset:omp-isolate.yml}"]
   plant: "{asset:omp-plant/}"
 args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
+model: [--model, "{model}"]
+effort: [--thinking, "{effort}"]
 prompt_arg: [--, "{prompt}"]
 env: {OMP_SKIP_SETUP: "1"}
 composer: {border: "", pending: []}
+attention:
+  usage_limit: ["You have hit your ChatGPT usage limit", "insufficient_quota"]

@@ -8,6 +8,6 @@ export default function (pi) {
   pi.on("session_start", () => put("idle"));
   pi.on("agent_start", () => put("busy"));
   pi.on("agent_end", (e) => {
-    if (!e.willContinue) put("idle");
+    if (!e.willContinue) put("done");
   });
 }

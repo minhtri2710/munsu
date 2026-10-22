@@ -14,6 +14,7 @@ type facts struct{}
 func (facts) Verified(h string) bool     { return h != "unverified" }
 func (facts) Isolates(h string) bool     { return h != "noiso" }
 func (facts) CoreProvider(p string) bool { return p == "clone" || p == "git-worktree" }
+func (facts) Takes(h, key string) bool   { return h != "bare" && (h != "nothink" || key == "model") }
 
 const (
 	w  = "w: {harness: a, count: 1, access: write, hand_in: true}\n"
@@ -97,6 +98,18 @@ func TestValidateRefusals(t *testing.T) {
 		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
 		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children appears only in a standing layout"},
 		{"children in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", ""},
+		{"model on a harness without the key", roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), "role r: harness bare has no model key; drop model or pick a harness that has one"},
+		{"model on harnesses with the key", roles(w, "r: {harness: [a, b], count: 2, access: read, model: opus}\n"), ""},
+		{"effort on a harness without the key", roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m, effort: high}\n"), "role r: harness nothink has no effort key; drop effort or pick a harness that has one"},
+		{"model alone on that harness", roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m}\n"), ""},
+		{"model with a leading dash", roles(w, `r: {harness: a, count: 1, access: read, model: "--yolo"}`+"\n"), `role r: model "--yolo" must match`},
+		{"model with a provider and a colon", roles(w, "r: {harness: a, count: 1, access: read, model: \"anthropic/claude-opus-5-5:high\"}\n"), ""},
+		{"effort with a space", roles(w, `r: {harness: a, count: 1, access: read, effort: "high max"}`+"\n"), `role r: effort "high max" must match`},
+		{"effort plain", roles(w, "r: {harness: a, count: 1, access: read, effort: xhigh}\n"), ""},
+		{"model over 64 bytes", roles(w, "r: {harness: a, count: 1, access: read, model: "+strings.Repeat("m", 65)+"}\n"), "must match"},
+		{"model of 64 bytes", roles(w, "r: {harness: a, count: 1, access: read, model: "+strings.Repeat("m", 64)+"}\n"), ""},
+		{"model with a quote", roles(w, `r: {harness: a, count: 1, access: read, model: 'o"pus'}`+"\n"), "must match"},
+		{"model with brackets", roles(w, "r: {harness: a, count: 1, access: read, model: \"opus[1m]\"}\n"), ""},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -286,7 +299,7 @@ func TestCouncilBuiltins(t *testing.T) {
 	for _, c := range []struct {
 		name, mode, chair string
 		readers, slots    int
-	}{{"council", "synthesis", "chair-1.r1", 3, 4}, {"scout", "vote", "", 1, 1}} {
+	}{{"council", "synthesis", "chair-1.r1", 3, 4}, {"scout", "vote", "", 1, 1}, {"advisor", "vote", "", 1, 1}} {
 		l, err := Load(c.name, t.TempDir())
 		if err != nil {
 			t.Fatal(err)

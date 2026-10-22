@@ -109,15 +109,16 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn.hash, sn.since = h, now()
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 	}
-	busy := w.busy(t, s, st.Gen)
-	sn.started = sn.started || busy != harness.Unknown || a.Ready(screen)
+	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
+	busy := harness.ParseBusy(data, st.Gen)
+	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen (§7).
 	hooked := sn.closed
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 	}
 	fi, ferr := os.Stat(w.path(t, "round"))
-	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked}); {
+	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
 	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):
