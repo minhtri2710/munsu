@@ -285,8 +285,11 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			by := slices.IndexFunc(inactiveNames, func(n string) bool { return slices.Contains(inactive[n], l) })
 			switch {
 			case by >= 0:
-				name := inactiveNames[by]
-				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run munsu plugin enable %s --project %s, or pick another with munsu config edit --project %s", at, p, k, l, name, p, name, p, p))
+				name, enable := inactiveNames[by], ""
+				if cur, _ := host.Isolation(host.Active(p)); cur != "" {
+					enable = fmt.Sprintf("munsu plugin disable %s --project %s, then ", cur, p)
+				}
+				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run %smunsu plugin enable %s --project %s, or pick another with munsu config edit --project %s", at, p, k, l, name, p, enable, name, p, p))
 			case len(unreadable) > 0:
 				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is not one of %s; it cannot be checked until the manifest of %s can be read: install or fix it", at, p, k, l, strings.Join(levels, ", "), strings.Join(unreadable, ", ")))
 			default:

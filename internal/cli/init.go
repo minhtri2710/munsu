@@ -135,6 +135,9 @@ func (a *app) initCmd() *cobra.Command {
 					return fmt.Errorf("%w; fix that, then run munsu init again", err)
 				}
 				changed = changed || wrote
+				if err == nil {
+					*a.e.Config = now
+				}
 				return err
 			}
 			if err := write(func(c *store.Config) error {
@@ -203,7 +206,6 @@ func (a *app) initCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			*a.e.Config = now
 			var notes []string
 			pc := now.Projects[name]
 			if name == "" {
@@ -245,9 +247,8 @@ func (a *app) initCmd() *cobra.Command {
 	return c
 }
 
-// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the
-// choices of the config edit form and the levels munsu check accepts, counting the plugins
-// this init call enables.
+// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the levels
+// of the plugins that are active once this init call enables its --plugin values.
 func (a *app) checkFence(project, fence string, roles map[string]string, enabling []string) error {
 	if project == "" {
 		return errors.New("--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME")

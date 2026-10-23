@@ -362,6 +362,10 @@ func TestCheckConfigFence(t *testing.T) {
 		{name: "level of a plugin the project disabled", iso: true, setup: disable("p"), project: store.Project{Path: "/r", Fence: "strict"}, warn: inactive("strict")},
 		{name: "fence_roles level of a plugin the Human disabled", iso: true, setup: disable(""), project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
 			warn: strings.Replace(inactive("strict"), "p.fence ", "p.fence_roles.reviewer ", 1)},
+		{name: "level of an inactive plugin while another isolation plugin is active", setup: func(f *fixture) {
+			f.e.Plugins.Disable("fence", "")
+			f.fakePlugin("other", "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [basic, tight]", nil)
+		}, iso: true, project: store.Project{Path: "/r", Fence: "strict"}, warn: strings.Replace(inactive("strict"), "plugin enable fence", "plugin disable other --project p, then munsu plugin enable fence", 1)},
 		{name: "level a disabled plugin does not declare", iso: true, setup: disable(""), project: store.Project{Path: "/r", Fence: "loose"}, err: `projects.p.fence "loose" is not one of off` + next},
 		{name: "unknown level, a named plugin is not installed", setup: enableOnly("ghost"), project: store.Project{Path: "/r", Fence: "strict"}, warn: unread("strict"), ghostError: true},
 		{name: "unknown level, a disabled plugin is not installed", setup: func(f *fixture) {

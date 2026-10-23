@@ -31,11 +31,11 @@ func cwd(t *testing.T, git bool) string {
 	return d
 }
 
-// installIso installs iso, an isolation plugin with the levels standard and strict.
-func (r *rig) installIso(t *testing.T) {
+// installIso installs the isolation plugin name with the levels standard and strict.
+func (r *rig) installIso(t *testing.T, name string) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "plugins", "iso")
-	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: iso\nversion: 1\nexec: run\nisolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]\nplatforms: [darwin, linux]\n"))
+	d := filepath.Join(r.home, ".munsu", "plugins", name)
+	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\nisolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
 	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func (r *rig) installIso(t *testing.T) {
 // isoPlugin installs iso and enables it in the config at home.
 func (r *rig) isoPlugin(t *testing.T, c store.Config) store.Config {
 	t.Helper()
-	r.installIso(t)
+	r.installIso(t, "iso")
 	c.Plugins.Enabled = []string{"iso"}
 	return c
 }
@@ -113,7 +113,7 @@ func TestInitProjectRefusals(t *testing.T) {
 			case "enabled":
 				cfg = r.isoPlugin(t, cfg)
 			case "installed":
-				r.installIso(t)
+				r.installIso(t, "iso")
 			}
 			path := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, path, cfg)
@@ -139,8 +139,12 @@ func TestInitProjectRefusals(t *testing.T) {
 				if i := slices.Index(c.args, "--fence"); i >= 0 {
 					want = c.args[i+1]
 				}
-				if p := got.Projects[filepath.Base(repo)]; p.Fence != want || !slices.Contains(got.Plugins.Enabled, "iso") {
-					t.Errorf("fence %q, enabled %v, want fence %q and iso enabled", p.Fence, got.Plugins.Enabled, want)
+				role, level := "", ""
+				if i := slices.Index(c.args, "--fence-role"); i >= 0 {
+					role, level, _ = strings.Cut(c.args[i+1], "=")
+				}
+				if p := got.Projects[filepath.Base(repo)]; p.Fence != want || p.FenceRoles[role] != level || !slices.Contains(got.Plugins.Enabled, "iso") {
+					t.Errorf("fence %q roles %v, enabled %v, want fence %q, role %s=%q and iso enabled", p.Fence, p.FenceRoles, got.Plugins.Enabled, want, role, level)
 				}
 			}
 		})
@@ -152,7 +156,7 @@ func TestInitProjectRefusals(t *testing.T) {
 func TestInitFailedPluginLeavesNoFence(t *testing.T) {
 	r := newRig(t, false)
 	repo := cwd(t, true)
-	r.installIso(t)
+	r.installIso(t, "iso")
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
 	if code := r.run("init", "--plugin", "missing", "--plugin", "iso", "--fence", "strict", "--fence-role", "scout=strict"); code != 1 ||
 		!strings.Contains(r.err.String(), "plugin missing is not installed") {
@@ -164,6 +168,31 @@ func TestInitFailedPluginLeavesNoFence(t *testing.T) {
 	}
 	if p, ok := got.Projects[filepath.Base(repo)]; !ok || p.Fence != "" || len(p.FenceRoles) != 0 || len(got.Plugins.Enabled) != 0 {
 		t.Errorf("projects %+v enabled %v", got.Projects, got.Plugins.Enabled)
+	}
+}
+
+// TestInitEnableSeesConfigWrittenDuringForm: a plugin enabled elsewhere while the form is open
+// counts when init enables its --plugin values, so a second isolation plugin is refused.
+func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
+	r := newRig(t, true)
+	cwd(t, true)
+	r.installIso(t, "iso")
+	r.installIso(t, "iso2")
+	path := filepath.Join(r.home, ".munsu", "config.yaml")
+	write(t, path, store.Config{})
+	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader("fresh\n2\n1\n6\n")), func() {
+		write(t, path, store.Config{Plugins: store.PluginConfig{Enabled: []string{"iso2"}}})
+	}}
+	r.a.prompt, r.a.accessible = true, true
+	if code := r.run("init", "--plugin", "iso"); code == 0 || !strings.Contains(r.err.String(), "isolation plugin iso2 is already enabled for all projects") {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Plugins.Enabled, []string{"iso2"}) {
+		t.Errorf("enabled %v", got.Plugins.Enabled)
 	}
 }
 
