@@ -299,7 +299,7 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 
 // TestConfigShowGolden: the TTY view at 80 and 120 columns of a config with a project under
 // $HOME that takes every default and one that sets its keys under a long path; JSON prints the
-// file's keys.
+// effective value of each key with its source.
 func TestConfigShowGolden(t *testing.T) {
 	const cfg = "defaults: {host: tmux, layout: solo, roles: {reviewer: {harness: [pi, claude], effort: high}}}\nlabels: {lead: general}\nmax_load: 2\n" +
 		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: $HOME/src/app}\n" +
@@ -314,9 +314,7 @@ func TestConfigShowGolden(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.a.width = c.width
 			r.fixture(t)
-			if c.tty {
-				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(strings.ReplaceAll(cfg, "$HOME", r.home)))
-			}
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(strings.ReplaceAll(cfg, "$HOME", r.home)))
 			if code := r.run("config", "show"); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}

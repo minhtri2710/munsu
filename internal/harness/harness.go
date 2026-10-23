@@ -27,41 +27,41 @@ var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_requ
 	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit"}
 
 type Adapter struct {
-	Name          string
-	VersionCmd    []string `yaml:"version_cmd"`
-	MinVersion    string   `yaml:"min_version"`
-	Command       []string
-	SessionNew    []string `yaml:"session_new"`
-	SessionResume []string `yaml:"session_resume"`
-	SessionDir    string   `yaml:"session_dir"`
-	Approval      []string
-	DenyTools     []string `yaml:"deny_tools"`
-	Isolate       Isolate
-	Args          []string
-	Model, Effort []string
+	Name          string   `yaml:",omitempty"`
+	VersionCmd    []string `yaml:"version_cmd,omitempty"`
+	MinVersion    string   `yaml:"min_version,omitempty"`
+	Command       []string `yaml:",omitempty"`
+	SessionNew    []string `yaml:"session_new,omitempty"`
+	SessionResume []string `yaml:"session_resume,omitempty"`
+	SessionDir    string   `yaml:"session_dir,omitempty"`
+	Approval      []string `yaml:",omitempty"`
+	DenyTools     []string `yaml:"deny_tools,omitempty"`
+	Isolate       Isolate  `yaml:",omitempty"`
+	Args          []string `yaml:",omitempty"`
+	Model, Effort []string `yaml:",omitempty"`
 	// ModelsCmd prints the models the harness offers; Efforts are the effort tokens it takes.
 	// Both only feed the suggestions of munsu layout edit and config edit.
-	ModelsCmd    []string `yaml:"models_cmd"`
-	Efforts      []string
-	PromptArg    []string          `yaml:"prompt_arg"`
-	EnvVars      map[string]string `yaml:"env"`
-	EnvPass      []string          `yaml:"env_pass"`
-	ReadyMarkers []string          `yaml:"ready"`
-	Composer     Composer
-	Markers      map[string][]string `yaml:"attention"`
+	ModelsCmd    []string            `yaml:"models_cmd,omitempty"`
+	Efforts      []string            `yaml:",omitempty"`
+	PromptArg    []string            `yaml:"prompt_arg,omitempty"`
+	EnvVars      map[string]string   `yaml:"env,omitempty"`
+	EnvPass      []string            `yaml:"env_pass,omitempty"`
+	ReadyMarkers []string            `yaml:"ready,omitempty"`
+	Composer     Composer            `yaml:",omitempty"`
+	Markers      map[string][]string `yaml:"attention,omitempty"`
 
 	assets fs.FS
 }
 
 type Isolate struct {
-	Argv  []string
-	Plant string
-	Env   map[string]string
+	Argv  []string          `yaml:",omitempty"`
+	Plant string            `yaml:",omitempty"`
+	Env   map[string]string `yaml:",omitempty"`
 }
 
 type Composer struct {
-	Border  string
-	Pending []string
+	Border  string   `yaml:",omitempty"`
+	Pending []string `yaml:",omitempty"`
 }
 
 // Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.

@@ -267,7 +267,20 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles("projects."+p+".roles", c.Projects[p].Roles)
 	}
-	ps := plugin.Open(h, c).List()
+	host := plugin.Open(h, c)
+	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
+		pc, levels := c.Projects[p], host.FenceLevels(p)
+		set := map[string]string{"fence": pc.Fence}
+		for r, l := range pc.FenceRoles {
+			set["fence_roles."+r] = l
+		}
+		for _, k := range slices.Sorted(maps.Keys(set)) {
+			if l := set[k]; l != "" && !slices.Contains(levels, l) {
+				bad(h.Path("config.yaml"), fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with munsu config edit --project %s", p, k, l, strings.Join(levels, ", "), p))
+			}
+		}
+	}
+	ps := host.List()
 	for _, s := range ps {
 		if s.State == "quarantined" {
 			bad("plugin "+s.Name, fmt.Errorf("%s; fix it, then run munsu plugin enable %s", s.Cause, s.Name))

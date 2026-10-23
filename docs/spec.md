@@ -78,7 +78,12 @@ an explicit opt-in:
 `fence`, `fence_roles` and the role `fence:` key are core keys. `off` is the core's value;
 the isolation plugin declares every other level (§9 Isolation contract). Whenever no
 isolation plugin is active for a project, because none exists for the platform or the Human
-disabled it, `init` and `doctor` print the reader opt-in line.
+disabled it, `init` prints the reader opt-in line for its project and `doctor` prints it once,
+naming every such project; neither changes `doctor`'s exit code. When an isolation plugin is
+active and the project records `fence: off` or a `fence_roles` entry `off`, `init` prints the
+unfenced opt-in line instead.
+`fence` and each `fence_roles` value are `off` or a level of the project's active isolation
+plugin; `check` reports any other value as an error.
 
 **What the core guarantees only while every seat reports `fenced: true`.** These rest on the
 isolation contract (§9), which a conforming plugin enforces:
@@ -128,8 +133,10 @@ Seats are addressed as `<id>/<seat>`. Inside a seat, a bare `<seat>` means its o
 the lead, a bare name must be unique among live tasks, or it is refused with the candidates.
 
 **Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--harness H] [--dry-run]`.
-- The id matches `^[a-z0-9][a-z0-9.]{0,39}$`, with no `..`, no trailing `.` and no `.lock`.
-  It has no `-` (branch split) and no `_` (key separator). The refusal suggests a valid id.
+- The id matches `^[a-z0-9][a-z0-9.-]{0,39}$`, with no `..`, `.-`, `-.` or `--`, no trailing
+  `.` or `-`, and no `.lock`. It has no `_` (key separator). The refusal suggests a valid id.
+  An id of the form `verify-<8 hex>` is reserved for `munsu harness verify` and refused; other
+  `verify-` ids, such as `verify-login`, are valid (words: §12, the task id records).
 - **Harness.** On creation, each role's `harness`, `model` and `effort` come from the first
   that sets it: the layout's role, `projects.<p>.roles.<role>` in `config.yaml`, then
   `defaults.roles.<role>` (§4). A role still without a harness takes the lead's harness, from
@@ -148,7 +155,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   only when `start` creates the task (words: §12, the inherit records).
 - `start` refuses if any of these hold:
   - the task exists;
-  - a `munsu/<id>-*` branch exists;
+  - a `munsu/<id>-<seat>` branch exists (a seat name is `<role>-<n>`);
   - a stopped task with that id has a pending apply (§3 Stop) (words: pending Human approval
     of this spec);
   - the host or provider is missing;
@@ -609,7 +616,13 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 **Doorbell and ack.** The watcher types one constant line into the pane:
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
-- `munsu inbox [<id>] [--all]` prints messages and acks each one.
+- `munsu inbox [<id>] [--all] [--wait]` prints messages and acks each one.
+- `munsu inbox --wait` polls the same inbox dirs once a second, reading only them and the task
+  records that say whether the task still runs; it types into no pane and rings nothing. It returns at once if an unacked message waits, else
+  when one lands, then prints and acks as above. With `--all` only an unacked message ends the
+  wait. It ends with an error if the task is stopped or gone, and after `--timeout` (default
+  10m) it exits 3, printing nothing on stdout and `no message arrived` with its next step on
+  stderr (words: §12, the inbox wait record).
 - Each body is framed as seat-authored data, stripped of control bytes, and capped at 2 KiB
   plus the file path.
 - A message is delivered only once its ack exists.
@@ -1185,11 +1198,11 @@ enabled list. A plugin on both lists runs once, at its global position.
 
 | Command | Does |
 |---|---|
-| `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, plugins; idempotent |
+| `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
 | `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
-| `munsu inbox [<id>] [--all]` | print and ack messages |
+| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
 | `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis |
 | `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status) |
 | `munsu review <id>` | new round on the head |
@@ -1249,15 +1262,30 @@ its name (words: §12, the layout commands record).
 **`check`** validates `config.yaml` with its `prompts` and `roles` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
 runs no harness, host or plugin. A file that does not parse or validate is an error, and so is
-a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token; a
-harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
+a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token, and so
+is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
+isolation plugin (words: §12, the fence level record); a harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
+
+**`init`.** With `--project`, `--host`, `--worktree` and `--layout` write that project's keys,
+recording the project from the cwd repository when it is not yet, and the TTY form asks
+nothing about the name or the defaults; without it they write the defaults. `--fence` and
+`--fence-role ROLE=LEVEL` write the fence of the project `init` targets (`--project`'s, else
+the cwd repository's), never the defaults; each level is `off` or a level of the project's
+active isolation plugin. They are the explicit opt-in of §2 without editing the YAML. `init`
+refuses, before it writes anything: a `--project` not recorded outside a git repository; a
+`--project` not recorded when the cwd repository is recorded under another name; a new project
+whose name records another path; `--fence` or `--fence-role` with no project, with a level the
+project does not take, or with an empty role or level (words: §12, the init records).
 
 **`config`.** `show` prints `config.yaml` as munsu reads it: on a TTY, the defaults and each
 project's effective host, provider, layout and fence, each marked `[set]` or `[default]`, and,
 once, the projects whose writers cannot start with the next step; with `--yaml`, the YAML on a
-TTY or not; otherwise one JSON object. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
+TTY or not; otherwise one JSON object of the same view: `path`, `defaults` and `projects`. Each
+key that can take a default (host, worktree and layout, the defaults' `max_tasks`, `max_load`,
+`plugins` and `disabled_plugins`, and a project's `fence`) is `{value, source}` with source `set`, `default` or `unset`; the
+other keys hold their recorded values. Per project it adds `writers_blocked`. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
 provider and layout, or a project's host, provider, layout and `fence`, each of which may take
 the default, plugins to enable through `plugin enable`, and the `roles` entries (§4): per role
 name, the harnesses, model and effort, or none. `edit --editor` opens a temp copy
@@ -1280,7 +1308,8 @@ seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`
 print the keys that have values on a TTY (`layout show`: the roles in a table without the
 columns no role sets, then limits, watch and children, each marked `[set]` or `[default]`).
 With `--yaml` they print the YAML on a TTY or not, and otherwise one JSON object with the
-YAML's keys; `--yaml` wins over `--json`.
+YAML's keys; either holds only the keys the file sets, no zero values, except that a layout
+always holds its effective `watch.review_timeout`; `--yaml` wins over `--json`.
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
 `doctor` hook. It exits non-zero on the same rule as `doctor`, over its plugin rows: a plugin's
@@ -1383,6 +1412,26 @@ Core:
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "những cái nào fail do harness thì chỉ cần báo lại cho người dùng, họ tự đi chỉnh lại"`
   (the harness failure record): a verify failure the harness causes is reported with its screen,
   redacted, and a next step that leaves the fix to the user (§7 Verification).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Cho phép '-' (Recommended)"`
+  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Chặn đúng dạng verify-<8 hex> (Recommended)"`
+  (the task id records): ids may hold `-` with no doubled or trailing separator; `start`
+  refuses an id of the `verify-<8 hex>` form, which `munsu harness verify` uses (§3 Start).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Sửa như vậy (Recommended)"`,
+  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm cờ cho init (Recommended)"`,
+  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả 5 (Recommended)"`
+  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Sửa luôn đợt này (Recommended)"`
+  (the init records): `init --project` writes that project's host, provider and layout;
+  `--fence` and `--fence-role` are the non-interactive opt-in; `init` refuses an unrecorded
+  `--project` outside a repository or in a repository recorded under another name, a new
+  project whose name records another path, and a fence flag with no project, an unknown level,
+  or an empty role or level (§10 `init`).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt, từ chối khi gõ sai (Recommended)"`
+  (the fence level record): `check` reports a `fence` or `fence_roles` value that is not `off` or
+  a level of the project's active isolation plugin as an error, so `config edit --editor`
+  refuses a new one (§2, §10 `check`).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm --wait (Recommended)"`
+  (the inbox wait record): `munsu inbox --wait` blocks until a message arrives, bounded by
+  `--timeout`, and types into no pane (§6 Doorbell and ack).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config"`,
   `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu"`,
   `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thừa hưởng hết (Recommended)"`

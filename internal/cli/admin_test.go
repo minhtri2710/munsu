@@ -10,7 +10,9 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // TestAdminGolden pins the TTY renders of the layout, harness and plugin commands at 80 and
@@ -129,6 +131,116 @@ func TestShowJSON(t *testing.T) {
 		}
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%v %v: got %#v, want %#v", c.args, c.path, got, c.want)
+		}
+	}
+}
+
+// TestShowJSONOmitsUnset: layout show and harness show print only the keys a file sets, for
+// every built-in, at any depth; the names list stays an array of strings.
+func TestShowJSONOmitsUnset(t *testing.T) {
+	r := newRig(t, false)
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	var empty func(path string, v any)
+	empty = func(path string, v any) {
+		switch v := v.(type) {
+		case nil:
+			t.Errorf("%s is null", path)
+		case string:
+			if v == "" {
+				t.Errorf("%s is empty", path)
+			}
+		case bool:
+			if !v {
+				t.Errorf("%s is false", path)
+			}
+		case float64:
+			if v == 0 {
+				t.Errorf("%s is 0", path)
+			}
+		case []any:
+			if len(v) == 0 {
+				t.Errorf("%s is empty", path)
+			}
+			for _, e := range v {
+				empty(path+"[]", e)
+			}
+		case map[string]any:
+			if len(v) == 0 {
+				t.Errorf("%s is empty", path)
+			}
+			for k, e := range v {
+				empty(path+"."+k, e)
+			}
+		}
+	}
+	show := func(kind string, names []string) {
+		for _, n := range names {
+			if code := r.run(kind, "show", n); code != 0 {
+				t.Fatalf("%s show %s: exit %d: %s", kind, n, code, r.err.String())
+			}
+			var got map[string]any
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			if kind == "harness" {
+				delete(got, "verified")
+			}
+			empty(kind+" show "+n, got)
+		}
+	}
+	show("layout", layout.List(""))
+	show("harness", harness.List(""))
+	if code := r.run("layout", "show", "solo"); code != 0 {
+		t.Fatal(r.err.String())
+	}
+	var solo struct {
+		Roles map[string]map[string]any
+		Watch map[string]any
+	}
+	if err := json.Unmarshal(r.out.Bytes(), &solo); err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]any{"access": "read", "count": 1.0, "prompt": "reviewer.md"}; !reflect.DeepEqual(solo.Roles["reviewer"], want) {
+		t.Errorf("solo reviewer: got %v, want %v", solo.Roles["reviewer"], want)
+	}
+}
+
+// TestFrozenLayoutRoundTrip: a task's layout.yaml is the marshalled layout, so the omitted zero
+// keys must parse back to the same layout: for every built-in, a layout setting every key and one
+// setting only a role.
+func TestFrozenLayoutRoundTrip(t *testing.T) {
+	const full = `name: full
+standing: true
+council: {mode: synthesis}
+roles:
+  soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
+    worktree: clone, fence: "off", project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
+  helper: {count: 2, access: read}
+limits: {max_seats: 3, max_depth: 2}
+watch: {silent_after: 10m, review_timeout: 1h}
+children: {layouts: [solo], projects: [app], max: 2, depth: 2}
+`
+	const minimal = "roles: {soldier: {count: 1, access: write, hand_in: true}}\n"
+	docs := map[string][]byte{"full": []byte(full), "minimal": []byte(minimal)}
+	for _, n := range layout.List("") {
+		data, _, err := layout.Source(n, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		docs[n] = data
+	}
+	for n, data := range docs {
+		l, err := layout.Parse(data)
+		if err != nil {
+			t.Fatalf("%s: %v", n, err)
+		}
+		frozen, err := yaml.Marshal(l)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := layout.Parse(frozen)
+		if err != nil || !reflect.DeepEqual(l, back) {
+			t.Errorf("%s: parsed back %+v, %v; want %+v\n%s", n, back, err, l, frozen)
 		}
 	}
 }

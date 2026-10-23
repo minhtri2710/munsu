@@ -1,11 +1,13 @@
 package task
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
@@ -155,4 +157,83 @@ func TestResolve(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWaitInbox: the wait returns at once on an unacked message, returns when one lands, counts
+// no acked message, and ends on timeout or when the task goes.
+func TestWaitInbox(t *testing.T) {
+	for _, tc := range []struct {
+		name, seat, id string
+		all            bool
+		acked, unacked int
+		land, stop     bool
+		wantMsgs       int
+		err            string
+		timesOut       bool
+	}{
+		{"one already waits", "", "t1", false, 0, 1, false, false, 1, "", false},
+		{"one already waits, no id", "", "", false, 0, 1, false, false, 1, "", false},
+		{"one lands", "", "t1", false, 0, 0, true, false, 1, "", false},
+		{"one lands in a seat", "soldier-1", "", false, 0, 0, true, false, 1, "", false},
+		{"only an acked one", "", "t1", false, 1, 0, false, false, 0, "", true},
+		{"all prints history with the new one", "", "t1", true, 1, 0, true, false, 2, "", false},
+		{"nothing arrives", "", "t1", false, 0, 0, false, false, 0, "", true},
+		{"task stopped", "", "t1", false, 0, 0, false, true, 0, "stopped waiting: no task t1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			e := f.e
+			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+			if tc.seat != "" {
+				e.Task, e.Seat = "t1", tc.seat
+				in, ack = tk.seatDir(tc.seat, "inbox"), tk.seatDir(tc.seat, "rw", "ack")
+			}
+			put := func(name string) {
+				os.MkdirAll(in, 0o700)
+				os.WriteFile(filepath.Join(in, name), []byte("from: t1/x\n\nhi"), 0o600)
+			}
+			for i := range tc.acked {
+				n := "a" + string(rune('0'+i))
+				put(n)
+				os.MkdirAll(ack, 0o700)
+				os.WriteFile(filepath.Join(ack, n), nil, 0o600)
+			}
+			for i := range tc.unacked {
+				put("u" + string(rune('0'+i)))
+			}
+			if tc.land {
+				time.AfterFunc(30*time.Millisecond, func() { put("m9") })
+			}
+			if tc.stop {
+				time.AfterFunc(30*time.Millisecond, func() { os.RemoveAll(tk.dir) })
+			}
+			timeout := 5 * time.Second
+			if tc.timesOut {
+				timeout = 60 * time.Millisecond
+			}
+			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond)
+			if tc.timesOut != errors.Is(err, ErrNoMessage) {
+				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
+			}
+			if !tc.timesOut {
+				want(t, err, tc.err)
+			}
+			if len(msgs) != tc.wantMsgs {
+				t.Fatalf("%d messages, want %d: %+v", len(msgs), tc.wantMsgs, msgs)
+			}
+			if tc.wantMsgs > 0 {
+				if _, err := os.Lstat(filepath.Join(ack, filepath.Base(msgs[len(msgs)-1].Path))); err != nil {
+					t.Fatalf("last message not acked: %v", err)
+				}
+			}
+		})
+	}
+}
+
+// TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
+func TestWaitInboxNoTasks(t *testing.T) {
+	f := newFixture(t)
+	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond)
+	want(t, err, "stopped waiting: no live task to wait on")
 }

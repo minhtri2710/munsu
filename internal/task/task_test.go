@@ -270,21 +270,37 @@ func want(t *testing.T, err error, sub string) {
 
 func TestCheckID(t *testing.T) {
 	for id, sub := range map[string]string{
-		"fix.login":             "",
-		"Fix_Login":             "for example fix.login",
-		"fix-login":             "for example fix.login",
-		"fix..login":            "for example fix.login",
-		"fix.":                  "for example fix",
-		".fix":                  "for example fix",
-		"fix.lock":              "for example fix.lk",
-		"a.lock.b":              "for example a.lk.b",
-		"fix-lock":              "for example fix.lk",
-		"fix_lock":              "for example fix.lk",
-		"FIX.LOCK":              "for example fix.lk",
-		"a.-lock":               "for example a.lk",
-		strings.Repeat("a", 40): "",
-		strings.Repeat("a", 41): "for example " + strings.Repeat("a", 40),
-		"":                      "for example task1",
+		"fix.login":                     "",
+		"fix-login":                     "",
+		"fix-login.2":                   "",
+		"9":                             "",
+		"Fix_Login":                     "for example fix-login",
+		"fix_login":                     "for example fix-login",
+		"fix..login":                    "for example fix.login",
+		"fix--login":                    "for example fix-login",
+		"fix.-login":                    "for example fix.login",
+		"fix-.login":                    "for example fix-login",
+		"fix.":                          "for example fix",
+		"fix-":                          "for example fix",
+		".fix":                          "for example fix",
+		"-fix":                          "for example fix",
+		"fix.lock":                      "for example fix.lk",
+		"a.lock.b":                      "for example a.lk.b",
+		"fix-lock":                      "",
+		"FIX.LOCK":                      "for example fix.lk",
+		"a.-lock":                       "for example a.lk",
+		"munsu smoke!":                  "for example munsu-smoke",
+		"verify-deadbeef":               "task id verify-deadbeef is reserved for munsu harness verify; pick another id, for example verify.deadbeef",
+		"verify-login":                  "",
+		"verify-deadbeef0":              "",
+		"verify-deadbee":                "",
+		"Verify-DEADBEEF":               "for example verify.deadbeef",
+		strings.Repeat("a", 40):         "",
+		strings.Repeat("a", 41):         "for example " + strings.Repeat("a", 40),
+		strings.Repeat("a", 38) + "-b":  "",
+		strings.Repeat("a", 37) + "--b": "for example " + strings.Repeat("a", 37) + "-b",
+		"":                              "for example task1",
+		"---":                           "for example task1",
 	} {
 		t.Run(id, func(t *testing.T) { want(t, checkID(id), sub) })
 	}
@@ -300,8 +316,10 @@ func TestStartRefusals(t *testing.T) {
 	}{
 		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists; resume it with munsu start t1"},
 		{"other task exists", func(f *fixture) { f.mustStart("t2") }, "t1", ""},
-		{"branch exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x") }, "t1", "branch munsu/t1-x exists"},
-		{"branch of a longer id", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t10-x") }, "t1", ""},
+		{"branch exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x-1") }, "t1", "branch munsu/t1-x-1 exists"},
+		{"branch of a longer id", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t10-x-1") }, "t1", ""},
+		{"branch of task t1-b does not block t1", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-soldier-1") }, "t1", ""},
+		{"branch of task t1 with role b does not block t1-b", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-b-1") }, "t1-b", ""},
 		{"pending apply", func(f *fixture) {
 			os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700)
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
@@ -430,9 +448,9 @@ func TestStartRefusals(t *testing.T) {
 					return
 				}
 				// A refusal or a dry run writes nothing: no task dir, tree or branch.
-				_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
-				_, rerr := os.Lstat(f.e.Home.Path("trees", "t1"))
-				out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/t1-soldier-1").Output()
+				_, terr := os.Lstat(f.e.Home.Path("tasks", tc.id))
+				_, rerr := os.Lstat(f.e.Home.Path("trees", tc.id))
+				out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/"+tc.id+"-soldier-1").Output()
 				if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
 					t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
 				}
