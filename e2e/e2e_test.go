@@ -48,7 +48,10 @@ func hostVar(kv string) (string, bool) {
 	return k, strings.HasPrefix(k, "HERDR_") || slices.Contains([]string{"TMUX", "TMUX_PANE", "NO_COLOR"}, k)
 }
 
+// run checks the Human's real pane servers around the suite: it fails when the suite ended or
+// changed what was there before, left a process running an e2e binary, or left a root.
 func run(m *testing.M) (int, error) {
+	servers := findServers()
 	for _, kv := range os.Environ() {
 		if k, ok := hostVar(kv); ok {
 			os.Unsetenv(k)
@@ -76,11 +79,23 @@ func run(m *testing.M) (int, error) {
 			fmt.Fprintln(os.Stderr, "e2e: left alone:", err)
 		}
 	}
+	before := servers.snap()
 	dir, err := os.MkdirTemp(runs, "bin")
 	if err != nil {
 		return 0, err
 	}
-	defer end(dir)
+	madeRoot(dir)
+	code, err := suite(m, dir)
+	if eerr := end(dir); eerr != nil {
+		err = errors.Join(err, eerr)
+	}
+	if !gate(servers, before) {
+		code = 1
+	}
+	return code, err
+}
+
+func suite(m *testing.M, dir string) (int, error) {
 	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
 		return 0, err
 	}
@@ -310,6 +325,7 @@ func hostRig(t *testing.T, host string) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	madeRoot(root)
 	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
 		t.Fatal(err)
 	}
