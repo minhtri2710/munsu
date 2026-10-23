@@ -1,0 +1,7 @@
+ munsu  plugin list   0 plugins                                                 
+
+ · no plugins
+╭─ Next steps ─────────────────────────────────────────────────────────────────╮
+│ → install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable      │
+│   <name>                                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯

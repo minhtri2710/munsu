@@ -23,6 +23,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/ui"
 )
 
 // Snapshot is the ls --json contract.
@@ -146,6 +147,9 @@ type ran struct{ note string }
 
 // Run shows the dashboard until q.
 func Run(d Deps) error {
+	// Dark until the terminal answers Init's request: a query of ui's own would race the
+	// program's input reader.
+	ui.SetDark(true)
 	m, err := tea.NewProgram(newModel(d)).Run()
 	if err != nil {
 		return err
@@ -154,7 +158,7 @@ func Run(d Deps) error {
 }
 
 func newModel(d Deps) *model {
-	m := &model{d: d, w: 80, h: 24, ta: textarea.New(), find: textinput.New(), spin: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(Good)),
+	m := &model{d: d, w: 80, h: 24, ta: textarea.New(), find: textinput.New(), spin: spinner.New(spinner.WithSpinner(spinner.MiniDot)),
 		list: viewport.New(), scr: viewport.New(), help: help.New()}
 	ts := m.ta.Styles()
 	ts.Cursor.Blink = false
@@ -164,13 +168,10 @@ func newModel(d Deps) *model {
 	fs.Cursor.Blink = false
 	m.find.SetStyles(fs)
 	m.find.Prompt = "/"
-	m.help.ShortSeparator = "  "
-	m.help.Styles.ShortKey, m.help.Styles.FullKey = Bold, Bold
-	m.help.Styles.ShortDesc, m.help.Styles.FullDesc = Dim, Dim
 	return m
 }
 
-func (m *model) Init() tea.Cmd { return m.fetch() }
+func (m *model) Init() tea.Cmd { return tea.Batch(m.fetch(), tea.RequestBackgroundColor) }
 
 // fetch reads the ls snapshot, the selected seat's screen, the watcher's log tail and the
 // leads' unacked notices.
@@ -260,6 +261,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
+	case tea.BackgroundColorMsg:
+		ui.SetDark(msg.IsDark())
 	case fetched:
 		if msg.err != nil {
 			m.err = msg.err
@@ -468,8 +471,7 @@ func (m *model) shown() Snapshot {
 
 // seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
 func seatsOf(s Snapshot) []string {
-	_, seats, _ := grow(func(r string) string { return r }, nil, s)
-	return seats
+	return grow(func(r string) string { return r }, nil, s, 0).seats
 }
 
 // move changes the selection among the shown seats.
@@ -511,9 +513,9 @@ func (m *model) click(x, y int) tea.Cmd {
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
 		return nil
 	}
-	_, seats, at := grow(m.label, m, m.shown())
-	if i := slices.Index(at, m.list.YOffset()+y-by-1); i >= 0 {
-		return m.pick(seats[i])
+	g, row := grow(m.label, m, m.shown(), bw-6), m.list.YOffset()+y-by-1
+	if i := slices.IndexFunc(g.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
+		return m.pick(g.seats[i])
 	}
 	return nil
 }

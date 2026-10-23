@@ -1,0 +1,25 @@
+ munsu  config   ~/.munsu/config.yaml                                                                                   
+
+╭─ Defaults ──────────────────────────────────────────────╮ ╭─ project app  /src/app ──────────────────────────────────╮
+│ host             tmux       [set]                       │ │ host      tmux    [default]                              │
+│ worktree         direct     [default]                   │ │ worktree  direct  [default]                              │
+│ layout           solo       [set]                       │ │ layout    solo    [default]                              │
+│ lead label       general    [set]                       │ │ fence     on      [default]                              │
+│ max tasks        16         [default]                   │ │ plugins   · none                                         │
+│ max load         2 per CPU  [set]                       │ │                                                          │
+│ prompt rules.md  soldier    [set]                       │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ project scratch  /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd ───────────────────────────╮
+│ host         tmux            [default]                                                                               │
+│ worktree     direct          [default]                                                                               │
+│ layout       council-review  [set]                                                                                   │
+│ base         dev             [set]                                                                                   │
+│ fence        off             [set]                                                                                   │
+│ fence roles  reviewer: off   [set]                                                                                   │
+│ cache env    GOCACHE         [set]                                                                                   │
+│ plugins      · none                                                                                                  │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
+│ ! app: fence is on and no isolation plugin is active,   │ │ → set fence: off with munsu config edit --project app,   │
+│   so writers cannot start                               │ │   or enable an isolation plugin                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

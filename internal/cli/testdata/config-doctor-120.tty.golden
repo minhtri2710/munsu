@@ -1,0 +1,21 @@
+ munsu  doctor                                                                         ✓ 5 OK   ✕ 1 FAILED   ✕ 1 STUCK  
+
+╭─ Tools ─────────────────────────────────────────────────╮ ╭─ Hosts ──────────────────────────────────────────────────╮
+│  ✓ git   ✓ ps   ✓ lsof                                  │ │ ✓ ok  tmux                                               │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ Providers ─────────────────────────────────────────────╮ ╭─ Plugins ────────────────────────────────────────────────╮
+│ ✓ ok      app  direct                                   │ │ · none enabled                                           │
+│ ✕ failed  web  nope  no core provider or enabled plugin │ │                                                          │
+│           has this name                                 │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ Stuck state ────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ✕ stuck  no_watcher  task fix.login is live and no watcher runs                                                      │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
+│ ! app, web: no active isolation plugin, so their seats  │ │ → munsu plugin enable nope, or set worktree with munsu   │
+│   run unfenced with full credentials. Writers start     │ │   config edit                                            │
+│   only with fence: off, and each reader role only with  │ │ → munsu start fix.login                                  │
+│   fence_roles: {<role>: off}.                           │ │                                                          │
+│ ! unconfined seat present: isolation guarantees void    │ │                                                          │
+│   for the whole home                                    │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

@@ -1,0 +1,32 @@
+ munsu  harness claude   [built-in]                                             
+
+╭─ Adapter ────────────────────────────────────────────────────────────────────╮
+│ version cmd     claude --version                                             │
+│ min version     2.1.300                                                      │
+│ command         claude                                                       │
+│ session new     --session-id {session}                                       │
+│ session resume  --resume {session}                                           │
+│ approval        --permission-mode bypassPermissions                          │
+│ deny tools      --disallowedTools AskUserQuestion Agent SendMessage CronCre… │
+│ args            --settings {asset:claude-busy.json}                          │
+│ model           --model {model}                                              │
+│ effort          --effort {effort}                                            │
+│ prompt arg      -- {prompt}                                                  │
+│ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, DISABLE_AUTOUPDATER    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Isolate ────────────────────────────────────────────────────────────────────╮
+│ argv   --setting-sources user --strict-mcp-config --mcp-config {asset:empty… │
+│ plant  {asset:claude-plant/}                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Attention ──────────────────────────────────────────────────────────────────╮
+│ login_required     Not logged in · Run /login                                │
+│ session_not_found  No conversation found                                     │
+│ trust_gate         Yes, I trust this folder                                  │
+│ usage_limit        You've hit your session limit · You've hit your weekly l… │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Live passes
+╭──────────────────────────────────────╮
+│ VERSION  PROVIDER  LEVEL  DATE       │
+├──────────────────────────────────────┤
+│ 2.1.400  clone     off    2026-10-20 │
+╰──────────────────────────────────────╯

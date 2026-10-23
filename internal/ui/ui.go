@@ -106,6 +106,14 @@ func Mark(k Kind, word string) string {
 	return lipgloss.NewStyle().Foreground(k.Color()).Render(strings.TrimSpace(k.Glyph() + " " + word))
 }
 
+// Tilde writes the paths under $HOME in s as ~.
+func Tilde(s string) string {
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		return strings.ReplaceAll(s, home+"/", "~/")
+	}
+	return s
+}
+
 // Src is a dim [source] tag, such as [set], [default] or [built-in].
 func Src(s string) string { return Dim("[" + s + "]") }
 
@@ -176,8 +184,13 @@ func (r R) Grid(cells ...Cell) string {
 	return strings.Join(rows, "\n")
 }
 
-// KV is aligned key and value rows, keys dim; a value may already be styled.
-func KV(rows [][2]string) string {
+// KV is aligned key and value rows at most w wide, keys dim; a value may already be styled, and
+// one too long wraps under its own column.
+func KV(w int, rows [][2]string) string {
+	kw := 0
+	for _, kv := range rows {
+		kw = max(kw, lipgloss.Width(kv[0]))
+	}
 	t := table.New().Border(lipgloss.HiddenBorder()).BorderTop(false).BorderBottom(false).
 		BorderLeft(false).BorderRight(false).BorderColumn(false).BorderHeader(false).
 		StyleFunc(func(_, col int) lipgloss.Style {
@@ -187,16 +200,17 @@ func KV(rows [][2]string) string {
 			return lipgloss.NewStyle()
 		})
 	for _, kv := range rows {
-		t.Row(kv[0], kv[1])
+		t.Row(kv[0], lipgloss.Wrap(kv[1], max(10, w-kw-2), ""))
 	}
 	return t.String()
 }
 
-// Table is a rounded table with a header row and zebra rows, at most w wide.
+// Table is a rounded table with a header row and zebra rows, as wide as its content and at most
+// r.W, wrapping cells past that.
 func (r R) Table(headers []string, rows [][]string) string {
 	th := T()
-	return table.New().Border(lipgloss.RoundedBorder()).BorderStyle(lipgloss.NewStyle().Foreground(th.Border)).
-		BorderColumn(false).Width(r.W).Wrap(true).Headers(headers...).Rows(rows...).
+	t := table.New().Border(lipgloss.RoundedBorder()).BorderStyle(lipgloss.NewStyle().Foreground(th.Border)).
+		BorderColumn(false).Wrap(true).Headers(headers...).Rows(rows...).
 		StyleFunc(func(row, _ int) lipgloss.Style {
 			s := lipgloss.NewStyle().Padding(0, 1)
 			switch {
@@ -206,14 +220,18 @@ func (r R) Table(headers []string, rows [][]string) string {
 				return s.Background(th.Zebra)
 			}
 			return s
-		}).String()
+		})
+	if lipgloss.Width(t.String()) > r.W {
+		t.Width(r.W)
+	}
+	return t.String()
 }
 
 // Tree is a rounded tree with border-colored branches.
 func Tree(root string, kids ...any) *tree.Tree {
 	b := lipgloss.NewStyle().Foreground(T().Border)
 	return tree.Root(root).Child(kids...).Enumerator(tree.RoundedEnumerator).
-		EnumeratorStyle(b.PaddingRight(1)).IndenterStyle(b)
+		EnumeratorStyle(b.PaddingRight(1)).IndenterStyle(b.PaddingRight(1))
 }
 
 // List is items each led by k's glyph, wrapped to width w.
@@ -241,7 +259,7 @@ func (r R) Footer(notes, steps []string) string {
 // Bar is a static progress bar of width w with its percent, blended from accent to accent2.
 func Bar(percent, w int) string {
 	t := T()
-	p := progress.New(progress.WithColors(t.Accent, t.Accent2), progress.WithWidth(w))
+	p := progress.New(progress.WithColors(t.Accent, t.Accent2), progress.WithWidth(w), progress.WithFillCharacters('█', progress.DefaultEmptyCharBlock))
 	p.EmptyColor = t.Border
 	return p.ViewAs(float64(min(100, max(0, percent))) / 100)
 }

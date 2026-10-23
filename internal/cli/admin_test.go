@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -12,33 +13,47 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// TestAdminGolden pins the TTY renders of the layout, harness and plugin commands. harness
-// list runs each adapter's version_cmd: claude and pi are fakes on PATH, codex and omp are
-// absent. app runs solo, which needs claude on direct/off and pi on clone/off; claude passed
-// only on clone, pi only at another version. The user layouts are mine, a broken one and a
-// copy of council-review. p3 has a manifest but no exec. bare drops the enabled plugin from
+// TestAdminGolden pins the TTY renders of the layout, harness and plugin commands at 80 and
+// 120 columns. harness list runs each adapter's version_cmd: claude and pi are fakes on PATH,
+// codex and omp are absent. app runs solo, which needs claude on direct/off and pi on
+// clone/off; claude passed only on clone, pi only at another version. The user layouts are
+// mine, which sets a model, long args and its own silent_after, a broken one and a copy of
+// council-review. p3 has a manifest but no exec. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		args []string
-		code int
-		bare bool
+		name  string
+		args  []string
+		code  int
+		bare  bool
+		width int
 	}{
-		{"admin-layout-show.tty.golden", []string{"layout", "show", "solo"}, 0, false},
-		{"admin-layout-list.tty.golden", []string{"layout", "list"}, 0, false},
-		{"admin-harness-list.tty.golden", []string{"harness", "list"}, 0, false},
-		{"admin-plugin-list.tty.golden", []string{"plugin", "list"}, 0, false},
-		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false},
-		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false},
-		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false},
-		{"admin-plugin-enable-noexec.tty.golden", []string{"plugin", "enable", "p3"}, 1, false},
-		{"admin-plugin-disable.tty.golden", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false},
-		{"admin-plugin-doctor-empty.tty.golden", []string{"plugin", "doctor"}, 0, true},
-		{"admin-plugin-doctor-other.tty.golden", []string{"plugin", "doctor", "p9"}, 0, false},
+		{"admin-layout-show-80.tty.golden", []string{"layout", "show", "solo"}, 0, false, 80},
+		{"admin-layout-show-120.tty.golden", []string{"layout", "show", "solo"}, 0, false, 120},
+		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80},
+		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120},
+		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80},
+		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80},
+		{"admin-layout-list-120.tty.golden", []string{"layout", "list"}, 0, false, 120},
+		{"admin-harness-list-80.tty.golden", []string{"harness", "list"}, 0, false, 80},
+		{"admin-harness-list-120.tty.golden", []string{"harness", "list"}, 0, false, 120},
+		{"admin-harness-show-80.tty.golden", []string{"harness", "show", "claude"}, 0, false, 80},
+		{"admin-harness-show-120.tty.golden", []string{"harness", "show", "claude"}, 0, false, 120},
+		{"admin-harness-show-none-80.tty.golden", []string{"harness", "show", "codex"}, 0, false, 80},
+		{"admin-plugin-list-80.tty.golden", []string{"plugin", "list"}, 0, false, 80},
+		{"admin-plugin-list-120.tty.golden", []string{"plugin", "list"}, 0, false, 120},
+		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80},
+		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
+		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false, 0},
+		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false, 0},
+		{"admin-plugin-enable-noexec.tty.golden", []string{"plugin", "enable", "p3"}, 1, false, 0},
+		{"admin-plugin-disable.tty.golden", []string{"plugin", "disable", "p1", "--project", "app"}, 0, false, 0},
+		{"admin-plugin-doctor-empty.tty.golden", []string{"plugin", "doctor"}, 0, true, 0},
+		{"admin-plugin-doctor-other.tty.golden", []string{"plugin", "doctor", "p9"}, 0, false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
+			r.a.width = c.width
 			bin := t.TempDir()
 			for name, v := range map[string]string{"claude": "2.1.400 (Claude Code)", "pi": "0.9.1"} {
 				write(t, filepath.Join(bin, name), []byte("#!/bin/sh\necho '"+v+"'\n"))
@@ -55,7 +70,8 @@ func TestAdminGolden(t *testing.T) {
 			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
 			layouts := filepath.Join(r.home, ".munsu", "layouts")
-			write(t, filepath.Join(layouts, "mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write}\n  r: {harness: pi, count: 1, access: read}\n"))
+			write(t, filepath.Join(layouts, "mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write, model: opus, "+
+				"args: [--settings, /very/long/path/to/settings/file.json]}\n  r: {harness: pi, count: 1, access: read}\nlimits: {max_seats: 4}\nwatch: {silent_after: 5m}\n"))
 			write(t, filepath.Join(layouts, "broken.yaml"), []byte("roles: [\n"))
 			builtin, err := os.ReadFile(filepath.Join("..", "layout", "builtin", "layouts", "council-review.yaml"))
 			if err != nil {
@@ -115,14 +131,6 @@ func TestShowJSON(t *testing.T) {
 	}
 }
 
-// TestHighlightYAMLStrips: highlightYAML drops the control bytes of its input.
-func TestHighlightYAMLStrips(t *testing.T) {
-	got := highlightYAML("name: \x1b]0;title\x07x\x9b\n")
-	if strings.Contains(got, "\x07") || strings.Contains(got, "]0;title") || strings.Contains(got, "\x9b") || !strings.Contains(got, "x") {
-		t.Errorf("got %q", got)
-	}
-}
-
 // TestHarnessVersionReason: a version_cmd path that does not exist is not installed; one that
 // fails another way prints a short reason, not Go's exec chain.
 func TestHarnessVersionReason(t *testing.T) {
@@ -135,9 +143,8 @@ func TestHarnessVersionReason(t *testing.T) {
 	for name, want := range map[string]string{"noexec": dir + "/noexec --version: permission denied",
 		"exits": dir + "/exits --version: exit status 3", "missing": "not installed"} {
 		write(t, filepath.Join(dir, name+".yaml"), []byte("name: "+name+"\nversion_cmd: ["+filepath.Join(dir, name)+", --version]\ncommand: [x]\n"))
-		var b strings.Builder
-		(&app{}).harnessLines(&b, name, dir, &harness.Verified{}, nil)
-		if got := b.String(); !strings.Contains(got, want) || strings.Contains(got, "fork/exec") || strings.Count(got, "not installed") != strings.Count(want, "not installed") {
+		h := harnessLine(name, dir, &harness.Verified{}, nil)
+		if got := h.version + "\n" + strings.Join(h.notes, "\n"); !strings.Contains(got, want) || strings.Contains(got, "fork/exec") || strings.Count(got, "not installed") != strings.Count(want, "not installed") {
 			t.Errorf("%s: got %q, want %q", name, got, want)
 		}
 	}
@@ -231,7 +238,7 @@ echo 1.0.0
 	}
 	var heads []string
 	for _, l := range strings.Split(r.out.String(), "\n") {
-		if f := strings.Fields(l); len(f) > 1 && !strings.HasPrefix(l, " ") {
+		if f := strings.Fields(strings.Trim(l, "│ ")); len(f) > 1 && slices.Contains([]string{"claude", "codex", "omp", "pi"}, f[0]) {
 			heads = append(heads, f[0]+" "+f[1])
 		}
 	}

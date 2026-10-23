@@ -1,0 +1,24 @@
+ munsu  harness codex   [built-in]                                              
+
+╭─ Adapter ────────────────────────────────────────────────────────────────────╮
+│ version cmd  codex --version                                                 │
+│ command      codex                                                           │
+│ approval     --dangerously-bypass-approvals-and-sandbox                      │
+│ deny tools   -c features.goals=false -c features.apps=false -c agents.enabl… │
+│ args         --disable hooks -c check_for_update_on_startup=false -c notify… │
+│ model        --model {model}                                                 │
+│ effort       -c model_reasoning_effort="{effort}"                            │
+│ prompt arg   -- {prompt}                                                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Attention ──────────────────────────────────────────────────────────────────╮
+│ login_required     access token could not be refreshed                       │
+│ model_unavailable  requires a newer version of Codex                         │
+│ trust_gate         Do you trust the contents of this directory? · Trust and… │
+│ update_gate        Update available!                                         │
+│ usage_limit        You've hit your usage limit                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+ Live passes
+ · none
+╭─ Next steps ─────────────────────────────────────────────────────────────────╮
+│ → munsu harness verify codex                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯

@@ -7,27 +7,13 @@ import (
 	"strings"
 	"time"
 
+	"charm.land/bubbles/v2/help"
 	"charm.land/bubbles/v2/key"
 	"charm.land/bubbles/v2/viewport"
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
-	"github.com/minhtri2710/munsu/internal/plugin"
-)
-
-// Bold, Dim, Good, Warn and Bad are the styles of every munsu surface.
-var (
-	Bold    = lipgloss.NewStyle().Bold(true)
-	Dim     = lipgloss.NewStyle().Faint(true)
-	Good    = lipgloss.NewStyle().Foreground(lipgloss.Color("2"))
-	Warn    = lipgloss.NewStyle().Foreground(lipgloss.Color("3"))
-	Bad     = lipgloss.NewStyle().Foreground(lipgloss.Color("1"))
-	alarm   = Bad.Bold(true).Reverse(true)
-	caution = Warn.Bold(true).Reverse(true)
-	chosen  = lipgloss.NewStyle().Bold(true).Reverse(true).Inline(true)
-	edge    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1)
-	lit     = lipgloss.Color("12")
-	unlit   = lipgloss.Color("8")
+	"github.com/minhtri2710/munsu/internal/ui"
 )
 
 type keyMap struct {
@@ -66,95 +52,156 @@ func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
 }
 
-// TaskLine is a task's line in ls and the dashboard.
-func TaskLine(label func(string) string, t Task) string {
+// indent is the columns a tree draws before the text of a node depth levels under its root.
+func indent(depth int) int {
+	if depth == 0 {
+		return 0
+	}
+	return 3*depth + 1
+}
+
+// mark is a seat's state glyph: ● alive, ○ unknown, ✕ dead, ◌ otherwise.
+func mark(s Seat) string {
+	switch s.State {
+	case "alive":
+		return ui.Good("●")
+	case "unknown":
+		return ui.Warn("○")
+	case "dead":
+		return ui.Bad("✕")
+	}
+	return ui.Dim("◌")
+}
+
+// verdict is the kind of a round outcome or a reader's verdict.
+func verdict(v string) ui.Kind {
+	switch v {
+	case "PASS":
+		return ui.OK
+	case "FAIL", "STALLED":
+		return ui.Failed
+	case "open":
+		return ui.Held
+	}
+	return ui.Warning
+}
+
+// taskLine is a task's title: its id, then layout, project, lead, unacked and fence floor.
+func taskLine(label func(string) string, t Task) string {
 	lead := label("lead") + " " + cmp.Or(t.Lead, t.Parent)
 	if t.Lead == "" && t.Parent == "" {
 		lead = label("lead") + " has no pane"
 	}
+	meta := []string{ui.Dim(t.Layout), ui.Dim(t.Project), ui.Dim(lead)}
 	if t.Unacked > 0 {
-		lead += Warn.Render(fmt.Sprintf(" (%d unacked)", t.Unacked))
+		meta = append(meta, ui.Warn(fmt.Sprintf("%d unacked", t.Unacked)))
 	}
 	if t.FenceFloor != "" {
-		lead += "  fence floor " + t.FenceFloor
+		meta = append(meta, ui.Dim("fence floor "+t.FenceFloor))
 	}
-	return fmt.Sprintf("%s  %s  %s  %s", Bold.Render(t.ID), t.Layout, Dim.Render(t.Project), lead)
+	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 
-// Mark is a seat's state mark in ls and the dashboard.
-func Mark(s Seat) string {
-	return cmp.Or(map[string]string{"alive": Good.Render("●"), "unknown": Warn.Render("○"), "dead": Bad.Render("✕")}[s.State], Dim.Render("◌"))
-}
-
-// Flags are what a seat's ls row and dashboard line say about it beyond its columns: first what
-// needs the Human, then its mail and hold.
-func Flags(s Seat) (urgent, rest []string) {
+// seatNode is a seat's lines, w wide: its mark, name, state unless alive, role, harness and
+// fence; then what needs the Human; then its progress and status, inline from 100 columns;
+// then its hold, held mail and unacked mail.
+func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
+	head := mk + " " + ui.Bold(s.Name)
+	switch s.State {
+	case "alive":
+	case "dead":
+		head += "  " + ui.Bad(s.State)
+	case "unknown":
+		head += "  " + ui.Warn(s.State)
+	default:
+		head += "  " + ui.Dim(s.State)
+	}
+	head += "  " + ui.Dim(strings.Join([]string{label(s.Role), s.Harness, "fence " + cmp.Or(s.Level, "?")}, " · "))
+	if clock != "" {
+		head += "  " + clock
+	}
+	var urgent, rest []string
 	if s.Attention != "" {
-		urgent = append(urgent, alarm.Render("needs you: "+s.Attention))
+		urgent = append(urgent, ui.Badge(ui.Warning, "NEEDS YOU")+" "+s.Attention)
 	}
 	if !s.Fenced && s.State == "alive" {
-		urgent = append(urgent, caution.Render("unfenced"))
-	}
-	if s.Unacked > 0 {
-		rest = append(rest, Warn.Render(fmt.Sprintf("%d unacked", s.Unacked)))
+		urgent = append(urgent, ui.Badge(ui.Warning, "UNFENCED"))
 	}
 	if s.Hold {
-		rest = append(rest, caution.Render("on hold"))
+		rest = append(rest, ui.Badge(ui.Held, "ON HOLD"))
 	}
 	if s.Held > 0 {
-		rest = append(rest, Warn.Render(fmt.Sprintf("%d held", s.Held)))
+		rest = append(rest, ui.Badge(ui.Held, fmt.Sprintf("HELD %d", s.Held)))
 	}
-	if s.Percent != nil {
-		rest = append(rest, fmt.Sprintf("%d%%", *s.Percent))
+	if s.Unacked > 0 {
+		rest = append(rest, ui.Warn(fmt.Sprintf("%d unacked", s.Unacked)))
 	}
-	if s.Status != "" {
-		rest = append(rest, s.Status)
+	var progress string
+	switch {
+	case s.Percent != nil:
+		progress = strings.TrimRight(ui.Bar(*s.Percent, min(30, max(10, w/3)))+"  "+s.Status, " ")
+	case s.Status != "":
+		progress = ui.Dim(s.Status)
 	}
-	return urgent, rest
-}
-
-// seatLine is a seat's dashboard line: its mark and name, then what needs the Human, so a cut
-// line keeps it.
-func seatLine(label func(string) string, s Seat, mark, clock string) string {
-	urgent, rest := Flags(s)
-	parts := []string{mark + " " + s.Name}
-	if s.State != "alive" {
-		parts = append(parts, Dim.Render(s.State))
+	lines := []string{head}
+	if progress != "" && w >= 100 {
+		lines[0] += "  " + progress
+		progress = ""
 	}
-	parts = append(append(parts, urgent...), label(s.Role), s.Harness, "fence "+cmp.Or(s.Level, "?"))
-	if clock != "" {
-		parts = append(parts, clock)
-	}
-	return strings.Join(append(parts, rest...), "  ")
-}
-
-// RoundLine and PluginLine are a round's and a plugin's lines in ls and the dashboard.
-func RoundLine(r Round) string {
-	o := Warn.Render(r.Outcome)
-	switch r.Outcome {
-	case "PASS":
-		o = Good.Render(r.Outcome)
-	case "FAIL", "STALLED":
-		o = Bad.Render(r.Outcome)
-	}
-	return fmt.Sprintf("round %d  %s  %s", r.N, r.Sha[:min(len(r.Sha), 12)], o)
-}
-
-func PluginLine(p Plugin) string {
-	line := fmt.Sprintf("plugin %s %s", p.Name, p.State)
-	for _, extra := range []string{p.Cause, p.Drift, p.Status} {
-		if extra != "" {
-			line += "; " + extra
+	for _, l := range []string{strings.Join(urgent, "  "), progress, strings.Join(rest, "  ")} {
+		if l != "" {
+			lines = append(lines, l)
 		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+func roundLine(r Round) string {
+	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(verdict(r.Outcome), strings.ToUpper(r.Outcome))
+}
+
+func reasonLine(r Reason) string {
+	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(verdict(r.Verdict), r.Verdict)+"  "+r.Text, " ")
+}
+
+func pluginLine(p Plugin) string {
+	k := ui.Warning
+	switch p.State {
+	case "enabled":
+		k = ui.OK
+	case "quarantined":
+		k = ui.Failed
+	case "disabled":
+		k = ui.Unset
+	}
+	line := ui.Bold(p.Name) + "  " + ui.Mark(k, p.State)
+	for _, extra := range []string{p.Cause, p.Drift} {
+		if extra != "" {
+			line += "  " + ui.Warn(extra)
+		}
+	}
+	if p.Status != "" {
+		line += "  " + p.Status
 	}
 	return line
 }
 
-// grow builds the task tree: each task, its seats, rounds and plugins,
-// then its children. It lists every seat as <id>/<seat>, in drawing order, with its first line.
-// With m it draws m's spinner on a busy seat, m's timers, and the selected seat's Next lines.
-func grow(label func(string) string, m *model, snap Snapshot) (roots []*tree.Tree, seats []string, at []int) {
-	ids, kids, top := map[string]bool{}, map[string][]Task{}, []Task{}
+// grove is the task tree: a root per task whose parent is not listed, whether a seat under it
+// needs the Human, and every seat as <id>/<seat> in drawing order with its lines' span.
+type grove struct {
+	roots []*tree.Tree
+	tops  []Task
+	warn  []bool
+	seats []string
+	at    [][2]int
+}
+
+// grow builds the task tree ls and the dashboard draw, w columns wide: each task, its seats,
+// review rounds and plugins, then its children. Without m, for ls, it wraps each node to fit;
+// with m it leaves the dashboard to cut its lines, and draws m's spinner on a busy seat, m's
+// timers, and the selected seat's Next lines.
+func grow(label func(string) string, m *model, snap Snapshot, w int) grove {
+	ids, kids, g := map[string]bool{}, map[string][]Task{}, grove{}
 	for _, t := range snap.Tasks {
 		ids[t.ID] = true
 	}
@@ -162,57 +209,160 @@ func grow(label func(string) string, m *model, snap Snapshot) (roots []*tree.Tre
 		if pid, _, _ := strings.Cut(t.Parent, "/"); ids[pid] {
 			kids[pid] = append(kids[pid], t)
 		} else {
-			top = append(top, t)
+			g.tops = append(g.tops, t)
 		}
 	}
 	n := 0
-	node := func(text string) *tree.Tree {
-		n += lipgloss.Height(text)
-		return tree.Root(text).EnumeratorStyle(Dim.PaddingRight(1))
+	width := func(depth int) int {
+		if w <= 0 {
+			return 0
+		}
+		return max(1, w-indent(depth))
 	}
-	var walk func(t Task) *tree.Tree
-	walk = func(t Task) *tree.Tree {
-		tn := node(TaskLine(label, t))
-		for _, s := range t.Seats {
-			seats, at = append(seats, t.ID+"/"+s.Name), append(at, n)
-			mark, clock := Mark(s), ""
-			if m != nil {
-				if s.Busy && s.State == "alive" {
-					mark = m.spin.View()
-				}
-				clock = m.clock(t.ID+"/"+s.Name, "silent in %s", "silent")
-			}
-			sn := node(seatLine(label, s, mark, clock))
-			if m != nil && m.sel == t.ID+"/"+s.Name {
-				for i, l := range s.Next {
-					sn.Child(node(Dim.Render(fmt.Sprintf("%d %s", i+1, l))))
-				}
-			}
-			tn.Child(sn)
+	node := func(text string, depth int) *tree.Tree {
+		if m == nil && w > 0 {
+			text = lipgloss.Wrap(text, width(depth), "")
 		}
-		for _, r := range t.Rounds {
-			line := RoundLine(r)
-			if c := m.clock(roundKey(t.ID, r.N), "%s left", "past review_timeout"); m != nil && c != "" {
-				line += "  " + c
+		n += lipgloss.Height(text)
+		return ui.Tree(text)
+	}
+	var walk func(t Task, d int) (*tree.Tree, bool)
+	walk = func(t Task, d int) (*tree.Tree, bool) {
+		tn, warn := node(taskLine(label, t), d), false
+		if len(t.Seats) > 0 {
+			gn := node(ui.Bold("seats"), d+1)
+			for _, s := range t.Seats {
+				warn = warn || s.Attention != ""
+				mk, clock := mark(s), ""
+				if m != nil {
+					if s.Busy && s.State == "alive" {
+						mk = m.spin.View()
+					}
+					clock = m.clock(t.ID+"/"+s.Name, "silent in %s", "silent")
+				}
+				start := n
+				sn := node(seatNode(label, s, mk, clock, width(d+2)), d+2)
+				g.seats, g.at = append(g.seats, t.ID+"/"+s.Name), append(g.at, [2]int{start, n})
+				if m != nil && m.sel == t.ID+"/"+s.Name {
+					for i, l := range s.Next {
+						sn.Child(node(ui.Bold(fmt.Sprint(i+1))+" "+l, d+3))
+					}
+				}
+				gn.Child(sn)
 			}
-			rn := node(line)
-			for _, rs := range r.Reasons {
-				rn.Child(node(fmt.Sprintf("%s %s: %s", rs.Seat, rs.Verdict, rs.Text)))
-			}
-			tn.Child(rn)
+			tn.Child(gn)
 		}
-		for _, p := range t.Plugins {
-			tn.Child(node(Dim.Render(PluginLine(p))))
+		if len(t.Rounds) > 0 {
+			gn := node(ui.Bold("review"), d+1)
+			for _, r := range t.Rounds {
+				line := roundLine(r)
+				if c := m.clock(roundKey(t.ID, r.N), "%s left", "past review_timeout"); c != "" {
+					line += "  " + c
+				}
+				rn := node(line, d+2)
+				for _, rs := range r.Reasons {
+					rn.Child(node(reasonLine(rs), d+3))
+				}
+				gn.Child(rn)
+			}
+			tn.Child(gn)
+		}
+		if len(t.Plugins) > 0 {
+			gn := node(ui.Bold("plugins"), d+1)
+			for _, p := range t.Plugins {
+				gn.Child(node(pluginLine(p), d+2))
+			}
+			tn.Child(gn)
 		}
 		for _, c := range kids[t.ID] {
-			tn.Child(walk(c))
+			cn, cw := walk(c, d+1)
+			tn.Child(cn)
+			warn = warn || cw
 		}
-		return tn
+		return tn, warn
 	}
-	for _, t := range top {
-		roots = append(roots, walk(t))
+	for _, t := range g.tops {
+		r, warn := walk(t, 0)
+		g.roots, g.warn = append(g.roots, r), append(g.warn, warn)
 	}
-	return roots, seats, at
+	return g
+}
+
+// Panels draws ls's task tree: a panel per task whose parent is not listed, its title the task
+// line, warn-colored when a seat in it needs the Human.
+func Panels(label func(string) string, s Snapshot, r ui.R) string {
+	g := grow(label, nil, s, r.W-4)
+	out := make([]string, len(g.roots))
+	for i, n := range g.roots {
+		var k []ui.Kind
+		if g.warn[i] {
+			k = append(k, ui.Warning)
+		}
+		out[i] = r.Panel(clip(taskLine(label, g.tops[i]), r.W-5), n.Root("").String(), r.W, 0, k...)
+	}
+	return strings.Join(out, "\n")
+}
+
+// Pills are the title bar's counts: seats that need the Human, the unconfined warning when
+// asked, seats on hold or holding mail, and seats by state.
+func Pills(s Snapshot, unconfined bool) []string {
+	n := map[string]int{}
+	for _, t := range s.Tasks {
+		for _, st := range t.Seats {
+			n[st.State]++
+			if st.Attention != "" {
+				n["needs"]++
+			}
+			if st.Hold || st.Held > 0 {
+				n["held"]++
+			}
+		}
+	}
+	var out []string
+	add := func(k ui.Kind, count int, format string) {
+		if count > 0 {
+			out = append(out, ui.Badge(k, fmt.Sprintf(format, count)))
+		}
+	}
+	add(ui.Warning, n["needs"], "NEEDS YOU %d")
+	if unconfined && s.Unconfined {
+		out = append(out, ui.Badge(ui.Warning, "UNCONFINED"))
+	}
+	add(ui.Held, n["held"], "HELD %d")
+	add(ui.OK, n["alive"], "%d ALIVE")
+	add(ui.Warning, n["unknown"], "%d UNKNOWN")
+	add(ui.Failed, n["dead"], "%d DEAD")
+	return out
+}
+
+// Steps are the next commands for what waits on the Human: a seat that needs it, a hold, held
+// mail and the leads' unacked messages.
+func Steps(s Snapshot) []string {
+	messages := func(n int) string {
+		if n == 1 {
+			return "1 message"
+		}
+		return fmt.Sprintf("%d messages", n)
+	}
+	var out []string
+	for _, t := range s.Tasks {
+		for _, st := range t.Seats {
+			at := t.ID + "/" + st.Name
+			if st.Attention != "" {
+				out = append(out, fmt.Sprintf("%s needs you (%s): munsu attach %s", at, st.Attention, at))
+			}
+			if st.Hold {
+				out = append(out, fmt.Sprintf("%s is on hold: munsu hold --off %s", at, at))
+			}
+			if st.Held > 0 {
+				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, messages(st.Held), at))
+			}
+		}
+		if t.Unacked > 0 {
+			out = append(out, fmt.Sprintf("%s has %s unacked: munsu inbox %s", t.ID, messages(t.Unacked), t.ID))
+		}
+	}
+	return out
 }
 
 func roundKey(id string, n int) string { return fmt.Sprintf("%s round %d", id, n) }
@@ -227,9 +377,9 @@ func (m *model) clock(k, format, over string) string {
 	case !ok:
 		return ""
 	case t.Timedout():
-		return Warn.Render(over)
+		return ui.Warn(over)
 	}
-	return Dim.Render(fmt.Sprintf(format, t.View()))
+	return ui.Dim(fmt.Sprintf(format, t.View()))
 }
 
 func (m *model) View() tea.View {
@@ -242,26 +392,43 @@ func (m *model) View() tea.View {
 // render draws at most h lines of w cells; a pane that does not fit is left out.
 func (m *model) render() string {
 	w, h := max(m.w, 0), max(m.h, 0)
+	m.spin.Style = lipgloss.NewStyle().Foreground(ui.T().OK)
 	foot := m.footer()
-	layers := []*lipgloss.Layer{lipgloss.NewLayer(m.header())}
+	head := m.header(ui.R{W: w})
+	if lines := strings.Split(head, "\n"); len(lines) > 1 && h < len(lines)+lipgloss.Height(foot)+6 {
+		head = lines[0]
+	}
+	hh := lipgloss.Height(head)
+	layers := []*lipgloss.Layer{lipgloss.NewLayer(head)}
 	if h >= 2 {
 		layers = append(layers, lipgloss.NewLayer(foot).Y(h-lipgloss.Height(foot)))
 	}
-	avail := h - 1 - lipgloss.Height(foot)
+	avail := h - hh - lipgloss.Height(foot)
 	type low struct {
 		title string
 		lines []string
 		h     int
+		k     []ui.Kind
+	}
+	var no []ui.Kind
+	if len(m.notices) > 0 {
+		no = []ui.Kind{ui.Warning}
 	}
 	var bottom []low
 	for _, p := range []struct {
 		on bool
 		low
-	}{{m.showEv, low{"Events", events(m.events), 0}}, {m.showNo, low{"Notices", m.notices, 0}}} {
+	}{{m.showEv, low{"Events", events(m.events), 0, nil}}, {m.showNo, low{"Notices", m.notices, 0, no}}} {
 		if p.h = min(max(3, avail/4), max(1, len(p.lines))+2); p.on && avail-p.h >= 6 {
 			bottom = append(bottom, p.low)
 			avail -= p.h
 		}
+	}
+	side := len(bottom) == 2 && w >= 120
+	if side {
+		avail += min(bottom[0].h, bottom[1].h)
+		bottom[0].h = max(bottom[0].h, bottom[1].h)
+		bottom[1].h = bottom[0].h
 	}
 	title := "Seats"
 	if seats := seatsOf(m.shown()); len(seats) > 0 {
@@ -271,28 +438,43 @@ func (m *model) render() string {
 		title += " /" + q
 	}
 	name, typing := strings.TrimSpace("Screen "+m.sel), m.ta.Focused()
-	lw, lh, sx, sy := w, avail/2, 0, 1+avail/2
+	lw, lh, sx, sy := w, avail/2, 0, hh+avail/2
 	if w >= 120 {
-		lw, lh, sx, sy = w*11/20, avail, w*11/20, 1
+		lw, lh, sx, sy = w*3/5, avail, w*3/5, hh
+	}
+	focus := func(on bool) []ui.Kind {
+		if on {
+			return []ui.Kind{ui.Info}
+		}
+		return nil
 	}
 	list, at := m.seatRows(lw)
-	m.box = [4]int{0, 1, lw, lh}
-	layers = append(layers, pane(&m.list, list, at, title, 0, 1, lw, lh, !typing)...)
-	layers = append(layers, pane(&m.scr, m.screen, -1, name, sx, sy, w-sx, avail+1-sy, typing)...)
-	y := 1 + max(avail, 0)
-	for _, b := range bottom {
+	m.box = [4]int{0, hh, lw, lh}
+	layers = append(layers, pane(&m.list, list, at, title, 0, hh, lw, lh, focus(!typing)...)...)
+	layers = append(layers, pane(&m.scr, m.screen, -1, name, sx, sy, w-sx, avail+hh-sy, focus(typing)...)...)
+	x, y := 0, hh+max(avail, 0)
+	for i, b := range bottom {
+		bw := w
+		if side {
+			bw = (w - 1) / 2
+			if i == 1 {
+				x, bw = bw+1, w-1-bw
+			}
+		}
 		v := viewport.New()
-		layers = append(layers, pane(&v, b.lines, -1, b.title, 0, y, w, b.h, false)...)
-		y += b.h
+		layers = append(layers, pane(&v, b.lines, -1, b.title, x, y, bw, b.h, b.k...)...)
+		if !side {
+			y += b.h
+		}
 	}
 	c := lipgloss.NewCanvas(w, h)
 	c.Compose(lipgloss.NewCompositor(layers...))
 	return c.Render()
 }
 
-// pane draws lines through v in a w x h box at x, y with the title on its top edge. It keeps
-// line at visible, or with at < 0 follows the end while v is at its end.
-func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h int, on bool) []*lipgloss.Layer {
+// pane draws lines through v in a w x h panel at x, y with the title on its top edge, colored
+// by k when given. It keeps line at visible, or with at < 0 follows the end while v is at its end.
+func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h int, k ...ui.Kind) []*lipgloss.Layer {
 	if w < 5 || h < 3 {
 		return nil
 	}
@@ -312,35 +494,39 @@ func pane(v *viewport.Model, lines []string, at int, title string, x, y, w, h in
 	} else if v.TotalLineCount() > v.VisibleLineCount() {
 		title += fmt.Sprintf(" %d/%d", v.YOffset()+v.VisibleLineCount(), v.TotalLineCount())
 	}
-	box, head := edge.BorderForeground(unlit), Dim
-	if on {
-		box, head = edge.Border(lipgloss.ThickBorder()).BorderForeground(lit), Bold.Foreground(lit)
-	}
-	return []*lipgloss.Layer{lipgloss.NewLayer(box.Render(v.View())).X(x).Y(y),
-		lipgloss.NewLayer(head.Render(clip(" "+title+" ", w-4))).X(x + 2).Y(y)}
+	return []*lipgloss.Layer{lipgloss.NewLayer(ui.R{}.Panel(clip(title, w-5), v.View(), w, h, k...)).X(x).Y(y)}
 }
 
-// seatRows is the tree's lines for a pane w wide, the selected seat's row reversed across it,
-// and that row's index.
+// seatRows is the tree's lines for a list pane w wide, a cursor beside the selected seat's lines,
+// and that seat's first line.
 func (m *model) seatRows(w int) ([]string, int) {
 	shown := m.shown()
 	switch {
 	case len(m.snap.Tasks) == 0:
-		return []string{Dim.Render("no tasks; start one with munsu start <id> -m TEXT")}, 0
+		return []string{ui.Dim("no tasks; start one with munsu start <id> -m TEXT")}, 0
 	case len(shown.Tasks) == 0:
-		return []string{Dim.Render("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0
+		return []string{ui.Dim("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0
 	}
-	roots, seats, at := grow(m.label, m, shown)
+	g := grow(m.label, m, shown, w-6)
 	var lines []string
-	for _, r := range roots {
+	for _, r := range g.roots {
 		lines = append(lines, strings.Split(r.String(), "\n")...)
 	}
-	i := slices.Index(seats, m.sel)
+	i := slices.Index(g.seats, m.sel)
+	cursor := lipgloss.NewStyle().Bold(true).Foreground(ui.T().Accent2).Render("▌")
+	for j := range lines {
+		// the tree pads a node's lines to its widest, which would cut a short line
+		lines[j] = strings.TrimRight(lines[j], " ")
+		if i >= 0 && j >= g.at[i][0] && j < g.at[i][1] {
+			lines[j] = cursor + " " + lines[j]
+		} else {
+			lines[j] = "  " + lines[j]
+		}
+	}
 	if i < 0 {
 		return lines, 0
 	}
-	lines[at[i]] = chosen.Width(max(w-4, 0)).Render(clip(plugin.Strip(lines[at[i]]), w-4))
-	return lines, at[i]
+	return lines, g.at[i][0]
 }
 
 // events dims each watch.log line's timestamp and colors a refusal or a failure.
@@ -349,51 +535,37 @@ func events(lines []string) []string {
 	for _, l := range lines {
 		stamp, text := "", l
 		if _, err := time.Parse("2006/01/02 15:04:05", l[:min(len(l), 19)]); err == nil {
-			stamp, text = Dim.Render(l[:19]), l[19:]
+			stamp, text = ui.Dim(l[:19]), l[19:]
 		}
 		switch t := strings.ToLower(text); {
 		case strings.Contains(t, "fail") || strings.Contains(t, "error") || strings.Contains(t, "panic"):
-			text = Bad.Render(text)
+			text = ui.Bad(text)
 		case strings.Contains(t, "refused"):
-			text = Warn.Render(text)
+			text = ui.Warn(text)
 		}
 		out = append(out, stamp+text)
 	}
 	return out
 }
 
-func (m *model) header() string {
-	n, needs, unacked := map[string]int{}, 0, 0
+// header is the title bar, each of its lines cut to the width.
+func (m *model) header(r ui.R) string {
+	unacked := 0
 	for _, t := range m.snap.Tasks {
 		unacked += t.Unacked
 		for _, s := range t.Seats {
 			unacked += s.Unacked
-			n[s.State]++
-			if s.Attention != "" {
-				needs++
-			}
 		}
 	}
-	parts := []string{Bold.Reverse(true).Padding(0, 1).Render("munsu")}
-	if needs > 0 {
-		parts = append(parts, alarm.Render(fmt.Sprintf("needs you %d", needs)))
-	} else {
-		parts = append(parts, Dim.Render("needs you 0"))
-	}
-	if m.snap.Unconfined {
-		parts = append(parts, caution.Render("unconfined seat"))
-	}
-	parts = append(parts, fmt.Sprintf("%d tasks", len(m.snap.Tasks)), Good.Render(fmt.Sprintf("● %d alive", n["alive"])))
-	if n["unknown"] > 0 {
-		parts = append(parts, Warn.Render(fmt.Sprintf("○ %d unknown", n["unknown"])))
-	}
-	if n["dead"] > 0 {
-		parts = append(parts, Bad.Render(fmt.Sprintf("✕ %d dead", n["dead"])))
-	}
+	sub := fmt.Sprintf("%d tasks", len(m.snap.Tasks))
 	if unacked > 0 {
-		parts = append(parts, Warn.Render(fmt.Sprintf("%d unacked", unacked)))
+		sub += fmt.Sprintf(" · %d unacked", unacked)
 	}
-	return clip(strings.Join(parts, "  "), m.w)
+	lines := strings.Split(r.Header("dashboard", sub, Pills(m.snap, true)...), "\n")
+	for i := range lines {
+		lines[i] = clip(lines[i], r.W)
+	}
+	return strings.Join(lines, "\n")
 }
 
 // clip cuts s to w cells and marks the cut with an ellipsis. Rendering first turns tabs into
@@ -414,6 +586,9 @@ func clip(s string, w int) string {
 // footer is the key help, or the note, the confirm, the filter or the send text area; the text
 // area takes up to three rows under its hint, fewer on a short screen.
 func (m *model) footer() string {
+	t := ui.T()
+	k, desc, sep := lipgloss.NewStyle().Bold(true).Foreground(t.Accent), lipgloss.NewStyle().Foreground(t.Dim), lipgloss.NewStyle().Foreground(t.Border)
+	m.help.Styles = help.Styles{ShortKey: k, ShortDesc: desc, ShortSeparator: sep, FullKey: k, FullDesc: desc, FullSeparator: sep, Ellipsis: sep}
 	switch {
 	case m.ta.Focused():
 		m.ta.SetWidth(max(1, m.w))

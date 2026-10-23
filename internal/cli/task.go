@@ -200,18 +200,17 @@ func (a *app) inboxCmd() *cobra.Command {
 				msgs = []task.Message{}
 			}
 			a.emit(msgs, func(w io.Writer) {
+				r := a.r()
+				out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
 				for _, m := range msgs {
 					lines := strings.Split(m.Text, "\n")
-					for i, l := range lines {
-						if i == 0 || i == len(lines)-1 {
-							lines[i] = ui.Dim(l)
-						}
-					}
-					fmt.Fprintf(w, "%s\n%s\n\n", ui.Bold("from "+m.From), strings.Join(lines, "\n"))
+					lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(ui.Tilde(lines[len(lines)-1]))
+					out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0))
 				}
 				if len(msgs) == 0 {
-					fmt.Fprintln(w, ui.Dim("no messages"))
+					out = append(out, " "+ui.Mark(ui.Unset, "no messages"))
 				}
+				fmt.Fprintln(w, strings.Join(out, "\n"))
 			})
 			return err
 		}}

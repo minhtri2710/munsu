@@ -1,0 +1,23 @@
+ munsu  ls   1 task                                                                    ‖ HELD 2   ✓ 1 ALIVE   ✕ 2 DEAD  
+╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────────────────────────────────────────────╮
+│ ├── seats                                                                                                            │
+│ │   ├── ✕ reviewer-1.r1  dead  reviewer · pi · fence off                                                             │
+│ │   ├── ● soldier-1  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                         │
+│ │   │    ! UNFENCED                                                                                                  │
+│ │   │    ‖ HELD 1                                                                                                    │
+│ │   ╰── ✕ soldier-2  dead  soldier · claude · fence off  waiting                                                     │
+│ │        ‖ ON HOLD                                                                                                   │
+│ ├── review                                                                                                           │
+│ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                                                               │
+│ │       ╰── reviewer-1.r1  ✓ PASS  looks good                                                                        │
+│ ╰── plugins                                                                                                          │
+│     ╰── acme  ! not in config  not active now; the snapshot still runs it                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
+│ ! unconfined seat present: isolation guarantees void    │ │ → fix.login/soldier-1 has 1 message held: munsu release  │
+│   for the whole home                                    │ │   fix.login/soldier-1                                    │
+│                                                         │ │ → fix.login/soldier-2 is on hold: munsu hold --off       │
+│                                                         │ │   fix.login/soldier-2                                    │
+│                                                         │ │ → fix.login has 1 message unacked: munsu inbox fix.login │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+● alive · ○ unknown · ✕ dead · ◌ retired

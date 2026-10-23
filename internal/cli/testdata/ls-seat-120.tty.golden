@@ -1,0 +1,21 @@
+ munsu  ls   1 task                                                                               ‖ HELD 1   ✓ 1 ALIVE  
+╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────────────────────────────────────────────╮
+│ ├── seats                                                                                                            │
+│ │   ╰── ● soldier-1  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                         │
+│ │        ! UNFENCED                                                                                                  │
+│ │        ‖ HELD 1                                                                                                    │
+│ ├── review                                                                                                           │
+│ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                                                               │
+│ │       ╰── reviewer-1.r1  ✓ PASS  looks good                                                                        │
+│ ╰── plugins                                                                                                          │
+│     ╰── acme  ! not in config  not active now; the snapshot still runs it                                            │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+── Screen fix.login/soldier-1 ──────────────────────────────────────────────────────────────────────────────────────────
+working red
+done
+╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
+│ ! unconfined seat present: isolation guarantees void    │ │ → fix.login/soldier-1 has 1 message held: munsu release  │
+│   for the whole home                                    │ │   fix.login/soldier-1                                    │
+│                                                         │ │ → fix.login has 1 message unacked: munsu inbox fix.login │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+● alive · ○ unknown · ✕ dead · ◌ retired

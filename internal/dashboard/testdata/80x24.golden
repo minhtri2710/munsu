@@ -1,15 +1,15 @@
- munsu   needs you 1  unconfined seat  2 tasks  ● 2 alive  ✕ 1 dead  3 unacked
-┏━ Seats 2/3 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┓
-┃ fix.login  solo  munsu  general lead:%1 (1 unacked)                          ┃
-┃ ├── ⠋ soldier-1  soldier  claude  fence strict  silent in 17m40s  40%  writ… ┃
-┃ ├── ● reviewer-1.r1  needs you: permission prompt  unfenced  reviewer  pi  … ┃
-┃ │   ├── 1 Add the missing tests                                              ┃
-┃ │   └── 2 Fix lint                                                           ┃
-┃ ├── round 1  0123456789ab  FAIL                                              ┃
-┃ │   └── reviewer-1.r1 FAIL: tests missing                                    ┃
-┃ ├── round 2  fedcba987654  open  40m0s left                                  ┃
-┃ ├── plugin fence enabled; fenced 1/2                                         ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
+ munsu  dashboard   2 tasks · 3 unacked                                         
+ ! NEEDS YOU 1   ! UNCONFINED   ✓ 2 ALIVE   ✕ 1 DEAD                            
+╭─ Seats 2/3 ──────────────────────────────────────────────────────────────────╮
+│   fix.login  solo · munsu · general lead:%1 · 1 unacked                      │
+│   ├── seats                                                                  │
+│   │   ├── ⠋ soldier-1  soldier · claude · fence strict  silent in 17m40s     │
+│   │   │   ███████░░░░░░░░░░  40%  writing tests                              │
+│ ▌ │   ╰── ● reviewer-1.r1  reviewer · pi · fence off  silent                 │
+│ ▌ │        ! NEEDS YOU  permission prompt   ! UNFENCED                       │
+│ ▌ │       2 unacked                                                          │
+│   │       ├── 1 Add the missing tests                                        │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Screen fix.login/reviewer-1.r1 ─────────────────────────────────────────────╮
 │ $ go test ./...                                                              │
 │ ok  fix.login/reviewer-1.r1                                                  │
@@ -21,4 +21,4 @@
 │                                                                              │
 │                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-j/k move  ⏎ attach  s send  r review  R restart  x stop  / filter  q quit …
+j/k move • ⏎ attach • s send • r review • R restart • x stop • / filter • q qui…

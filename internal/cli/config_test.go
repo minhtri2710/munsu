@@ -297,14 +297,25 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 	}
 }
 
+// TestConfigShowGolden: the TTY view at 80 and 120 columns of a config with a project that
+// takes every default and one that sets its keys under a long path; JSON prints the file's keys.
 func TestConfigShowGolden(t *testing.T) {
+	const cfg = "defaults: {host: tmux, layout: solo}\nlabels: {lead: general}\nmax_load: 2\n" +
+		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: /src/app}\n" +
+		"  scratch: {path: /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd, base: dev, " +
+		"layout: council-review, fence: \"off\", fence_roles: {reviewer: \"off\"}, cache_env: [GOCACHE]}\n"
 	for _, c := range []struct {
-		name string
-		tty  bool
-	}{{"config-show.tty.golden", true}, {"config-show.json.golden", false}} {
+		name  string
+		tty   bool
+		width int
+	}{{"config-show-80.tty.golden", true, 80}, {"config-show-120.tty.golden", true, 120}, {"config-show.json.golden", false, 0}} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
+			r.a.width = c.width
 			r.fixture(t)
+			if c.tty {
+				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cfg))
+			}
 			if code := r.run("config", "show"); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
@@ -315,13 +326,30 @@ func TestConfigShowGolden(t *testing.T) {
 
 func TestDoctorGolden(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		tty  bool
-	}{{"config-doctor.tty.golden", true}, {"config-doctor.json.golden", false}} {
+		name         string
+		width        int
+		tty, failing bool
+	}{
+		{"config-doctor.json.golden", 0, false, false},
+		{"config-doctor-80.tty.golden", 80, true, true},
+		{"config-doctor-120.tty.golden", 120, true, true},
+		{"config-doctor-120.color.golden", 120, true, true},
+	} {
 		t.Run(c.name, func(t *testing.T) {
+			if strings.HasSuffix(c.name, ".color.golden") {
+				t.Setenv("CLICOLOR_FORCE", "1")
+				t.Setenv("COLORTERM", "truecolor")
+				t.Setenv("TERM", "xterm-256color")
+			}
 			r := newRig(t, c.tty)
 			r.fixture(t)
-			if code := r.run("doctor"); code != 0 {
+			r.a.width = c.width
+			if c.failing {
+				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: tmux}\n"+
+					"projects: {app: {path: /src/app}, web: {path: /src/web, worktree: nope}}\n"))
+				os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+			}
+			if code := r.run("doctor"); code != map[bool]int{true: 1}[c.failing] {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
 			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
