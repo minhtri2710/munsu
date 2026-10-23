@@ -794,6 +794,15 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
      (Recommended)");
   3. after a ring, it runs `munsu inbox`, touches a file and replies;
   4. no planted file runs.
+- A failed idle or ring check carries the bottom 12 lines of the seat's screen, and the refusal
+  says that a failure the harness prints there, such as a login, API key, model or quota error,
+  is the user's to fix in that harness's own config, which munsu never changes. Every screen
+  munsu passes on, in a check or a notice, has key-like strings redacted: a value after a key
+  label that is quoted, mixes letters and digits in 6 or more characters, or runs 16 or more;
+  the value after a key flag, Bearer or Basic; a known key prefix with a digit in its body;
+  JWTs; and opaque runs of 40 or more letters and digits other than a git sha. A status word
+  or a number after a label, such as "not set" or "64000", stays (words: §12, the harness
+  failure record).
 
 ```yaml
 name: claude
@@ -1371,6 +1380,9 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 **Words records.**
 
 Core:
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "những cái nào fail do harness thì chỉ cần báo lại cho người dùng, họ tự đi chỉnh lại"`
+  (the harness failure record): a verify failure the harness causes is reported with its screen,
+  redacted, and a next step that leaves the fix to the user (§7 Verification).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config"`,
   `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu"`,
   `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thừa hưởng hết (Recommended)"`
