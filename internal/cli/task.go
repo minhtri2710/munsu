@@ -16,6 +16,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
@@ -62,7 +63,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			seats := t.Layout.Seats()
 			a.emit(map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s %s %s\n", bold.Render(t.ID), good.Render(verb), dim.Render("layout "+t.Layout.Name+":"), strings.Join(seats, ", "))
+				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), strings.Join(seats, ", "))
 			})
 			return nil
 		}}
@@ -99,7 +100,7 @@ func (a *app) request(req map[string]any) error {
 		return err
 	}
 	a.emit(map[string]string{"request": name}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s %s%s\n", dim.Render("request"), bold.Render(name), good.Render("sent"), dim.Render("; munsu inbox shows the result"))
+		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; munsu inbox shows the result"))
 	})
 	return nil
 }
@@ -122,7 +123,7 @@ func (a *app) spawnCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]string{"spawned": as[0] + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(as[0]+"/"+seat), good.Render("spawned")) })
+			a.emit(map[string]string{"spawned": as[0] + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(as[0]+"/"+seat), ui.Good("spawned")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "text added to the seat's brief")
@@ -179,9 +180,9 @@ func (a *app) sendCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"to": as[0], "route": why, "sent": !dry}, func(w io.Writer) {
 				if dry {
-					fmt.Fprintf(w, "%s %s\n", dim.Render("route to "+as[0]+":"), why)
+					fmt.Fprintf(w, "%s %s\n", ui.Dim("route to "+as[0]+":"), why)
 				} else {
-					fmt.Fprintf(w, "%s to %s\n", good.Render("sent"), bold.Render(as[0]))
+					fmt.Fprintf(w, "%s to %s\n", ui.Good("sent"), ui.Bold(as[0]))
 				}
 			})
 			return nil
@@ -203,13 +204,13 @@ func (a *app) inboxCmd() *cobra.Command {
 					lines := strings.Split(m.Text, "\n")
 					for i, l := range lines {
 						if i == 0 || i == len(lines)-1 {
-							lines[i] = dim.Render(l)
+							lines[i] = ui.Dim(l)
 						}
 					}
-					fmt.Fprintf(w, "%s\n%s\n\n", bold.Render("from "+m.From), strings.Join(lines, "\n"))
+					fmt.Fprintf(w, "%s\n%s\n\n", ui.Bold("from "+m.From), strings.Join(lines, "\n"))
 				}
 				if len(msgs) == 0 {
-					fmt.Fprintln(w, dim.Render("no messages"))
+					fmt.Fprintln(w, ui.Dim("no messages"))
 				}
 			})
 			return err
@@ -225,7 +226,7 @@ func (a *app) doneCmd() *cobra.Command {
 			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
 			}
-			a.emit(map[string]bool{"done": true}, func(w io.Writer) { fmt.Fprintln(w, good.Render("handed in")+dim.Render("; the watcher records it")) })
+			a.emit(map[string]bool{"done": true}, func(w io.Writer) { fmt.Fprintln(w, ui.Good("handed in")+ui.Dim("; the watcher records it")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "summary or reasons")
@@ -244,7 +245,7 @@ func (a *app) statusCmd() *cobra.Command {
 			if err := task.Status(a.e, msg, p); err != nil {
 				return err
 			}
-			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, good.Render("status recorded")+dim.Render("; munsu ls shows it")) })
+			a.emit(map[string]bool{"status": true}, func(w io.Writer) { fmt.Fprintln(w, ui.Good("status recorded")+ui.Dim("; munsu ls shows it")) })
 			return nil
 		}}
 	c.Flags().StringVarP(&msg, "message", "m", "", "what the seat is doing, one line")
@@ -273,7 +274,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]any{"task": as[0], "round": n}, func(w io.Writer) { fmt.Fprintf(w, "%s round %d %s\n", bold.Render(as[0]), n, good.Render("opened")) })
+			a.emit(map[string]any{"task": as[0], "round": n}, func(w io.Writer) { fmt.Fprintf(w, "%s round %d %s\n", ui.Bold(as[0]), n, ui.Good("opened")) })
 			return nil
 		}}
 }
@@ -300,7 +301,7 @@ func (a *app) restartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(id+"/"+seat), good.Render("restarted")) })
+			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good("restarted")) })
 			return nil
 		}}
 	c.Flags().BoolVar(&fresh, "fresh", false, "start a new harness session")
@@ -334,7 +335,7 @@ func (a *app) stopCmd() *cobra.Command {
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", bold.Render(what), good.Render("stopped")) })
+			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped")) })
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
@@ -375,9 +376,9 @@ func (a *app) watchCmd() *cobra.Command {
 				return err
 			}
 			if !ran {
-				lipgloss.Fprintln(a.out, dim.Render("a watcher already runs for "+a.e.Home.Root))
+				lipgloss.Fprintln(a.out, ui.Dim("a watcher already runs for "+a.e.Home.Root))
 			} else if once {
-				lipgloss.Fprintln(a.out, good.Render("watcher ran one pass"))
+				lipgloss.Fprintln(a.out, ui.Good("watcher ran one pass"))
 			}
 			return nil
 		}}
@@ -455,7 +456,7 @@ func (a *app) spin(title string, f func() error) error {
 	tick := time.NewTicker(sp.FPS)
 	defer tick.Stop()
 	for i := 0; ; i++ {
-		lipgloss.Fprint(a.out, "\r"+good.Render(sp.Frames[i%len(sp.Frames)])+" "+title)
+		lipgloss.Fprint(a.out, "\r"+ui.Good(sp.Frames[i%len(sp.Frames)])+" "+title)
 		select {
 		case err := <-done:
 			fmt.Fprint(a.out, "\r\x1b[K")

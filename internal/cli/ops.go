@@ -7,6 +7,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -22,13 +23,13 @@ func (a *app) checkCmd() *cobra.Command {
 			errs, warns := task.CheckFiles(h)
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				for _, e := range errs {
-					fmt.Fprintln(w, bad.Render(e))
+					fmt.Fprintln(w, ui.Bad(e))
 				}
 				for _, s := range warns {
-					fmt.Fprintln(w, warn.Render("warning: ")+s)
+					fmt.Fprintln(w, ui.Warn("warning: ")+s)
 				}
 				if len(errs)+len(warns) == 0 {
-					fmt.Fprintln(w, good.Render("no problems"))
+					fmt.Fprintln(w, ui.Good("no problems"))
 				}
 			})
 			if len(errs) > 0 {
@@ -50,7 +51,7 @@ func (a *app) gcCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s %s\n", verb, a.e.Home.Path("tasks", ".done", g))
 				}
 				if len(gone) == 0 {
-					fmt.Fprintln(w, dim.Render("no stopped task is old enough"))
+					fmt.Fprintln(w, ui.Dim("no stopped task is old enough"))
 				}
 			})
 			return err

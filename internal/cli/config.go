@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -60,7 +61,7 @@ func (a *app) configShow() error {
 	}
 	path := a.e.Home.Path("config.yaml")
 	a.emit(map[string]any{"path": path, "config": v}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s\n%s", bold.Render("config"), path, highlightYAML(string(data)))
+		fmt.Fprintf(w, "%s %s\n%s", ui.Bold("config"), path, highlightYAML(string(data)))
 	})
 	return nil
 }
@@ -255,9 +256,9 @@ func (a *app) edited(changed bool) {
 	path := a.e.Home.Path("config.yaml")
 	a.emit(map[string]any{"config": path, "changed": changed}, func(w io.Writer) {
 		if changed {
-			fmt.Fprintf(w, "%s %s\n", good.Render("wrote"), path)
+			fmt.Fprintf(w, "%s %s\n", ui.Good("wrote"), path)
 		} else {
-			fmt.Fprintln(w, dim.Render("nothing changed"))
+			fmt.Fprintln(w, ui.Dim("nothing changed"))
 		}
 	})
 }

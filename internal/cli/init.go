@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -123,17 +124,17 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
-				head := bold.Render("config")
+				head := ui.Bold("config")
 				if changed {
-					head = good.Render("wrote")
+					head = ui.Good("wrote")
 				}
-				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), dim.Render("project "), cmp.Or(name, "none"),
-					dim.Render(", host "), hv, dim.Render(", provider "), wv, dim.Render(", layout "), lv)
+				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), ui.Dim("project "), cmp.Or(name, "none"),
+					ui.Dim(", host "), hv, ui.Dim(", provider "), wv, ui.Dim(", layout "), lv)
 				if !changed {
-					fmt.Fprintln(w, dim.Render("nothing changed"))
+					fmt.Fprintln(w, ui.Dim("nothing changed"))
 				}
 				for _, n := range notes {
-					fmt.Fprintln(w, warn.Render(n))
+					fmt.Fprintln(w, ui.Warn(n))
 				}
 			})
 			return nil
@@ -243,35 +244,35 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		empty := len(cs)+len(fs) == 0
 		switch {
 		case empty && only != "" && enabled:
-			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" has no doctor check"))
+			fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" has no doctor check"))
 		case empty && only != "":
-			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" is not enabled"))
+			fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" is not enabled"))
 		case empty && enabled:
-			fmt.Fprintln(w, dim.Render("no enabled plugin has a doctor check"))
+			fmt.Fprintln(w, ui.Dim("no enabled plugin has a doctor check"))
 		case empty:
-			fmt.Fprintln(w, dim.Render("no plugins enabled"))
+			fmt.Fprintln(w, ui.Dim("no plugins enabled"))
 		default:
 			t := plainTable("", "CHECK", "DETAIL", "FIX")
 			for _, ch := range cs {
 				if ch.OK {
-					t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
+					t.Row(ui.Good("ok"), ch.Name, ui.Dim(ch.Detail), "")
 				} else {
-					t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
+					t.Row(ui.Bad("FAIL"), ch.Name, ch.Detail, ch.Fix)
 				}
 			}
 			for _, f := range fs {
-				t.Row(bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
+				t.Row(ui.Bad("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
 			}
 			fmt.Fprintln(w, t.String())
 			sum := fmt.Sprintf("%d ok, %d failed, %d stuck", len(cs)-failed, failed, len(fs))
 			if failed+len(fs) == 0 {
-				fmt.Fprintln(w, good.Render(sum))
+				fmt.Fprintln(w, ui.Good(sum))
 			} else {
-				fmt.Fprintln(w, bad.Render(sum))
+				fmt.Fprintln(w, ui.Bad(sum))
 			}
 		}
 		for _, n := range notes {
-			fmt.Fprintln(w, warn.Render(n))
+			fmt.Fprintln(w, ui.Warn(n))
 		}
 	})
 	return refusal
@@ -297,7 +298,7 @@ func plainTable(head ...string) plain {
 				st = st.PaddingRight(0)
 			}
 			if row == table.HeaderRow {
-				return st.Inherit(dim)
+				return st.Foreground(ui.T().Dim)
 			}
 			return st
 		}).Headers(head...)}

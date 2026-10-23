@@ -1,3 +1,3 @@
-[32mwrote[m $HOME/.munsu/config.yaml
-[2mproject [mnone[2m, host [mtmux[2m, provider [mdirect[2m, layout [msolo
-[33mnot in a git repository: no project recorded; run munsu init inside one to add it[m
+[38;2;158;206;106mwrote[m $HOME/.munsu/config.yaml
+[38;2;107;114;153mproject [mnone[38;2;107;114;153m, host [mtmux[38;2;107;114;153m, provider [mdirect[38;2;107;114;153m, layout [msolo
+[38;2;224;175;104mnot in a git repository: no project recorded; run munsu init inside one to add it[m

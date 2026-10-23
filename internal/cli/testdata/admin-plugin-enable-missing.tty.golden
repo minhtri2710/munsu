@@ -1,5 +1,5 @@
 
-   ERROR 
+   ✕ ERROR 
 
   plugin p9 is not installed in $HOME/.munsu/plugins/p9/; install it there, then run munsu plugin enable p9
 

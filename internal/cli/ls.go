@@ -19,6 +19,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -239,7 +240,7 @@ func (a *app) quiet(args ...string) error {
 
 func (a *app) render(w io.Writer, s dashboard.Snapshot) {
 	if len(s.Tasks) == 0 {
-		fmt.Fprintln(w, dim.Render("no tasks; start one with munsu start <id> -m TEXT"))
+		fmt.Fprintln(w, ui.Dim("no tasks; start one with munsu start <id> -m TEXT"))
 	}
 	nodes, roots := map[string]*tree.Tree{}, []*tree.Tree{}
 	for _, v := range s.Tasks {
@@ -270,10 +271,10 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot) {
 		fmt.Fprintln(w, trimRows(n.String()))
 	}
 	if s.Unconfined {
-		fmt.Fprintln(w, warn.Render(unconfinedLine))
+		fmt.Fprintln(w, ui.Warn(unconfinedLine))
 	}
 	if s.Screen != nil {
-		fmt.Fprintln(w, dim.Render("── screen ──"))
+		fmt.Fprintln(w, ui.Dim("── screen ──"))
 		fmt.Fprintln(w, strings.Join(s.Screen, "\n"))
 	}
 }
@@ -292,7 +293,7 @@ func (a *app) seatTable(seats []dashboard.Seat) string {
 			}
 			st := lipgloss.NewStyle().PaddingRight(pad)
 			if row == table.HeaderRow {
-				return st.Inherit(dim)
+				return st.Foreground(ui.T().Dim)
 			}
 			return st
 		}).Headers(head...)

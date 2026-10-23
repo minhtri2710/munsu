@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -53,12 +54,12 @@ func highlightYAML(s string) string {
 		body := strings.TrimLeft(l, " ")
 		switch {
 		case strings.HasPrefix(body, "#"):
-			lines[i] = l[:len(l)-len(body)] + dim.Render(body)
+			lines[i] = l[:len(l)-len(body)] + ui.Dim(body)
 		case yamlKey.MatchString(l):
 			m := yamlKey.FindStringSubmatchIndex(l)
-			lines[i] = dim.Render(l[:m[3]]) + bold.Render(l[m[4]:m[5]]) + dim.Render(":") + l[m[5]+1:]
+			lines[i] = ui.Dim(l[:m[3]]) + ui.Bold(l[m[4]:m[5]]) + ui.Dim(":") + l[m[5]+1:]
 		case strings.HasPrefix(body, "- "):
-			lines[i] = l[:len(l)-len(body)] + dim.Render("-") + body[1:]
+			lines[i] = l[:len(l)-len(body)] + ui.Dim("-") + body[1:]
 		}
 	}
 	return strings.Join(lines, "")
@@ -100,8 +101,8 @@ func layoutTable(names []string, dir string) string {
 		}
 		l, err := layout.Load(n, dir)
 		if err != nil {
-			t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), bad.Render("invalid"), "", "")
-			errs = append(errs, "\n"+bad.Render(plugin.Strip(err.Error())+"; fix it, then run munsu check"))
+			t.Row(ui.Bold(plugin.Strip(n)), ui.Dim(src), ui.Bad("invalid"), "", "")
+			errs = append(errs, "\n"+ui.Bad(plugin.Strip(err.Error())+"; fix it, then run munsu check"))
 			continue
 		}
 		var hs []string
@@ -117,7 +118,7 @@ func layoutTable(names []string, dir string) string {
 			}
 		}
 		slices.Sort(hs)
-		t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
+		t.Row(ui.Bold(plugin.Strip(n)), ui.Dim(src), strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
 			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", ")))
 	}
 	return t.String() + strings.Join(errs, "")
@@ -162,7 +163,7 @@ func (a *app) harnessCmd() *cobra.Command {
 					fmt.Fprint(w, lines[i].String())
 				}
 				if needErr != nil {
-					fmt.Fprintln(w, bad.Render(needErr.Error()))
+					fmt.Fprintln(w, ui.Bad(needErr.Error()))
 				}
 			})
 			return nil
@@ -189,32 +190,32 @@ func (a *app) harnessCmd() *cobra.Command {
 func (a *app) harnessLines(w io.Writer, n, dir string, v *harness.Verified, needs []task.Need) {
 	ad, err := harness.Load(n, dir)
 	if err != nil {
-		fmt.Fprintf(w, "%s  %s\n", bold.Render(n), bad.Render(err.Error()+"; fix it, then run munsu check"))
+		fmt.Fprintf(w, "%s  %s\n", ui.Bold(n), ui.Bad(err.Error()+"; fix it, then run munsu check"))
 		return
 	}
 	ver, err := ad.Version()
-	head := good.Render(ver)
+	head := ui.Good(ver)
 	var pe *fs.PathError
 	switch {
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
-		head = warn.Render("not installed") + dim.Render("; install "+plugin.Strip(ad.VersionCmd[0]))
+		head = ui.Warn("not installed") + ui.Dim("; install "+plugin.Strip(ad.VersionCmd[0]))
 	case errors.As(err, &pe):
-		head = warn.Render(plugin.Strip(strings.Join(ad.VersionCmd, " ") + ": " + pe.Err.Error()))
+		head = ui.Warn(plugin.Strip(strings.Join(ad.VersionCmd, " ") + ": " + pe.Err.Error()))
 	case err != nil:
-		head = warn.Render(plugin.Strip(err.Error()))
+		head = ui.Warn(plugin.Strip(err.Error()))
 	}
 	if ad.MinVersion != "" {
-		head += dim.Render("  min_version " + ad.MinVersion)
+		head += ui.Dim("  min_version " + ad.MinVersion)
 	}
-	fmt.Fprintf(w, "%s  %s\n", bold.Render(n), head)
+	fmt.Fprintf(w, "%s  %s\n", ui.Bold(n), head)
 	passed := false
 	for _, r := range v.Rows {
 		if r.Harness == n {
-			mark := good.Render("pass")
+			mark := ui.Good("pass")
 			if r.Version != ver {
-				mark = dim.Render("pass")
+				mark = ui.Dim("pass")
 			}
-			fmt.Fprintf(w, "  %s %s %s/%s %s\n", mark, r.Version, r.Provider, r.Level, dim.Render(r.Date))
+			fmt.Fprintf(w, "  %s %s %s/%s %s\n", mark, r.Version, r.Provider, r.Level, ui.Dim(r.Date))
 			passed = true
 		}
 	}
@@ -224,17 +225,17 @@ func (a *app) harnessLines(w io.Writer, n, dir string, v *harness.Verified, need
 			break
 		}
 		msg, err := ad.Check(v, ver, nd.Provider, nd.Level)
-		style := warn
+		style := ui.Warn
 		if err != nil {
-			msg, style = err.Error(), bad
+			msg, style = err.Error(), ui.Bad
 		}
 		if msg != "" && !slices.Contains(seen, msg) {
 			seen = append(seen, msg)
-			fmt.Fprintf(w, "  %s\n", style.Render(fmt.Sprintf("project %s, %s/%s: %s", nd.Project, nd.Provider, nd.Level, msg)))
+			fmt.Fprintf(w, "  %s\n", style(fmt.Sprintf("project %s, %s/%s: %s", nd.Project, nd.Provider, nd.Level, msg)))
 		}
 	}
 	if !passed && len(needs) == 0 {
-		fmt.Fprintf(w, "  %s\n", warn.Render("no live pass; run munsu harness verify "+n))
+		fmt.Fprintf(w, "  %s\n", ui.Warn("no live pass; run munsu harness verify "+n))
 	}
 }
 
@@ -254,11 +255,11 @@ func (a *app) verifyCmd() *cobra.Command {
 		}
 		a.emit(ps, func(w io.Writer) {
 			for _, p := range ps {
-				fmt.Fprintf(w, "%s %s %s/%s %s\n", bold.Render(p.Harness), p.Version, p.Provider, p.Level, dim.Render(p.Seat))
+				fmt.Fprintf(w, "%s %s %s/%s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, p.Level, ui.Dim(p.Seat))
 				for _, c := range p.Checks {
-					mark := good.Render("pass")
+					mark := ui.Good("pass")
 					if !c.OK {
-						mark = bad.Render("fail") + " " + plugin.Strip(c.Why)
+						mark = ui.Bad("fail") + " " + plugin.Strip(c.Why)
 					}
 					fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
 				}
@@ -289,11 +290,11 @@ func (a *app) pluginCmd() *cobra.Command {
 			}
 			a.emit(map[string]string{"plugin": as[0], "project": project, "state": use + "d"}, func(w io.Writer) {
 				scope := " for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""]
-				line := good.Render("enabled") + dim.Render(scope+"; check it with munsu plugin doctor "+n)
+				line := ui.Good("enabled") + ui.Dim(scope+"; check it with munsu plugin doctor "+n)
 				if use == "disable" {
-					line = dim.Render("disabled" + scope)
+					line = ui.Dim("disabled" + scope)
 				}
-				fmt.Fprintf(w, "plugin %s %s\n", bold.Render(n), line)
+				fmt.Fprintf(w, "plugin %s %s\n", ui.Bold(n), line)
 			})
 			return nil
 		}}
@@ -308,14 +309,14 @@ func (a *app) pluginCmd() *cobra.Command {
 			}
 			a.emit(l, func(w io.Writer) {
 				for _, s := range l {
-					state := map[string]string{"enabled": good.Render(s.State), "disabled": dim.Render(s.State)}[s.State]
+					state := map[string]string{"enabled": ui.Good(s.State), "disabled": ui.Dim(s.State)}[s.State]
 					if state == "" {
-						state = bad.Render(s.State) + " " + plugin.Strip(s.Cause) + dim.Render("; fix it, then run munsu plugin enable "+s.Name)
+						state = ui.Bad(s.State) + " " + plugin.Strip(s.Cause) + ui.Dim("; fix it, then run munsu plugin enable "+s.Name)
 					}
-					fmt.Fprintf(w, "%s  %s  %s\n", bold.Render(s.Name), dim.Render(map[bool]string{true: "all projects", false: "project " + s.Project}[s.Project == ""]), state)
+					fmt.Fprintf(w, "%s  %s  %s\n", ui.Bold(s.Name), ui.Dim(map[bool]string{true: "all projects", false: "project " + s.Project}[s.Project == ""]), state)
 				}
 				if len(l) == 0 {
-					fmt.Fprintln(w, dim.Render("no plugins; install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"))
+					fmt.Fprintln(w, ui.Dim("no plugins; install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"))
 				}
 			})
 			return nil
