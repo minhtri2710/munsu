@@ -2,6 +2,7 @@ package pane
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
@@ -109,9 +110,12 @@ func Detect() string {
 	return "tmux"
 }
 
+// callWait bounds every host call but the terminal hand-over (§8).
+var callWait = 10 * time.Second
+
 func execRun(tty bool, args ...string) ([]byte, error) {
-	c := exec.Command(args[0], args[1:]...)
 	if tty {
+		c := exec.Command(args[0], args[1:]...)
 		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
 		for _, kv := range os.Environ() {
 			if !strings.HasPrefix(kv, "TMUX=") {
@@ -120,9 +124,16 @@ func execRun(tty bool, args ...string) ([]byte, error) {
 		}
 		return nil, c.Run()
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), callWait)
+	defer cancel()
+	c := exec.CommandContext(ctx, args[0], args[1:]...)
+	c.WaitDelay = time.Second
 	var stderr bytes.Buffer
 	c.Stderr = &stderr
 	out, err := c.Output()
+	if ctx.Err() != nil {
+		return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), callWait)
+	}
 	if err != nil {
 		return out, fmt.Errorf("%s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, bytes.TrimSpace(stderr.Bytes()))
 	}
@@ -180,6 +191,12 @@ func check(panePID int, err error, id Ident, probe func(int) (Ident, error)) Sta
 	if panePID != id.PID {
 		return Dead
 	}
+	return Running(id, probe)
+}
+
+// Running reads the process id records: Dead when it is gone or another process, Unknown
+// when the process table cannot be read.
+func Running(id Ident, probe func(int) (Ident, error)) State {
 	got, err := probe(id.PID)
 	if errors.Is(err, ErrNoProcess) {
 		return Dead

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -221,4 +222,20 @@ func TestUserPrompts(t *testing.T) {
 			t.Errorf("roles/%s.md = %q, want its prompt then %q", role, got, extra)
 		}
 	}
+}
+
+// TestSeatEnvBriefUnchecked: a seat brief that cannot be checked fails the env; only a
+// missing one falls back to the task brief.
+func TestSeatEnvBriefUnchecked(t *testing.T) {
+	f := newFixture(t)
+	tk := f.mustStart("t1")
+	s, _ := tk.seat("soldier-1")
+	a, err := harness.Load(s.Harness, f.e.Home.Path("harnesses"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(tk.seatDir("soldier-1"))
+	os.WriteFile(tk.seatDir("soldier-1"), nil, 0o600)
+	_, err = tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
+	want(t, err, "brief.md: not a directory")
 }

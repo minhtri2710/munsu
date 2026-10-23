@@ -43,8 +43,10 @@ func TestCheck(t *testing.T) {
 	}{
 		{"empty home", nil, 0, `"errors": [],`},
 		{"valid layout and harness", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"warnings": []`},
-		{"config does not parse", map[string]string{"config.yaml": "projects: [\n"}, 1, "config.yaml: yaml:"},
-		{"unknown config key", map[string]string{"config.yaml": "max_lode: 1\n"}, 1, "field max_lode not found"},
+		{"config does not parse", map[string]string{"config.yaml": "projects: [\n"}, 1, `"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content"`},
+		{"unknown config key", map[string]string{"config.yaml": "max_lode: 1\n"}, 1,
+			`"$HOME/.munsu/config.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/config.yaml:   line 1: field max_lode not found`},
+		{"verified.yaml does not parse", map[string]string{"verified.yaml": "rows: [\n"}, 1, `"$HOME/.munsu/verified.yaml: yaml: line 1: did not find expected node content"`},
 		{"invalid layout", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "count: 1, access: read", "count: 0, access: read", 1),
 			"harnesses/fake.yaml": fake, "verified.yaml": passed}, 1, "mine.yaml: role reviewer: count must be at least 1"},
 		{"layout prompt missing", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "prompt: reviewer.md", "prompt: nope.md", 1),
@@ -69,8 +71,8 @@ func TestCheck(t *testing.T) {
 				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
 			}
 			code := r.run("check")
-			if code != tc.code || !strings.Contains(r.out.String(), tc.report) {
-				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.report, r.out.String(), r.err.String())
+			if out := strings.ReplaceAll(r.out.String(), r.home, "$HOME"); code != tc.code || !strings.Contains(out, tc.report) {
+				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.report, out, r.err.String())
 			}
 		})
 	}

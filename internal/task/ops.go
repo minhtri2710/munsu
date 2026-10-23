@@ -28,7 +28,9 @@ var loadAvg = func() (float64, error) {
 	if runtime.GOOS == "linux" {
 		b, err = os.ReadFile("/proc/loadavg")
 	} else {
-		b, err = exec.Command("sysctl", "-n", "vm.loadavg").Output()
+		cmd := exec.Command("sysctl", "-n", "vm.loadavg")
+		cmd.Env = append(os.Environ(), "LC_ALL=C")
+		b, err = cmd.Output()
 	}
 	if err != nil {
 		return 0, err
@@ -155,13 +157,21 @@ func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string
 			errs = append(errs, at+": "+l)
 		}
 	}
+	// named is bad for an error whose first line already names its file.
+	named := func(at string, err error) {
+		first, rest, more := strings.Cut(err.Error(), "\n")
+		errs = append(errs, first)
+		if more {
+			bad(at, errors.New(rest))
+		}
+	}
 	if cerr != nil {
-		bad(h.Path("config.yaml"), cerr)
+		named(h.Path("config.yaml"), cerr)
 		c = &store.Config{}
 	}
 	v, err := harness.LoadVerified(h)
 	if err != nil {
-		bad(h.Path("verified.yaml"), err)
+		named(h.Path("verified.yaml"), err)
 		v = &harness.Verified{}
 	}
 	e, ldir, hdir := Env{Home: h, Config: c}, h.Path("layouts"), h.Path("harnesses")

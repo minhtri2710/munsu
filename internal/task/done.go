@@ -52,6 +52,8 @@ func Done(e Env, verdict string, body []byte) error {
 		g, ctx := e.Git(s.Tree.Path, nil), context.Background()
 		h.Sha, err = g.Run(ctx, "rev-parse", "--verify", "HEAD")
 		switch {
+		case errors.Is(err, worktree.ErrNoGit):
+			return fmt.Errorf("%w, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead", err)
 		case errors.Is(err, worktree.ErrNoDir):
 			return fmt.Errorf("your tree %s no longer exists, so there is nothing to hand in; tell the lead with munsu send lead", s.Tree.Path)
 		case err != nil:

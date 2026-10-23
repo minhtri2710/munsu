@@ -3,6 +3,7 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -90,8 +91,10 @@ func (a *app) open() error {
 		return err
 	}
 	c, err := store.LoadConfig(h)
-	if err != nil {
-		return fmt.Errorf("%w; fix the file, then run munsu check", err)
+	if errors.Is(err, store.ErrBadConfig) {
+		return fmt.Errorf("%w; fix it with munsu config edit --editor, then run munsu check", err)
+	} else if err != nil {
+		return fmt.Errorf("%w; make it a readable file, then run munsu check", err)
 	}
 	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },
 		Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}

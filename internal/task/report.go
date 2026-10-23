@@ -57,7 +57,7 @@ func ReadStatus(h store.Home, id, seat string) SeatStatus {
 	return s
 }
 
-// Section is the text under a body's `## <name>` heading, up to the next heading.
+// Section is the text under a body's `## <name>` heading, up to the next level 1 or 2 heading.
 func Section(body, name string) string {
 	in, _ := split(body, name)
 	return strings.TrimSpace(in)
@@ -70,12 +70,12 @@ func Without(body, name string) string {
 }
 
 // split parts a body's lines into those of its `## <name>` sections, headings dropped, and the
-// rest, in order. Any heading ends a section.
+// rest, in order. A level 1 or 2 heading ends a section.
 func split(body, name string) (in, out string) {
 	var ins, outs []string
 	inside := false
 	for _, l := range strings.Split(body, "\n") {
-		if strings.HasPrefix(l, "#") {
+		if strings.HasPrefix(l, "# ") || strings.HasPrefix(l, "## ") {
 			if inside = strings.TrimSpace(l) == "## "+name; inside {
 				continue
 			}

@@ -356,6 +356,7 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a direct task", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; f.mustStart("t2") }, "t1",
 			"task t2 already has a direct writer in the primary"},
 		{"direct beside a git-worktree task", func(f *fixture) { f.mustStart("t2"); f.e.Config.Defaults.Worktree = "" }, "t1", ""},
+		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Path("tasks", "t2"), 0o700) }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit"},
@@ -733,22 +734,53 @@ func TestResumeRefusals(t *testing.T) {
 	}
 }
 
+// TestSeatInboxTaskID: a seat's inbox loads its task, so a seat left from an earlier harness
+// verify neither reads nor acks the next run's same-named seat inbox.
+func TestSeatInboxTaskID(t *testing.T) {
+	for _, tc := range []struct{ name, id, err string }{
+		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
+		{"task.yaml holds the id", "verify-00000001", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.e.Home.Path("verify", "task")
+			in := filepath.Join(dir, "seats", "soldier-1", "inbox")
+			os.MkdirAll(in, 0o700)
+			os.WriteFile(filepath.Join(dir, "task.yaml"), []byte("id: verify-00000001\nproject: p\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "layout.yaml"), []byte(duo), 0o600)
+			os.WriteFile(filepath.Join(in, "m1"), []byte("from: munsu\n\nnotice"), 0o600)
+			e := f.e
+			e.Task, e.Seat = tc.id, "soldier-1"
+			msgs, err := Inbox(e, "", false)
+			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
+			_, aerr := os.Lstat(filepath.Join(dir, "seats", "soldier-1", "rw", "ack", "m1"))
+			if read := len(msgs) == 1 && aerr == nil; read != (tc.err == "") {
+				t.Fatalf("messages %+v, ack %v", msgs, aerr)
+			}
+		})
+	}
+}
+
 func TestDone(t *testing.T) {
 	for _, tc := range []struct {
 		name, seat, verdict string
 		size                int
-		setup               func(tree string)
+		setup               func(t *testing.T, tree string)
 		err                 string
 	}{
 		{"access none seat", "captain-1", "", 10, nil, "seat captain-1 has access none, which refuses munsu done"},
 		{"outside a seat", "", "", 10, nil, "munsu done runs inside a seat"},
 		{"body over 256 KiB", "soldier-1", "", maxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
 		{"body at the cap", "soldier-1", "", maxBody, nil, ""},
-		{"writer tree without git", "soldier-1", "", 10, func(tree string) { os.Remove(filepath.Join(tree, ".git")) },
+		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, tree string) { os.Remove(filepath.Join(tree, ".git")) },
 			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead"},
-		{"writer tree gone", "soldier-1", "", 10, func(tree string) { os.RemoveAll(tree) },
+		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ string) { t.Setenv("PATH", t.TempDir()) },
+			"git not found on the filtered PATH, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead"},
+		{"writer tree gone", "soldier-1", "", 10, func(_ *testing.T, tree string) { os.RemoveAll(tree) },
 			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead"},
-		{"writer tree without a commit", "soldier-1", "", 10, func(tree string) { exec.Command("git", "-C", tree, "checkout", "-q", "--orphan", "empty").Run() },
+		{"writer tree without a commit", "soldier-1", "", 10, func(_ *testing.T, tree string) {
+			exec.Command("git", "-C", tree, "checkout", "-q", "--orphan", "empty").Run()
+		},
 			"/soldier-1 has no commit yet; commit your work there, then run munsu done again"},
 		{"reader without verdict", "reviewer-1.r1", "", 10, nil, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
 		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, nil, ""},
@@ -765,7 +797,7 @@ func TestDone(t *testing.T) {
 			}
 			if tc.setup != nil {
 				s, _ := tk.seat(tc.seat)
-				tc.setup(s.Tree.Path)
+				tc.setup(t, s.Tree.Path)
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat

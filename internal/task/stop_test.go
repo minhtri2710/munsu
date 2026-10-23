@@ -69,6 +69,13 @@ func TestStopRefusals(t *testing.T) {
 			os.RemoveAll(w.Tree.Path)
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main"},
+		{"tree gone, work discarded", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.RemoveAll(w.Tree.Path)
+			return StopOpts{Discard: true}
+		}, ""},
+		{"primary gone", func(f *fixture, w *Seat) StopOpts { os.Rename(f.primary, f.primary+".gone"); return StopOpts{} },
+			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit, then run munsu stop again"},
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
@@ -128,7 +135,10 @@ func TestStopRefusals(t *testing.T) {
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
 			st := f.host.state["t1/soldier-1"]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
+			f.warns = nil
 			err := Stop(f.e, "t1", o)
+			// The checks below run git in the primary that "primary gone" hid.
+			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, tc.err)
 			_, terr := os.Lstat(tk.dir)
 			_, wterr := os.Lstat(w.Tree.Path)
@@ -144,6 +154,13 @@ func TestStopRefusals(t *testing.T) {
 					t.Fatalf("refusal deleted something: task %v tree %v branch %q killed %v", terr, wterr, branch, f.host.killed)
 				}
 				return
+			}
+			var warns []string
+			if tc.name == "no ident, pane alive" {
+				warns = []string{"seat t1/soldier-1: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: fake-attach t1/soldier-1"}
+			}
+			if !slices.Equal(f.warns, warns) {
+				t.Fatalf("warns %q, want %q", f.warns, warns)
 			}
 			if o.Seat != "" {
 				if s, _ := tk.seat(o.Seat); !s.Retired || terr != nil || !slices.Equal(f.host.killed, []string{"t1/" + o.Seat}) {
@@ -180,6 +197,10 @@ func TestStopContainment(t *testing.T) {
 		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t") + "/.." },
 			"seat t1/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
 		{"tmp inside t", "git-worktree", func(*fixture, *Seat, string) {}, ""},
+		{"tmp nested in a TMPDIR", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = filepath.Join(w.Tmp, "0123abcd") },
+			"/0123abcd is not a TMPDIR munsu makes, HOME/t/<8 hex digits>; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
+		{"tmp named outside the TMPDIR form", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t", "notahex1") },
+			"seat t1/soldier-1: HOME/t/notahex1 is not a TMPDIR munsu makes, HOME/t/<8 hex digits>"},
 		{"tmp root t is a link", "git-worktree", func(f *fixture, w *Seat, out string) {
 			moved := filepath.Join(filepath.Dir(out), "t")
 			os.Rename(f.e.Home.Path("t"), moved)
@@ -192,6 +213,11 @@ func TestStopContainment(t *testing.T) {
 		}, ""},
 		{"clone tree outside the trees dir", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out }, "OUT is not inside HOME/trees/t1"},
 		{"clone tree inside the trees dir", "clone", func(*fixture, *Seat, string) {}, ""},
+		{"clone tree is another seat's", "clone", func(f *fixture, w *Seat, _ string) { w.Tree.Path = f.e.Home.Path("trees", "t1", "reviewer-1.r1") },
+			"seat t1/soldier-1: HOME/trees/t1/reviewer-1.r1 is not the seat's tree HOME/trees/t1/soldier-1; nothing deleted"},
+		{"clone tree outside the trees dir without --discard", "clone", func(f *fixture, w *Seat, out string) { w.Tree.Path = out },
+			"seat t1/soldier-1: OUT is not inside HOME/trees/t1; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop again"},
+		{"clone tree inside the trees dir without --discard", "clone", func(*fixture, *Seat, string) {}, ""},
 		{"clone tree through a link then ..", "clone", func(f *fixture, w *Seat, out string) {
 			os.MkdirAll(filepath.Join(out, "sub"), 0o700)
 			os.Symlink(filepath.Join(out, "sub"), f.e.Home.Path("trees", "t1", "lnk"))
@@ -242,7 +268,7 @@ func TestStopContainment(t *testing.T) {
 			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w); err != nil {
 				t.Fatal(err)
 			}
-			err := Stop(f.e, "t1", StopOpts{Discard: true})
+			err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
 			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
@@ -306,6 +332,20 @@ func TestSpawnContainment(t *testing.T) {
 			f.mustStart("t1")
 			return Restart(f.e, "t1", "soldier-1", false, "")
 		}, ""},
+		{"writer tree made with relative worktree paths at adoption", func(f *fixture, out string) error {
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			// As git 2.48+ writes it under worktree.useRelativePaths.
+			entry := filepath.Join(f.primary, ".git", "worktrees", "soldier-1")
+			rel, err := filepath.Rel(entry, filepath.Join(w.Tree.Path, ".git"))
+			if err == nil {
+				err = os.WriteFile(filepath.Join(entry, "gitdir"), []byte(rel+"\n"), 0o644)
+			}
+			if err != nil {
+				return err
+			}
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
 		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
 			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
 			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
@@ -317,17 +357,31 @@ func TestSpawnContainment(t *testing.T) {
 			os.RemoveAll(filepath.Join(w.Tree.Path, ".git"))
 			os.Symlink(filepath.Join(out, ".git"), filepath.Join(w.Tree.Path, ".git"))
 			return Restart(f.e, "t1", "soldier-1", false, "")
-		}, "is neither in its tree nor in the primary's worktrees"},
+		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"clone tree's own .git at adoption", func(f *fixture, out string) error {
 			f.cloneWriter()
 			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
+		{"git-worktree tree's .git names another tree's entry at adoption", func(f *fixture, out string) error {
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			other := filepath.Join(filepath.Dir(out), "other")
+			git(f.t, f.primary, "worktree", "add", "-q", "--detach", other)
+			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(f.primary, ".git", "worktrees", "other")+"\n"), 0o644)
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
+		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
+			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
+			f.treePlugin(f.e.Home.Path("trees", "t1", "elsewhere"))
+			f.mustStart("t1")
+			return Stop(f.e, "t1", StopOpts{Discard: true})
 		}, ""},
 		{"git-worktree tree's .git names another git dir at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(out, ".git")+"\n"), 0o644)
 			return Restart(f.e, "t1", "soldier-1", false, "")
-		}, "is neither in its tree nor in the primary's worktrees"},
+		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"direct tree elsewhere adopts the primary", func(f *fixture, out string) error {
 			f.e.Config.Defaults.Worktree = ""
 			f.forgeTree(out)
@@ -366,7 +420,12 @@ func TestSpawnContainment(t *testing.T) {
 			git(t, f.primary, "branch", "feature")
 			feature := git(t, f.primary, "rev-parse", "feature")
 			err := tc.run(f, out)
-			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
+			// A "*" in a wanted error stands for text git config can change.
+			pre, suf, wild := strings.Cut(strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err), "*")
+			want(t, err, pre)
+			if wild {
+				want(t, err, suf)
+			}
 			if _, err := os.Lstat(lock); err != nil {
 				t.Fatalf("lock outside the trees dir removed: %v", err)
 			}
@@ -439,12 +498,18 @@ func TestStopSeatRetires(t *testing.T) {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
+	if err := Hold(f.e, "t1/worker-2", true); err != nil {
+		t.Fatal(err)
+	}
 	if err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := tk.seat("worker-2")
 	if _, err := os.Lstat(w.Tree.Path); !got.Retired || got.Tree.Path != "" || err == nil || !slices.Equal(f.host.killed, []string{"t1/worker-2"}) {
 		t.Fatalf("retired seat %+v, tree %v, killed %v", got, err, f.host.killed)
+	}
+	if _, err := os.Lstat(tk.seatDir("worker-2", "hold")); err == nil {
+		t.Fatal("retired seat keeps its hold")
 	}
 	if b := git(t, f.primary, "branch", "--list", w.Branch); w.Branch == "" || got.Branch != "" || b != "" {
 		t.Fatalf("retired writer branch %q: seat keeps %q, git lists %q", w.Branch, got.Branch, b)
