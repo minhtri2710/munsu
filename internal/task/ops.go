@@ -234,7 +234,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string
 	dirs, _ := os.ReadDir(h.Path("plugins"))
 	for _, d := range dirs {
 		var m plugin.Manifest
-		if !slices.ContainsFunc(ps, func(s plugin.Status) bool { return s.Name == d.Name() && s.State != "disabled" }) {
+		if plugin.Reserved(d.Name()) {
+			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Path("plugins", d.Name()), d.Name()))
+		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool { return s.Name == d.Name() && s.State != "disabled" }) {
 			if err := store.ReadYAML(h.Path("plugins", d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
 				bad("plugin "+d.Name(), err)
 			}
@@ -282,7 +284,7 @@ func Diagnose(e Env) ([]Finding, error) {
 		if !watching {
 			add("no_watcher", start, "task %s is live and no watcher runs", t.ID)
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
-			if r, open := t.openRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
+			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
 			}
 			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))

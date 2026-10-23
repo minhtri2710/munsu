@@ -245,12 +245,23 @@ func (t *Task) Rounds() ([]Round, error) {
 	return rs, err
 }
 
-func (t *Task) openRound() (Round, bool) {
+// CurrentRound is the open round, if there is one.
+func (t *Task) CurrentRound() (Round, bool) {
 	rs, _ := t.Rounds()
 	if len(rs) == 0 || rs[len(rs)-1].Outcome != "" {
 		return Round{}, false
 	}
 	return rs[len(rs)-1], true
+}
+
+// ReaderDone reports whether reader seat is past its turn, so the watcher no longer checks it:
+// it has a verdict or, but for the chair, is not in the open round.
+func (t *Task) ReaderDone(seat string) bool {
+	if _, err := os.Lstat(t.seatDir(seat, "verdict")); err == nil {
+		return true
+	}
+	r, ok := t.CurrentRound()
+	return seat != t.Layout.ChairSeat() && (!ok || !strings.HasSuffix(seat, fmt.Sprintf(".r%d", r.N)))
 }
 
 func (t *Task) Readers(n int) []string {
@@ -267,7 +278,7 @@ func (t *Task) Readers(n int) []string {
 // readers, and a chair the watcher spawned.
 func (t *Task) seats() []string {
 	s := append(t.Layout.Seats(), slices.Sorted(maps.Keys(t.Dynamic))...)
-	if r, ok := t.openRound(); ok {
+	if r, ok := t.CurrentRound(); ok {
 		s = append(s, t.Readers(r.N)...)
 	}
 	if c := t.Layout.ChairSeat(); c != "" {

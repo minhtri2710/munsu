@@ -31,6 +31,9 @@ import (
 // reserved holds the built-in plugin names (§9 Trust); those in builtins ship in the binary.
 var reserved = []string{"fence-darwin", "notify", "treehouse"}
 
+// Reserved reports whether name is a built-in plugin name (§9 Trust).
+func Reserved(name string) bool { return slices.Contains(reserved, name) }
+
 var builtins = map[string]struct {
 	manifest []byte
 	main     func(args []string, in io.Reader, out io.Writer) error
@@ -244,7 +247,7 @@ func (p *Host) quarantine(name, cause string) {
 // Enable checks the manifest and the enable refusals of §9, then records the plugin and a
 // fresh pin, which clears any quarantine; a built-in records no pin.
 func (p *Host) Enable(name, project string) error {
-	if _, ok := builtins[name]; !ok && slices.Contains(reserved, name) {
+	if _, ok := builtins[name]; !ok && Reserved(name) {
 		return fmt.Errorf("plugin name %q is reserved for a built-in plugin", name)
 	}
 	if _, ok := p.c.Projects[project]; project != "" && !ok {

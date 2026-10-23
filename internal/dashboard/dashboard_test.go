@@ -315,8 +315,8 @@ func TestSpinner(t *testing.T) {
 	}
 }
 
-// TestTimers: a seat's silent timer and an open round's timer count down from the snapshot,
-// say so once run out, and go with the seat or the round.
+// TestTimers: a seat's silent timer and an open round's timer show what each fetch left them,
+// do not tick between fetches, say so once run out, and go with the seat or the round.
 func TestTimers(t *testing.T) {
 	r := newRig(t, fixture())
 	r.m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
@@ -327,9 +327,8 @@ func TestTimers(t *testing.T) {
 		}
 	}
 	k := "fix.login/soldier-1"
-	r.m.Update(timer.TickMsg{ID: r.m.timers[k].ID()})
-	if got := r.m.timers[k].View(); got != "17m39s" {
-		t.Errorf("a tick leaves %s", got)
+	if _, c := r.m.Update(timer.TickMsg{ID: r.m.timers[k].ID()}); c != nil || r.m.timers[k].View() != "17m40s" {
+		t.Errorf("a timer tick redraws: %s left, next tick %v", r.m.timers[k].View(), c != nil)
 	}
 	snap := fixture()
 	snap.Tasks[0].Seats[0].Quiet = 21 * time.Minute

@@ -582,7 +582,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
-	if rd, ok := t.openRound(); r.Access == "read" && roleName != layout.Chair && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
+	if rd, ok := t.CurrentRound(); r.Access == "read" && roleName != layout.Chair && (!ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N))) {
 		if t.HandinSeat() == "" {
 			return fmt.Errorf("reader %s belongs to an ended round", name)
 		}

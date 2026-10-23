@@ -133,7 +133,7 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 	// A terminal that reports no width gets 80.
 	w := cmp.Or(a.width, 80)
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n  %s\n", strings.ReplaceAll(strings.TrimSpace(cmp.Or(c.Long, c.Short)), "\n", "\n  "))
+	fmt.Fprintf(&b, "\n  %s\n", strings.ReplaceAll(lipgloss.Wrap(strings.TrimSpace(cmp.Or(c.Long, c.Short)), w-2, ""), "\n", "\n  "))
 	fmt.Fprintf(&b, "\n%s\n    %s\n", title("usage"), usageLine(c))
 	b.WriteString(examples(c))
 	var keys, descs []string
@@ -172,6 +172,11 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 		space = max(space, lipgloss.Width(k)+2)
 	}
 	row := func(i int) {
+		if w-4-space < 20 {
+			d := strings.ReplaceAll(lipgloss.Wrap(descs[i], w-8, ""), "\n", "\n        ")
+			fmt.Fprintf(&b, "    %s\n        %s\n", keys[i], d)
+			return
+		}
 		d := lipgloss.Wrap(descs[i], w-4-space, "")
 		d = strings.ReplaceAll(d, "\n", "\n"+strings.Repeat(" ", 4+space))
 		fmt.Fprintf(&b, "    %s%s%s\n", keys[i], strings.Repeat(" ", space-lipgloss.Width(keys[i])), d)

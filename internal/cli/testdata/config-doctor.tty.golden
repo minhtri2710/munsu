@@ -1,9 +1,9 @@
     CHECK                            DETAIL  FIX
-ok  tool git                                    
-ok  tool ps                                     
-ok  tool lsof                                   
-ok  host tmux                                   
-ok  provider direct for project app             
+ok  tool git
+ok  tool ps
+ok  tool lsof
+ok  host tmux
+ok  provider direct for project app
 5 ok, 0 failed, 0 stuck
 reader opt-in: project app has no active isolation plugin, so its seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}
 unconfined seat present: isolation guarantees void for the whole home

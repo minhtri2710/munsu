@@ -47,26 +47,25 @@ func (a *app) initCmd() *cobra.Command {
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
-			c, d := a.e.Config, &a.e.Config.Defaults
-			before, _ := yaml.Marshal(c)
+			was := a.e.Config.Defaults
 			name, top, gerr := a.repoProject()
 			add := gerr == nil && name == ""
 			if add {
 				name = cmp.Or(project, filepath.Base(top))
 			}
-			hv, wv, lv := cmp.Or(host, d.Host, pane.Detect()), cmp.Or(wt, d.Worktree, "direct"), cmp.Or(ly, d.Layout, "solo")
+			hv, wv, lv := cmp.Or(host, was.Host, pane.Detect()), cmp.Or(wt, was.Worktree, "direct"), cmp.Or(ly, was.Layout, "solo")
 			if a.prompt {
 				s := settings{offer: a.offer("")}
 				if add && project == "" {
 					s.name = &name
 				}
-				if d.Host == "" && host == "" {
+				if was.Host == "" && host == "" {
 					s.host = &hv
 				}
-				if d.Worktree == "" && wt == "" {
+				if was.Worktree == "" && wt == "" {
 					s.worktree = &wv
 				}
-				if d.Layout == "" && ly == "" {
+				if was.Layout == "" && ly == "" {
 					s.layout = &lv
 				}
 				if plugins == nil {
@@ -75,8 +74,21 @@ func (a *app) initCmd() *cobra.Command {
 				if err := a.settingsForm(s); err != nil {
 					return err
 				}
+				// The watcher may have written config.yaml during the form, such as a quarantine.
+				if err := a.open(); err != nil {
+					return err
+				}
 			}
-			d.Host, d.Worktree, d.Layout = hv, wv, lv
+			c, d := a.e.Config, &a.e.Config.Defaults
+			before, _ := yaml.Marshal(c)
+			for _, k := range []struct {
+				key      *string
+				was, now string
+			}{{&d.Host, was.Host, hv}, {&d.Worktree, was.Worktree, wv}, {&d.Layout, was.Layout, lv}} {
+				if k.now != k.was {
+					*k.key = k.now
+				}
+			}
 			if c.Labels == nil {
 				c.Labels = map[string]string{"lead": "general"}
 			}
@@ -98,7 +110,7 @@ func (a *app) initCmd() *cobra.Command {
 			changed := !bytes.Equal(before, after)
 			if changed {
 				if err := store.SaveConfig(a.e.Home, c); err != nil {
-					return err
+					return fmt.Errorf("%w; fix that, then run munsu init again", err)
 				}
 			}
 			var notes []string
@@ -259,9 +271,13 @@ func errText(err error) string {
 	return err.Error()
 }
 
+type plain struct{ *table.Table }
+
+func (t plain) String() string { return trimRows(t.Table.String()) }
+
 // plainTable is a borderless table with a dim header row.
-func plainTable(head ...string) *table.Table {
-	return table.New().BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
+func plainTable(head ...string) plain {
+	return plain{table.New().BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
 		StyleFunc(func(row, col int) lipgloss.Style {
 			st := lipgloss.NewStyle().PaddingRight(2)
 			if col == len(head)-1 {
@@ -271,5 +287,5 @@ func plainTable(head ...string) *table.Table {
 				return st.Inherit(dim)
 			}
 			return st
-		}).Headers(head...)
+		}).Headers(head...)}
 }

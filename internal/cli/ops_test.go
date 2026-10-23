@@ -63,6 +63,9 @@ func TestCheck(t *testing.T) {
 		{"prompts role in no layout", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [painter]}]\n", "prompts/rules.md": "rules"}, 0, "prompts[0] (rules.md): no layout has role painter"},
 		{"plugin manifest does not parse", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhook: [doctor]\n"}, 1, "plugin p1: "},
 		{"plugin manifest parses", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 0, `"errors": [],`},
+		{"plugin dir with a built-in name", map[string]string{"plugins/notify/plugin.yaml": "name: notify\nhook: [doctor]\n"}, 0,
+			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"$HOME/.munsu/plugins/notify is ignored: notify is a built-in plugin name"`},
+		{"plugin dir with an ordinary name", map[string]string{"plugins/notifyx/plugin.yaml": "name: notifyx\nhooks: [doctor]\n"}, 0, `"errors": [],` + "\n  " + `"warnings": []`},
 		{"enabled plugin without its pin", map[string]string{"config.yaml": "plugins: {enabled: [p1]}\n", "plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 1, "plugin p1: no pin; fix it, then run munsu plugin enable p1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

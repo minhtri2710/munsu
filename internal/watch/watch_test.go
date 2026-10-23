@@ -1031,6 +1031,14 @@ func TestMailCap(t *testing.T) {
 	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
 		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
+	crash := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+	os.WriteFile(filepath.Join(f.path("t1", "seats", "soldier-1", "held"), crash), []byte("from: t1/soldier-1\nto: lead\n\nx"), 0o600)
+	for _, row := range []string{"a held message with no notice gets one", "a held message whose notice exists gets no second"} {
+		f.w.files()
+		if n := notices(); len(n) != 2 || !slices.Contains(n, key("held", "t1", "soldier-1", crash)) {
+			t.Fatalf("%s: notices %v", row, n)
+		}
+	}
 }
 
 // TestChildHeld: a child task's held notice climbs to the root lead, who can release it,
@@ -1058,6 +1066,18 @@ func TestChildHeld(t *testing.T) {
 		t.Fatalf("held notices: root lead %v, kid/soldier-1 %v, boss/captain-1 %v", root, kid, boss)
 	}
 	f.notice("boss", held("boss", "lead")[0], []string{"munsu release gk/soldier-1"}, nil)
+
+	var gk task.Task
+	store.ReadYAML(f.path("gk", "task.yaml"), 1<<20, &gk)
+	gk.Parent = "gone/soldier-1"
+	store.WriteYAML(f.path("gk", "task.yaml"), &gk)
+	for range 2 {
+		f.w.files()
+		f.w.toLead(&gk, key("exit", "gk", "soldier-1", 1), "x")
+	}
+	if l := strings.Join(f.logs, "\n"); strings.Count(l, ": no root lead gets it: ") != 1 || strings.Count(l, "notice exit_gk_soldier-1_1: no lead gets it: ") != 1 {
+		t.Fatalf("a lead that does not load: logs %q", f.logs)
+	}
 }
 
 // TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
@@ -1216,6 +1236,25 @@ func TestRemember(t *testing.T) {
 // logs one line and is not retried while the value holds, and a respawned seat gets its value
 // again.
 func TestSidebar(t *testing.T) {
+	for _, tc := range []struct {
+		name, needs string
+		want        []string
+	}{
+		{"a restarted watcher with no watch.needs calls no host", "", nil},
+		{"a restarted watcher clears a host in watch.needs that has no task", "fake\n", []string{"needs "}},
+	} {
+		g := newFixture(t)
+		if tc.needs != "" {
+			os.WriteFile(g.e.Home.Path("watch.needs"), []byte(tc.needs), 0o600)
+		}
+		for _, want := range [][]string{tc.want, nil} {
+			g.host.reports = nil
+			g.w.files()
+			if data, _ := os.ReadFile(g.e.Home.Path("watch.needs")); !slices.Equal(g.host.reports, want) || len(data) != 0 {
+				t.Fatalf("%s: reports %q, want %q; watch.needs %q", tc.name, g.host.reports, want, data)
+			}
+		}
+	}
 	f := newFixture(t)
 	f.start("t1", "")
 	seat := f.path("t1", "seats", "soldier-1", "seat.yaml")
@@ -1230,33 +1269,34 @@ func TestSidebar(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name string
-		do   func()
-		want []string
-		logs int
+		name  string
+		do    func()
+		want  []string
+		logs  int
+		needs string // watch.needs after the pass
 	}{
-		{"the first pass shows every seat and the count", func() {}, []string{"t1/soldier-1 |", "needs "}, 0},
-		{"an unchanged pass sends nothing", func() {}, nil, 0},
-		{"a status shows", func() { status("writing \x1b[31mtests", 40) }, []string{"t1/soldier-1 writing tests|40%"}, 0},
-		{"an attention code shows and counts", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 0},
+		{"the first pass shows every seat and the count", func() {}, []string{"t1/soldier-1 |", "needs "}, 0, ""},
+		{"an unchanged pass sends nothing", func() {}, nil, 0, ""},
+		{"a status shows", func() { status("writing \x1b[31mtests", 40) }, []string{"t1/soldier-1 writing tests|40%"}, 0, ""},
+		{"an attention code shows and counts", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 0, "fake\n"},
 		{"a failed call logs once", func() {
 			f.host.report = errors.New("herdr down")
 			edit(func(st *task.Seat) { st.Attention = "" })
-		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2},
-		{"a failed value is not retried", func() {}, nil, 2},
+		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2, ""},
+		{"a failed value is not retried", func() {}, nil, 2, ""},
 		{"a respawn sends its value again", func() {
 			f.host.report = nil
 			edit(func(st *task.Seat) { st.Gen++ })
-		}, []string{"t1/soldier-1 writing tests|40%"}, 2},
-		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2},
-		{"the last task ends, the count clears", func() { os.RemoveAll(f.path("t1")) }, []string{"needs "}, 2},
-		{"a cleared count is not sent again", func() {}, nil, 2},
+		}, []string{"t1/soldier-1 writing tests|40%"}, 2, ""},
+		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
+		{"the last task ends, the count clears", func() { os.RemoveAll(f.path("t1")) }, []string{"needs "}, 2, ""},
+		{"a cleared count is not sent again", func() {}, nil, 2, ""},
 	} {
 		f.host.reports = nil
 		tc.do()
 		f.w.files()
-		if !slices.Equal(f.host.reports, tc.want) || len(f.logs) != tc.logs {
-			t.Fatalf("%s: reports %q logs %q", tc.name, f.host.reports, f.logs)
+		if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); !slices.Equal(f.host.reports, tc.want) || len(f.logs) != tc.logs || string(data) != tc.needs {
+			t.Fatalf("%s: reports %q logs %q watch.needs %q", tc.name, f.host.reports, f.logs, data)
 		}
 	}
 	if !strings.Contains(f.logs[0], "sidebar t1/soldier-1.") || !strings.HasSuffix(f.logs[0], ": herdr down") {
@@ -1366,6 +1406,8 @@ func TestRingGuards(t *testing.T) {
 		{"hook state", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 0, nil, false},
 		{"ready marker", "soldier-1", "", []string{"READY"}, 1, 0, nil, false},
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false},
+		{"a quota line after a turn's end", "soldier-1", "gen=1 state=done", []string{"QUOTA"}, 0, 0, nil, false},
+		{"a quota line before any turn ends", "soldier-1", "gen=1 state=idle", []string{"QUOTA"}, 1, 0, nil, false},
 		{"composer pending", "soldier-1", "gen=1 state=idle", []string{"---", "PENDING"}, 0, 0, nil, false},
 		{"composer pending above the border", "soldier-1", "gen=1 state=idle", []string{"PENDING", "---", "> "}, 1, 0, nil, false},
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false},
@@ -1873,6 +1915,9 @@ func TestNoticeHook(t *testing.T) {
 		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, key("exit", "t1", "nobody", 1), "x") }, 4},
 		{"held naming no live task runs none", func() { f.w.notice(lead, key("held", "gone", "soldier-1", "m"), "x") }, 4},
 		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, key("held", "t2", "captain-1", "m"), "x") }, 5},
+		{"a plugin notice of a core kind runs none", func() {
+			f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "decide", Text: "x"}}}})
+		}, 5},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {

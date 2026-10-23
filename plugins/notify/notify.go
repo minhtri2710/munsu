@@ -3,6 +3,7 @@
 package notify
 
 import (
+	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,9 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 //go:embed plugin.yaml
@@ -25,14 +29,19 @@ var Manifest []byte
 var (
 	goos     = runtime.GOOS
 	lookPath = exec.LookPath
-	run      = func(argv ...string) error {
-		if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+	run      = func(ctx context.Context, argv ...string) error {
+		cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+		cmd.WaitDelay = time.Second
+		if out, err := cmd.CombinedOutput(); err != nil {
 			return fmt.Errorf("%s: %w: %s", argv[0], err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
 	// A 3xx fails instead of being followed: Go copies Authorization to an http redirect.
 	client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	// deadline bounds a whole notice, below the manifest's notice timeout, so a notice whose
+	// watcher died still ends.
+	deadline = 10 * time.Second
 )
 
 type config struct {
@@ -84,12 +93,14 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 	if c.Config.Mute {
 		return json.NewEncoder(out).Encode(map[string]any{"ok": true})
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), deadline)
+	defer cancel()
 	var errs []error
 	if argv != nil {
-		errs = append(errs, run(argv...))
+		errs = append(errs, run(ctx, argv...))
 	}
 	if req != nil {
-		errs = append(errs, post(req))
+		errs = append(errs, post(req.WithContext(ctx)))
 	}
 	if err := errors.Join(errs...); err != nil {
 		return err
@@ -144,10 +155,16 @@ func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 	}
 	path := filepath.Join(home, ".munsu", "secrets", "notify", "ntfy-token")
 	var tok string
-	if fi, err := os.Stat(path); err == nil && fi.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)
-	} else if err == nil {
-		data, err := os.ReadFile(path)
+	if f, err := store.OpenNoFollow(path); err == nil {
+		defer f.Close()
+		fi, err := f.Stat()
+		if err != nil {
+			return nil, err
+		}
+		if fi.Mode().Perm()&0o077 != 0 {
+			return nil, fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)
+		}
+		data, err := io.ReadAll(f)
 		if err != nil {
 			return nil, err
 		}

@@ -11,9 +11,9 @@ import (
 )
 
 // TestHerdrLive is the §8 herdr live check, on a private herdr server: a pane's label
-// survives the pane's own OSC title writes, Alive and Kill accept only the recorded
-// program, a closed pane's id is never reused, and a workspace merely labelled munsu is
-// never used or touched.
+// survives the pane's own OSC title writes, a token value keeps every '=', Alive and Kill
+// accept only the recorded program, a closed pane's id is never reused, and a workspace
+// merely labelled munsu is never used or touched.
 func TestHerdrLive(t *testing.T) {
 	present(t, "herdr")
 	r := hostRig(t, "herdr")
@@ -68,6 +68,25 @@ func TestHerdrLive(t *testing.T) {
 	other.Program = "claude"
 	if st := host.Alive(a, other); st != pane.Dead {
 		t.Fatalf("another program reads %v", st)
+	}
+	if err := host.Report(a, "k=v=w", ""); err != nil {
+		t.Fatal(err)
+	}
+	var tokens struct {
+		Panes []struct {
+			PaneID string `json:"pane_id"`
+			Tokens map[string]string
+		}
+	}
+	r.herdr(&tokens, "pane", "list")
+	summary := ""
+	for _, p := range tokens.Panes {
+		if p.PaneID == pa {
+			summary = p.Tokens["summary"]
+		}
+	}
+	if summary != "k=v=w" {
+		t.Fatalf("summary k=v=w on pane %s reads %q", pa, summary)
 	}
 	if err := host.Kill(a, other); !errors.Is(err, pane.ErrMismatch) {
 		t.Fatalf("Kill with another program: %v", err)

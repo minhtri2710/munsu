@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -150,8 +151,14 @@ func (a *app) harnessCmd() *cobra.Command {
 				}
 			}
 			a.emit(names, func(w io.Writer) {
-				for _, n := range names {
-					a.harnessLines(w, n, dir(), v, needs[n])
+				lines := make([]strings.Builder, len(names))
+				var wg sync.WaitGroup
+				for i, n := range names {
+					wg.Go(func() { a.harnessLines(&lines[i], n, dir(), v, needs[n]) })
+				}
+				wg.Wait()
+				for i := range lines {
+					fmt.Fprint(w, lines[i].String())
 				}
 				if needErr != nil {
 					fmt.Fprintln(w, bad.Render(needErr.Error()))

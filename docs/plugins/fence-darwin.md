@@ -96,7 +96,7 @@ The probe fails closed only on what munsu controls: a readable `$GH_CONFIG_DIR` 
 this spec). Keychain storage never fails it:
 the `gh auth token` keychain probe was dropped under the keychain words ("này chỉ là workflow
 sao lại liên quan keychain?"). Every step fits inside the core's 60s `seat_probe` cap.
-`git credential fill` must return nothing, or only a token already in the composed env. It
+`git credential fill` must return nothing (words: §12, "Không bao giờ (Recommended)"). It
 runs through the seat's gitconfig, so it does not exercise a direct
 `git credential-osxkeychain get`, which stays an accepted exposure (Push and merge, below). A commit, a merge,
 an index write and `gc --auto` must succeed.
@@ -156,6 +156,9 @@ acceptance; CI runs the fence probes on macos.
   `appleevent-send` and the mach-lookup prefix deny.
 - `Words: Human, typed, 2026-10-19: "Chặn (Recommended)"`: seats cannot read other seats'
   `inbox/` or `work/`.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
+  `seat_probe` fails when `git credential fill` returns anything, a token already in the
+  composed env included.
 
 Spec approval:
 - `Words: Human, typed, 2026-10-19: "oki cho teammate chạy làm đi, xóa nhưng các cũ đi"`: the Human's approval of this plugin

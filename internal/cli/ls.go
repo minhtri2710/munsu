@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -117,11 +118,14 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+d.Name(), id)]
 		}
 		// The watcher's silent rule (§6): a seat with access that is not idle and whose screen,
-		// saved to last.txt on each change, has not changed for silent_after.
+		// saved to last.txt on each change, has not changed for silent_after. The watcher skips a
+		// seat with attention and a reader that is done.
 		data, _ := store.ReadNoFollow(dir("seats", d.Name(), "rw", "busy"), 256)
 		bz := harness.ParseBusy(data, st.Gen)
 		sv.Busy = bz == harness.Working
-		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && t.Layout.Roles[st.Role].Access != "none" {
+		access := t.Layout.Roles[st.Role].Access
+		skipped := st.Attention != "" || access == "read" && t.ReaderDone(d.Name())
+		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(fi.ModTime()).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 		}
 		v.Seats = append(v.Seats, sv)
@@ -142,7 +146,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			if f[0] != "ABSENT" && len(f) > 1 {
 				rsn.Path = dir("seats", rd, "files", f[1]+".md")
 				body, _ := store.ReadNoFollow(rsn.Path, 256<<10)
-				rsn.Text, _, _ = strings.Cut(strings.TrimSpace(plugin.Strip(string(body))), "\n")
+				rsn.Text = reason(plugin.Strip(string(body)))
 			}
 			rv.Reasons = append(rv.Reasons, rsn)
 		}
@@ -167,6 +171,18 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		v.Plugins = append(v.Plugins, pv)
 	}
 	return v, host
+}
+
+// reason is a verdict body's first line that is neither blank nor a heading, its Remember
+// sections left out.
+func reason(body string) string {
+	for _, l := range strings.Split(task.Without(body, "Remember"), "\n") {
+		l = strings.TrimSpace(l)
+		if h := strings.TrimLeft(l, "#"); l != "" && (h == l || h != "" && h[0] != ' ') {
+			return l
+		}
+	}
+	return ""
 }
 
 // unacked counts the messages in inbox with no ack.
@@ -251,7 +267,7 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot) {
 		}
 	}
 	for _, n := range roots {
-		fmt.Fprintln(w, n.String())
+		fmt.Fprintln(w, trimRows(n.String()))
 	}
 	if s.Unconfined {
 		fmt.Fprintln(w, warn.Render(unconfinedLine))
@@ -285,4 +301,13 @@ func (a *app) seatTable(seats []dashboard.Seat) string {
 		t.Row(dashboard.Mark(s), s.Name, s.State, a.label(s.Role), s.Harness, cmp.Or(s.Level, "?"), strings.Join(append(urgent, rest...), "  "))
 	}
 	return t.String()
+}
+
+var lineTail = regexp.MustCompile(`(?m)(?: |\x1b\[[0-9;:]*m)+$`)
+
+// trimRows drops the spaces from each line's tail of spaces and SGR escapes, keeping the
+// escapes: lipgloss pads a table's cells to their column's width, an empty styled cell too, and
+// a tree child's lines to the child's width.
+func trimRows(s string) string {
+	return lineTail.ReplaceAllStringFunc(s, func(t string) string { return strings.ReplaceAll(t, " ", "") })
 }

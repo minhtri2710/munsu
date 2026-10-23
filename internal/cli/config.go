@@ -15,6 +15,7 @@ import (
 
 	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
@@ -39,7 +40,7 @@ func (a *app) configCmd() *cobra.Command {
 		},
 		RunE: func(*cobra.Command, []string) error {
 			if editor {
-				return a.configEditor()
+				return a.configEditor(project)
 			}
 			return a.configForm(project)
 		}}
@@ -64,15 +65,16 @@ func (a *app) configShow() error {
 	return nil
 }
 
-// configForm asks the settings form for the defaults or one project, then writes config.yaml
-// only if munsu check passes on the result.
+// configForm asks the settings form for the defaults or one project, then re-reads
+// config.yaml, applies the keys the form changed and writes it only if munsu check passes on
+// the result.
 func (a *app) configForm(project string) error {
 	if !a.prompt {
 		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor")
 	}
 	c := a.e.Config
-	if _, ok := c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
+	if err := hasProject(c, project); err != nil {
+		return err
 	}
 	if project == "" && len(c.Projects) > 0 {
 		opts := []huh.Option[string]{huh.NewOption("defaults", "")}
@@ -83,22 +85,54 @@ func (a *app) configForm(project string) error {
 			return err
 		}
 	}
-	before, _ := yaml.Marshal(c)
-	pc := c.Projects[project]
+	// keys are the host, provider, layout and, for a project, fence the form asks.
+	get := func(c *store.Config) [4]string {
+		if project == "" {
+			return [4]string{c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout}
+		}
+		pc := c.Projects[project]
+		return [4]string{pc.Host, pc.Worktree, pc.Layout, pc.Fence}
+	}
+	set := func(c *store.Config, k [4]string) {
+		if project == "" {
+			c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout = k[0], k[1], k[2]
+			return
+		}
+		pc := c.Projects[project]
+		pc.Host, pc.Worktree, pc.Layout, pc.Fence = k[0], k[1], k[2], k[3]
+		c.Projects[project] = pc
+	}
+	was := get(c)
+	v := was
 	var plugins []string
-	s := settings{plugins: &plugins, offer: a.offer(project)}
-	if project == "" {
-		s.host, s.worktree, s.layout = &c.Defaults.Host, &c.Defaults.Worktree, &c.Defaults.Layout
-	} else {
+	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: a.offer(project)}
+	if project != "" {
 		_, s.levels = a.e.Plugins.Isolation(a.e.Plugins.Active(project))
-		s.host, s.worktree, s.layout, s.fence, s.inherit = &pc.Host, &pc.Worktree, &pc.Layout, &pc.Fence, &c.Defaults
+		s.fence, s.inherit = &v[3], &c.Defaults
 	}
 	if err := a.settingsForm(s); err != nil {
 		return err
 	}
-	if project != "" {
-		c.Projects[project] = pc
+	if v == was && len(plugins) == 0 {
+		a.edited(false)
+		return nil
 	}
+	// The watcher may have written config.yaml during the form, such as a quarantine.
+	if err := a.open(); err != nil {
+		return err
+	}
+	c = a.e.Config
+	if err := hasProject(c, project); err != nil {
+		return err
+	}
+	before, _ := yaml.Marshal(c)
+	k := get(c)
+	for i := range k {
+		if v[i] != was[i] {
+			k[i] = v[i]
+		}
+	}
+	set(c, k)
 	after, err := yaml.Marshal(c)
 	if err != nil {
 		return err
@@ -109,7 +143,7 @@ func (a *app) configForm(project string) error {
 			return err
 		}
 		if err := store.SaveConfig(a.e.Home, c); err != nil {
-			return err
+			return fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
 		}
 	}
 	for _, p := range plugins {
@@ -122,25 +156,32 @@ func (a *app) configForm(project string) error {
 }
 
 // configEditor opens a temp copy of config.yaml in the Human's editor and writes it back only
-// if munsu check passes on it; a refused edit stays in the copy.
-func (a *app) configEditor() error {
+// if munsu check passes on it and config.yaml did not change meanwhile; a refused edit stays in
+// the copy. A config that does not parse skips the --project check.
+func (a *app) configEditor(project string) error {
 	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
 	if len(argv) == 0 {
 		return errors.New("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit")
 	}
 	path := a.e.Home.Path("config.yaml")
-	before, err := os.ReadFile(path)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	before, err := readConfig(path)
+	if err != nil {
+		return fmt.Errorf("%w; make it a readable file, then run munsu config edit --editor", err)
+	}
+	if c, err := store.ParseConfig(a.e.Home, before); err == nil {
+		if err := hasProject(c, project); err != nil {
+			return err
+		}
 	}
 	f, err := os.CreateTemp("", "munsu-config-*.yaml")
-	if err != nil {
-		return err
+	if err == nil {
+		_, err = f.Write(before)
+		if err = cmp.Or(err, f.Close()); err != nil {
+			os.Remove(f.Name())
+		}
 	}
-	_, err = f.Write(before)
-	if err = cmp.Or(err, f.Close()); err != nil {
-		os.Remove(f.Name())
-		return err
+	if err != nil {
+		return fmt.Errorf("copy config.yaml for the editor: %w; config.yaml is unchanged; set TMPDIR to a writable dir, then run munsu config edit --editor", err)
 	}
 	cmd := exec.Command(argv[0], append(argv[1:], f.Name())...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.in, a.out, a.err
@@ -156,22 +197,42 @@ func (a *app) configEditor() error {
 	}
 	after, err := os.ReadFile(f.Name())
 	if err != nil {
-		return err
+		return fmt.Errorf("read the edit back: %w; config.yaml is unchanged, run munsu config edit --editor again", err)
 	}
 	changed := !bytes.Equal(before, after)
 	if changed {
 		if err := a.passesCheck(after, "your edit is kept in "+f.Name()+"; fix it there, copy it over config.yaml and run munsu check"); err != nil {
 			return err
 		}
-		if err := os.MkdirAll(a.e.Home.Root, 0o700); err != nil {
-			return err
+		if now, err := readConfig(path); err != nil || !bytes.Equal(now, before) {
+			return fmt.Errorf("config.yaml not written; it changed while you edited, and your edit is kept in %s; run munsu config edit --editor again and redo it there", f.Name())
 		}
-		if err := store.WriteFile(path, after, 0o600); err != nil {
-			return err
+		err := os.MkdirAll(a.e.Home.Root, 0o700)
+		if err == nil {
+			err = store.WriteFile(path, after, 0o600)
+		}
+		if err != nil {
+			return fmt.Errorf("%w; config.yaml is unchanged and your edit is kept in %s; fix that, copy it over config.yaml and run munsu check", err, f.Name())
 		}
 	}
 	os.Remove(f.Name())
 	a.edited(changed)
+	return nil
+}
+
+// readConfig is config.yaml's bytes, nil when it does not exist.
+func readConfig(path string) ([]byte, error) {
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return data, err
+}
+
+func hasProject(c *store.Config, project string) error {
+	if _, ok := c.Projects[project]; project != "" && !ok {
+		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
+	}
 	return nil
 }
 
@@ -245,7 +306,8 @@ func (a *app) form(fs ...huh.Field) error {
 	return huh.NewForm(huh.NewGroup(fs...)).WithAccessible(a.accessible).WithInput(a.in).WithOutput(a.out).Run()
 }
 
-// offer is the installed plugins neither active nor disabled for project, "" for the defaults.
+// offer is the installed plugins neither active nor disabled for project, "" for the defaults;
+// a dir with a built-in name is not offered: enable takes the built-in or refuses the name.
 func (a *app) offer(project string) []string {
 	c := a.e.Config
 	disabled := c.Plugins.Disabled
@@ -255,7 +317,7 @@ func (a *app) offer(project string) []string {
 	var out []string
 	ents, _ := os.ReadDir(a.e.Home.Path("plugins"))
 	for _, e := range ents {
-		if n := e.Name(); e.IsDir() && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
+		if n := e.Name(); e.IsDir() && !plugin.Reserved(n) && !slices.Contains(a.e.Plugins.Active(project), n) && !slices.Contains(disabled, n) {
 			out = append(out, n)
 		}
 	}

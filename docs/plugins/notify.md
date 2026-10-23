@@ -44,6 +44,7 @@ is needed.*
 - **ntfy:** a POST with the body, a `Title` header, and `Priority: high` for a sound or
   `low`, ntfy's silent priority, otherwise. A non-2xx answer fails, and a redirect is never
   followed, so the token never reaches an http URL.
+- A notice that does not finish within 10s fails.
 - A failure exits non-zero, which the watcher logs; the hook fails open and is never
   replayed. Errors never carry the topic URL, which is the secret on a public server.
 
@@ -53,7 +54,9 @@ It refuses when (words: §12, "làm 1-9 thêm các giá trị đáng giá vào l
 - the desktop tool is not found at `/usr/bin/osascript` or on the filtered `PATH`;
 - `ntfy` is not an http or https URL;
 - a token is set and `ntfy` is not https;
-- the token file is readable or writable by group or others.
+- the token file is readable or writable by group or others;
+- the token file is a symbolic link or not a regular file (words: §12, "Duyệt cả lô
+  (Recommended)").
 
 Each of these also fails a `notice`, before anything is sent.
 
@@ -65,3 +68,5 @@ readable by anyone who knows the topic's name.
   the `notify` plugin, its channels, and its `doctor` and `notice` refusals.
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   the title with project and seat, the sound only for `attention` and `held`, and `mute`.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả lô (Recommended)"`:
+  the refusal of a token file that is a symbolic link or not a regular file.

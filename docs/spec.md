@@ -462,7 +462,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
-~/.munsu/watch.*               probe, lock, pid, log
+~/.munsu/watch.*               probe, lock, pid, log, and needs: the pane hosts showing "N need you" (§8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
@@ -1157,7 +1157,9 @@ any.
 **`check`** validates `config.yaml` with its `prompts` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
 runs no harness, host or plugin. A file that does not parse or validate is an error; a harness
-with no live pass, or a `prompts` role no layout has, is a warning. Any error exits 1.
+with no live pass, a `prompts` role no layout has, or a dir in `~/.munsu/plugins/` with a
+built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
+(Recommended)"). Any error exits 1.
 
 **`config`.** `show` prints `config.yaml` as munsu reads it, highlighted on a TTY and as one
 JSON object otherwise. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
@@ -1166,8 +1168,10 @@ the default, and plugins to enable through `plugin enable`. `edit --editor` open
 of the file in `$VISUAL` or `$EDITOR`, even when the file does not parse. Either writes
 `config.yaml` whole (§5 Writes) unless `check` with the new file in place reports an error it
 does not report with the current one; then it refuses with those errors and changes nothing,
-and a refused `--editor` copy is kept and named. `edit` refuses without a TTY unless
-`--editor`, a `--project` not in the file, and `--editor` with neither variable set.
+and a refused `--editor` copy is kept and named. `--editor` also refuses that way when the
+file changed since the edit began (words: §12, "Duyệt cả lô (Recommended)"). `edit` refuses
+without a TTY unless `--editor`, a `--project` not in the file, and `--editor` with neither
+variable set.
 
 **`harness list`** runs each adapter's `version_cmd` on a TTY and prints the version, or
 `not installed` with the binary to install, `min_version`, each live pass with its date, and,
@@ -1283,10 +1287,16 @@ Core:
   the narrowed containment refusals (§8): a `git-worktree` or `clone` tree other than
   `<seat>` in the trees dir, a TMPDIR other than `t/<8 hex>`, and an adopted tree's git dir in
   the primary's `worktrees/` that is not the tree's own entry; config load refusing a
-  `max_load` below 0, NaN or infinite (§3 Start); and `munsu inbox` in a seat refusing a task
-  whose `task.yaml` holds another id (§7).
+  `max_load` below 0, NaN or infinite (§3 Start); `munsu inbox` in a seat refusing a task
+  whose `task.yaml` holds another id (§7); the `notify` plugin refusing a token file that
+  is a symbolic link or not a regular file (`plugins/notify.md`); `config edit --editor`
+  refusing when `config.yaml` changed since the edit began, and `check` warning on a
+  `~/.munsu/plugins/` dir with a built-in plugin name (§10).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "10 giây (Recommended)"`:
   a pane-host call that does not answer within 10 seconds fails (§8).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
+  `fence-darwin`'s `seat_probe` fails when `git credential fill` returns anything, a token
+  already in the composed env included (`plugins/fence-darwin.md`).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat
