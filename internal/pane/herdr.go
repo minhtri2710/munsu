@@ -148,7 +148,7 @@ func (h *herdr) resolve(tag string) (hpane, error) {
 			return hpane{}, err
 		}
 		if ws == "" {
-			return hpane{}, errGone
+			return hpane{}, ErrGone
 		}
 	}
 	ps, err := h.panes(ws)
@@ -160,7 +160,7 @@ func (h *herdr) resolve(tag string) (hpane, error) {
 			return p, nil
 		}
 	}
-	return hpane{}, errGone
+	return hpane{}, ErrGone
 }
 
 func (h *herdr) pid(id string) (int, error) {
@@ -298,7 +298,7 @@ func token(name, value string) []string {
 
 func (h *herdr) Kill(tag string, id Ident) error {
 	p, err := h.resolve(tag)
-	if errors.Is(err, errGone) {
+	if errors.Is(err, ErrGone) {
 		return nil
 	}
 	if err != nil {

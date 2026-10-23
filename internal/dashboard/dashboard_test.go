@@ -155,13 +155,13 @@ func TestUpdate(t *testing.T) {
 			runs: [][]string{{"send", "fix.login/soldier-1", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
 		{name: "a digit fills the text with that Next line and sends nothing", keys: []string{"j", "1"}, sel: "fix.login/reviewer-1.r1",
-			foot: "send to fix.login/reviewer-1.r1  ctrl+s send  ⏎ new line  esc cancel\n┃ Add the missing tests"},
+			foot: "send to fix.login/reviewer-1.r1  ctrl+s sends  ⏎ new line  esc cancels\n┃ Add the missing tests"},
 		{name: "ctrl+s sends the filled Next line", keys: []string{"j", "2", "ctrl+s"}, sel: "fix.login/reviewer-1.r1",
 			runs: [][]string{{"send", "fix.login/reviewer-1.r1", "Fix lint"}}, note: "sent to fix.login/reviewer-1.r1"},
 		{name: "a digit past the Next lines fills nothing", keys: []string{"j", "3"}, sel: "fix.login/reviewer-1.r1", note: "fix.login/reviewer-1.r1 has no Next line 3"},
 		{name: "a paste goes into the text", keys: []string{"s", "paste:a\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
 			runs: [][]string{{"send", "fix.login/soldier-1", "a\nb"}}, note: "sent to fix.login/soldier-1"},
-		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s send  ⏎ new line  esc cancel\n┃ h"},
+		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s sends  ⏎ new line  esc cancels\n┃ h"},
 		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "┃ stop fix.login/soldier-1?"},
 		{name: "/ filters the seats as typed", keys: []string{"/", "c", "h"}, sel: "fix.child/soldier-1", foot: "/ch"},
 		{name: "no seats: keys do nothing", keys: []string{"j", "k", "enter", "s", "r", "R", "x"}, empty: true},
@@ -262,6 +262,166 @@ func TestConfirm(t *testing.T) {
 		if tc.note != "" && !slices.Contains(notes, tc.note) {
 			t.Errorf("%q noted %q", tc.keys, notes)
 		}
+	}
+}
+
+// doneFixture adds two done tasks to the fixture: a council whose notice is unread, and a solo.
+func doneFixture() Snapshot {
+	s := fixture()
+	dead := []Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead", Level: "strict", Fenced: true}}
+	pass := []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
+	s.Tasks = append(s.Tasks,
+		Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, Council: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []Plugin{}},
+		Task{ID: "fix.done", Project: "munsu", Layout: "solo", Lead: "lead:%3", Done: true, Seats: dead, Rounds: pass, Plugins: []Plugin{}})
+	return s
+}
+
+// TestDone: a done task is one selectable line; x on it stops the task after a yes, any other
+// action key notes x, and x on a seat row still stops only a spawned seat.
+func TestDone(t *testing.T) {
+	const doneNote = "fix.done is done; x stops it"
+	for _, tc := range []struct {
+		name string
+		sel  string
+		keys []string
+		runs [][]string
+		note string
+	}{
+		{"x then yes on a council", "scout.q", []string{"x", "y"}, [][]string{{"stop", "scout.q"}}, "scout.q stopped"},
+		{"x then yes on a solo", "fix.done", []string{"x", "y"}, [][]string{{"stop", "fix.done"}}, "fix.done stopped"},
+		{"x then no", "fix.done", []string{"x", "n"}, nil, ""},
+		{"enter", "fix.done", []string{"enter"}, nil, doneNote},
+		{"send", "fix.done", []string{"s"}, nil, doneNote},
+		{"next", "fix.done", []string{"1"}, nil, doneNote},
+		{"review", "fix.done", []string{"r"}, nil, doneNote},
+		{"restart", "fix.done", []string{"R"}, nil, doneNote},
+		{"x on a seat row", "fix.login/soldier-1", []string{"x", "y"}, [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, "fix.login/soldier-1 stopped"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, doneFixture())
+			for range 10 {
+				if r.m.sel != tc.sel {
+					r.press("j")
+				}
+			}
+			if r.m.sel != tc.sel {
+				t.Fatalf("selected %q, want %q", r.m.sel, tc.sel)
+			}
+			r.press(tc.keys...)
+			if !reflect.DeepEqual(r.runs, tc.runs) || r.m.note != tc.note {
+				t.Errorf("ran %q, noted %q", r.runs, r.m.note)
+			}
+		})
+	}
+}
+
+// TestDoneLine: a done task draws one dim line in place of its seats and rounds, the line is
+// found by filter and click, and the other tasks keep their seats.
+func TestDoneLine(t *testing.T) {
+	r := newRig(t, doneFixture())
+	r.m.Update(tea.WindowSizeMsg{Width: 100, Height: 70})
+	got := frame(t, r.m)
+	for _, want := range []string{"done, reading its inbox stops it", "done, awaiting stop", "latest round PASS", "fix.child"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %q in\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "soldier-9") || strings.Count(got, "latest round PASS") != 2 {
+		t.Errorf("a done task draws its seats or rounds\n%s", got)
+	}
+	for q, want := range map[string][]string{"scout": {"scout.q"}, "soldier-9": nil, "done": {"fix.done"}, "fix.": {"fix.login/soldier-1", "fix.login/reviewer-1.r1", "fix.child/soldier-1", "fix.done"}} {
+		r.press("/")
+		r.press(strings.Split(q, "")...)
+		if seats := seatsOf(r.m.shown()); !slices.Equal(seats, want) {
+			t.Errorf("filter %q: %q", q, seats)
+		}
+		r.press("esc", "esc")
+	}
+	for y, l := range strings.Split(got, "\n") {
+		if strings.Contains(l, "done, awaiting stop") {
+			r.land(tea.MouseClickMsg{X: 4, Y: y, Button: tea.MouseLeft})
+		}
+	}
+	if r.m.sel != "fix.done" {
+		t.Errorf("click selected %q", r.m.sel)
+	}
+}
+
+// TestDeadSeat: the send form names its keys, says a dead seat's message waits in its inbox
+// until munsu restart, and still sends; R on a dead seat asks and shows the restart's result.
+func TestDeadSeat(t *testing.T) {
+	const dead, alive = "fix.child/soldier-1", "fix.login/soldier-1"
+	deadMail := dead + " is dead; the message waits in its inbox until munsu restart " + dead
+	for _, tc := range []struct {
+		name, sel string
+		keys      []string
+		in, out   []string
+		runs      [][]string
+		note      string
+	}{
+		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}},
+		{name: "s on a live seat", sel: alive, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels"}, out: []string{"is dead"}},
+		{name: "1 on a dead seat", sel: dead, keys: []string{"1"}, in: []string{"ctrl+s sends", deadMail}},
+		{name: "a dead seat still sends", sel: dead, keys: []string{"s", "h", "i", "ctrl+s"}, runs: [][]string{{"send", dead, "hi"}}, note: "sent to " + dead},
+		{name: "R on a dead seat", sel: dead, keys: []string{"R", "y"}, runs: [][]string{{"restart", dead}}, note: "restart refused"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := fixture()
+			snap.Tasks[1].Seats[0].Next = []string{"Retry"}
+			r := newRig(t, snap)
+			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			for range 10 {
+				if r.m.sel != tc.sel {
+					r.press("j")
+				}
+			}
+			r.press(tc.keys...)
+			foot := strings.Join(strings.Fields(plain(r.m.footer())), " ")
+			for _, w := range tc.in {
+				if !strings.Contains(foot, w) {
+					t.Errorf("no %q in\n%s", w, foot)
+				}
+			}
+			for _, w := range tc.out {
+				if strings.Contains(foot, w) {
+					t.Errorf("%q in\n%s", w, foot)
+				}
+			}
+			if !reflect.DeepEqual(r.runs, tc.runs) || r.m.note != tc.note {
+				t.Errorf("ran %q, noted %q", r.runs, r.m.note)
+			}
+		})
+	}
+}
+
+// TestNoteWraps: a note wider than the screen wraps over footer lines, so the next step it ends
+// with is drawn; one that fits stays on one line.
+func TestNoteWraps(t *testing.T) {
+	const long = "only a spawned seat can be stopped; stop the whole task with munsu stop fix.child"
+	for _, tc := range []struct {
+		name string
+		w, h int
+		keys []string
+		note string
+		rows int
+	}{
+		{"58 columns", 58, 24, []string{"j", "j", "x"}, long, 2},
+		{"30 columns", 30, 24, []string{"j", "j", "x"}, long, 3},
+		{"80 columns", 80, 24, []string{"j", "j", "x"}, long, 2},
+		{"a note that fits", 58, 24, []string{"1"}, "fix.login/soldier-1 has no Next line 1", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			snap := fixture()
+			snap.Tasks[0].Seats[0].Next = nil
+			r := newRig(t, snap)
+			r.m.Update(tea.WindowSizeMsg{Width: tc.w, Height: tc.h})
+			r.press(tc.keys...)
+			got := frame(t, r.m)
+			if r.m.note != tc.note || lipgloss.Height(r.m.footer()) != tc.rows ||
+				!strings.HasSuffix(strings.Join(strings.Fields(got), " "), tc.note) {
+				t.Errorf("note %q over %d rows\n%s", r.m.note, lipgloss.Height(r.m.footer()), got)
+			}
+		})
 	}
 }
 
@@ -582,9 +742,13 @@ func TestGolden(t *testing.T) {
 		{"send", 80, 24, []string{"s", "h", "i", "enter", "t", "h", "e", "r", "e"}},
 		{"filter", 80, 24, []string{"/", "c", "h"}},
 		{"confirm", 80, 24, []string{"x"}},
+		{"done", 80, 24, []string{"j", "j", "j", "j"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
+			if tc.name == "done" {
+				snap = doneFixture()
+			}
 			if tc.name == "empty" {
 				snap = Snapshot{Tasks: []Task{}}
 			}

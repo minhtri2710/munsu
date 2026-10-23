@@ -59,9 +59,16 @@ func (a *app) lsCmd() *cobra.Command {
 // home-wide: it counts every live task's seats (§2).
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
+	var rec *task.Record
 	if id != "" {
 		if _, err := task.Load(a.e, id); err != nil {
-			return s, err
+			var serr error
+			if rec, serr = task.Stopped(a.e, id); serr != nil || rec == nil {
+				return s, cmp.Or(serr, err)
+			}
+			if seat != "" {
+				return s, noSeat(id, seat)
+			}
 		}
 	}
 	ts, err := task.List(a.e)
@@ -80,19 +87,39 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		if seat != "" {
 			i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
 			if i < 0 {
-				return s, fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
+				return s, noSeat(id, seat)
 			}
 			v.Seats = v.Seats[i : i+1]
 			s.Screen = screen(a.e.Home, t, seat, v.Seats[0].State, host)
 		}
 		s.Tasks = append(s.Tasks, v)
 	}
+	if rec != nil {
+		s.Tasks = append(s.Tasks, stoppedView(rec))
+	}
 	return s, nil
+}
+
+func noSeat(id, seat string) error {
+	return fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
+}
+
+// stoppedView is a task that is no longer live, from its newest tasks/.done record.
+func stoppedView(r *task.Record) dashboard.Task {
+	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
+		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
+		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, Older: r.Older}}
+	rs, _ := r.Rounds()
+	for _, rd := range rs {
+		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: []dashboard.Reason{}})
+		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
+	}
+	return v
 }
 
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
-	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor,
+	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", Council: t.Layout.Council != nil,
 		Unacked: unacked(dir("seats", "lead", "inbox"), dir("seats", "lead", "ack")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
 	host, herr := a.e.Host(t.Host)
 	ents, _ := os.ReadDir(dir("seats"))
@@ -154,6 +181,8 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		v.Rounds = append(v.Rounds, rv)
 	}
+	v.Done = len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != "open" &&
+		!slices.ContainsFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.State == "alive" || sv.State == "unknown" })
 	active := a.e.Plugins.Active(t.Project)
 	for _, n := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(t.Plugins), active...)))) {
 		pv := dashboard.Plugin{Name: n, State: "not in config"}

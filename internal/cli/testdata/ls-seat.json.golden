@@ -5,6 +5,8 @@
       "project": "app",
       "layout": "solo",
       "lead": "lead:%1",
+      "state": "live",
+      "done": false,
       "unacked": 1,
       "seats": [
         {

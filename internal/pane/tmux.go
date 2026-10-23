@@ -52,7 +52,7 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 	out, err := t.tm(srv, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{"+opt+"}")
 	if err != nil {
 		if s := err.Error(); strings.Contains(s, "no server running") || strings.Contains(s, "No such file or directory") {
-			return tpane{}, errGone
+			return tpane{}, ErrGone
 		}
 		return tpane{}, err
 	}
@@ -69,7 +69,7 @@ func (t *tmux) resolve(tag string) (tpane, error) {
 			return tpane{srv, f[0], pid, false}, nil
 		}
 	}
-	return tpane{}, errGone
+	return tpane{}, ErrGone
 }
 
 // transcriptCap bounds what one spawn appends to its transcript: head exits at the cap, which
@@ -153,7 +153,7 @@ func (t *tmux) Notify(tag, text string) error {
 
 func (t *tmux) Kill(tag string, id Ident) error {
 	p, err := t.resolve(tag)
-	if errors.Is(err, errGone) {
+	if errors.Is(err, ErrGone) {
 		return nil
 	}
 	if err != nil {

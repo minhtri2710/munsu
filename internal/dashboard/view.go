@@ -35,7 +35,7 @@ var keys = keyMap{
 	Events:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e/n", "panes")),
 	Notices:  key.NewBinding(key.WithKeys("n")),
 	Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
-	Submit:   key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "send")),
+	Submit:   key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "sends")),
 	Newline:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "new line")),
 	Keep:     key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "keep")),
 	Cancel:   key.NewBinding(key.WithKeys("esc"), key.WithHelp("esc", "cancel")),
@@ -157,6 +157,32 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 	return strings.Join(lines, "\n")
 }
 
+// doneLine is a done task's one dim line: its latest round's outcome and how it ends.
+func doneLine(t Task) string {
+	ends := "awaiting stop; x stops it"
+	switch {
+	case t.Council && t.Unacked > 0:
+		ends = "reading its inbox stops it; x stops it now"
+	case t.Council:
+		ends = "the watcher stops it; x stops it now"
+	}
+	return ui.Dim("✓ done, " + ends + " · latest round " + t.Rounds[len(t.Rounds)-1].Outcome)
+}
+
+// stoppedLines is what ls <id> says of a task that is no longer live: when it stopped and how
+// many older records there are, then why if the record shows it and the record's path.
+func stoppedLines(s *Stopped) []string {
+	head := ui.Bad("stopped") + "  " + ui.Dim(s.At)
+	if s.Older > 0 {
+		head += ui.Dim(fmt.Sprintf(" · %d older", s.Older))
+	}
+	out := []string{head}
+	if s.Why != "" {
+		out = append(out, ui.Bold("why")+"  "+s.Why)
+	}
+	return append(out, ui.Bold("record")+"  "+ui.Tilde(s.Path))
+}
+
 func roundLine(r Round) string {
 	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(verdict(r.Outcome), strings.ToUpper(r.Outcome))
 }
@@ -188,7 +214,8 @@ func pluginLine(p Plugin) string {
 }
 
 // grove is the task tree: a root per task whose parent is not listed, whether a seat under it
-// needs the Human, and every seat as <id>/<seat> in drawing order with its lines' span.
+// needs the Human, and every selectable row in drawing order with its lines' span: a seat as
+// <id>/<seat>, a done task's line as <id>.
 type grove struct {
 	roots []*tree.Tree
 	tops  []Task
@@ -200,8 +227,9 @@ type grove struct {
 // grow builds the task tree ls and the dashboard draw, w columns wide: each task, its seats,
 // review rounds and plugins, then its children. Without m, for ls, it wraps each node to fit;
 // with m it leaves the dashboard to cut its lines, and draws m's spinner on a busy seat, m's
-// timers, and the selected seat's Next lines.
-func grow(label func(string) string, m *model, snap Snapshot, w int) grove {
+// timers, and the selected seat's Next lines. With dash, a done task is one line, its seats,
+// rounds and plugins left out.
+func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) grove {
 	ids, kids, g := map[string]bool{}, map[string][]Task{}, grove{}
 	for _, t := range snap.Tasks {
 		ids[t.ID] = true
@@ -230,6 +258,25 @@ func grow(label func(string) string, m *model, snap Snapshot, w int) grove {
 	var walk func(t Task, d int) (*tree.Tree, bool)
 	walk = func(t Task, d int) (*tree.Tree, bool) {
 		tn, warn := node(taskLine(label, t), d), false
+		if dash && t.Done {
+			start := n
+			tn.Child(node(doneLine(t), d+1))
+			g.seats, g.at = append(g.seats, t.ID), append(g.at, [2]int{start, n})
+			for _, c := range kids[t.ID] {
+				cn, cw := walk(c, d+1)
+				tn.Child(cn)
+				warn = warn || cw
+			}
+			return tn, warn
+		}
+		if t.Stopped != nil {
+			lines := stoppedLines(t.Stopped)
+			sn := node(lines[0], d+1)
+			for _, l := range lines[1:] {
+				sn.Child(node(l, d+2))
+			}
+			tn.Child(sn)
+		}
 		if len(t.Seats) > 0 {
 			gn := node(ui.Bold("seats"), d+1)
 			for _, s := range t.Seats {
@@ -292,7 +339,7 @@ func grow(label func(string) string, m *model, snap Snapshot, w int) grove {
 // Panels draws ls's task tree: a panel per task whose parent is not listed, its title the task
 // line, warn-colored when a seat in it needs the Human.
 func Panels(label func(string) string, s Snapshot, r ui.R) string {
-	g := grow(label, nil, s, r.W-4)
+	g := grow(label, nil, s, r.W-4, false)
 	out := make([]string, len(g.roots))
 	for i, n := range g.roots {
 		var k []ui.Kind
@@ -508,7 +555,7 @@ func (m *model) seatRows(w int) ([]string, int) {
 	case len(shown.Tasks) == 0:
 		return []string{ui.Dim("nothing matches /" + m.find.Value() + "; esc clears the filter")}, 0
 	}
-	g := grow(m.label, m, shown, w-6)
+	g := grow(m.label, m, shown, w-6, true)
 	var lines []string
 	for _, r := range g.roots {
 		lines = append(lines, strings.Split(r.String(), "\n")...)
@@ -584,6 +631,11 @@ func clip(s string, w int) string {
 	return lipgloss.NewStyle().MaxWidth(w-1).Render(s) + "…"
 }
 
+// deadMail is what the send form says of a dead seat, which the message cannot reach yet.
+func deadMail(sel string) string {
+	return sel + " is dead; the message waits in its inbox until munsu restart " + sel
+}
+
 // footer is the key help, or the note, the confirm, the filter or the send text area; the text
 // area takes up to three rows under its hint, fewer on a short screen.
 func (m *model) footer() string {
@@ -593,10 +645,16 @@ func (m *model) footer() string {
 	m.help.ShortSeparator = "  "
 	switch {
 	case m.ta.Focused():
+		cancels := keys.Cancel
+		cancels.SetHelp("esc", "cancels")
+		lines := []string{clip("send to "+m.sel+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), m.w)}
+		if m.selected().State == "dead" {
+			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.sel)), max(m.w, 1), ""), "\n")...)
+		}
 		m.ta.SetWidth(max(1, m.w))
-		m.ta.SetHeight(max(1, min(3, m.h-2)))
-		hint := clip("send to "+m.sel+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, keys.Cancel}), m.w)
-		lines := strings.Split(m.ta.View(), "\n")
+		m.ta.SetHeight(max(1, min(3, m.h-1-len(lines))))
+		hint := strings.Join(lines, "\n")
+		lines = strings.Split(m.ta.View(), "\n")
 		for i := range lines {
 			lines[i] = clip(lines[i], m.w)
 		}
@@ -612,7 +670,7 @@ func (m *model) footer() string {
 		m.find.SetWidth(max(1, room-lipgloss.Width(hint)))
 		return clip(m.find.View()+hint, m.w)
 	case m.note != "":
-		return m.note
+		return lipgloss.Wrap(m.note, max(m.w, 1), "")
 	}
 	m.help.ShowAll = m.w >= 120 && m.h >= 30
 	m.help.SetWidth(max(m.w, 0))

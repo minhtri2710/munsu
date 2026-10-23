@@ -14,6 +14,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
@@ -411,7 +412,23 @@ func (a *app) attachCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return h.Attach(id + "/" + seat)
+			tag := id + "/" + seat
+			if seat == "lead" {
+				if tag = t.Lead; tag == "" {
+					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
+				}
+			}
+			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
+				return err
+			}
+			at := id + "/" + seat
+			switch {
+			case seat == "lead":
+				return fmt.Errorf("the lead pane of task %s is gone: its process exited or its pane was closed; see the task with munsu ls %s", id, id)
+			case t.EndedReader(seat):
+				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; stop the task with munsu stop %s, or read the seat's last screen with munsu ls %s", at, id, at)
+			}
+			return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; revive it with munsu restart %s, or read its last screen with munsu ls %s", at, at, at)
 		}}
 }
 

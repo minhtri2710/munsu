@@ -566,6 +566,38 @@ func TestStopApplyRetry(t *testing.T) {
 	want(t, Stop(f.e, "T1", StopOpts{}), `task id "T1" is not valid`)
 }
 
+// TestStopped: a whole-task stop names its reason in the tasks/.done record, and Stopped reads
+// it; a record without the file shows no reason, and a live task has no record.
+func TestStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		o      StopOpts
+		unmark bool
+		why    string
+	}{
+		{"plain stop", StopOpts{}, false, "stopped with munsu stop"},
+		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard"},
+		{"the watcher's council stop", StopOpts{Council: true}, false, "council concluded; its notice was read"},
+		{"a record without the file", StopOpts{}, true, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.mustStart("t1")
+			if r, err := Stopped(f.e, "t1"); r != nil || err != nil {
+				t.Fatalf("a live task has the record %+v: %v", r, err)
+			}
+			want(t, Stop(f.e, "t1", tc.o), "")
+			if tc.unmark {
+				os.Remove(filepath.Join(f.stopped("t1")[0], whyFile))
+			}
+			r, err := Stopped(f.e, "t1")
+			if err != nil || r == nil || r.Why != tc.why || r.Dir != f.stopped("t1")[0] || r.Older != 0 {
+				t.Fatalf("record %+v: %v, want why %q", r, err, tc.why)
+			}
+		})
+	}
+}
+
 // TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
 func TestRestartRefusals(t *testing.T) {
 	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
@@ -590,7 +622,7 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			conclude(f.t, f, c, "")
 			*tk = *c
-		}, "reader advisor-1.r1 belongs to an ended round"},
+		}, "reader advisor-1.r1 belongs to an ended round; a council ends when the lead reads its notice with munsu inbox t1, or stop it with munsu stop t1"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
 		}, "reader reviewer-1.r1 is absent, and absence is final"},

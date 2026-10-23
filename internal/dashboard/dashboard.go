@@ -34,16 +34,31 @@ type Snapshot struct {
 }
 
 type Task struct {
-	ID         string   `json:"id"`
-	Project    string   `json:"project"`
-	Layout     string   `json:"layout"`
-	Lead       string   `json:"lead"`
-	Parent     string   `json:"parent,omitempty"`
-	FenceFloor string   `json:"fence_floor,omitempty"`
-	Unacked    int      `json:"unacked"`
-	Seats      []Seat   `json:"seats"`
-	Rounds     []Round  `json:"rounds"`
-	Plugins    []Plugin `json:"plugins"`
+	ID         string `json:"id"`
+	Project    string `json:"project"`
+	Layout     string `json:"layout"`
+	Lead       string `json:"lead"`
+	Parent     string `json:"parent,omitempty"`
+	FenceFloor string `json:"fence_floor,omitempty"`
+	State      string `json:"state"` // live, or stopped for a tasks/.done record
+	// Done: the task has a seat, none alive or unknown, and its latest round has an outcome.
+	Done    bool     `json:"done"`
+	Unacked int      `json:"unacked"`
+	Seats   []Seat   `json:"seats"`
+	Rounds  []Round  `json:"rounds"`
+	Plugins []Plugin `json:"plugins"`
+	Stopped *Stopped `json:"stopped,omitempty"`
+	// Council is not in ls --json: a council task is stopped by the watcher once its notice is read.
+	Council bool `json:"-"`
+}
+
+// Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
+type Stopped struct {
+	At      string `json:"at"`
+	Why     string `json:"why,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Path    string `json:"path"`
+	Older   int    `json:"older"` // records of the same id stopped earlier
 }
 
 type Seat struct {
@@ -195,6 +210,9 @@ func (m *model) fetch() tea.Cmd {
 // read is a seat's screen, through the ls snapshot of that seat.
 func (m *model) read(sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
+	if seat == "" {
+		return nil
+	}
 	one, err := m.d.Snapshot(id, seat)
 	if err != nil {
 		return []string{err.Error()}
@@ -400,6 +418,15 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.sel == "" {
 		return nil
 	}
+	if seat == "" {
+		switch {
+		case key.Matches(k, keys.Stop):
+			return m.ask("stop "+id+"?", m.do(id+" stopped", "stop", id))
+		case key.Matches(k, keys.Attach, keys.Send, keys.Next, keys.Review, keys.Restart):
+			m.note = id + " is done; x stops it"
+		}
+		return nil
+	}
 	switch {
 	case key.Matches(k, keys.Attach):
 		sel := m.sel
@@ -410,7 +437,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			return ran{}
 		})
 	case key.Matches(k, keys.Send):
-		m.ta.Placeholder = "message to " + m.sel
+		m.ta.Placeholder = "message to " + m.sel + ", then ctrl+s sends or esc cancels"
 		return m.ta.Focus()
 	case key.Matches(k, keys.Next):
 		st := m.selected()
@@ -419,7 +446,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			m.note = fmt.Sprintf("%s has no Next line %d", m.sel, i+1)
 			return nil
 		}
-		m.ta.Placeholder = "message to " + m.sel
+		m.ta.Placeholder = "message to " + m.sel + ", then ctrl+s sends or esc cancels"
 		m.ta.SetValue(st.Next[i])
 		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
@@ -448,8 +475,8 @@ func (m *model) selected() Seat {
 }
 
 // shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
-// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. Ids and
-// seat names are lowercase.
+// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. A done task
+// draws no seats, so only its id is matched. Ids and seat names are lowercase.
 func (m *model) shown() Snapshot {
 	q := strings.ToLower(m.find.Value())
 	if q == "" {
@@ -459,6 +486,9 @@ func (m *model) shown() Snapshot {
 	s.Tasks = nil
 	for _, t := range m.snap.Tasks {
 		if !strings.Contains(t.ID, q) {
+			if t.Done {
+				continue
+			}
 			t.Seats = slices.DeleteFunc(slices.Clone(t.Seats), func(st Seat) bool { return !strings.Contains(t.ID+"/"+st.Name, q) })
 			if len(t.Seats) == 0 {
 				continue
@@ -469,9 +499,10 @@ func (m *model) shown() Snapshot {
 	return s
 }
 
-// seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
+// seatsOf lists every selectable row, a seat as <id>/<seat> and a done task as <id>, in the
+// order the list draws them.
 func seatsOf(s Snapshot) []string {
-	return grow(func(r string) string { return r }, nil, s, 0).seats
+	return grow(func(r string) string { return r }, nil, s, 0, true).seats
 }
 
 // move changes the selection among the shown seats.
@@ -513,7 +544,7 @@ func (m *model) click(x, y int) tea.Cmd {
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
 		return nil
 	}
-	g, row := grow(m.label, m, m.shown(), bw-6), m.list.YOffset()+y-by-1
+	g, row := grow(m.label, m, m.shown(), bw-6, true), m.list.YOffset()+y-by-1
 	if i := slices.IndexFunc(g.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
 		return m.pick(g.seats[i])
 	}

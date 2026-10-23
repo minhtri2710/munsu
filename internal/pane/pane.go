@@ -57,7 +57,7 @@ var (
 	ErrMismatch  = errors.New("process identity does not match the recorded seat; not signalled")
 	ErrNoProcess = errors.New("no such process")
 	ErrNoPane    = errors.New("not running in a pane of this host")
-	errGone      = errors.New("pane not found")
+	ErrGone      = errors.New("pane not found")
 	errBadTag    = errors.New("empty or malformed pane tag")
 )
 
@@ -224,7 +224,7 @@ func SameProgram(command, recorded string) bool {
 
 // check compares the pane's pid and the live process with the recorded ident (§5).
 func check(panePID int, err error, id Ident, probe func(int) (Ident, error)) State {
-	if errors.Is(err, errGone) {
+	if errors.Is(err, ErrGone) {
 		return Dead
 	}
 	if err != nil {

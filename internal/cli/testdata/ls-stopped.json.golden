@@ -1,0 +1,31 @@
+{
+  "tasks": [
+    {
+      "id": "scout.q",
+      "project": "app",
+      "layout": "scout",
+      "lead": "lead:%1",
+      "state": "stopped",
+      "done": false,
+      "unacked": 0,
+      "seats": [],
+      "rounds": [
+        {
+          "n": 1,
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "outcome": "PASS",
+          "reasons": []
+        }
+      ],
+      "plugins": [],
+      "stopped": {
+        "at": "1970-01-01T00:03:20Z",
+        "why": "council concluded; its notice was read",
+        "outcome": "PASS",
+        "path": "$HOME/.munsu/tasks/.done/scout.q.200",
+        "older": 1
+      }
+    }
+  ],
+  "unconfined": true
+}

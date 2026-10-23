@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -27,6 +26,22 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
+	// Council marks the watcher's stop of a council once its notice is read.
+	Council bool
+}
+
+// whyFile is the file in a tasks/.done record that names what stopped the task; its text is
+// council, discard or stop.
+const whyFile = "stop-reason"
+
+func (o StopOpts) why() string {
+	switch {
+	case o.Council:
+		return "council"
+	case o.Discard:
+		return "discard"
+	}
+	return "stop"
 }
 
 // reparent hands child task id to the root pane lead, keeping its plugin_data and fence_floor.
@@ -212,6 +227,9 @@ func (p *stopping) run(e Env) error {
 		return err
 	}
 	direct := t.direct(e)
+	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
+		return err
+	}
 	if err := os.Rename(t.dir, done); err != nil {
 		return err
 	}
@@ -582,9 +600,9 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
-	if _, ok := t.readerRound(name); r.Access == "read" && roleName != layout.Chair && !ok {
+	if t.EndedReader(name) {
 		if t.HandinSeat() == "" {
-			return fmt.Errorf("reader %s belongs to an ended round", name)
+			return fmt.Errorf("reader %s belongs to an ended round; a council ends when the lead reads its notice with munsu inbox %s, or stop it with munsu stop %s", name, id, id)
 		}
 		return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
 	}
