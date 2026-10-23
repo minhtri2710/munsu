@@ -40,7 +40,7 @@ munsu ls fix.login/soldier-1
 munsu ls fix.login/soldier-1 --transcript
 munsu ls --json`},
 	"munsu dashboard": {"task", `munsu dashboard`},
-	"munsu send": {"seat", `munsu send fix.login/soldier-1 "rebase on main first"
+	"munsu send": {"seat", `munsu send fix.login/soldier-1 "merge main in first"
 # from inside a seat
 munsu send lead "which config file wins?"
 git diff | munsu send fix.login/reviewer-1.r1 -
@@ -89,6 +89,8 @@ munsu doctor --json`},
 munsu check --json`},
 	"munsu gc": {"admin", `munsu gc --dry-run
 munsu gc --older 168h`},
+	"munsu skill": {"admin", `# save it where your agent reads skills
+mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md`},
 	"munsu watch": {"admin", `munsu watch
 munsu watch --once`},
 	"munsu layout": {"admin", `munsu layout list

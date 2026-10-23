@@ -50,6 +50,8 @@
                                         layout and plugins; idempotent
     layout [command]                    Layouts
     plugin [command]                    Plugins
+    skill                               Print a SKILL.md that teaches an agent
+                                        to lead munsu tasks
     watch [--flags]                     Run the watcher
 
   FLAGS

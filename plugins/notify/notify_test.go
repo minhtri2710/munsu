@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 type fake struct {
@@ -87,6 +89,15 @@ func linkToken(t *testing.T, tok string) {
 	}
 	if err := os.Symlink(real, filepath.Join(dir, "ntfy-token")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// A token refusal keeps its cause for errors.Is.
+func TestTokenRefusalUnwraps(t *testing.T) {
+	setup(t, "darwin", true)
+	linkToken(t, "tk")
+	if _, err := ntfy("https://n.example/t", "t", "b", false); !errors.Is(err, store.ErrNotRegular) {
+		t.Fatalf("err %v is not store.ErrNotRegular", err)
 	}
 }
 

@@ -1134,6 +1134,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
 | `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop) |
 | `munsu config show\|edit [--project P] [--editor]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
+| `munsu skill` | print a SKILL.md that teaches an agent to lead munsu tasks: the workflow, the rules, the `fleet` alternative, and the command list and examples from the help; plain text, with or without a TTY or `--json`; it reads no config and writes no file |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
 refuses readers of an ended round and absent readers.
@@ -1302,6 +1303,8 @@ Core:
   the `notify` plugin refusing a token file over 4096 bytes (`plugins/notify.md`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Trả mã khác 0 khi lỗi (Recommended)"`:
   `plugin doctor` exits non-zero when a plugin's doctor fails or is stuck (§10).
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "phần munsu skill chỉ cần tạo lệnh rồi hướng dẫn chạy, nó print ra text là được mà"`
+  and `"chỗ munsu skill cần tham khảo cách viết nội dung của /skill-creator"`: `munsu skill` (§10).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat
