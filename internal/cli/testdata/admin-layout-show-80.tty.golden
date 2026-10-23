@@ -4,8 +4,8 @@
 ╭────────────────────────────────────────────────────╮
 │ ROLE      HARNESS  N  ACCESS  HAND-IN  PROMPT      │
 ├────────────────────────────────────────────────────┤
-│ soldier   claude   1  write   ✓ yes    soldier.md  │
-│ reviewer  pi       1  read    · no     reviewer.md │
+│ soldier   lead     1  write   ✓ yes    soldier.md  │
+│ reviewer  lead     1  read    · no     reviewer.md │
 ╰────────────────────────────────────────────────────╯
 ╭─ Limits ─────────────────────────────────────────────────────────────────────╮
 │ max seats  2  [set]                                                          │

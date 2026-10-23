@@ -163,7 +163,7 @@ func newFixture(t *testing.T) *fixture {
 	git(t, primary, "commit", "-q", "-m", "init")
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/board.yaml": board, "layouts/poll.yaml": poll,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\"}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
@@ -738,6 +738,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
+		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; list adapters with munsu harness list`, false, nil, ""},
+		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
 			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {

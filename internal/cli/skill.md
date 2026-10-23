@@ -21,6 +21,9 @@ nothing reaches the remote or your session unless you act.
 2. **Start the task** from your own pane. The layout picks the seats: `munsu layout list`
    shows them, `munsu layout show <name>` shows one. `solo` is one writer and one reviewer;
    `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
+   `munsu layout new` copies one to change with `munsu layout edit`. A role that sets no
+   harness runs yours, the agent running munsu, unless `config.yaml` sets the role's
+   (`munsu config edit`); `--harness` names another.
    Run with `--dry-run` first when unsure; it validates and starts nothing.
    ```sh
 {{ex "munsu start"}}

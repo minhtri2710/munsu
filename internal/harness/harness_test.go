@@ -47,36 +47,37 @@ func TestArgvGolden(t *testing.T) {
 	claudeDeny := []string{"--disallowedTools", "AskUserQuestion", "Agent", "SendMessage", "CronCreate",
 		"ScheduleWakeup", "Monitor", "RemoteTrigger", "EnterWorktree", "ExitWorktree",
 		"EnterPlanMode", "ExitPlanMode", "PushNotification"}
+	// Role args come before deny_tools and isolate.argv, so theirs are the last flags (§7 Argv).
 	claude := func(session []string, iso bool, role ...string) []string {
-		out := slices.Concat([]string{"claude"}, session, []string{"--permission-mode", "bypassPermissions"}, claudeDeny)
+		out := slices.Concat([]string{"claude"}, session, []string{"--permission-mode", "bypassPermissions", "--settings", cfg + "/claude-busy.json"}, role, claudeDeny)
 		if iso {
 			out = append(out, "--setting-sources", "user", "--strict-mcp-config", "--mcp-config", cfg+"/empty-mcp.json")
 		}
-		return slices.Concat(out, []string{"--settings", cfg + "/claude-busy.json"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+		return append(out, "--", "read {session} $MUNSU_BRIEF")
 	}
 	pi := func(iso bool, role ...string) []string {
-		out := []string{"pi", "--session-id", sid, "--exclude-tools", "ask_user_question"}
+		out := slices.Concat([]string{"pi", "--session-id", sid, "-e", cfg + "/pi-busy.ts"}, role, []string{"--exclude-tools", "ask_user_question"})
 		if iso {
 			out = append(out, "--no-approve", "--no-mcp")
 		}
-		return slices.Concat(out, []string{"-e", cfg + "/pi-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+		return append(out, "--", "read {session} $MUNSU_BRIEF")
 	}
 	codex := func(role ...string) []string {
 		return slices.Concat([]string{"codex", "--dangerously-bypass-approvals-and-sandbox",
-			"-c", "features.goals=false", "-c", "features.apps=false", "-c", "agents.enabled=false",
 			"--disable", "hooks", "-c", "check_for_update_on_startup=false",
-			"-c", `notify=["/bin/sh", "-c", "echo gen=$MUNSU_GEN state=done > \"$MUNSU_BUSY\""]`}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+			"-c", `notify=["/bin/sh", "-c", "echo gen=$MUNSU_GEN state=done > \"$MUNSU_BUSY\""]`}, role,
+			[]string{"-c", "features.goals=false", "-c", "features.apps=false", "-c", "agents.enabled=false", "--", "read {session} $MUNSU_BRIEF"})
 	}
 	omp := func(resume, iso bool, role ...string) []string {
 		out := []string{"omp", "--session-dir", cfg + "/sessions"}
 		if resume {
 			out = append(out, "--continue")
 		}
-		out = append(out, "--auto-approve", "--config", cfg+"/omp-deny.yml")
+		out = slices.Concat(out, []string{"--auto-approve", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--config", cfg + "/omp-deny.yml"})
 		if iso {
 			out = append(out, "--no-extensions", "--no-skills", "--no-rules", "--config", cfg+"/omp-isolate.yml")
 		}
-		return slices.Concat(out, []string{"--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--", "read {session} $MUNSU_BRIEF"})
+		return append(out, "--", "read {session} $MUNSU_BRIEF")
 	}
 	role := []string{"--model", "{cwd}"}
 	tests := []struct {
@@ -402,21 +403,23 @@ func TestVersion(t *testing.T) {
 func TestCheckRefusals(t *testing.T) {
 	a := load(t, "claude")
 	v := &Verified{Rows: []VerifiedRow{
-		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Level: "off", Date: "2026-10-19"},
+		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Level: "off", Args: ArgsKey([]string{"--x", "y"}), Date: "2026-10-19"},
 	}}
 	tests := []struct {
 		name, version, provider string
+		args                    []string
 		wantErr, wantWarn       string
 	}{
-		{"below min_version", "2.1.299", "git-worktree", "below min_version 2.1.300", ""},
-		{"equal to min_version", "2.1.300", "git-worktree", "", ""},
-		{"shorter version below", "2.1", "git-worktree", "below min_version", ""},
-		{"no live pass", "2.1.300", "clone", "no live pass for clone at level off", ""},
-		{"pass at another version", "2.1.303", "git-worktree", "", "passed at another version"},
+		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", ""},
+		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
+		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
+		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone at level off", ""},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree at level off with args " + ArgsKey([]string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
+		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warn, err := a.Check(v, tt.version, tt.provider, "off")
+			warn, err := a.Check(v, tt.version, Key{tt.provider, "off", ArgsKey(tt.args)}, "munsu harness verify claude --layout l --project p")
 			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}
@@ -447,7 +450,7 @@ func TestVerifiedRecord(t *testing.T) {
 	if len(got.Rows) != 2 || got.Rows[0].Date != "2026-10-19" || got.Rows[1] != other {
 		t.Fatalf("rows = %+v", got.Rows)
 	}
-	if ok, _ := got.Pass("pi", "1.3.0", "clone", "off"); !ok {
+	if ok, _ := got.Pass("pi", "1.3.0", Key{"clone", "off", ""}); !ok {
 		t.Fatal("recorded pass not found")
 	}
 	os.WriteFile(h.Path("verified.yaml"), []byte("rows: []\nextra: 1\n"), 0o600)
@@ -603,6 +606,25 @@ func TestResumeRefusal(t *testing.T) {
 			err := load(t, tc.harness).Prepare(Spawn{Session: sid, Cwd: t.TempDir(), Prompt: "p", CfgDir: cfg, Resume: tc.resume})
 			if errors.Is(err, ErrNoSession) != tc.refused || !tc.refused && err != nil {
 				t.Fatalf("err = %v, refused %v", err, tc.refused)
+			}
+		})
+	}
+}
+
+func TestModels(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		cmd  []string
+		want []string
+	}{
+		{"json selectors", []string{"/bin/echo", `{"models":[{"selector":"anthropic/opus","id":"opus"},{"selector":"openai/gpt"}]}`}, []string{"anthropic/opus", "openai/gpt"}},
+		{"table under a header", []string{"/usr/bin/printf", "provider  model  context\nanthropic opus 1M\n\nopenai gpt 200K\n"}, []string{"anthropic/opus", "openai/gpt"}},
+		{"failing command", []string{"/usr/bin/false"}, nil},
+		{"no models_cmd", nil, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := (&Adapter{ModelsCmd: c.cmd}).Models(); !slices.Equal(got, c.want) {
+				t.Fatalf("Models() = %q, want %q", got, c.want)
 			}
 		})
 	}

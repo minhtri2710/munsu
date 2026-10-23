@@ -555,13 +555,14 @@ type spawnReq struct {
 	Text string `yaml:"text,omitempty"`
 }
 
-// startReq is a kind: start request: munsu start <id> --layout L -m T [--project P] in a
-// can_start seat (§4 Starting a child).
+// startReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
+// [--harness H] in a can_start seat (§4 Starting a child).
 type startReq struct {
 	Kind    string `yaml:"kind"`
 	ID      string `yaml:"id"`
 	Layout  string `yaml:"layout"`
 	Project string `yaml:"project,omitempty"`
+	Harness string `yaml:"harness,omitempty"`
 	Text    string `yaml:"text,omitempty"`
 }
 
@@ -638,7 +639,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, Layout: q.Layout, Project: q.Project})
+			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
 				return "started", q.ID + ": " + err.Error(), nil

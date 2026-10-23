@@ -3,6 +3,7 @@
     "defaults": {
       "host": "tmux",
       "layout": "",
+      "roles": {},
       "worktree": ""
     },
     "labels": {
@@ -27,6 +28,7 @@
         "path": "/src/app",
         "plugin_keys": {},
         "plugins": [],
+        "roles": {},
         "worktree": ""
       }
     },

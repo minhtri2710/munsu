@@ -12,11 +12,11 @@
  ✕ needed, never passed   · not verified                        
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! project app needs direct/off: claude has no live pass for direct at level  │
-│   off                                                                        │
+│   off with args e3b0c44298fc                                                 │
 │ ! project app needs clone/off: pi 0.9.1 has no live pass; it passed at       │
 │   another version                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
-│ → munsu harness verify claude                                                │
-│ → munsu harness verify pi                                                    │
+│ → munsu harness verify claude --project app                                  │
+│ → munsu harness verify pi --project app                                      │
 ╰──────────────────────────────────────────────────────────────────────────────╯

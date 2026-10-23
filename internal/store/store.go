@@ -167,7 +167,27 @@ type Prompt struct {
 	Roles []string
 }
 
-type Defaults struct{ Host, Worktree, Layout string }
+type Defaults struct {
+	Host, Worktree, Layout string
+	Roles                  map[string]Role
+}
+
+// Role sets a layout role's harness, model and effort where the layout leaves them out (§4).
+type Role struct {
+	Harness       Names  `yaml:",omitempty"`
+	Model, Effort string `yaml:",omitempty"`
+}
+
+// Names decodes one name or a list of names.
+type Names []string
+
+func (n *Names) UnmarshalYAML(v *yaml.Node) error {
+	if v.Kind == yaml.ScalarNode {
+		*n = Names{v.Value}
+		return nil
+	}
+	return v.Decode((*[]string)(n))
+}
 
 type PluginConfig struct {
 	Enabled, Disabled []string
@@ -185,6 +205,7 @@ type Project struct {
 	Plugins                            []string
 	DisabledPlugins                    []string                  `yaml:"disabled_plugins"`
 	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys"`
+	Roles                              map[string]Role
 }
 
 // LoadConfig reads config.yaml; a missing or empty file is an empty config.

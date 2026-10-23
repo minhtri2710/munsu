@@ -1,0 +1,319 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"testing/iotest"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/ui"
+)
+
+const mineYAML = `# my team
+name: mine
+roles:
+  # the writer
+  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}
+  r: {count: 1, access: read, prompt: reviewer.md} # reads
+`
+
+// layoutHome writes config (projects app and web, web's r role on omp unless config is
+// given), passes for claude and pi, and the user layout mine. PATH holds no harness, so no
+// models_cmd runs.
+func layoutHome(t *testing.T, r *rig, config string) string {
+	t.Helper()
+	munsu := filepath.Join(r.home, ".munsu")
+	if config == "" {
+		config = "projects: {app: {path: /src/app}, web: {path: /src/web, roles: {r: {harness: omp}}}}\n"
+	}
+	write(t, filepath.Join(munsu, "config.yaml"), []byte(config))
+	write(t, filepath.Join(munsu, "verified.yaml"), []byte("rows:\n"+
+		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
+		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"))
+	write(t, filepath.Join(munsu, "layouts", "mine.yaml"), []byte(mineYAML))
+	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
+	t.Setenv("VISUAL", "")
+	t.Setenv("EDITOR", "")
+	t.Setenv("TMPDIR", t.TempDir())
+	return filepath.Join(munsu, "layouts")
+}
+
+// fakeEditor sets $EDITOR to a script that writes edit over the file it opens, and during
+// over path while it runs.
+func fakeEditor(t *testing.T, edit, during, path string) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, "new.yaml"), []byte(edit))
+	script := "cp " + filepath.Join(dir, "new.yaml") + " \"$1\"\n"
+	if during != "" {
+		write(t, filepath.Join(dir, "during.yaml"), []byte(during))
+		script += "cp " + filepath.Join(dir, "during.yaml") + " " + path + "\n"
+	}
+	write(t, filepath.Join(dir, "ed"), []byte(script))
+	t.Setenv("EDITOR", "sh "+filepath.Join(dir, "ed"))
+}
+
+func readDir(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	ents, _ := os.ReadDir(dir)
+	for _, e := range ents {
+		data, _ := os.ReadFile(filepath.Join(dir, e.Name()))
+		out[e.Name()] = string(data)
+	}
+	return out
+}
+
+// TestLayoutRefusals holds each layout new, edit and rm refusal's blocking row and its nearest
+// valid row. A row with edit runs $EDITOR writing it over the layout, and during over mine.yaml
+// while the editor runs. A refused row leaves the layouts dir as it was, or as during wrote it.
+func TestLayoutRefusals(t *testing.T) {
+	const bad = "projects: {app: {path: /src/app}}\ndefaults: {layout: mine}\n"
+	const zero = "name: mine\nroles:\n  w: {harness: claude, count: 0, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"
+	const two = "name: mine\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 2, access: read, prompt: reviewer.md}\n"
+	for _, c := range []struct {
+		name, config string
+		files        map[string]string
+		args         []string
+		edit, during string
+		refusal      string
+	}{
+		{"new on a built-in name", "", nil, []string{"new", "solo"}, "", "",
+			"layout solo exists; pick another name, or change it with munsu layout edit solo"},
+		{"new on a user name", "", nil, []string{"new", "mine"}, "", "",
+			"layout mine exists; pick another name, or change it with munsu layout edit mine"},
+		{"new on a free name", "", nil, []string{"new", "team"}, "", "", ""},
+		{"new on a 41-character name", "", nil, []string{"new", strings.Repeat("a", 41)}, "", "",
+			`layout name "` + strings.Repeat("a", 41) + `" must match ^[a-z0-9][a-z0-9-]{0,39}$; pick one of lowercase letters, digits and dashes`},
+		{"new on a 40-character name", "", nil, []string{"new", strings.Repeat("a", 40)}, "", "", ""},
+		{"edit on a name with a capital", "", nil, []string{"edit", "Mine", "--editor"}, two, "",
+			`layout name "Mine" must match ^[a-z0-9][a-z0-9-]{0,39}$`},
+		{"edit on a lowercase name", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
+		{"rm on a name with a dot", "", nil, []string{"rm", "mine.yaml"}, "", "",
+			`layout name "mine.yaml" must match ^[a-z0-9][a-z0-9-]{0,39}$`},
+		{"rm on a name of dashes and digits", "", map[string]string{"my-2.yaml": "name: my-2\n"}, []string{"rm", "my-2"}, "", "", ""},
+		{"edit without a terminal", "", nil, []string{"edit", "mine"}, "", "",
+			"munsu layout edit asks in a form on a terminal; run it in one, or run munsu layout edit mine --editor"},
+		{"edit without a terminal in the editor", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
+		{"editor unset", "", nil, []string{"edit", "mine", "--editor"}, "", "",
+			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu layout edit mine"},
+		{"editor set", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
+		{"editor adds an error check reports", "", nil, []string{"edit", "mine", "--editor"}, zero, "",
+			"mine.yaml not written; munsu check would report new errors:\n$HOME/.munsu/layouts/mine.yaml: role w: count must be at least 1\n"},
+		{"editor keeps an error check already reports", "", map[string]string{"mine.yaml": zero}, []string{"edit", "mine", "--editor"},
+			strings.Replace(zero, "count: 1", "count: 2", 1), "", ""},
+		{"editor while mine.yaml changes", "", nil, []string{"edit", "mine", "--editor"}, two, mineYAML + "# meanwhile\n",
+			"mine.yaml not written; it changed while you edited, and your edit is kept in "},
+		{"editor while mine.yaml stays", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
+		{"rm of a built-in", "", nil, []string{"rm", "solo"}, "", "",
+			"no user layout solo in $HOME/.munsu/layouts/; rm removes user layouts only; list them with munsu layout list"},
+		{"rm of a user layout", "", nil, []string{"rm", "mine"}, "", "", ""},
+		{"rm of a layout config.yaml names", bad, nil, []string{"rm", "mine"}, "", "",
+			"config.yaml names layout mine in defaults.layout, and no built-in has that name; set another layout there with munsu config edit, then run munsu layout rm mine"},
+		{"rm of a layout a project names", "projects: {app: {path: /src/app, layout: mine}}\n", nil, []string{"rm", "mine"}, "", "",
+			"config.yaml names layout mine in projects.app.layout, and no built-in has that name"},
+		{"rm of an override config.yaml names", "projects: {app: {path: /src/app}}\ndefaults: {layout: solo}\n",
+			map[string]string{"solo.yaml": "name: solo\n"}, []string{"rm", "solo"}, "", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			dir := layoutHome(t, r, c.config)
+			for f, body := range c.files {
+				write(t, filepath.Join(dir, f), []byte(body))
+			}
+			if c.edit != "" {
+				fakeEditor(t, c.edit, c.during, filepath.Join(dir, "mine.yaml"))
+				r.a.in = strings.NewReader("")
+			}
+			before := readDir(t, dir)
+			code := r.run(append([]string{"layout"}, c.args...)...)
+			var got struct{ Error string }
+			json.Unmarshal(r.err.Bytes(), &got)
+			if c.refusal == "" {
+				if code != 0 {
+					t.Fatalf("exit %d: %s", code, r.err.String())
+				}
+				return
+			}
+			if errOut := strings.ReplaceAll(got.Error, r.home, "$HOME"); code != 1 || !strings.Contains(errOut, c.refusal) {
+				t.Errorf("exit %d, want 1 and %q in %q", code, c.refusal, errOut)
+			}
+			if c.during != "" {
+				before["mine.yaml"] = c.during
+			}
+			if after := readDir(t, dir); !reflect.DeepEqual(after, before) {
+				t.Errorf("refused %v changed the layouts dir:\n%v\nwant\n%v", c.args, after, before)
+			}
+		})
+	}
+}
+
+// layoutOut is the JSON a layout write prints.
+type layoutOut struct {
+	Layout  string
+	Changed bool
+	Next    []string
+}
+
+func runLayout(t *testing.T, r *rig, args ...string) layoutOut {
+	t.Helper()
+	if code := r.run(append([]string{"layout"}, args...)...); code != 0 {
+		t.Fatalf("%v: exit %d: %s", args, code, r.err.String())
+	}
+	// An accessible form prints on stdout too, before the JSON object.
+	var out layoutOut
+	if err := json.Unmarshal([]byte(r.out.String()[strings.LastIndex(r.out.String(), "{\n"):]), &out); err != nil {
+		t.Fatalf("%v: %v\n%s", args, err, r.out.String())
+	}
+	return out
+}
+
+func verifySteps(name string, hp ...string) []string {
+	var out []string
+	for i := 0; i < len(hp); i += 2 {
+		out = append(out, "munsu harness verify "+hp[i+1]+" --layout "+name+" --project "+hp[i])
+	}
+	return out
+}
+
+// TestLayoutWrites: new copies a layout with its comments under the new name into a 0700 dir
+// as 0600, the form edits roles in place with the comments kept and copies a prompt to
+// customize, --editor over a built-in writes the override, and rm removes the user file. Each
+// write lists harness verify per project and per harness its roles then run, the adapters with
+// a pass standing in for a role with none.
+func TestLayoutWrites(t *testing.T) {
+	r := newRig(t, false)
+	dir := layoutHome(t, r, "")
+	os.RemoveAll(dir)
+
+	out := runLayout(t, r, "new", "team")
+	data, _ := os.ReadFile(filepath.Join(dir, "team.yaml"))
+	if !strings.HasPrefix(string(data), "name: team\nroles:\n") || !strings.Contains(string(data), "prompt: soldier.md") {
+		t.Errorf("team.yaml from solo:\n%s", data)
+	}
+	if st, err := os.Stat(dir); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("layouts dir %v %v", st.Mode(), err)
+	}
+	if st, err := os.Stat(filepath.Join(dir, "team.yaml")); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("team.yaml %v %v", st.Mode(), err)
+	}
+	if want := verifySteps("team", "app", "claude", "app", "pi", "web", "claude", "web", "pi"); !out.Changed || !reflect.DeepEqual(out.Next, want) {
+		t.Errorf("new: %+v, want next %q", out, want)
+	}
+
+	write(t, filepath.Join(dir, "mine.yaml"), []byte(mineYAML))
+	runLayout(t, r, "new", "copy", "--from", "mine")
+	if data, _ := os.ReadFile(filepath.Join(dir, "copy.yaml")); string(data) != strings.Replace(mineYAML, "name: mine", "name: copy", 1) {
+		t.Errorf("copy.yaml:\n%s", data)
+	}
+
+	// Accessible huh, role w: harness 4 toggles pi, 0 ends; count, access and hand-in kept;
+	// model opus; effort 4 = high after default, low, medium; prompt kept; copy it, yes.
+	// Role r: harness none; count 2; the rest kept; no copy.
+	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("4\n0\n\n\n\nopus\n4\n\ny\n0\n2\n\n\n\n\n\n\n")), true, true
+	out = runLayout(t, r, "edit", "mine")
+	want := `# my team
+name: mine
+roles:
+  # the writer
+  w: {harness: [claude, pi], count: 1, access: write, hand_in: true, prompt: mine-w.md, model: opus, effort: high}
+  r: {count: 2, access: read, prompt: reviewer.md} # reads
+`
+	if data, _ := os.ReadFile(filepath.Join(dir, "mine.yaml")); string(data) != want {
+		t.Errorf("mine.yaml after the form:\n%s\nwant\n%s", data, want)
+	}
+	builtin, _ := os.ReadFile(filepath.Join("..", "layout", "builtin", "prompts", "soldier.md"))
+	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
+		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
+	}
+	if want := verifySteps("mine", "app", "claude", "app", "pi", "web", "claude", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+		t.Errorf("edit: next %q, want %q", out.Next, want)
+	}
+
+	// Keeping every answer changes nothing and writes nothing.
+	r.a.in = iotest.OneByteReader(strings.NewReader("0\n\n\n\n\n\n\n0\n\n\n\n\n\n\n\n"))
+	if out = runLayout(t, r, "edit", "mine"); out.Changed || out.Next == nil || len(out.Next) != 0 {
+		t.Errorf("unchanged edit: %+v", out)
+	}
+
+	r.a.in, r.a.prompt, r.a.accessible = strings.NewReader(""), false, false
+	solo := "# mine now\nname: solo\nroles:\n  soldier: {harness: pi, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n"
+	fakeEditor(t, solo, "", "")
+	out = runLayout(t, r, "edit", "solo", "--editor")
+	if data, _ := os.ReadFile(filepath.Join(dir, "solo.yaml")); string(data) != solo {
+		t.Errorf("solo.yaml override:\n%s", data)
+	}
+	if want := verifySteps("solo", "app", "claude", "app", "pi", "web", "claude", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+		t.Errorf("edit --editor: next %q, want %q", out.Next, want)
+	}
+
+	if code := r.run("layout", "rm", "copy"); code != 0 || !strings.Contains(r.out.String(), `"removed": true`) {
+		t.Fatalf("rm: exit %d %s%s", code, r.out.String(), r.err.String())
+	}
+	if _, err := os.Stat(filepath.Join(dir, "copy.yaml")); !os.IsNotExist(err) {
+		t.Errorf("copy.yaml still there: %v", err)
+	}
+}
+
+// TestLayoutLead: a role with no harness shows a dim lead in layout show and layout list.
+func TestLayoutLead(t *testing.T) {
+	t.Setenv("CLICOLOR_FORCE", "1")
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("TERM", "xterm-256color")
+	r := newRig(t, true)
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	for _, args := range [][]string{{"layout", "show", "solo"}, {"layout", "list"}} {
+		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), ui.Dim("lead")) {
+			t.Errorf("%v: exit %d, no dim lead:\n%q", args, code, r.out.String())
+		}
+	}
+}
+
+// TestConfigEditRoles: the config edit form sets a role's harnesses and effort in the defaults,
+// then clears the entry.
+func TestConfigEditRoles(t *testing.T) {
+	r := newRig(t, false)
+	layoutHome(t, r, "labels: {lead: general}\n")
+	os.Remove(filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"))
+	// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo; role 4 = reviewer
+	// after none, advisor and captain; harness 4 = pi, 1 = claude, 0 ends; model empty; effort
+	// 4 = high after default, low and medium. Then 5 = clear role reviewer, listed after it.
+	for _, c := range []struct {
+		in   string
+		want map[string]store.Role
+	}{
+		{"2\n1\n6\n4\n4\n1\n0\n\n4\n", map[string]store.Role{"reviewer": {Harness: store.Names{"claude", "pi"}, Effort: "high"}}},
+		{"2\n1\n6\n5\n", nil},
+	} {
+		r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
+		if code := r.run("config", "edit"); code != 0 {
+			t.Fatalf("exit %d: %s", code, r.err.String())
+		}
+		got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+		if err != nil || len(got.Defaults.Roles)+len(c.want) > 0 && !reflect.DeepEqual(got.Defaults.Roles, c.want) {
+			t.Errorf("roles %+v %v, want %+v", got.Defaults.Roles, err, c.want)
+		}
+	}
+}
+
+// TestStartHarness: start --harness reaches StartOpts, which refuses a name no adapter has, and
+// a seat's start request carries it only when set.
+func TestStartHarness(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	if code := r.run("start", "t2", "--project", "app", "--layout", "solo", "-m", "x", "--dry-run", "--harness", "nope"); code != 1 ||
+		!strings.Contains(r.err.String(), `unknown harness \"nope\"`) {
+		t.Errorf("--harness nope: exit %d %s", code, r.err.String())
+	}
+	if r.run("start", "t2", "--project", "app", "--layout", "solo", "-m", "x", "--dry-run", "--harness", "pi"); strings.Contains(r.err.String(), "unknown harness") {
+		t.Errorf("--harness pi: %s", r.err.String())
+	}
+	r.a.in, r.a.accessible = iotest.OneByteReader(strings.NewReader("2\n")), true
+	if h, err := r.a.pick([]string{"claude", "pi"}); h != "pi" || err != nil {
+		t.Errorf("pick %q %v, want pi", h, err)
+	}
+}

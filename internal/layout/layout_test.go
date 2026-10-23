@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 type facts struct{}
@@ -40,10 +42,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"count 0", roles(w, "r: {harness: a, count: 0, access: read}\n"), "role r: count must be at least 1"},
 		{"count omitted", roles(w, "r: {harness: a, access: read}\n"), "role r: count must be at least 1"},
 		{"count 1", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
-		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), "role r: harness is empty"},
-		{"harness empty list", roles(w, "r: {harness: [], count: 1, access: read}\n"), "role r: harness is empty"},
-		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness is empty"},
-		{"harness one name", roles(w, "r: {harness: a, count: 1, access: read}\n"), ""},
+		{"harness empty name", roles(w, `r: {harness: "", count: 1, access: read}`+"\n"), "role r: harness names an empty adapter"},
+		{"harness omitted", roles(w, "r: {count: 1, access: read}\n"), ""},
 		{"dangling reports_to", roles(w, "x: {harness: a, count: 1, access: write, reports_to: nobody}\n", rd), "role x: reports_to nobody is neither lead nor a role"},
 		{"reports_to lead", roles(w, "x: {harness: a, count: 1, access: write, reports_to: lead}\n", rd), ""},
 		{"dangling can_spawn", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [nobody]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn nobody is not a role"},
@@ -162,6 +162,17 @@ func TestRoute(t *testing.T) {
 }
 
 func TestBuiltins(t *testing.T) {
+	for _, name := range List(t.TempDir()) {
+		l, err := Load(name, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rn, r := range l.Roles {
+			if len(r.Harness) > 0 || r.Model != "" || r.Effort != "" {
+				t.Errorf("%s: role %s sets harness %v model %q effort %q; built-in roles inherit them", name, rn, r.Harness, r.Model, r.Effort)
+			}
+		}
+	}
 	for name, readers := range map[string]int{"solo": 1, "council-review": 3} {
 		l, err := Load(name, t.TempDir())
 		if err != nil {
@@ -173,12 +184,8 @@ func TestBuiltins(t *testing.T) {
 		if l.Name != name || l.Watch.ReviewTimeout != 45*time.Minute || l.Watch.SilentAfter != 20*time.Minute {
 			t.Errorf("%s: name %q watch %+v", name, l.Name, l.Watch)
 		}
-		var handIn Role
 		n := 0
 		for _, r := range l.Roles {
-			if r.HandIn {
-				handIn = r
-			}
 			if r.Access == "read" {
 				n += r.Count
 			}
@@ -189,13 +196,30 @@ func TestBuiltins(t *testing.T) {
 		if n != readers {
 			t.Errorf("%s: %d readers, want %d", name, n, readers)
 		}
-		for _, r := range l.Roles {
-			if r.Access == "read" && r.Harness[0] == handIn.Harness[0] {
-				t.Errorf("%s: first reader harness %s is the hand-in's family", name, r.Harness[0])
-			}
-		}
 		if s := l.Seats(); len(s) != 1 || !strings.HasSuffix(s[0], "-1") {
 			t.Errorf("%s: seats %v, want one writer seat", name, s)
+		}
+	}
+}
+
+// TestApply: a role's own value wins, then the project's roles, then the defaults' roles, each
+// key on its own; a role no config names keeps nothing.
+func TestApply(t *testing.T) {
+	l, err := Parse([]byte(roles("w: {harness: a, count: 1, access: write, hand_in: true, model: own}\n", "r: {count: 1, access: read}\n", "x: {count: 1, access: read}\n")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.Apply(&store.Config{
+		Defaults: store.Defaults{Roles: map[string]store.Role{"w": {Harness: store.Names{"d"}, Model: "dm", Effort: "de"}, "r": {Harness: store.Names{"d"}, Model: "dm", Effort: "de"}}},
+		Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Harness: store.Names{"p", "q"}, Effort: "pe"}}}},
+	}, "p")
+	for name, want := range map[string]Role{
+		"w": {Harness: store.Names{"a"}, Model: "own", Effort: "de"},
+		"r": {Harness: store.Names{"p", "q"}, Model: "dm", Effort: "pe"},
+		"x": {},
+	} {
+		if r := l.Roles[name]; !slices.Equal(r.Harness, want.Harness) || r.Model != want.Model || r.Effort != want.Effort {
+			t.Errorf("role %s: harness %v model %q effort %q, want %v %q %q", name, r.Harness, r.Model, r.Effort, want.Harness, want.Model, want.Effort)
 		}
 	}
 }
@@ -213,7 +237,7 @@ func TestSquad(t *testing.T) {
 	if s := l.Seats(); !slices.Equal(s, []string{"sergeant-1", "soldier-1"}) || l.Slots() != 5 || l.Limits != (Limits{8, 1}) {
 		t.Fatalf("seats %v slots %d limits %+v", s, l.Slots(), l.Limits)
 	}
-	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "" || !slices.Equal(l.Roles["soldier"].Harness, Names{"codex", "claude"}) {
+	if !l.Roles["sergeant"].HandIn || l.Roles["soldier"].Worktree != "" {
 		t.Fatalf("roles %+v", l.Roles)
 	}
 	for _, r := range l.Roles {
@@ -335,6 +359,7 @@ func TestCouncilBuiltins(t *testing.T) {
 			t.Errorf("%s: council %+v, %d readers, seats %v", c.name, l.Council, n, l.Seats())
 		}
 		before := l.Slots()
+		l.Apply(&store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"advisor": {Harness: store.Names{"pi", "claude"}}}}}, "")
 		l.AddChair()
 		if before != c.slots || l.Slots() != c.slots {
 			t.Errorf("%s: slots %d before AddChair and %d after, want %d: the chair counts once", c.name, before, l.Slots(), c.slots)

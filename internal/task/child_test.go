@@ -415,3 +415,31 @@ func TestCouncilChild(t *testing.T) {
 		t.Fatalf("chair tree %q: %v, live %v", chair, err, f.live())
 	}
 }
+
+// TestChildLeadHarness: a child's role with no harness runs the requesting seat's harness, not
+// the ancestor process's, unless the request names one with --harness.
+func TestChildLeadHarness(t *testing.T) {
+	for _, tc := range []struct{ name, flag, want string }{
+		{"the requesting seat's harness", "", "fake"},
+		{"--harness over the seat's", "fake2", "fake2"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)), 0o600)
+			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(string(v)+strings.ReplaceAll(strings.TrimPrefix(string(v), "rows:\n"), "harness: fake,", "harness: fake2,")), 0o600)
+			f.e.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
+			f.boss("children: {layouts: [duo]}\n")
+			f.leadless()
+			if _, err := Child(f.e, "boss/captain-1", StartOpts{ID: "kid", Brief: "child work", Layout: "duo", Harness: tc.flag}); err != nil {
+				t.Fatal(err)
+			}
+			k, _ := Load(f.e, "kid")
+			s, _ := k.seat("soldier-1")
+			if !slices.Equal(k.Layout.Roles["soldier"].Harness, []string{tc.want}) || !slices.Equal(k.Layout.Roles["reviewer"].Harness, []string{tc.want}) || s.Harness != tc.want {
+				t.Fatalf("roles %+v, seat harness %s; want %s", k.Layout.Roles, s.Harness, tc.want)
+			}
+		})
+	}
+}

@@ -39,6 +39,8 @@ var verifyLayouts = map[string]string{
 	"chairx": "name: chairx\nroles:\n  advisor: {harness: fake, count: 1, access: read, worktree: git-worktree, prompt: advisor.md}\n" +
 		"  critic: {harness: other, count: 1, access: read, prompt: critic.md}\ncouncil: {mode: synthesis}\n",
 	"chairy": "name: chairy\nroles:\n  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
+	"chairz": "name: chairz\nroles:\n  reviewer: {harness: fake, count: 1, access: read, model: m1, prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
+	"open":   "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
 }
 
 // sim is what a verify seat does, step by step; each step runs once.
@@ -181,7 +183,9 @@ func TestVerify(t *testing.T) {
 		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
 		{"a role lists the harness with another", "either", "", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
 		{"the synthesis chair", "chairx", "", "", nil, false, 0, allSteps, "advisor-1.r1 git-worktree: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
-		{"a role of the chair's pair stands for it", "chairy", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
+		{"a role of the chair's key stands for it", "chairz", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
+		{"a role of the chair's provider with other args", "chairy", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
+		{"a role with no harness runs it", "open", "", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -220,8 +224,12 @@ func TestVerify(t *testing.T) {
 						t.Fatalf("%s %s why %q, want %q", p.Seat, c.Name, c.Why, tc.why)
 					}
 				}
-				if p.Level != "off" || p.Version != "1.0" {
-					t.Fatalf("%s: level %s version %s", p.Seat, p.Level, p.Version)
+				var args []string
+				if p.Seat == "reviewer-1.r1" && slices.Contains([]string{"mixed", "chairy"}, cmp.Or(tc.flag, tc.layout)) {
+					args = []string{"--model", "m1"}
+				}
+				if p.Level != "off" || p.Version != "1.0" || p.Args != harness.ArgsKey(args) {
+					t.Fatalf("%s: level %s version %s args %s", p.Seat, p.Level, p.Version, p.Args)
 				}
 				got = append(got, p.Seat+" "+p.Provider+": "+strings.Join(cs, " "))
 				var warns []string
@@ -250,7 +258,7 @@ func TestVerify(t *testing.T) {
 			v, _ := harness.LoadVerified(f.e.Home)
 			rows := 0
 			for _, p := range ps {
-				if ok, _ := v.Pass("fake", "1.0", p.Provider, "off"); ok != p.OK() {
+				if ok, _ := v.Pass("fake", "1.0", harness.Key{Provider: p.Provider, Level: p.Level, Args: p.Args}); ok != p.OK() {
 					t.Fatalf("pass for %s recorded %v, checks ok %v", p.Provider, ok, p.OK())
 				} else if ok {
 					rows++
@@ -521,6 +529,38 @@ func TestNeedsLayoutMissing(t *testing.T) {
 			needs, err := Needs(f.e, "fake")
 			if tc.suffix == "" && (err != nil || len(needs) == 0) || tc.suffix != "" && (err == nil || !strings.HasPrefix(err.Error(), "project p: ") || !strings.HasSuffix(err.Error(), tc.suffix)) {
 				t.Fatalf("needs %v, err %v, want suffix %q", needs, err, tc.suffix)
+			}
+		})
+	}
+}
+
+// TestNeeds: a role that lists the harness, or lists none, needs a pass at its key, args
+// included; a role that lists another harness needs none.
+func TestNeeds(t *testing.T) {
+	need := func(provider string, args ...string) Need {
+		return Need{"p", harness.Key{Provider: provider, Level: "off", Args: harness.ArgsKey(args)}}
+	}
+	for _, tc := range []struct {
+		name, layout string
+		want         []Need
+	}{
+		{"roles list the harness", duo, []Need{need("clone"), need("git-worktree")}},
+		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("clone"), need("git-worktree")}},
+		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), nil},
+		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), []Need{need("clone", "--x"), need("git-worktree")}},
+		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(tc.layout), 0o600)
+			h := "fake"
+			if strings.HasPrefix(tc.name, "a reader") {
+				h = "noiso"
+				os.WriteFile(f.e.Home.Path("harnesses", "noiso.yaml"), []byte(strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)), 0o600)
+			}
+			got, err := Needs(f.e, h)
+			if err != nil || !slices.Equal(got, tc.want) {
+				t.Fatalf("needs %v, %v; want %v", got, err, tc.want)
 			}
 		})
 	}

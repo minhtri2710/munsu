@@ -3,6 +3,7 @@ package harness
 import (
 	"context"
 	"embed"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -38,12 +39,16 @@ type Adapter struct {
 	Isolate       Isolate
 	Args          []string
 	Model, Effort []string
-	PromptArg     []string          `yaml:"prompt_arg"`
-	EnvVars       map[string]string `yaml:"env"`
-	EnvPass       []string          `yaml:"env_pass"`
-	ReadyMarkers  []string          `yaml:"ready"`
-	Composer      Composer
-	Markers       map[string][]string `yaml:"attention"`
+	// ModelsCmd prints the models the harness offers; Efforts are the effort tokens it takes.
+	// Both only feed the suggestions of munsu layout edit and config edit.
+	ModelsCmd    []string `yaml:"models_cmd"`
+	Efforts      []string
+	PromptArg    []string          `yaml:"prompt_arg"`
+	EnvVars      map[string]string `yaml:"env"`
+	EnvPass      []string          `yaml:"env_pass"`
+	ReadyMarkers []string          `yaml:"ready"`
+	Composer     Composer
+	Markers      map[string][]string `yaml:"attention"`
 
 	assets fs.FS
 }
@@ -166,8 +171,9 @@ func (x *expander) all(tmpls []string) []string {
 	return out
 }
 
-// Argv builds the §7 order: command, session flags, approval, deny_tools, isolate.argv,
-// args, the role's model and effort, the role's args, prompt_arg. Role args are taken literally.
+// Argv builds the §7 order: command, session flags, approval, args, the role's model and
+// effort, the role's args, deny_tools, isolate.argv, prompt_arg. Role args are taken literally,
+// and deny_tools and isolate.argv come after them, so no role flag overrides theirs.
 func (a *Adapter) Argv(s Spawn) ([]string, error) {
 	x := &expander{a: a, s: s}
 	return x.argv(), x.err
@@ -183,10 +189,10 @@ func (x *expander) argv() []string {
 	if x.s.Isolate {
 		iso = a.Isolate.Argv
 	}
-	out := x.all(slices.Concat(a.Command, session, a.Approval, a.DenyTools, iso, a.Args,
+	out := x.all(slices.Concat(a.Command, session, a.Approval, a.Args,
 		x.role("model", x.s.Model, a.Model), x.role("effort", x.s.Effort, a.Effort)))
 	out = append(out, x.s.RoleArgs...)
-	return append(out, x.all(a.PromptArg)...)
+	return append(out, x.all(slices.Concat(a.DenyTools, iso, a.PromptArg))...)
 }
 
 // role is the adapter key a role's model or effort fills, and refuses one the adapter lacks.
@@ -335,19 +341,51 @@ func (a *Adapter) Version() (string, error) {
 }
 
 // Check is the §7 start gate: it refuses a version below min_version or a harness with
-// no live pass, and warns when the only pass is at another version.
-func (a *Adapter) Check(v *Verified, version, provider, level string) (warn string, err error) {
+// no live pass for k, and warns when the only pass is at another version. verify is the
+// command that takes the pass.
+func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn string, err error) {
 	if a.MinVersion != "" && older(version, a.MinVersion) {
 		return "", fmt.Errorf("%s %s is below min_version %s; upgrade %s", a.Name, version, a.MinVersion, a.Name)
 	}
-	ok, other := v.Pass(a.Name, version, provider, level)
+	ok, other := v.Pass(a.Name, version, k)
 	switch {
 	case ok:
 		return "", nil
 	case other:
-		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run munsu harness verify %s", a.Name, version, a.Name), nil
+		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run %s", a.Name, version, verify), nil
 	}
-	return "", fmt.Errorf("%s has no live pass for %s at level %s; run munsu harness verify %s", a.Name, provider, level, a.Name)
+	return "", fmt.Errorf("%s has no live pass for %s at level %s with args %s; run %s", a.Name, k.Provider, k.Level, k.Args, verify)
+}
+
+// Models runs models_cmd, bounded at 5s, and returns the models it lists: the selectors of a
+// JSON {"models": [...]} object, or provider/model from the first two columns of a table
+// under a header line. A failure lists none.
+func (a *Adapter) Models() []string {
+	if len(a.ModelsCmd) == 0 {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c := exec.CommandContext(ctx, a.ModelsCmd[0], a.ModelsCmd[1:]...)
+	c.WaitDelay = time.Second
+	out, err := c.Output()
+	if err != nil {
+		return nil
+	}
+	var j struct{ Models []struct{ Selector string } }
+	var ms []string
+	if json.Unmarshal(out, &j) == nil {
+		for _, m := range j.Models {
+			ms = append(ms, m.Selector)
+		}
+	} else if _, rows, ok := strings.Cut(string(out), "\n"); ok {
+		for l := range strings.Lines(rows) {
+			if f := strings.Fields(l); len(f) >= 2 {
+				ms = append(ms, f[0]+"/"+f[1])
+			}
+		}
+	}
+	return slices.DeleteFunc(ms, func(m string) bool { return m == "" || m == "/" })
 }
 
 func older(v, min string) bool {

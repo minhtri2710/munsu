@@ -160,6 +160,48 @@ func Probe(pid int) (Ident, error) {
 	return parsePS(pid, out)
 }
 
+// Ancestry lists the commands of this process's ancestors, nearest first, from one read of
+// the process table.
+func Ancestry() ([]string, error) {
+	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
+	c.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := c.Output()
+	if err != nil {
+		return nil, fmt.Errorf("read process table: %w", err)
+	}
+	return ancestry(os.Getppid(), out), nil
+}
+
+func ancestry(pid int, out []byte) []string {
+	type proc struct {
+		ppid int
+		cmd  string
+	}
+	procs := map[int]proc{}
+	for l := range strings.Lines(string(out)) {
+		f := strings.Fields(l)
+		if len(f) < 3 {
+			continue
+		}
+		p, err := strconv.Atoi(f[0])
+		pp, perr := strconv.Atoi(f[1])
+		if err == nil && perr == nil {
+			procs[p] = proc{pp, strings.Join(f[2:], " ")}
+		}
+	}
+	var cmds []string
+	for seen := map[int]bool{}; !seen[pid]; {
+		p, ok := procs[pid]
+		if !ok {
+			break
+		}
+		seen[pid] = true
+		cmds = append(cmds, p.cmd)
+		pid = p.ppid
+	}
+	return cmds
+}
+
 func parsePS(pid int, out []byte) (Ident, error) {
 	f := strings.Fields(string(out))
 	if len(f) < 6 {
@@ -172,9 +214,9 @@ func parsePS(pid int, out []byte) (Ident, error) {
 	return Ident{PID: pid, Start: t, Program: strings.Join(f[5:], " ")}, nil
 }
 
-// sameProgram matches the recorded program against the first command token, or the second
+// SameProgram matches the recorded program against the first command token, or the second
 // when an interpreter runs a script (node <script>). Borrowed from piggery recover.go.
-func sameProgram(command, recorded string) bool {
+func SameProgram(command, recorded string) bool {
 	name := filepath.Base(recorded)
 	tok := strings.Fields(command)
 	return len(tok) > 0 && (filepath.Base(tok[0]) == name || (len(tok) > 1 && filepath.Base(tok[1]) == name))
@@ -204,7 +246,7 @@ func Running(id Ident, probe func(int) (Ident, error)) State {
 	if err != nil {
 		return Unknown
 	}
-	if !got.Start.Equal(id.Start) || !sameProgram(got.Program, id.Program) {
+	if !got.Start.Equal(id.Start) || !SameProgram(got.Program, id.Program) {
 		return Dead
 	}
 	return Alive

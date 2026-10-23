@@ -10,6 +10,8 @@ isolate:
 args: [-e, "{asset:pi-busy.ts}"]
 model: [--model, "{model}"]
 effort: [--thinking, "{effort}"]
+efforts: [off, minimal, low, medium, high, xhigh, max]
+models_cmd: [pi, --list-models]
 prompt_arg: [--, "{prompt}"]
 composer: {border: "", pending: []}
 attention:

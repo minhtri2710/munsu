@@ -127,9 +127,25 @@ Accepted exposures:
 Seats are addressed as `<id>/<seat>`. Inside a seat, a bare `<seat>` means its own task. From
 the lead, a bare name must be unique among live tasks, or it is refused with the candidates.
 
-**Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--dry-run]`.
+**Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--harness H] [--dry-run]`.
 - The id matches `^[a-z0-9][a-z0-9.]{0,39}$`, with no `..`, no trailing `.` and no `.lock`.
   It has no `-` (branch split) and no `_` (key separator). The refusal suggests a valid id.
+- **Harness.** On creation, each role's `harness`, `model` and `effort` come from the first
+  that sets it: the layout's role, `projects.<p>.roles.<role>` in `config.yaml`, then
+  `defaults.roles.<role>` (§4). A role still without a harness takes the lead's harness, from
+  the first that applies:
+  1. `--harness H`;
+  2. for a child task, the requesting seat's harness;
+  3. the nearest ancestor process of `start` whose command matches an adapter's `command[0]`
+     by the §5 program rule: the first token, or the second when an interpreter runs a script.
+     munsu reads no environment variable for it, since an agent's children inherit variables
+     other agents set;
+  4. on a TTY, the adapter the Human picks among the installed ones with a live pass at their
+     version.
+
+  A role with no model or effort passes no flag for it. `layout.yaml` holds the resolved
+  values, so resume, rounds and `restart` never resolve them again, and `--harness` applies
+  only when `start` creates the task (words: §12, the inherit records).
 - `start` refuses if any of these hold:
   - the task exists;
   - a `munsu/<id>-*` branch exists;
@@ -143,6 +159,14 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     refuses a `max_load` below 0, NaN or infinite, with a next step (words: §12, "Duyệt cả lô
     (Recommended)");
   - a `start` hook refuses (§9);
+  - a role's harness has no live pass for the role's args fingerprint (§7 Verification); the
+    refusal names `munsu harness verify H --layout L --project P` (words: §12, the args
+    record);
+  - a role needs the lead's harness, and `start` runs under no agent, without a TTY and without
+    `--harness`; the refusal names `--harness H`;
+  - `--harness` names no adapter;
+  - on a TTY, no installed adapter has a live pass to pick; the refusal names
+    `munsu harness verify` (words: §12, the inherit records);
   - for a direct task, one with a `direct` writer (§8): the primary has a detached HEAD, so
     there is no branch to work on; `git status --porcelain` prints anything, untracked files
     included; or another live task has a `direct` writer in the same primary. Any number of
@@ -296,22 +320,24 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
 
 A task has one layout. Built-in layouts are embedded, and `~/.munsu/layouts/<name>.yaml`
 overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` and
-`KnownFields(true)`. Role names match `^[a-z][a-z0-9]{0,15}$`, and `lead`, `munsu` and
-`chair` are reserved.
+`KnownFields(true)`. `layout new`, `edit` and `rm` take names that match
+`^[a-z0-9][a-z0-9-]{0,39}$` (§10). Role names match
+`^[a-z][a-z0-9]{0,15}$`, and `lead`, `munsu` and `chair` are reserved.
 
 ```yaml
 name: squad
 roles:
-  sergeant: {harness: claude, count: 1, access: write, hand_in: true, prompt: sergeant.md}
+  sergeant: {count: 1, access: write, hand_in: true, prompt: sergeant.md}
   soldier:  {harness: [codex, claude], count: 1, access: write, prompt: soldier.md}
-  reviewer: {harness: [claude, pi], count: 3, access: read, prompt: reviewer.md}
+  reviewer: {count: 3, access: read, prompt: reviewer.md}
 limits: {max_seats: 8, max_depth: 1}
 watch: {silent_after: 20m, review_timeout: 45m}
 ```
 
 Role keys:
-- `harness`: one name, or a list cycled across `count`;
-- `args`: appended to the adapter's argv;
+- `harness`: one name, or a list cycled across `count`. A role without one takes the
+  config's or the lead's harness (§3 Start);
+- `args`: put on the adapter's argv before `deny_tools` and `isolate.argv` (§7);
 - `model` and `effort`: plain tokens the adapter's `model` and `effort` keys put on its argv
   as flags; munsu writes no harness config for them
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
@@ -319,6 +345,24 @@ Role keys:
 - `project_config: true`: writers only, and turns isolation off;
 - `hand_in: true`: the seat whose hand-ins open rounds;
 - `fence`: a core key (§2); only `off` has core meaning.
+
+**Config roles.** `config.yaml` sets a role's `harness`, `model` and `effort` where layouts
+leave them out, by role name across every layout, in the defaults or per project:
+
+```yaml
+defaults:
+  roles:
+    reviewer: {harness: [pi, claude], effort: high}
+projects:
+  app:
+    roles:
+      soldier: {harness: claude, model: opus}
+```
+
+A layout's own value wins, then the project's entry, then the defaults'. `check` reports an
+entry whose harness is no adapter, or whose `model` or `effort` is not a token (below), as an
+error, so `config edit` refuses to write it and `start` refuses it; a role name no layout has
+is a warning (words: §12, the inherit records).
 
 **Routing** is derived from the layout.
 - `reports_to` edges work both ways and default to `lead`.
@@ -375,10 +419,12 @@ role lists `<role>` in `can_spawn`.
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
   stop.
 
-**Built-ins:**
+**Built-ins** set no `harness`, `model` or `effort` on any role, so every seat runs the lead's
+harness unless `config.yaml` sets the role's. One `defaults.roles.reviewer.harness: [pi, claude]`
+gives every built-in's reviewers a mix of families (words: §12, the inherit records).
 - `solo`: a `soldier` and one `reviewer`.
 - `council-review`: a `soldier` and three `reviewer`s.
-- `squad`: the example above. Every seat reports to the lead, so the general supervises the
+- `squad`: the example above, without the soldier's `harness`. Every seat reports to the lead, so the general supervises the
   soldiers directly and spawns extra ones. By default the soldiers share the sergeant's
   checkout: the `sergeant` partitions the files among the soldiers for their briefs, gives a
   file two soldiers would touch to one of them, commits their work, then hands in. A soldier
@@ -446,7 +492,7 @@ captain, sergeant or soldier.
 name: fleet
 standing: true
 roles:
-  captain: {harness: claude, count: 1, access: none, prompt: captain.md, reports_to: lead,
+  captain: {count: 1, access: none, prompt: captain.md, reports_to: lead,
             can_start: true, can_manage: [review, restart, stop]}
 children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ```
@@ -454,14 +500,14 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ## 5. State and recovery
 
 ```
-~/.munsu/config.yaml           defaults, labels, max_tasks, max_load, prompts, plugins (enabled, disabled, pins);
-                               per project: path, base, host, worktree, layout, cache_env,
-                               fence, fence_roles, plugin keys
+~/.munsu/config.yaml           defaults (host, worktree, layout, roles), labels, max_tasks, max_load, prompts,
+                               plugins (enabled, disabled, pins); per project: path, base, host,
+                               worktree, layout, roles, cache_env, fence, fence_roles, plugin keys
 ~/.munsu/plugins/<name>/       plugin.yaml and executable (Human-installed)
 ~/.munsu/secrets/<plugin>/     each plugin's secrets, 0700
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
-~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
+~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, args fingerprint, date
 ~/.munsu/watch.*               probe, lock, pid, log, and needs: the pane hosts showing "N need you" (§8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
@@ -638,13 +684,18 @@ the same name. Every file needs a live pass on this machine before use.
 1. `command`
 2. the session flags
 3. `approval`
-4. `deny_tools`
-5. `isolate.argv`
-6. `args`
-7. the adapter's `model` and `effort` keys, each only when the role sets it
+4. `args`
+5. the adapter's `model` and `effort` keys, each only when the role sets it
    (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi")
-8. the role's `args`
+6. the role's `args`
+7. `deny_tools`
+8. `isolate.argv`
 9. `prompt_arg`
+
+`deny_tools` and `isolate.argv` come after the role's `args`, so a flag a role repeats is
+followed by theirs. omp merges repeated `--config` overlays in argv order, a later file winning
+per key (read in omp's bundled `cli.js`), so a role's `--config` cannot undo the deny or
+isolate overlays (Supervisor 3d61478, 2026-10-23: a tightening, no new refusal).
 
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
 `{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A spawn whose role sets
@@ -652,7 +703,11 @@ a `model` or `effort` the adapter has no key for is refused
 (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). The floor is a fresh spawn with the
 brief plus a restart line.
 `session_dir` is a path template that must hold a session file before a resume; only omp sets
-it.
+it. `models_cmd` lists the models a harness offers, as a JSON `{"models": [{"selector"}]}`
+object or a table whose first two columns are provider and model under a header line, bounded
+at 5s, and a failure lists none. `efforts` lists the effort tokens it takes. Both only feed the
+suggestions of `layout edit` and `config edit`; validation enforces neither (words: §12, the
+layout commands record).
 *Borrowed from openrig `domain/agent-app-presets.ts:44-53`.*
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
@@ -694,9 +749,16 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 **Verification.**
 - `start` refuses a version below `min_version`, or a harness with no live pass. A pass at
   another version only warns.
+- A pass covers a role's provider, isolation level and args fingerprint: the first 12 hex
+  digits of the sha256 of the role's `args` joined by NUL bytes. `start` accepts only a pass
+  whose fingerprint matches, so changing a role's `args` needs a new pass; `model` and `effort`
+  are not part of it. The fingerprint covers the argv, not the content of a file the args name
+  (words: §12, the args record).
 - `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
-  provider and isolation level of the roles that list it in layout L, default the project's
-  layout, with that role's `args`, `model` and `effort`, and refuses when no role lists it.
+  provider, isolation level and args fingerprint of the roles that run it in layout L, default
+  the project's layout, after the config roles (§4), with that role's `args`, `model` and
+  `effort`, and refuses when no role runs it. A role with no harness then runs every adapter,
+  since any lead's harness may run it.
 - A pass runs in fixed paths, so the Human answers a folder trust prompt once per path: the
   task in `~/.munsu/verify/task`, the scratch repo, which is a `direct` writer's cwd, in
   `~/.munsu/verify/repo`, and every other seat's tree in `~/.munsu/verify/trees/<seat>`, named
@@ -720,8 +782,8 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   (Recommended)").
 - A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
   claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
-  project settings and `.mcp.json` never load, trusted or not, unless the role's args override
-  those flags. pi and omp rest on their own `isolate` flags, and codex has no plant.
+  project settings and `.mcp.json` never load, trusted or not; a role's args come before
+  those flags (§7 Argv). pi and omp rest on their own `isolate` flags, and codex has no plant.
 - A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
   which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
   nhiễm đã chấp nhận (Recommended)").
@@ -750,6 +812,7 @@ isolate:
 args: [--settings, "{asset:claude-busy.json}"]
 model: [--model, "{model}"]
 effort: [--effort, "{effort}"]
+efforts: [low, medium, high, xhigh, max]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
 composer: {border: "", pending: []}
@@ -771,7 +834,8 @@ notice, after which it goes on at standard speed.
 - `--exclude-tools ask_user_question`;
 - isolate `--no-approve --no-mcp`;
 - busy state from `-e {asset:pi-busy.ts}`;
-- `--model {model}` and `--thinking {effort}`;
+- `--model {model}` and `--thinking {effort}`, `efforts` `off minimal low medium high xhigh
+  max`, and `models_cmd: [pi, --list-models]`;
 - `usage_limit` markers from the terminal quota errors its bundle prints, such as "You have hit
   your ChatGPT usage limit" and `insufficient_quota`, never a rate limit it retries.
 
@@ -798,7 +862,8 @@ notice, after which it goes on at standard speed.
   isolate stops only extensions, hooks, MCP, rules and tools.
 - busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes `done` only when the agent will
   not continue.
-- `--model {model}` and `--thinking {effort}`.
+- `--model {model}` and `--thinking {effort}`, `efforts` as pi's plus `auto`, and
+  `models_cmd: [omp, models, --json]`.
 - only `usage_limit` markers, "You have hit your ChatGPT usage limit" and `insufficient_quota`
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). No other code has one: with
   `--continue` omp never prints its session errors, and a broad marker such as "not found."
@@ -1112,7 +1177,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, plugins; idempotent |
-| `munsu start <id> ...` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; in a seat, request a child |
+| `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all]` | print and ack messages |
@@ -1127,7 +1192,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat |
 | `munsu watch [--once]` | the watcher |
-| `munsu layout list\|show [--yaml]` | layouts |
+| `munsu layout list\|show\|new\|edit\|rm [--from L] [--editor] [--yaml]` | layouts; write and remove user layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
 | `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state |
@@ -1156,10 +1221,27 @@ a missing one. Each failed check and each finding prints its next command, and `
 non-zero when any check fails or it finds any; the reader opt-in and unconfined-seat lines never
 change the exit (words: §12, "Duyệt (Recommended)", the doctor exit record).
 
-**`check`** validates `config.yaml` with its `prompts` entries, the user layouts with their
+**`layout`.** `new <name> [--from L]` copies L's bytes, default `solo`, to
+`~/.munsu/layouts/<name>.yaml` with `name:` set and every comment kept. `edit <name>` asks, on a
+TTY, per role: the harnesses among the installed adapters, count, access, hand-in, model (with
+`models_cmd`'s suggestions), effort (`efforts` or the default) and prompt, and can copy a role's
+prompt to `layouts/<layout>-<role>.md` to customize it; it edits the YAML in place, so comments
+stay, and an edit of a built-in writes the user file that overrides it. `edit --editor` takes
+the `config edit --editor` path. `rm <name>` removes the user file only. After a write it prints
+`munsu harness verify H --layout L --project P` for each project and each harness the layout's
+roles then run, every adapter with a live pass standing in for a role with none. `layout list`
+and `layout show` mark a role with no harness `lead`. It refuses:
+`new` on a name a layout has; a name that does not match the §4 rule; `edit` without a TTY
+unless `--editor`, and `--editor` with neither `$VISUAL` nor `$EDITOR`; a write after which
+`check` reports an error it does not report now; a file that changed while it was edited; `rm`
+of a name with no user file; and `rm` while `config.yaml` names the layout and no built-in has
+its name (words: §12, the layout commands record).
+
+**`check`** validates `config.yaml` with its `prompts` and `roles` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
-runs no harness, host or plugin. A file that does not parse or validate is an error; a harness
-with no live pass, a `prompts` role no layout has, or a dir in `~/.munsu/plugins/` with a
+runs no harness, host or plugin. A file that does not parse or validate is an error, and so is
+a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token; a
+harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
 
@@ -1168,7 +1250,8 @@ project's effective host, provider, layout and fence, each marked `[set]` or `[d
 once, the projects whose writers cannot start with the next step; with `--yaml`, the YAML on a
 TTY or not; otherwise one JSON object. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
 provider and layout, or a project's host, provider, layout and `fence`, each of which may take
-the default, and plugins to enable through `plugin enable`. `edit --editor` opens a temp copy
+the default, plugins to enable through `plugin enable`, and the `roles` entries (§4): per role
+name, the harnesses, model and effort, or none. `edit --editor` opens a temp copy
 of the file in `$VISUAL` or `$EDITOR`, even when the file does not parse. Either writes
 `config.yaml` whole (§5 Writes) unless `check` with the new file in place reports an error it
 does not report with the current one; then it refuses with those errors and changes nothing,
@@ -1179,7 +1262,7 @@ variable set.
 
 **`harness list`** runs each adapter's `version_cmd` on a TTY and prints a row per adapter: the
 version, or `not installed`; `min_version`; for each provider, the levels it passed at the
-installed version; and the count of passes at other versions. For each provider and level a
+installed version; and the count of passes at other versions. For each provider, level and args fingerprint a
 configured project's layout needs, what the §7 start gate would refuse or warn is printed once,
 below the table, with its next step, and a not-installed adapter that a project needs names the
 binary to install. With `--json` it prints the adapter names. **`layout list`** prints a table on
@@ -1288,6 +1371,21 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 **Words records.**
 
 Core:
+- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config"`,
+  `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu"`,
+  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thừa hưởng hết (Recommended)"`
+  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"`
+  (the inherit records): built-in roles set no harness or model; a role takes config's
+  `roles`, then the lead's harness by `--harness`, the parent seat, process ancestry or a TTY
+  pick (§3 Start, §4). Refusals: `start` under no agent without a TTY or `--harness`;
+  `--harness` naming no adapter; nothing to pick; a `roles` entry with an unknown harness or a
+  bad model or effort.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Bắt verify lại khi đổi args (Recommended)"` (the args record):
+  a live pass keys on the role's args fingerprint, and `start` refuses a role whose args have
+  no pass (§3 Start, §7 Verification). Every earlier pass stops matching.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Làm (Recommended)"` (the layout commands record):
+  `munsu layout new|edit|rm` and their refusals (§10), with the adapter keys `models_cmd` and
+  `efforts` (§7).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "cái giao diện TUI sao rồi, phần --help, config và nhiều thứ khác mình không làm luôn đi"`:
   `munsu config` and its `edit` refusals (§10): a new file with an error `check` did not report, the
   form without a TTY, an unknown `--project`, and `--editor` with no editor set.

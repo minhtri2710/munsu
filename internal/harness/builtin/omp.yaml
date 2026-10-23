@@ -12,6 +12,8 @@ isolate:
 args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
 model: [--model, "{model}"]
 effort: [--thinking, "{effort}"]
+efforts: [off, minimal, low, medium, high, xhigh, max, auto]
+models_cmd: [omp, models, --json]
 prompt_arg: [--, "{prompt}"]
 env: {OMP_SKIP_SETUP: "1"}
 composer: {border: "", pending: []}

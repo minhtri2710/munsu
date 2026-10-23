@@ -143,7 +143,7 @@ func source(name, dir string, builtins []string) string {
 func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("layouts") }
 	var raw bool
-	return group("layout", "Layouts",
+	c := group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			names := layout.List(dir())
 			a.emit(names, func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
@@ -161,6 +161,8 @@ func (a *app) layoutCmd() *cobra.Command {
 				fmt.Fprintln(w, a.layoutView(plugin.Strip(as[0]), source(as[0], dir(), layout.List("")), l))
 			})
 		}}, &raw))
+	c.AddCommand(a.layoutWriteCmds()...)
+	return c
 }
 
 // layoutTable shows each layout's source, writer seats, harnesses and roles, then why each
@@ -178,19 +180,23 @@ func (a *app) layoutTable(names []string, dir string) string {
 			continue
 		}
 		var hs []string
-		writers := 0
+		writers, lead := 0, false
 		for _, r := range l.Roles {
 			for _, h := range r.Harness {
-				if !slices.Contains(hs, h) {
+				if h := plugin.Strip(h); !slices.Contains(hs, h) {
 					hs = append(hs, h)
 				}
 			}
+			lead = lead || len(r.Harness) == 0
 			if r.Access == "write" {
 				writers += r.Count
 			}
 		}
 		slices.Sort(hs)
-		rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
+		if lead {
+			hs = append(hs, ui.Dim("lead"))
+		}
+		rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, strconv.Itoa(writers), strings.Join(hs, ", "),
 			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", "))})
 	}
 	head := r.Header("layout list", count(len(names), "layout"))
@@ -230,7 +236,12 @@ func (a *app) layoutView(name, from string, l *layout.Layout) string {
 		cell func(layout.Role) string
 		set  func(layout.Role) bool
 	}{
-		{"HARNESS", func(x layout.Role) string { return list(x.Harness) }, nil},
+		{"HARNESS", func(x layout.Role) string {
+			if len(x.Harness) == 0 {
+				return ui.Dim("lead")
+			}
+			return list(x.Harness)
+		}, nil},
 		{"N", func(x layout.Role) string { return strconv.Itoa(x.Count) }, nil},
 		{"ACCESS", func(x layout.Role) string { return plugin.Strip(x.Access) }, nil},
 		{"HAND-IN", func(x layout.Role) string { return yes(x.HandIn) }, func(x layout.Role) bool { return x.HandIn }},
@@ -432,8 +443,8 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if ver == "" {
 			break
 		}
-		msg, err := ad.Check(v, ver, nd.Provider, nd.Level)
-		if ok, other := v.Pass(n, ver, nd.Provider, nd.Level); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
+		msg, err := ad.Check(v, ver, nd.Key, "munsu harness verify "+n+" --project "+nd.Project)
+		if ok, other := v.Pass(n, ver, nd.Key); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
 			if other {
 				h.stale = append(h.stale, nd.Provider)
 			} else {

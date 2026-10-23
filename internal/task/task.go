@@ -32,6 +32,8 @@ type Env struct {
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
 	Task, Seat string
 	Warn       func(string)
+	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
+	Ancestry func() ([]string, error)
 }
 
 func (e Env) warn(s string) {

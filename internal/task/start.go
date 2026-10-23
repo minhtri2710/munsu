@@ -23,8 +23,13 @@ import (
 
 type StartOpts struct {
 	ID, Brief, Layout, Project string
-	DryRun                     bool
-	parent, floor              string // set by Child
+	// Harness is start --harness: the harness of roles that resolve to none (§3 Start).
+	Harness string
+	// Pick asks the Human to choose one of choices; nil when there is no terminal.
+	Pick   func(choices []string) (string, error)
+	DryRun bool
+	// set by Child: the requesting seat, its fence level and its harness.
+	parent, floor, seatHarness string
 }
 
 // noProject refuses a project config.yaml does not record; an empty name means the cwd's
@@ -75,6 +80,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
 		return nil, err
 	}
+	if o.Harness != "" {
+		if _, err := harness.Load(o.Harness, e.Home.Path("harnesses")); err != nil {
+			return nil, err
+		}
+	}
 	ctx, g := context.Background(), e.Git(proj.Path, proj.CacheEnv)
 	direct := t.direct(e)
 	if direct {
@@ -93,6 +103,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	} else if out != "" {
 		return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", strings.Fields(out)[0])
+	}
+	t.Layout.Apply(e.Config, o.Project)
+	if err := lead(e, t.Layout, o); err != nil {
+		return nil, err
 	}
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.Access == "write" {
@@ -322,8 +336,81 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.parent, o.floor = by, s.Wrap.Level
+	o.parent, o.floor, o.seatHarness = by, s.Wrap.Level, s.Harness
 	return Start(e, o)
+}
+
+// lead gives each role of l with no harness the lead's harness, the first of: start --harness,
+// the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
+// pick (§3 Start).
+func lead(e Env, l *layout.Layout, o StartOpts) error {
+	var need []string
+	for name, r := range l.Roles {
+		if len(r.Harness) == 0 {
+			need = append(need, name)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	h, err := leadHarness(e, o, e.Home.Path("harnesses"))
+	if err != nil {
+		return err
+	}
+	for _, name := range need {
+		r := l.Roles[name]
+		r.Harness = store.Names{h}
+		l.Roles[name] = r
+	}
+	return nil
+}
+
+func leadHarness(e Env, o StartOpts, hdir string) (string, error) {
+	if h := cmp.Or(o.Harness, o.seatHarness); h != "" {
+		return h, nil
+	}
+	var adapters []*harness.Adapter
+	for _, n := range harness.List(hdir) {
+		if a, err := harness.Load(n, hdir); err == nil {
+			adapters = append(adapters, a)
+		}
+	}
+	ancestry := e.Ancestry
+	if ancestry == nil {
+		ancestry = pane.Ancestry
+	}
+	cmds, err := ancestry()
+	if err != nil {
+		return "", err
+	}
+	for _, c := range cmds {
+		for _, a := range adapters {
+			if len(a.Command) > 0 && pane.SameProgram(c, a.Command[0]) {
+				return a.Name, nil
+			}
+		}
+	}
+	if o.Pick == nil {
+		return "", errors.New("munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)")
+	}
+	v, err := harness.LoadVerified(e.Home)
+	if err != nil {
+		return "", err
+	}
+	var choices []string
+	for _, a := range adapters {
+		// Only an adapter with some pass runs its version_cmd.
+		if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == a.Name }) {
+			continue
+		}
+		if ver, err := a.Version(); err == nil && slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == a.Name && r.Version == ver }) {
+			choices = append(choices, a.Name)
+		}
+	}
+	if len(choices) == 0 {
+		return "", errors.New("no installed adapter has a live pass; run munsu harness verify <name>")
+	}
+	return o.Pick(choices)
 }
 
 // adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then
@@ -453,7 +540,8 @@ func (t *Task) verify(e Env) error {
 			if err != nil {
 				return err
 			}
-			warn, err := a.Check(v, ver, t.defaultProvider(e, name), t.level(e, name))
+			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(t.Layout.Roles[name].Args)}
+			warn, err := a.Check(v, ver, k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}

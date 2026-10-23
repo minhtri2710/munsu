@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -14,7 +15,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
-	"go.yaml.in/yaml/v3"
 )
 
 //go:embed builtin
@@ -31,7 +31,7 @@ type Layout struct {
 }
 
 type Role struct {
-	Harness       Names
+	Harness       store.Names `yaml:",omitempty"`
 	Count         int
 	Access        string
 	HandIn        bool `yaml:"hand_in"`
@@ -64,17 +64,6 @@ type Children struct {
 	Max, Depth        int
 }
 
-// Names decodes one name or a list of names.
-type Names []string
-
-func (n *Names) UnmarshalYAML(v *yaml.Node) error {
-	if v.Kind == yaml.ScalarNode {
-		*n = Names{v.Value}
-		return nil
-	}
-	return v.Decode((*[]string)(n))
-}
-
 const (
 	lead = "lead"
 	// Chair is the reserved role of a synthesis council's chair.
@@ -82,9 +71,10 @@ const (
 )
 
 var (
-	roleRE   = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
-	seatRE   = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
-	tokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
+	roleRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
+	seatRE = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
+	// TokenRE is the form of a role's model or effort.
+	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu", Chair}
 	verbs    = []string{"review", "restart", "stop"}
 )
@@ -102,10 +92,7 @@ func Parse(data []byte) (*Layout, error) {
 
 // Load reads <userDir>/<name>.yaml, or the built-in layout of that name.
 func Load(name, userDir string) (*Layout, error) {
-	data, err := asset(userDir, "layouts", name+".yaml")
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, noLayout{name, userDir}
-	}
+	data, _, err := Source(name, userDir)
 	if err != nil {
 		return nil, err
 	}
@@ -114,6 +101,17 @@ func Load(name, userDir string) (*Layout, error) {
 		return nil, fmt.Errorf("layout %s: %w", name, err)
 	}
 	return l, nil
+}
+
+// Source reads layout name's bytes from userDir, or the built-in ones, and reports whether
+// they are built-in.
+func Source(name, userDir string) (data []byte, isBuiltin bool, err error) {
+	data, err = asset(userDir, "layouts", name+".yaml")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, false, noLayout{name, userDir}
+	}
+	_, uerr := os.Lstat(filepath.Join(userDir, name+".yaml"))
+	return data, uerr != nil, err
 }
 
 // Prompt reads a role's prompt file from userDir, or the built-in one.
@@ -172,8 +170,8 @@ func (l *Layout) Validate(f Facts) error {
 		if r.Count < 1 {
 			bad("role %s: count must be at least 1", name)
 		}
-		if len(r.Harness) == 0 || slices.Contains(r.Harness, "") {
-			bad("role %s: harness is empty", name)
+		if slices.Contains(r.Harness, "") {
+			bad("role %s: harness names an empty adapter", name)
 		}
 		switch r.Access {
 		case "write":
@@ -218,8 +216,8 @@ func (l *Layout) Validate(f Facts) error {
 			}
 		}
 		for _, o := range [][2]string{{"model", r.Model}, {"effort", r.Effort}} {
-			if o[1] != "" && !tokenRE.MatchString(o[1]) {
-				bad("role %s: %s %q must match %s", name, o[0], o[1], tokenRE)
+			if o[1] != "" && !TokenRE.MatchString(o[1]) {
+				bad("role %s: %s %q must match %s", name, o[0], o[1], TokenRE)
 			}
 			for _, h := range r.Harness {
 				if o[1] != "" && !f.Takes(h, o[0]) {
@@ -331,16 +329,31 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 }
 
 // AddChair adds a synthesis council's chair as a read role on the first harness of the first
-// read role, with chair.md. Validation runs before it, so the reserved name stays refused.
+// read role, or none when that role has none, with chair.md. Validation runs before it, so the
+// reserved name stays refused.
 func (l *Layout) AddChair() {
 	if l.Council == nil || l.Council.Mode != "synthesis" {
 		return
 	}
 	for _, name := range l.roleNames() {
 		if r := l.Roles[name]; r.Access == "read" {
-			l.Roles[Chair] = Role{Harness: Names{r.Harness[0]}, Count: 1, Access: "read", Prompt: "chair.md"}
+			l.Roles[Chair] = Role{Harness: slices.Clone(r.Harness[:min(1, len(r.Harness))]), Count: 1, Access: "read", Prompt: "chair.md"}
 			return
 		}
+	}
+}
+
+// Apply fills each role's harness, model and effort that the layout leaves out from the
+// project's roles in c, then the defaults' roles (§4 Resolution).
+func (l *Layout) Apply(c *store.Config, project string) {
+	for name, r := range l.Roles {
+		for _, o := range []store.Role{c.Projects[project].Roles[name], c.Defaults.Roles[name]} {
+			if len(r.Harness) == 0 {
+				r.Harness = slices.Clone(o.Harness)
+			}
+			r.Model, r.Effort = cmp.Or(r.Model, o.Model), cmp.Or(r.Effort, o.Effort)
+		}
+		l.Roles[name] = r
 	}
 }
 
