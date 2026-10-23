@@ -24,26 +24,27 @@ func TestDeadStep(t *testing.T) {
 		roles              map[string]string
 		setup              func(f *fixture, tk *Task)
 		want               string
+		revives            bool
 	}{
-		{"a writer", "", "soldier-1", nil, nil, "revive it with munsu restart t1/soldier-1"},
-		{"a reader of the open round", "", "reviewer-1.r2", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2"},
-		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1"},
-		{"a reader of an ended round, readers only", scout, "scout-1.r1", map[string]string{"scout": "off"}, func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1"},
-		{"an absent reader, with a hand-in seat", "", "reviewer-1.r1", nil, verdict("reviewer-1.r1", "ABSENT timeout\n"), "open a new round with munsu review t1"},
+		{"a writer", "", "soldier-1", nil, nil, "revive it with munsu restart t1/soldier-1", true},
+		{"a reader of the open round", "", "reviewer-1.r2", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
+		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
+		{"a reader of an ended round, readers only", scout, "scout-1.r1", map[string]string{"scout": "off"}, func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
+		{"an absent reader, with a hand-in seat", "", "reviewer-1.r1", nil, verdict("reviewer-1.r1", "ABSENT timeout\n"), "open a new round with munsu review t1", false},
 		{"an absent council advisor", board, "advisor-1.r1", council, func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
-		}, "a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
+		}, "a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1", false},
 		{"a reader at attention", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) {
 			reviewed(f, tk)
 			s, _ := tk.seat("reviewer-1.r1")
 			s.Attention = "trust_gate"
 			store.WriteYAML(tk.seatDir("reviewer-1.r1", "seat.yaml"), s)
-		}, "open a new round with munsu review t1"},
+		}, "open a new round with munsu review t1", false},
 		{"a reader of an open round that never spawned", "", "reviewer-2.r1", nil, func(f *fixture, tk *Task) {
 			reviewed(f, tk)
 			os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml"))
-		}, "list the seats with munsu ls t1"},
-		{"a seat the layout lacks", "", "soldier-99", nil, nil, "list the seats with munsu ls t1"},
+		}, "list the seats with munsu ls t1", false},
+		{"a seat the layout lacks", "", "soldier-99", nil, nil, "list the seats with munsu ls t1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -66,8 +67,8 @@ func TestDeadStep(t *testing.T) {
 				tc.setup(f, tk)
 			}
 			tk, _ = Load(f.e, "t1")
-			if got := tk.DeadStep(tc.seat); got != tc.want {
-				t.Errorf("DeadStep(%s) = %q, want %q", tc.seat, got, tc.want)
+			if got, revives := tk.DeadStep(tc.seat); got != tc.want || revives != tc.revives {
+				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, tc.want, tc.revives)
 			}
 		})
 	}

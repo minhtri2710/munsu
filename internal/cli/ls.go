@@ -164,8 +164,8 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(fi.ModTime()).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 		}
-		if sv.State != "alive" {
-			sv.DeadStep = t.DeadStep(d.Name())
+		if sv.State == "dead" || sv.State == "retired" {
+			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
 		}
 		v.Seats = append(v.Seats, sv)
 	}

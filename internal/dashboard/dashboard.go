@@ -75,7 +75,7 @@ type Seat struct {
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"` // its messages the mail cap holds
-	// DeadStep is the runnable next step for a seat that is not alive.
+	// DeadStep is the runnable next step for a dead or retired seat.
 	DeadStep string `json:"dead_step,omitempty"`
 	// The seat's own munsu status, and the `## Next` lines of its latest body.
 	Status  string   `json:"status,omitempty"`
@@ -84,6 +84,7 @@ type Seat struct {
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
 	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
 	Busy        bool          `json:"-"`
+	Revives     bool          `json:"-"` // DeadStep brings the seat back, so a message to it is read
 	Quiet       time.Duration `json:"-"`
 	SilentAfter time.Duration `json:"-"`
 }
@@ -521,7 +522,10 @@ func survivor(rows []string, sel string) string {
 	if i := slices.IndexFunc(rows, func(r string) bool { return !isSeat && strings.HasPrefix(r, id+"/") }); i >= 0 {
 		return rows[i]
 	}
-	return cmp.Or(append(rows, "")[0])
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0]
 }
 
 // move changes the selection among the shown seats.

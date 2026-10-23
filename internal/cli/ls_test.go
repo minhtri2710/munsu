@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -48,7 +49,7 @@ func (r *rig) tasks(elem ...string) string {
 
 func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 	t.Helper()
-	s.Role, s.Harness, s.Wrap = "soldier", "claude", plugin.Wrap{Level: "off"}
+	s.Role, s.Harness, s.Wrap = cmp.Or(s.Role, "soldier"), "claude", plugin.Wrap{Level: "off"}
 	write(t, filepath.Join(dir, "seats", name, "seat.yaml"), s)
 	if ident {
 		write(t, filepath.Join(dir, "seats", name, "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
@@ -101,6 +102,41 @@ func TestLsDone(t *testing.T) {
 			}
 			if got := s.Tasks[0]; got.Done != tc.done || got.State != "live" {
 				t.Errorf("done %v state %q, want done %v", got.Done, got.State, tc.done)
+			}
+		})
+	}
+}
+
+// TestLsDeadStep: a dead seat carries the next step and whether it revives the seat; a seat the
+// host cannot place (unknown) may still run, so it carries none.
+func TestLsDeadStep(t *testing.T) {
+	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	for _, tc := range []struct {
+		name, seat, role string
+		unknown          bool
+		step             string
+		revives          bool
+	}{
+		{"a dead writer", "soldier-1", "soldier", false, "revive it with munsu restart t1/soldier-1", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", false, "open a new round with munsu review t1", false},
+		{"an unknown writer", "soldier-1", "soldier", true, "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.watcher(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			taskDir(t, r.tasks("t1"), "t1", "solo", passed)
+			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown)
+			if code := r.run("ls"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			s, err := r.a.snapshot("t1", "")
+			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
+				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
+			}
+			if got := s.Tasks[0].Seats[0]; got.DeadStep != tc.step || got.Revives != tc.revives {
+				t.Errorf("state %q step %q revives %v, want %q %v", got.State, got.DeadStep, got.Revives, tc.step, tc.revives)
 			}
 		})
 	}

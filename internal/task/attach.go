@@ -18,16 +18,17 @@ func (r *refusal) Error() string { return r.why + "; " + r.step }
 
 // DeadStep is the next step for a seat with no live pane: how to revive it, or, when Restart
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
-func (t *Task) DeadStep(seat string) string {
+// revives is true only when the step restarts this seat.
+func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	err := t.restartable(seat)
 	var r *refusal
 	switch {
 	case err == nil:
-		return fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
+		return fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat), true
 	case errors.As(err, &r):
-		return r.step
+		return r.step, false
 	}
-	return err.Error()
+	return err.Error(), false
 }
 
 // NotSpawned is the refusal for a seat with no seat.yaml, nil for one that has it.

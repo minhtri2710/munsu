@@ -628,11 +628,15 @@ func clip(s string, w int) string {
 	return lipgloss.NewStyle().MaxWidth(w-1).Render(s) + "…"
 }
 
-// deadMail is what the send form says of a dead seat, which the message cannot reach yet.
-func deadMail(sel, step string) string {
-	line := sel + " is dead; the message waits in its inbox"
-	if step != "" {
-		line += "; " + step
+// deadMail is what the send form says of a dead seat: its message waits only if the next step
+// revives the seat.
+func deadMail(sel string, st Seat) string {
+	line := sel + " is dead and will not run again"
+	if st.Revives {
+		line = sel + " is dead; the message waits in its inbox"
+	}
+	if st.DeadStep != "" {
+		line += "; " + st.DeadStep
 	}
 	return line
 }
@@ -657,7 +661,7 @@ func (m *model) footerText() string {
 		cancels.SetHelp("esc", "cancels")
 		lines := []string{clip("send to "+m.to+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), m.w)}
 		if st := m.seat(m.to); st.State == "dead" {
-			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st.DeadStep)), max(m.w, 1), ""), "\n")...)
+			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st)), max(m.w, 1), ""), "\n")...)
 		}
 		lines = lines[:min(len(lines), max(m.h-2, 0))]
 		m.ta.SetWidth(max(1, m.w))

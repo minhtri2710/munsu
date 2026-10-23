@@ -358,8 +358,13 @@ func TestDeadSeat(t *testing.T) {
 		in, out   []string
 		runs      [][]string
 		note      string
+		final     bool // the seat's next step does not revive it
 	}{
-		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}},
+		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}, out: []string{"will not run again"}},
+		{name: "s on a dead seat that will not run again", sel: dead, keys: []string{"s"}, final: true,
+			in: []string{"ctrl+s sends", dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
+		{name: "1 on a dead seat that will not run again", sel: dead, keys: []string{"1"}, final: true,
+			in: []string{dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
 		{name: "s on a live seat", sel: alive, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels"}, out: []string{"is dead"}},
 		{name: "1 on a dead seat", sel: dead, keys: []string{"1"}, in: []string{"ctrl+s sends", deadMail}},
 		{name: "a dead seat still sends", sel: dead, keys: []string{"s", "h", "i", "ctrl+s"}, runs: [][]string{{"send", dead, "hi"}}, note: "sent to " + dead},
@@ -368,7 +373,10 @@ func TestDeadSeat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
 			snap.Tasks[1].Seats[0].Next = []string{"Retry"}
-			snap.Tasks[1].Seats[0].DeadStep = "revive it with munsu restart " + dead
+			snap.Tasks[1].Seats[0].DeadStep, snap.Tasks[1].Seats[0].Revives = "revive it with munsu restart "+dead, true
+			if tc.final {
+				snap.Tasks[1].Seats[0].DeadStep, snap.Tasks[1].Seats[0].Revives = "open a new round with munsu review fix.child", false
+			}
 			r := newRig(t, snap)
 			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			for range 10 {
