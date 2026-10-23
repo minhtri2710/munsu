@@ -3,6 +3,7 @@ package notify
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -213,9 +214,9 @@ func TestMute(t *testing.T) {
 // redirect, so the token never reaches an http URL.
 func TestNoticeRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name, config, redirect, refuse string
-		noTool, link                   bool
-		mode                           os.FileMode
+		name, config, redirect, refuse, tok string
+		noTool, link                        bool
+		mode                                os.FileMode
 	}{
 		{name: "https redirect to http refused", redirect: "http://ntfy.example/topic", refuse: "ntfy answered 307 Temporary Redirect"},
 		{name: "https 200 allowed"},
@@ -225,6 +226,8 @@ func TestNoticeRefusals(t *testing.T) {
 		{name: "owner-only token allowed", mode: 0o600},
 		{name: "symlinked token refused", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
 		{name: "regular token allowed"},
+		{name: "token over 4096 bytes refused", tok: strings.Repeat("t", 4097), refuse: "ntfy-token is over 4096 bytes; put only the token in it"},
+		{name: "token of 4096 bytes allowed", tok: strings.Repeat("t", 4096)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, "darwin", !tc.noTool)
@@ -232,7 +235,7 @@ func TestNoticeRefusals(t *testing.T) {
 			if tc.link {
 				linkToken(t, "tk_secret")
 			} else {
-				token(t, "tk_secret", cmp.Or(tc.mode, 0o600))
+				token(t, cmp.Or(tc.tok, "tk_secret"), cmp.Or(tc.mode, 0o600))
 			}
 			out, err := hook(t, "notice", cmp.Or(tc.config, `{"ntfy":"https://ntfy.example/topic"}`))
 			for _, r := range f.reqs {
@@ -272,7 +275,11 @@ func TestNoticeDeadline(t *testing.T) {
 	}
 }
 
-// doctor checks locally: it never runs the desktop tool and never sends a request.
+// fix is the next step of a refusal whose fix is the config.
+const fix = "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"
+
+// doctor checks locally: it never runs the desktop tool and never sends a request, and each
+// refusal carries exactly one next step.
 func TestDoctorRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, platform, config, tok string
@@ -280,22 +287,25 @@ func TestDoctorRefusals(t *testing.T) {
 		tool, link, fifo            bool
 		refuse                      string
 	}{
-		{name: "no channel refused", config: `{}`, refuse: "notify sets neither desktop: true nor ntfy"},
+		{name: "no channel refused", config: `{}`, refuse: "notify sets neither desktop: true nor ntfy: <topic URL>" + fix},
 		{name: "desktop allowed", config: `{"desktop":true}`, tool: true},
-		{name: "missing osascript refused", config: `{"desktop":true}`, refuse: "/usr/bin/osascript: executable file not found"},
-		{name: "missing notify-send refused", platform: "linux", config: `{"desktop":true}`, refuse: "notify-send: executable file not found"},
+		{name: "missing osascript refused", config: `{"desktop":true}`, refuse: "exec: /usr/bin/osascript: executable file not found in $PATH" + fix},
+		{name: "missing notify-send refused", platform: "linux", config: `{"desktop":true}`, refuse: "exec: notify-send: executable file not found in $PATH" + fix},
 		{name: "notify-send allowed", platform: "linux", config: `{"desktop":true}`, tool: true},
-		{name: "token over http refused", config: `{"ntfy":"http://n.example/t"}`, tok: "tk", refuse: "only to an https topic URL"},
+		{name: "token over http refused", config: `{"ntfy":"http://n.example/t"}`, tok: "tk", refuse: "ntfy sends the token only to an https topic URL" + fix},
 		{name: "token over https allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
-		{name: "non-http URL refused", config: `{"ntfy":"file:///etc/passwd"}`, refuse: "not an http or https topic URL"},
+		{name: "non-http URL refused", config: `{"ntfy":"file:///etc/passwd"}`, refuse: "ntfy is not an http or https topic URL" + fix},
 		{name: "http URL without token allowed", config: `{"ntfy":"http://n.example/t"}`},
-		{name: "group-readable token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640, refuse: "is mode 0640; run chmod 600"},
+		{name: "group-readable token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640, refuse: "{tok} is mode 0640; run chmod 600 {tok}"},
+		{name: "unreadable token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o200, refuse: "open {tok}: permission denied; make it a regular file readable only by you"},
 		{name: "owner-only token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o600},
-		{name: "symlinked token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
-		{name: "fifo token refused", config: `{"ntfy":"https://n.example/t"}`, fifo: true, refuse: "ntfy-token is not a regular file"},
+		{name: "symlinked token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", link: true, refuse: "{tok} is a symbolic link, not a regular file; replace it with a regular file"},
+		{name: "fifo token refused", config: `{"ntfy":"https://n.example/t"}`, fifo: true, refuse: "{tok} is not a regular file; replace it with a regular file"},
 		{name: "regular token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
-		{name: "token over 4096 bytes refused", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4097), refuse: "ntfy-token is over 4096 bytes; put only the token in it"},
+		{name: "token over 4096 bytes refused", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4097), refuse: "{tok} is over 4096 bytes; put only the token in it"},
 		{name: "token of 4096 bytes allowed", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4096)},
+		{name: "each failed channel names its own next step", config: `{"desktop":true,"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640,
+			refuse: "exec: /usr/bin/osascript: executable file not found in $PATH" + fix + "\n{tok} is mode 0640; run chmod 600 {tok}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, cmp.Or(tc.platform, "darwin"), tc.tool)
@@ -313,9 +323,10 @@ func TestDoctorRefusals(t *testing.T) {
 			out, err := hook(t, "doctor", tc.config)
 			want := `{"checks":["each configured channel is usable; nothing was sent"],"ok":true}`
 			if tc.refuse != "" {
-				want = tc.refuse
+				b, _ := json.Marshal(map[string]string{"refuse": strings.ReplaceAll(tc.refuse, "{tok}", filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify", "ntfy-token"))})
+				want = string(b)
 			}
-			if err != nil || !strings.Contains(out, want) || (tc.refuse != "") != strings.HasPrefix(out, `{"refuse":`) {
+			if err != nil || out != want {
 				t.Fatalf("out %q err %v, want %q", out, err, want)
 			}
 			if len(f.argv) != 0 || len(f.reqs) != 0 {

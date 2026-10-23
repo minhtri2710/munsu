@@ -91,9 +91,12 @@ func (a *app) open() error {
 		return err
 	}
 	c, err := store.LoadConfig(h)
-	if errors.Is(err, store.ErrBadConfig) {
+	switch {
+	case errors.Is(err, store.ErrNextStep):
+		return err
+	case errors.Is(err, store.ErrBadConfig):
 		return fmt.Errorf("%w; fix it with munsu config edit --editor, then run munsu check", err)
-	} else if err != nil {
+	case err != nil:
 		return fmt.Errorf("%w; make it a readable file, then run munsu check", err)
 	}
 	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },

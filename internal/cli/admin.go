@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
@@ -276,12 +277,12 @@ func (a *app) pluginCmd() *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			n := plugin.Strip(as[0])
 			if err := f(a.e.Plugins, as[0], project); err != nil {
-				again := "munsu plugin enable " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]
+				again := "munsu plugin " + use + " " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]
 				switch {
-				case use != "enable":
+				case errors.Is(err, store.ErrNextStep):
 				case errors.Is(err, plugin.ErrNotInstalled):
 					return fmt.Errorf("%w; install it there, then run %s", err, again)
-				case errors.Is(err, plugin.ErrBroken):
+				case errors.Is(err, plugin.ErrBroken), errors.Is(err, store.ErrUpdateConfig):
 					return fmt.Errorf("%w; fix it, then run %s", err, again)
 				}
 				return err

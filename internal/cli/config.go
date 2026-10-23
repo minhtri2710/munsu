@@ -118,10 +118,9 @@ func (a *app) configForm(project string) error {
 		return nil
 	}
 	// The watcher may have written config.yaml during the form, such as a quarantine.
-	var refused error
 	changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
-		if refused = c.HasProject(project); refused != nil {
-			return refused
+		if err := c.HasProject(project); err != nil {
+			return err
 		}
 		k := get(c)
 		for i := range k {
@@ -137,17 +136,18 @@ func (a *app) configForm(project string) error {
 		if err != nil {
 			return err
 		}
-		refused = a.passesCheck(after, "fix them, then run munsu config edit again")
-		return refused
+		return a.passesCheck(after, "fix them, then run munsu config edit again")
 	})
-	if err != nil && err != refused {
+	if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
 		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
 	}
 	if err != nil {
 		return err
 	}
 	for _, p := range plugins {
-		if err := a.e.Plugins.Enable(p, project); err != nil {
+		if err := a.e.Plugins.Enable(p, project); errors.Is(err, store.ErrNextStep) {
+			return err
+		} else if err != nil {
 			return fmt.Errorf("%w; fix it, then run munsu plugin enable %s%s", err, p, map[bool]string{true: " --project " + project}[project != ""])
 		}
 	}

@@ -198,6 +198,11 @@ func TestInitPrompting(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
+			repo := t.TempDir()
+			if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
+				t.Fatalf("%s %v", out, err)
+			}
+			t.Chdir(repo)
 			if c.in != nil {
 				r.a.in, r.a.prompt, r.a.accessible = c.in, true, true
 			} else {

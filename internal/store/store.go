@@ -199,18 +199,27 @@ func LoadConfig(h Home) (*Config, error) {
 // ErrBadConfig matches a config.yaml that was read but does not decode or holds a bad value.
 var ErrBadConfig = errors.New("config.yaml does not decode or holds a bad value")
 
-type badConfig struct{ error }
+// ErrNextStep matches an error whose message already ends in its one next step, so a caller
+// adds none.
+var ErrNextStep = errors.New("the error names its next step")
 
-func (badConfig) Is(target error) bool { return target == ErrBadConfig }
+type badConfig struct {
+	error
+	next bool
+}
+
+func (e badConfig) Is(target error) bool {
+	return target == ErrBadConfig || e.next && target == ErrNextStep
+}
 
 // ParseConfig decodes data as the content of h's config.yaml.
 func ParseConfig(h Home, data []byte) (*Config, error) {
 	c := &Config{}
 	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
-		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), err)}
+		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), err), false}
 	}
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
-		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad)}
+		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad), true}
 	}
 	if c.MaxTasks == 0 {
 		c.MaxTasks = 16
@@ -243,31 +252,44 @@ func LockConfig(h Home) (*Lock, error) {
 	return &Lock{fds: []*os.File{f}}, nil
 }
 
+// ErrUpdateConfig matches an UpdateConfig failure to lock, read, decode or write config.yaml;
+// a change error does not match.
+var ErrUpdateConfig = errors.New("config.yaml not updated")
+
+type updateConfig struct{ error }
+
+func (updateConfig) Is(target error) bool { return target == ErrUpdateConfig }
+
+func (e updateConfig) Unwrap() error { return e.error }
+
 // UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes the
 // result when it differs. A change error writes nothing and is returned as is.
 func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
 	l, err := LockConfig(h)
 	if err != nil {
-		return false, err
+		return false, updateConfig{err}
 	}
 	defer l.Unlock()
 	c, err := LoadConfig(h)
-	if err != nil {
-		return false, err
+	var before []byte
+	if err == nil {
+		before, err = yaml.Marshal(c)
 	}
-	before, err := yaml.Marshal(c)
 	if err != nil {
-		return false, err
+		return false, updateConfig{err}
 	}
 	if err := change(c); err != nil {
 		return false, err
 	}
 	after, err := yaml.Marshal(c)
-	if err != nil || bytes.Equal(before, after) {
-		return false, err
+	if err == nil && bytes.Equal(before, after) {
+		return false, nil
 	}
-	if err := WriteFile(h.Path("config.yaml"), after, 0o600); err != nil {
-		return false, err
+	if err == nil {
+		err = WriteFile(h.Path("config.yaml"), after, 0o600)
+	}
+	if err != nil {
+		return false, updateConfig{err}
 	}
 	return true, nil
 }
