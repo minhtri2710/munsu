@@ -387,7 +387,8 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 }
 
 // TestUpdateConfig: UpdateConfig writes config.yaml only for a change that loads, succeeds and
-// differs, and a config.yaml that does not decode is kept.
+// differs, and a config.yaml that does not decode is kept. Only its own failure matches
+// ErrUpdateConfig, never a change error.
 func TestUpdateConfig(t *testing.T) {
 	refused := errors.New("refused")
 	for _, tc := range []struct {
@@ -406,7 +407,7 @@ func TestUpdateConfig(t *testing.T) {
 			os.WriteFile(h.Path("config.yaml"), []byte(tc.yaml), 0o600)
 			changed, err := UpdateConfig(h, tc.change)
 			got, _ := os.ReadFile(h.Path("config.yaml"))
-			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || !strings.Contains(string(got), tc.want) || changed != (string(got) != tc.yaml) {
+			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdateConfig) != (tc.err == ErrBadConfig) || !strings.Contains(string(got), tc.want) || changed != (string(got) != tc.yaml) {
 				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
 			}
 		})

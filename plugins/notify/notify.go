@@ -79,7 +79,7 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 	argv, req, err := channels(c.Config, c.Context.Project+" · "+about, "notice "+c.Context.Key+"; run munsu inbox", slices.Contains(needsYou, c.Context.Kind))
 	if args[1] == "doctor" {
 		if err != nil {
-			return json.NewEncoder(out).Encode(map[string]any{"refuse": err.Error() + "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"})
+			return json.NewEncoder(out).Encode(map[string]any{"refuse": refusal(err)})
 		}
 		checks := []string{"each configured channel is usable; nothing was sent"}
 		if c.Config.Mute {
@@ -106,6 +106,25 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 		return err
 	}
 	return json.NewEncoder(out).Encode(map[string]any{"ok": true})
+}
+
+// ownFix is a refusal that names its own next step.
+type ownFix struct{ error }
+
+// refusal gives each failed check, one per line, exactly one next step: its own, or else
+// the config.
+func refusal(err error) string {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var lines []string
+		for _, e := range j.Unwrap() {
+			lines = append(lines, refusal(e))
+		}
+		return strings.Join(lines, "\n")
+	}
+	if errors.As(err, new(ownFix)) {
+		return err.Error()
+	}
+	return err.Error() + "; set projects.<project>.plugin_keys.notify in ~/.munsu/config.yaml, then run munsu plugin doctor notify"
 }
 
 // channels checks the config without sending anything, and returns the desktop argv and the
@@ -154,26 +173,31 @@ func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 		return nil, err
 	}
 	path := filepath.Join(home, ".munsu", "secrets", "notify", "ntfy-token")
+	unreadable := func(err error) error {
+		return ownFix{fmt.Errorf("%w; make it a regular file readable only by you", err)}
+	}
 	var tok string
 	if f, err := store.OpenNoFollow(path); err == nil {
 		defer f.Close()
 		fi, err := f.Stat()
 		if err != nil {
-			return nil, err
+			return nil, unreadable(err)
 		}
 		if fi.Mode().Perm()&0o077 != 0 {
-			return nil, fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)
+			return nil, ownFix{fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)}
 		}
 		data, err := io.ReadAll(io.LimitReader(f, 4097))
 		if err != nil {
-			return nil, err
+			return nil, unreadable(err)
 		}
 		if len(data) > 4096 {
-			return nil, fmt.Errorf("%s is over 4096 bytes; put only the token in it", path)
+			return nil, ownFix{fmt.Errorf("%s is over 4096 bytes; put only the token in it", path)}
 		}
 		tok = strings.TrimSpace(string(data))
+	} else if errors.Is(err, store.ErrNotRegular) {
+		return nil, ownFix{err}
 	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, err
+		return nil, unreadable(err)
 	}
 	if tok != "" && u.Scheme != "https" {
 		return nil, errors.New("ntfy sends the token only to an https topic URL")

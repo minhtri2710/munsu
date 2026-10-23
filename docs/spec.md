@@ -1182,7 +1182,8 @@ seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`
 print the YAML highlighted on a TTY, and otherwise one JSON object with the YAML's keys.
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
-`doctor` hook.
+`doctor` hook. It exits non-zero when a plugin's doctor fails, times out or is quarantined
+(words: §12, "Trả mã khác 0 khi lỗi (Recommended)").
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -1299,6 +1300,8 @@ Core:
   already in the composed env included (`plugins/fence-darwin.md`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Giới hạn 4 KiB (Recommended)"`:
   the `notify` plugin refusing a token file over 4096 bytes (`plugins/notify.md`).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Trả mã khác 0 khi lỗi (Recommended)"`:
+  `plugin doctor` exits non-zero when a plugin's doctor fails or is stuck (§10).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

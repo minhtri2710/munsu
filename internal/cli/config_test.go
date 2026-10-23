@@ -2,6 +2,9 @@ package cli
 
 import (
 	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -48,7 +51,7 @@ func TestConfigRefusals(t *testing.T) {
 			"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content; fix it with munsu config edit --editor, then run munsu check", "", "", ""},
 		{"editor fixes a config that does not parse", "projects: [\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", "", ""},
 		{"form with a negative max_load", "max_load: -1\n", "", "", nil, nil,
-			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it; fix it with munsu config edit --editor, then run munsu check\"", "", "", ""},
+			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it\"", "", "", ""},
 		{"form with config.yaml a directory", "", "", "", map[string]string{"config.yaml/x": ""}, nil,
 			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu check\"", "", "", ""},
 		{"editor with config.yaml a directory", "", "", "max_tasks: 3\n", map[string]string{"config.yaml/x": ""}, []string{"--editor"},
@@ -129,6 +132,58 @@ func TestFormKeepsConcurrentWrite(t *testing.T) {
 		if got, _ := os.ReadFile(cfg); code != 0 || !strings.Contains(string(got), "quarantine: exec changed") || !strings.Contains(string(got), "host: tmux") {
 			t.Errorf("%v: exit %d\n%s%s", args, code, got, r.err.String())
 		}
+	}
+}
+
+// TestRacedConfigNextStep: a config.yaml written while the config edit or init form is open,
+// or after plugin enable or disable opened it, refuses with one next step: its own when it
+// names one, else the command's.
+func TestRacedConfigNextStep(t *testing.T) {
+	const bad, nan = "$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content",
+		"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"
+	for _, c := range []struct {
+		args          []string
+		during, error string
+	}{
+		{[]string{"config", "edit"}, "projects: [\n", bad + "; config.yaml is unchanged; fix that, then run munsu config edit again"},
+		{[]string{"config", "edit"}, "max_load: -1\n", nan},
+		{[]string{"init"}, "projects: [\n", bad + "; fix that, then run munsu init again"},
+		{[]string{"init"}, "max_load: -1\n", nan},
+		{[]string{"enable", "p1"}, "projects: [\n", bad + "; fix it, then run munsu plugin enable p1"},
+		{[]string{"enable", "p1"}, "max_load: -1\n", nan},
+		{[]string{"enable", "p1"}, "max_tasks: 3\n", ""},
+		{[]string{"disable", "p1"}, "projects: [\n", bad + "; fix it, then run munsu plugin disable p1"},
+		{[]string{"disable", "p1"}, "max_tasks: 3\n", ""},
+	} {
+		t.Run(strings.Join(c.args, " ")+" "+c.during, func(t *testing.T) {
+			r := newRig(t, false)
+			t.Chdir(t.TempDir())
+			r.plugin(t)
+			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			during := func() { write(t, cfg, []byte(c.during)) }
+			var err error
+			if c.args[0] == "config" || c.args[0] == "init" {
+				// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
+				r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader("2\n1\n6\n")), during}, true, true
+				r.run(c.args...)
+				var out struct{ Error string }
+				json.Unmarshal(r.err.Bytes(), &out)
+				err = errors.New(out.Error)
+			} else {
+				if err := r.a.open(); err != nil {
+					t.Fatal(err)
+				}
+				during()
+				cmd := r.a.pluginCmd()
+				cmd.SetArgs(c.args)
+				cmd.SetOut(io.Discard)
+				cmd.SilenceErrors, cmd.SilenceUsage = true, true
+				err = cmd.Execute()
+			}
+			if got := strings.ReplaceAll(fmt.Sprint(err), r.home, "$HOME"); got != cmp.Or(c.error, "<nil>") {
+				t.Errorf("error %q, want %q", got, c.error)
+			}
+		})
 	}
 }
 

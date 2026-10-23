@@ -22,10 +22,47 @@ func TestDoctorStuckState(t *testing.T) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}
 		code := r.run("doctor")
-		stuck := strings.Contains(r.out.String(), `"next": "munsu start fix.login"`) && strings.Contains(r.err.String(), "doctor found 1 stuck states")
+		stuck := strings.Contains(r.out.String(), `"next": "munsu start fix.login"`) && strings.Contains(r.err.String(), "doctor found 1 stuck state;")
 		if (code != 0) == watcher || stuck == watcher {
 			t.Errorf("watcher %v: exit %d\n%s%s", watcher, code, r.out.String(), r.err.String())
 		}
+	}
+}
+
+// TestPluginDoctorExit: plugin doctor exits non-zero when a plugin's doctor fails, in JSON
+// and on a TTY, and zero when every check passes.
+func TestPluginDoctorExit(t *testing.T) {
+	const one = "plugin doctor found 1 failed check; fix it, then run munsu plugin doctor"
+	for _, c := range []struct {
+		name, reply string
+		tty         bool
+		projects    int
+		code        int
+		row, error  string
+	}{
+		{"failing doctor in JSON", `{"refuse": "token missing"}`, false, 0, 1, `"ok": false`, one},
+		{"failing doctor on a TTY", `{"refuse": "token missing"}`, true, 0, 1, "FAIL", one},
+		{"failing doctor in two projects", `{"refuse": "token missing"}`, false, 2, 1, `"ok": false`,
+			"plugin doctor found 2 failed checks; fix them, then run munsu plugin doctor"},
+		{"passing doctor", `{"ok": true}`, false, 0, 0, `"ok": true`, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			cfg := store.Config{Projects: map[string]store.Project{}}
+			for i := range c.projects {
+				cfg.Projects["app"+strconv.Itoa(i)] = store.Project{Path: "/src/app" + strconv.Itoa(i)}
+			}
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
+			r.plugin(t)
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\necho '"+c.reply+"'\n"))
+			if code := r.run("plugin", "enable", "p1"); code != 0 {
+				t.Fatalf("enable: %s", r.err.String())
+			}
+			code := r.run("plugin", "doctor")
+			if code != c.code || !strings.Contains(r.err.String(), c.error) || c.error == "" && r.err.Len() > 0 || !strings.Contains(r.out.String(), c.row) {
+				t.Errorf("exit %d, want %d\n%s%s", code, c.code, r.out.String(), r.err.String())
+			}
+		})
 	}
 }
 

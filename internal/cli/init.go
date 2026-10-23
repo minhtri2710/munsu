@@ -97,6 +97,9 @@ func (a *app) initCmd() *cobra.Command {
 				now = *c
 				return nil
 			})
+			if errors.Is(err, store.ErrNextStep) {
+				return err
+			}
 			if err != nil {
 				return fmt.Errorf("%w; fix that, then run munsu init again", err)
 			}
@@ -105,7 +108,9 @@ func (a *app) initCmd() *cobra.Command {
 				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
 					continue
 				}
-				if err := a.e.Plugins.Enable(p, ""); err != nil {
+				if err := a.e.Plugins.Enable(p, ""); errors.Is(err, store.ErrNextStep) {
+					return err
+				} else if err != nil {
 					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
 				}
 				changed = true
@@ -213,11 +218,24 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
 		notes = append(notes, unconfinedLine)
 	}
+	failed := 0
+	for _, ch := range cs {
+		if !ch.OK {
+			failed++
+		}
+	}
+	if pluginsOnly && failed > 0 {
+		s, them := "s", "them"
+		if failed == 1 {
+			s, them = "", "it"
+		}
+		refusal = fmt.Errorf("plugin doctor found %d failed check%s; fix %s, then run munsu plugin doctor%s", failed, s, them, map[bool]string{true: " " + plugin.Strip(only)}[only != ""])
+	}
 	fs := []task.Finding{}
 	if !pluginsOnly {
 		found, err := task.Diagnose(a.e)
 		if len(found) > 0 {
-			fs, err = found, fmt.Errorf("doctor found %d stuck states; run the next command of each", len(found))
+			fs, err = found, fmt.Errorf("doctor found %d stuck state%s; run the next command of each", len(found), map[bool]string{true: "s"}[len(found) != 1])
 		}
 		refusal = cmp.Or(refusal, err)
 	}
@@ -234,12 +252,10 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			fmt.Fprintln(w, dim.Render("no plugins enabled"))
 		default:
 			t := plainTable("", "CHECK", "DETAIL", "FIX")
-			failed := 0
 			for _, ch := range cs {
 				if ch.OK {
 					t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
 				} else {
-					failed++
 					t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
 				}
 			}
