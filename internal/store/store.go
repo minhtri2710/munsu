@@ -196,14 +196,21 @@ func LoadConfig(h Home) (*Config, error) {
 	return ParseConfig(h, data)
 }
 
+// ErrBadConfig matches a config.yaml that was read but does not decode or holds a bad value.
+var ErrBadConfig = errors.New("config.yaml does not decode or holds a bad value")
+
+type badConfig struct{ error }
+
+func (badConfig) Is(target error) bool { return target == ErrBadConfig }
+
 // ParseConfig decodes data as the content of h's config.yaml.
 func ParseConfig(h Home, data []byte) (*Config, error) {
 	c := &Config{}
 	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
-		return nil, fmt.Errorf("%s: %w", h.Path("config.yaml"), err)
+		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), err)}
 	}
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
-		return nil, fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad)
+		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad)}
 	}
 	if c.MaxTasks == 0 {
 		c.MaxTasks = 16

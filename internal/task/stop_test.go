@@ -369,7 +369,7 @@ func TestSpawnContainment(t *testing.T) {
 			git(f.t, f.primary, "worktree", "add", "-q", "--detach", other)
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(f.primary, ".git", "worktrees", "other")+"\n"), 0o644)
 			return Restart(f.e, "t1", "soldier-1", false, "")
-		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names \"OUTDIR/other/.git\", not HOME/trees/t1/soldier-1/.git"},
+		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
 		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
 			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
 			f.treePlugin(f.e.Home.Path("trees", "t1", "elsewhere"))
@@ -420,7 +420,12 @@ func TestSpawnContainment(t *testing.T) {
 			git(t, f.primary, "branch", "feature")
 			feature := git(t, f.primary, "rev-parse", "feature")
 			err := tc.run(f, out)
-			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUTDIR", filepath.Dir(out), "OUT", out).Replace(tc.err))
+			// A "*" in a wanted error stands for text git config can change.
+			pre, suf, wild := strings.Cut(strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err), "*")
+			want(t, err, pre)
+			if wild {
+				want(t, err, suf)
+			}
 			if _, err := os.Lstat(lock); err != nil {
 				t.Fatalf("lock outside the trees dir removed: %v", err)
 			}

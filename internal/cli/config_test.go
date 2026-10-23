@@ -39,6 +39,8 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor fixes a config that does not parse", "projects: [\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3"},
 		{"form with a negative max_load", "max_load: -1\n", "", "", nil, nil,
 			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it; fix it with munsu config edit --editor, then run munsu check\"", ""},
+		{"form with config.yaml a directory", "", "", "", map[string]string{"config.yaml/x": ""}, nil,
+			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu check\"", ""},
 		{"editor fixes a negative max_load", "max_load: -1\n", "", "max_load: 2\n", nil, []string{"--editor"}, "", "max_load: 2"},
 		{"editor unset", "", "", "", nil, []string{"--editor"},
 			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit", ""},
@@ -49,7 +51,9 @@ func TestConfigRefusals(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
-			write(t, cfg, []byte(c.config))
+			if c.config != "" {
+				write(t, cfg, []byte(c.config))
+			}
 			for f, body := range c.files {
 				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
 			}
