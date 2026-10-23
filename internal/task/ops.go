@@ -141,17 +141,25 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 // manifests. It runs no harness, host or plugin (§10 check).
 func CheckFiles(h store.Home) (errs, warns []string) {
 	c, err := store.LoadConfig(h)
-	return checkFiles(h, c, err)
+	return checkFiles(h, c, err, nil)
 }
 
 // CheckConfig is CheckFiles with data as the content of config.yaml, so a config can be
 // validated before it is written.
 func CheckConfig(h store.Home, data []byte) (errs, warns []string) {
 	c, err := store.ParseConfig(h, data)
-	return checkFiles(h, c, err)
+	return checkFiles(h, c, err, nil)
 }
 
-func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string) {
+// CheckLayout is CheckFiles with data as the content of the user layout name, so a layout can
+// be validated before it is written.
+func CheckLayout(h store.Home, name string, data []byte) (errs, warns []string) {
+	c, err := store.LoadConfig(h)
+	return checkFiles(h, c, err, map[string][]byte{name: data})
+}
+
+// checkFiles checks the home, reading each user layout in over from there instead of its file.
+func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byte) (errs, warns []string) {
 	bad := func(at string, err error) {
 		for _, l := range strings.Split(err.Error(), "\n") {
 			errs = append(errs, at+": "+l)
@@ -176,10 +184,22 @@ func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string
 	}
 	e, ldir, hdir := Env{Home: h, Config: c}, h.Path("layouts"), h.Path("harnesses")
 	roles, harnesses := map[string]bool{}, map[string]bool{}
-	for _, n := range layout.List(ldir) {
+	names := layout.List(ldir)
+	for n := range over {
+		if !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	for _, n := range names {
 		path := filepath.Join(ldir, n+".yaml")
 		_, uerr := os.Lstat(path)
 		l, err := layout.Load(n, ldir)
+		if data, ok := over[n]; ok {
+			uerr = nil
+			if l, err = layout.Parse(data); err != nil {
+				l, err = nil, fmt.Errorf("layout %s: %w", n, err)
+			}
+		}
 		if err == nil && uerr == nil {
 			err = l.Validate(facts{e})
 		}
@@ -224,6 +244,28 @@ func checkFiles(h store.Home, c *store.Config, cerr error) (errs, warns []string
 				warns = append(warns, fmt.Sprintf("%s: no layout has role %s", at, r))
 			}
 		}
+	}
+	checkRoles := func(key string, rs map[string]store.Role) {
+		for _, rn := range slices.Sorted(maps.Keys(rs)) {
+			r, at := rs[rn], fmt.Sprintf("%s: %s.%s", h.Path("config.yaml"), key, rn)
+			for _, hn := range r.Harness {
+				if _, err := harness.Load(hn, hdir); err != nil {
+					bad(at, err)
+				}
+			}
+			for _, o := range [][2]string{{"model", r.Model}, {"effort", r.Effort}} {
+				if o[1] != "" && !layout.TokenRE.MatchString(o[1]) {
+					bad(at, fmt.Errorf("%s %q must match %s", o[0], o[1], layout.TokenRE))
+				}
+			}
+			if !roles[rn] {
+				warns = append(warns, fmt.Sprintf("%s: no layout has role %s", at, rn))
+			}
+		}
+	}
+	checkRoles("defaults.roles", c.Defaults.Roles)
+	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
+		checkRoles("projects."+p+".roles", c.Projects[p].Roles)
 	}
 	ps := plugin.Open(h, c).List()
 	for _, s := range ps {

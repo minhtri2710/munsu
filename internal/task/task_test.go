@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -105,6 +106,9 @@ type fixture struct {
 	project string
 	execs   map[string]execCall
 	warns   []string
+	// harness and pick are start --harness and the TTY pick of TestStartRefusals' starts.
+	harness string
+	pick    func([]string) (string, error)
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -162,7 +166,7 @@ func newFixture(t *testing.T) *fixture {
 
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\"}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict, args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict, args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
@@ -178,7 +182,7 @@ func newFixture(t *testing.T) *fixture {
 			return nil, pane.NotInstalled(name)
 		}
 		return f.host, nil
-	}, Warn: func(s string) { f.warns = append(f.warns, s) }}
+	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }}
 	boot := time.Now()
 	probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
 	execve = func(bin string, argv, env []string) error {
@@ -195,6 +199,11 @@ func newFixture(t *testing.T) *fixture {
 }
 
 var realExec = execve
+
+// leadless drops the harness from duo's roles, so they run the lead's.
+func (f *fixture) leadless() {
+	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.ReplaceAll(duo, "harness: fake, ", "")), 0o600)
+}
 
 func (f *fixture) start(id string) (*Task, error) {
 	return Start(f.e, StartOpts{ID: id, Brief: "do it", Project: f.project})
@@ -330,7 +339,32 @@ func TestStartRefusals(t *testing.T) {
 		{"harness at min_version", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
 		}, "t1", ""},
-		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for clone at level off; run munsu harness verify fake"},
+		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for clone at level off with args e3b0c44298fc; run munsu harness verify fake --layout duo --project p"},
+		{"role args with no live pass", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
+		}, "t1", "role reviewer: fake has no live pass for clone at level off with args " + harness.ArgsKey([]string{"--x"}) + "; run munsu harness verify fake --layout duo --project p"},
+		{"role args with a live pass", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
+			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: "+harness.ArgsKey([]string{"--x"})+"}\n"...), 0o600)
+		}, "t1", ""},
+		{"no lead harness and no terminal", func(f *fixture) { f.leadless() }, "t1",
+			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
+		{"lead harness from an ancestor process", func(f *fixture) {
+			f.leadless()
+			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
+		}, "t1", ""},
+		{"--harness names no adapter", func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
+		{"--harness names an adapter", func(f *fixture) { f.harness = "fake" }, "t1", ""},
+		{"pick with no live pass", func(f *fixture) {
+			f.leadless()
+			f.pick = func(c []string) (string, error) { return c[0], nil }
+			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+		}, "t1", "no installed adapter has a live pass; run munsu harness verify <name>"},
+		{"pick among live passes", func(f *fixture) {
+			f.leadless()
+			f.pick = func(c []string) (string, error) { return c[0], nil }
+		}, "t1", ""},
 		{"role model on a harness with no model key", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
 		}, "t1", "role soldier: harness fake has no model key"},
@@ -373,7 +407,7 @@ func TestStartRefusals(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {
 				f := newFixture(t)
 				tc.setup(f)
-				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry})
+				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Pick: f.pick})
 				// start hooks run on creation only, so a dry run never meets their refusal.
 				wantErr := tc.err
 				if dry && tc.name == "start hook refuses" {
@@ -953,7 +987,7 @@ func TestReviewCloneWriter(t *testing.T) {
 
 func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\"}\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
 	f.mustStart("t1")
 	if !strings.Contains(strings.Join(f.warns, "\n"), "fake 1.0 has no live pass; it passed at another version") {
 		t.Fatalf("warnings %q", f.warns)
@@ -993,7 +1027,7 @@ func TestResumeKeepsParent(t *testing.T) {
 func TestHarnessCycles(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\"}\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
 	if _, err := Review(f.e, "t1", false); err != nil {
@@ -1003,6 +1037,65 @@ func TestHarnessCycles(t *testing.T) {
 		if s, _ := tk.seat(seat); s.Harness != h {
 			t.Errorf("%s harness %s, want %s", seat, s.Harness, h)
 		}
+	}
+}
+
+// TestLeadResolution: a role's harness is the first of the layout's, the project's roles', the
+// defaults' roles', start --harness, the requesting seat's, an ancestor process's and the
+// Human's pick, and layout.yaml records it. Each row sets its source and every later one.
+func TestLeadResolution(t *testing.T) {
+	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
+	sources := []struct {
+		name string
+		set  func(f *fixture, o *StartOpts, h string)
+	}{
+		{"layout", func(f *fixture, _ *StartOpts, h string) {
+			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(strings.Replace(one, "{count", "{harness: "+h+", count", 1)), 0o600)
+		}},
+		{"project roles", func(f *fixture, _ *StartOpts, h string) {
+			p := f.e.Config.Projects["p"]
+			p.Roles = map[string]store.Role{"captain": {Harness: store.Names{h}}}
+			f.e.Config.Projects["p"] = p
+		}},
+		{"defaults roles", func(f *fixture, _ *StartOpts, h string) {
+			f.e.Config.Defaults.Roles = map[string]store.Role{"captain": {Harness: store.Names{h}}}
+		}},
+		{"--harness", func(_ *fixture, o *StartOpts, h string) { o.Harness = h }},
+		{"requesting seat", func(_ *fixture, o *StartOpts, h string) { o.seatHarness = h }},
+		{"ancestor process", func(f *fixture, _ *StartOpts, h string) {
+			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
+		}},
+		{"pick", func(_ *fixture, o *StartOpts, h string) {
+			o.Pick = func(c []string) (string, error) {
+				return h, map[bool]error{false: fmt.Errorf("%s not in %v", h, c)}[slices.Contains(c, h)]
+			}
+		}},
+	}
+	for i, src := range sources {
+		t.Run(src.name, func(t *testing.T) {
+			f := newFixture(t)
+			rows := "rows:\n"
+			for n := range sources {
+				h := fmt.Sprintf("h%d", n)
+				os.WriteFile(f.e.Home.Path("harnesses", h+".yaml"), []byte(strings.NewReplacer("name: fake", "name: "+h, "fakeagent", h+"agent").Replace(fakeHarness)), 0o600)
+				os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", h+"agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+				rows += "- {harness: " + h + ", version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"
+			}
+			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(rows), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(one), 0o600)
+			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
+			for n := i; n < len(sources); n++ {
+				sources[n].set(f, &o, fmt.Sprintf("h%d", n))
+			}
+			if _, err := Start(f.e, o); err != nil {
+				t.Fatal(err)
+			}
+			tk, _ := Load(f.e, "t1")
+			s, _ := tk.seat("captain-1")
+			if h := fmt.Sprintf("h%d", i); !slices.Equal(tk.Layout.Roles["captain"].Harness, []string{h}) || s.Harness != h {
+				t.Fatalf("layout.yaml harness %v, seat harness %s; want %s", tk.Layout.Roles["captain"].Harness, s.Harness, h)
+			}
+		})
 	}
 }
 
@@ -1054,7 +1147,7 @@ council: {mode: synthesis}
 func TestCouncilStart(t *testing.T) {
 	both := map[string]string{"advisor": "off", "chair": "off"}
 	onWorktree := strings.Replace(board, "access: read,", "access: read, worktree: git-worktree,", 1)
-	worktreeOnly := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\"}\n"
+	worktreeOnly := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"
 	for _, tc := range []struct {
 		name             string
 		roles            map[string]string
@@ -1063,7 +1156,7 @@ func TestCouncilStart(t *testing.T) {
 	}{
 		{"advisor without opt-in", map[string]string{"chair": "off"}, board, "", "reader role advisor would run unfenced with full credentials; opt in with fence_roles: {advisor: off} for project p"},
 		{"chair without opt-in", map[string]string{"advisor": "off"}, board, "", "reader role chair would run unfenced with full credentials; opt in with fence_roles: {chair: off} for project p"},
-		{"chair without a live pass", both, onWorktree, worktreeOnly, "role chair: fake has no live pass for clone at level off; run munsu harness verify fake"},
+		{"chair without a live pass", both, onWorktree, worktreeOnly, "role chair: fake has no live pass for clone at level off with args e3b0c44298fc; run munsu harness verify fake --layout board --project p"},
 		{"chair with a live pass", both, onWorktree, "", ""},
 		{"advisors and chair opted in", both, board, "", ""},
 	} {

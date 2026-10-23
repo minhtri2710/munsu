@@ -1,19 +1,35 @@
 package harness
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
+	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // VerifiedRow is one live pass (§5 verified.yaml).
 type VerifiedRow struct {
-	Harness, Version, Provider, Level, Date string
+	Harness, Version, Provider, Level, Args, Date string
 }
+
+// Key is what a live pass covers besides harness and version: the role's worktree provider,
+// its isolation level and its args fingerprint.
+type Key struct{ Provider, Level, Args string }
+
+// ArgsKey is a role's args fingerprint: the first 12 hex digits of the sha256 of its args,
+// NUL-joined.
+func ArgsKey(args []string) string {
+	sum := sha256.Sum256([]byte(strings.Join(args, "\x00")))
+	return hex.EncodeToString(sum[:])[:12]
+}
+
+func (r VerifiedRow) key() Key { return Key{r.Provider, r.Level, r.Args} }
 
 type Verified struct{ Rows []VerifiedRow }
 
@@ -29,11 +45,11 @@ func LoadVerified(h store.Home) (*Verified, error) {
 	return v, nil
 }
 
-// Pass reports a pass for exactly this version, provider and level, and otherwise
-// whether one exists at another version.
-func (v *Verified) Pass(name, version, provider, level string) (ok, otherVersion bool) {
+// Pass reports a pass for exactly this version and key, and otherwise whether one exists at
+// another version.
+func (v *Verified) Pass(name, version string, k Key) (ok, otherVersion bool) {
 	for _, r := range v.Rows {
-		if r.Harness == name && r.Provider == provider && r.Level == level {
+		if r.Harness == name && r.key() == k {
 			if r.Version == version {
 				return true, false
 			}
@@ -43,11 +59,11 @@ func (v *Verified) Pass(name, version, provider, level string) (ok, otherVersion
 	return false, otherVersion
 }
 
-// Record adds row, replacing an earlier pass with the same harness, version, provider and level.
+// Record adds row, replacing an earlier pass with the same harness, version and key.
 func (v *Verified) Record(h store.Home, row VerifiedRow) error {
 	rows := []VerifiedRow{row}
 	for _, r := range v.Rows {
-		if r.Harness != row.Harness || r.Version != row.Version || r.Provider != row.Provider || r.Level != row.Level {
+		if r.Harness != row.Harness || r.Version != row.Version || r.key() != row.key() {
 			rows = append(rows, r)
 		}
 	}

@@ -1,6 +1,6 @@
 name: scout
 roles:
-  scout: {harness: pi, count: 1, access: read, prompt: scout.md}
+  scout: {count: 1, access: read, prompt: scout.md}
 council: {mode: vote}
 limits: {max_seats: 1}
 watch: {silent_after: 20m, review_timeout: 45m}

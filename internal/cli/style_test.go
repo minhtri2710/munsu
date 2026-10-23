@@ -124,6 +124,7 @@ func TestStyleGolden(t *testing.T) {
 		{"start-brief", nil, []string{"start", "t2", "--brief", "/nonexistent"}},
 		{"init-plugin", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo", "--plugin", "nosuch"}},
 		{"editor-missing", func(t *testing.T, _ *rig) { t.Setenv("VISUAL", "nosuch-editor") }, []string{"config", "edit", "--editor"}},
+		{"layout-new", passes, []string{"layout", "new", "team"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -170,6 +171,12 @@ func noTasks(t *testing.T, r *rig) {
 	if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func passes(t *testing.T, r *rig) {
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
+		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
+		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"))
 }
 
 func initOnce(t *testing.T, r *rig) {

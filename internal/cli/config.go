@@ -10,11 +10,14 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -113,6 +116,20 @@ func (a *app) configView(path string) string {
 	for _, p := range c.Prompts {
 		defs = append(defs, row("prompt "+plugin.Strip(p.File), list(p.Roles), true))
 	}
+	roles := func(rs map[string]store.Role) (rows [][3]string) {
+		for _, n := range slices.Sorted(maps.Keys(rs)) {
+			r, v := rs[n], []string{list(rs[n].Harness)}
+			if r.Model != "" {
+				v = append(v, "model "+plugin.Strip(r.Model))
+			}
+			if r.Effort != "" {
+				v = append(v, "effort "+plugin.Strip(r.Effort))
+			}
+			rows = append(rows, row("role "+plugin.Strip(n), strings.Join(slices.DeleteFunc(v, func(s string) bool { return s == "" }), " · "), true))
+		}
+		return rows
+	}
+	defs = append(defs, roles(c.Defaults.Roles)...)
 	short := false
 	cells := []ui.Cell{a.panel("Defaults", defs, &short)}
 	var blocked []string
@@ -147,6 +164,7 @@ func (a *app) configView(path string) string {
 			}
 			rows = append(rows, row("fence roles", strings.Join(fr, ", "), true))
 		}
+		rows = append(rows, roles(pc.Roles)...)
 		if len(pc.CacheEnv) > 0 {
 			rows = append(rows, row("cache env", list(pc.CacheEnv), true))
 		}
@@ -230,7 +248,17 @@ func (a *app) configForm(project string) error {
 	if err := a.settingsForm(s); err != nil {
 		return err
 	}
-	if v == was && len(plugins) == 0 {
+	roles := func(c *store.Config) map[string]store.Role {
+		if project == "" {
+			return c.Defaults.Roles
+		}
+		return c.Projects[project].Roles
+	}
+	role, entry, err := a.roleForm(roles(c))
+	if err != nil {
+		return err
+	}
+	if v == was && len(plugins) == 0 && role == "" {
 		a.edited(false)
 		return nil
 	}
@@ -245,15 +273,35 @@ func (a *app) configForm(project string) error {
 				k[i] = v[i]
 			}
 		}
-		if k == get(c) {
+		if k == get(c) && role == "" {
 			return nil
 		}
 		set(c, k)
+		if role != "" {
+			rs := maps.Clone(roles(c))
+			delete(rs, role)
+			if entry.Harness != nil || entry.Model != "" || entry.Effort != "" {
+				if rs == nil {
+					rs = map[string]store.Role{}
+				}
+				rs[role] = entry
+			}
+			if len(rs) == 0 {
+				rs = nil
+			}
+			if project == "" {
+				c.Defaults.Roles = rs
+			} else {
+				pc := c.Projects[project]
+				pc.Roles = rs
+				c.Projects[project] = pc
+			}
+		}
 		after, err := yaml.Marshal(c)
 		if err != nil {
 			return err
 		}
-		return a.passesCheck(after, "fix them, then run munsu config edit again")
+		return a.passesCheck(a.e.Home.Path("config.yaml"), a.checkConfig, after, "fix them, then run munsu config edit again")
 	})
 	if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
 		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
@@ -272,16 +320,15 @@ func (a *app) configForm(project string) error {
 	return nil
 }
 
-// configEditor opens a temp copy of config.yaml in the Human's editor and writes it back only
-// if munsu check passes on it and config.yaml did not change meanwhile; a refused edit stays in
-// the copy. A config that does not parse skips the --project check.
+// configEditor opens config.yaml in the Human's editor through editFile. A config that does not
+// parse skips the --project check.
 func (a *app) configEditor(project string) error {
-	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
-	if len(argv) == 0 {
-		return errors.New("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit")
+	argv, err := editorArgv("munsu config edit")
+	if err != nil {
+		return err
 	}
 	path := a.e.Home.Path("config.yaml")
-	before, err := readConfig(path)
+	before, err := readFile(path)
 	if err != nil {
 		return fmt.Errorf("%w; make it a readable file, then run munsu config edit --editor", err)
 	}
@@ -290,15 +337,41 @@ func (a *app) configEditor(project string) error {
 			return err
 		}
 	}
-	f, err := os.CreateTemp("", "munsu-config-*.yaml")
+	changed, err := a.editFile(argv, path, before, before, a.checkConfig, "munsu config edit --editor")
+	if err != nil {
+		return err
+	}
+	a.edited(changed)
+	return nil
+}
+
+func (a *app) checkConfig(data []byte) (errs, warns []string) {
+	return task.CheckConfig(a.e.Home, data)
+}
+
+// editorArgv is $VISUAL or $EDITOR split into words; form is the command that asks instead.
+func editorArgv(form string) ([]string, error) {
+	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
+	if len(argv) == 0 {
+		return nil, fmt.Errorf("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run %s", form)
+	}
+	return argv, nil
+}
+
+// editFile opens a temp copy of start in editor argv and writes the edit to path only if check
+// passes on it and path still holds disk; a refused edit stays in the copy. again is the
+// command that runs this edit again.
+func (a *app) editFile(argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), again string) (bool, error) {
+	file := filepath.Base(path)
+	f, err := os.CreateTemp("", "munsu-"+strings.TrimSuffix(file, ".yaml")+"-*.yaml")
 	if err == nil {
-		_, err = f.Write(before)
+		_, err = f.Write(start)
 		if err = cmp.Or(err, f.Close()); err != nil {
 			os.Remove(f.Name())
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("copy config.yaml for the editor: %w; config.yaml is unchanged; set TMPDIR to a writable dir, then run munsu config edit --editor", err)
+		return false, fmt.Errorf("copy %s for the editor: %w; %s is unchanged; set TMPDIR to a writable dir, then run %s", file, err, file, again)
 	}
 	cmd := exec.Command(argv[0], append(argv[1:], f.Name())...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.in, a.out, a.err
@@ -308,47 +381,49 @@ func (a *app) configEditor(project string) error {
 	if err := cmd.Run(); err != nil {
 		os.Remove(f.Name())
 		if errors.Is(err, exec.ErrNotFound) {
-			return fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run munsu config edit --editor", argv[0])
+			return false, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
 		}
-		return fmt.Errorf("editor %s: %w; config.yaml is unchanged, run munsu config edit --editor again", argv[0], err)
+		return false, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, file, again)
 	}
 	after, err := os.ReadFile(f.Name())
 	if err != nil {
-		return fmt.Errorf("read the edit back: %w; config.yaml is unchanged, run munsu config edit --editor again", err)
+		return false, fmt.Errorf("read the edit back: %w; %s is unchanged, run %s again", err, file, again)
 	}
-	changed := !bytes.Equal(before, after)
+	changed := !bytes.Equal(start, after)
 	if changed {
-		if err := a.passesCheck(after, "your edit is kept in "+f.Name()+"; fix it there, copy it over config.yaml and run munsu check"); err != nil {
-			return err
+		if err := a.passesCheck(path, check, after, "your edit is kept in "+f.Name()+"; fix it there, copy it over "+file+" and run munsu check"); err != nil {
+			return false, err
 		}
-		if same, err := writeIfSame(a.e.Home, before, after); err != nil {
-			return fmt.Errorf("%w; config.yaml is unchanged and your edit is kept in %s; fix that, copy it over config.yaml and run munsu check", err, f.Name())
+		if same, err := writeIfSame(a.e.Home, path, disk, after); err != nil {
+			return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, copy it over %s and run munsu check", err, file, f.Name(), file)
 		} else if !same {
-			return fmt.Errorf("config.yaml not written; it changed while you edited, and your edit is kept in %s; run munsu config edit --editor again and redo it there", f.Name())
+			return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; run %s again and redo it there", file, f.Name(), again)
 		}
 	}
 	os.Remove(f.Name())
-	a.edited(changed)
-	return nil
+	return changed, nil
 }
 
-// writeIfSame writes after as config.yaml under store.LockConfig only if config.yaml still
-// holds before, and reports whether it did.
-func writeIfSame(h store.Home, before, after []byte) (bool, error) {
+// writeIfSame writes after to path under store.LockConfig only if path still holds before, nil
+// for no file, and reports whether it did.
+func writeIfSame(h store.Home, path string, before, after []byte) (bool, error) {
 	l, err := store.LockConfig(h)
 	if err != nil {
 		return false, err
 	}
 	defer l.Unlock()
-	now, err := readConfig(h.Path("config.yaml"))
+	now, err := readFile(path)
 	if err != nil || !bytes.Equal(now, before) {
 		return false, err
 	}
-	return true, store.WriteFile(h.Path("config.yaml"), after, 0o600)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return false, err
+	}
+	return true, store.WriteFile(path, after, 0o600)
 }
 
-// readConfig is config.yaml's bytes, nil when it does not exist.
-func readConfig(path string) ([]byte, error) {
+// readFile is path's bytes, nil when it does not exist.
+func readFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -356,16 +431,16 @@ func readConfig(path string) ([]byte, error) {
 	return data, err
 }
 
-// passesCheck refuses data as config.yaml when munsu check would report an error for the home
-// that it does not report with the current file.
-func (a *app) passesCheck(data []byte, next string) error {
+// passesCheck refuses data as path when check, munsu check with data in its place, reports an
+// error munsu check does not report with the current file.
+func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string), data []byte, next string) error {
 	old, _ := task.CheckFiles(a.e.Home)
-	errs, _ := task.CheckConfig(a.e.Home, data)
+	errs, _ := check(data)
 	errs = slices.DeleteFunc(errs, func(e string) bool { return slices.Contains(old, e) })
 	if len(errs) == 0 {
 		return nil
 	}
-	return fmt.Errorf("config.yaml not written; munsu check would report new errors:\n%s\n%s", strings.Join(errs, "\n"), next)
+	return fmt.Errorf("%s not written; munsu check would report new errors:\n%s\n%s", filepath.Base(path), strings.Join(errs, "\n"), next)
 }
 
 func (a *app) edited(changed bool) {
@@ -420,6 +495,105 @@ func (a *app) settingsForm(s settings) error {
 		return nil
 	}
 	return a.form(fs...)
+}
+
+// roleForm asks which entry of roles to set or clear, then its harnesses, model and effort. It
+// returns no name when the Human sets none, and a zero Role to clear one.
+func (a *app) roleForm(roles map[string]store.Role) (string, store.Role, error) {
+	dir := a.e.Home.Path("layouts")
+	names := slices.Collect(maps.Keys(roles))
+	for _, n := range layout.List(dir) {
+		if l, err := layout.Load(n, dir); err == nil {
+			names = slices.AppendSeq(names, maps.Keys(l.Roles))
+		}
+	}
+	slices.Sort(names)
+	opts := []huh.Option[string]{huh.NewOption("none", "")}
+	for _, n := range slices.Compact(names) {
+		opts = append(opts, huh.NewOption("role "+plugin.Strip(n), n))
+		if _, ok := roles[n]; ok {
+			opts = append(opts, huh.NewOption("clear role "+plugin.Strip(n), "-"+n))
+		}
+	}
+	var pick string
+	if err := a.form(huh.NewSelect[string]().Title("Set a role's harness, model and effort").Options(opts...).Value(&pick)); err != nil || pick == "" {
+		return "", store.Role{}, err
+	}
+	if n, ok := strings.CutPrefix(pick, "-"); ok {
+		return n, store.Role{}, nil
+	}
+	r := roles[pick]
+	hs := []string(slices.Clone(r.Harness))
+	if err := a.form(a.harnessField("Role "+plugin.Strip(pick)+": harnesses (none: the lead's)", &hs)); err != nil {
+		return "", store.Role{}, err
+	}
+	r.Harness = keepOrder(r.Harness, hs)
+	if err := a.form(a.modelEffort(r.Harness, &r.Model, &r.Effort)...); err != nil {
+		return "", store.Role{}, err
+	}
+	return pick, r, nil
+}
+
+// harnessField is a multi-select of the adapters with hs selected; a name of hs that is no
+// adapter stays an option.
+func (a *app) harnessField(title string, hs *[]string) huh.Field {
+	opts := harness.List(a.e.Home.Path("harnesses"))
+	for _, h := range *hs {
+		if !slices.Contains(opts, h) {
+			opts = append(opts, h)
+		}
+	}
+	// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
+	return huh.NewMultiSelect[string]().Title(title).Options(huh.NewOptions(opts...)...).Height(len(opts) + 1).Value(hs)
+}
+
+// keepOrder is picked in was's order, then the names was lacks; nil when picked is empty.
+func keepOrder(was, picked []string) store.Names {
+	var out store.Names
+	for _, h := range slices.Concat(was, picked) {
+		if slices.Contains(picked, h) && !slices.Contains(out, h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// modelEffort is the model input, suggesting what models_cmd lists for the harnesses hs, and the
+// effort select of their efforts, where default leaves effort out.
+func (a *app) modelEffort(hs []string, model, effort *string) []huh.Field {
+	var ads []*harness.Adapter
+	for _, h := range hs {
+		if ad, err := harness.Load(h, a.e.Home.Path("harnesses")); err == nil {
+			ads = append(ads, ad)
+		}
+	}
+	if a.models == nil {
+		a.models = map[string][]string{}
+	}
+	lists := make([][]string, len(ads))
+	var wg sync.WaitGroup
+	for i, ad := range ads {
+		if ms, ok := a.models[ad.Name]; ok {
+			lists[i] = ms
+		} else {
+			wg.Go(func() { lists[i] = ad.Models() })
+		}
+	}
+	wg.Wait()
+	var models, efforts []string
+	for i, ad := range ads {
+		a.models[ad.Name] = lists[i]
+		models = append(models, lists[i]...)
+		efforts = append(efforts, ad.Efforts...)
+	}
+	opts := []huh.Option[string]{huh.NewOption("default", "")}
+	for _, e := range append(efforts, *effort) {
+		if e != "" && !slices.ContainsFunc(opts, func(o huh.Option[string]) bool { return o.Value == e }) {
+			opts = append(opts, huh.NewOption(plugin.Strip(e), e))
+		}
+	}
+	return []huh.Field{huh.NewInput().Title("Model (empty: none set)").Suggestions(slices.Compact(slices.Sorted(slices.Values(models)))).Value(model),
+		huh.NewSelect[string]().Title("Effort").Options(opts...).Value(effort)}
 }
 
 func (a *app) form(fs ...huh.Field) error {

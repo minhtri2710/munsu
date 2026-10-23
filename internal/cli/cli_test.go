@@ -298,7 +298,8 @@ func TestRefusals(t *testing.T) {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", c.seat)
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host},
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host,
+				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
 				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			code := r.run(c.args...)
 			got := r.err.String()
@@ -551,7 +552,7 @@ func TestClocks(t *testing.T) {
 			}
 			if tc.seat == "chair-1.r1" {
 				l, _ := layout.Load("solo", "")
-				l.Roles[layout.Chair] = layout.Role{Harness: layout.Names{"pi"}, Count: 1, Access: "read"}
+				l.Roles[layout.Chair] = layout.Role{Harness: store.Names{"pi"}, Count: 1, Access: "read"}
 				write(t, filepath.Join(d, "layout.yaml"), l)
 				write(t, filepath.Join(d, "seats", tc.seat, "seat.yaml"), task.Seat{Role: layout.Chair, Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
 			}

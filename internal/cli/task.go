@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -41,10 +42,16 @@ func (a *app) startCmd() *cobra.Command {
 				if o.DryRun {
 					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
 				}
+				if o.Harness != "" {
+					req["harness"] = o.Harness
+				}
 				return a.request(req)
 			}
 			if o.Project == "" {
 				o.Project, _, _ = a.repoProject()
+			}
+			if a.prompt {
+				o.Pick = a.pick
 			}
 			var t *task.Task
 			err := a.spin(map[bool]string{true: "validating ", false: "starting "}[o.DryRun]+o.ID, func() (err error) {
@@ -71,9 +78,22 @@ func (a *app) startCmd() *cobra.Command {
 	c.Flags().StringVar(&file, "brief", "", "read the task text from a file")
 	c.Flags().StringVar(&o.Layout, "layout", "", "layout name")
 	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml")
+	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+// pick asks the Human for the harness of the roles that set none, pausing the spinner it runs under.
+func (a *app) pick(choices []string) (string, error) {
+	if a.draw != nil {
+		a.draw.Lock()
+		defer a.draw.Unlock()
+		fmt.Fprint(a.out, "\r\x1b[K")
+	}
+	var h string
+	err := a.form(huh.NewSelect[string]().Title("Harness for the roles that set none").Options(huh.NewOptions(choices...)...).Value(&h))
+	return h, err
 }
 
 // ensureLead starts the watcher after a lead command succeeded; seats never start it (§6).
@@ -448,14 +468,17 @@ func (a *app) spin(title string, f func() error) error {
 	var held []string
 	warnf := a.e.Warn
 	a.e.Warn = func(s string) { held = append(held, s) }
-	defer func() { a.e.Warn = warnf }()
+	a.draw = &sync.Mutex{}
+	defer func() { a.e.Warn, a.draw = warnf, nil }()
 	done := make(chan error, 1)
 	go func() { done <- f() }()
 	sp := spinner.MiniDot
 	tick := time.NewTicker(sp.FPS)
 	defer tick.Stop()
 	for i := 0; ; i++ {
+		a.draw.Lock()
 		lipgloss.Fprint(a.out, "\r"+ui.Good(sp.Frames[i%len(sp.Frames)])+" "+title)
+		a.draw.Unlock()
 		select {
 		case err := <-done:
 			fmt.Fprint(a.out, "\r\x1b[K")

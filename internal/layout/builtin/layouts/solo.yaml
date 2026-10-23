@@ -1,6 +1,6 @@
 name: solo
 roles:
-  soldier:  {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}
-  reviewer: {harness: pi, count: 1, access: read, prompt: reviewer.md}
+  soldier:  {count: 1, access: write, hand_in: true, prompt: soldier.md}
+  reviewer: {count: 1, access: read, prompt: reviewer.md}
 limits: {max_seats: 2}
 watch: {silent_after: 20m, review_timeout: 45m}

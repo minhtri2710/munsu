@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -113,6 +115,19 @@ roles:
   soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--die, "unknown option --nope"]}
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `)
+		// A seat with the soldier's args dies at once, so no live pass can be taken for them;
+		// copies of the rig's passes stand in.
+		h := store.Home{Root: r.path("h", ".munsu")}
+		v, err := harness.LoadVerified(h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range slices.Clone(v.Rows) {
+			row.Args = harness.ArgsKey([]string{"--die", "unknown option --nope"})
+			if err := v.Record(h, row); err != nil {
+				t.Fatal(err)
+			}
+		}
 		r.must("start", "die1", "--layout", "dies", "-m", "soldier: true")
 		var inbox string
 		r.waitFor("the exit notice", time.Minute, func() bool {

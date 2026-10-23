@@ -1,13 +1,14 @@
  munsu  config   ~/.munsu/config.yaml                                           
 
 ╭─ Defaults ───────────────────────────────────────────────────────────────────╮
-│ host             tmux       [set]                                            │
-│ worktree         direct     [default]                                        │
-│ layout           solo       [set]                                            │
-│ lead label       general    [set]                                            │
-│ max tasks        16         [default]                                        │
-│ max load         2 per CPU  [set]                                            │
-│ prompt rules.md  soldier    [set]                                            │
+│ host             tmux                      [set]                             │
+│ worktree         direct                    [default]                         │
+│ layout           solo                      [set]                             │
+│ lead label       general                   [set]                             │
+│ max tasks        16                        [default]                         │
+│ max load         2 per CPU                 [set]                             │
+│ prompt rules.md  soldier                   [set]                             │
+│ role reviewer    pi, claude · effort high  [set]                             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ project app  ~/src/app ─────────────────────────────────────────────────────╮
 │ host      tmux    [default]                                                  │
@@ -17,14 +18,15 @@
 │ plugins   · none                                                             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ project scratch  …ers/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd ───╮
-│ host         tmux            [default]                                       │
-│ worktree     direct          [default]                                       │
-│ layout       council-review  [set]                                           │
-│ base         dev             [set]                                           │
-│ fence        off             [set]                                           │
-│ fence roles  reviewer: off   [set]                                           │
-│ cache env    GOCACHE         [set]                                           │
-│ plugins      · none                                                          │
+│ host          tmux            [default]                                      │
+│ worktree      direct          [default]                                      │
+│ layout        council-review  [set]                                          │
+│ base          dev             [set]                                          │
+│ fence         off             [set]                                          │
+│ fence roles   reviewer: off   [set]                                          │
+│ role soldier  model opus      [set]                                          │
+│ cache env     GOCACHE         [set]                                          │
+│ plugins       · none                                                         │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! app: fence is on and no isolation plugin is active, so writers cannot      │

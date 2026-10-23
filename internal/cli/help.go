@@ -25,6 +25,8 @@ munsu dashboard`},
 munsu start fix.login --project app -m "fix the login redirect"
 # start from a brief file with another layout
 munsu start fix.login --project app --brief brief.md --layout council-review
+# run the roles that set no harness on pi
+munsu start fix.login --project app -m "fix it" --harness pi
 # validate only
 munsu start fix.login --project app -m "fix it" --dry-run`},
 	"munsu spawn": {"task", `munsu spawn fix.login soldier
@@ -95,10 +97,19 @@ mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md
 	"munsu watch": {"admin", `munsu watch
 munsu watch --once`},
 	"munsu layout": {"admin", `munsu layout list
-munsu layout show squad`},
+munsu layout show squad
+munsu layout new mine --from squad`},
 	"munsu layout list": {"", `munsu layout list`},
 	"munsu layout show": {"", `munsu layout show council-review
 munsu layout show squad --json`},
+	"munsu layout new": {"", `munsu layout new mine
+munsu layout new big-review --from council-review`},
+	"munsu layout edit": {"", `munsu layout edit mine
+# a built-in: the write makes a user file that overrides it
+munsu layout edit solo
+# edit the YAML in $EDITOR; an invalid file is refused
+munsu layout edit mine --editor`},
+	"munsu layout rm": {"", `munsu layout rm mine`},
 	"munsu harness": {"admin", `munsu harness list
 munsu harness verify claude --project app`},
 	"munsu harness list": {"", `munsu harness list`},

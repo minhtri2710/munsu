@@ -1,21 +1,22 @@
  munsu  layout list   9 layouts                                                 
 
 ╭──────────────────────────────────────────────────────────────────────────────╮
-│ NAME            SOURCE           WRITERS    HARNESSES        ROLES           │
+│ NAME            SOURCE            WRITERS    HARNESSES      ROLES            │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ advisor         built-in         0          pi               advisor         │
-│ broken          user             ✕ invalid                                   │
-│ council         built-in         0          claude, pi       advisor         │
-│ council-review  user, shadows    1          claude, pi       reviewer,       │
-│                 built-in                                     soldier         │
-│ fleet           built-in         0          claude           captain         │
-│ mine            user             2          claude, omp, pi  r, w            │
-│ scout           built-in         0          pi               scout           │
-│ solo            built-in         1          claude, pi       reviewer,       │
-│                                                              soldier         │
-│ squad           built-in         2          claude, codex,   reviewer,       │
-│                                             pi               sergeant,       │
-│                                                              soldier         │
+│ advisor         built-in          0          lead           advisor          │
+│ broken          user              ✕ invalid                                  │
+│ council         built-in          0          lead           advisor          │
+│ council-review  user, shadows     1          lead           reviewer,        │
+│                 built-in                                    soldier          │
+│ fleet           built-in          0          lead           captain          │
+│ mine            user              2          claude, omp,   r, w             │
+│                                              pi                              │
+│ scout           built-in          0          lead           scout            │
+│ solo            built-in          1          lead           reviewer,        │
+│                                                             soldier          │
+│ squad           built-in          2          lead           reviewer,        │
+│                                                             sergeant,        │
+│                                                             soldier          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! layout broken: yaml: line 1: did not find expected node content            │

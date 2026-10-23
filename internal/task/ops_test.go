@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -281,6 +282,37 @@ func TestRolePrompt(t *testing.T) {
 			_, err := f.e.rolePrompt("reviewer", nil)
 			if want := strings.ReplaceAll(tc.err, "{dir}", dir); want == "" && err != nil || want != "" && (err == nil || err.Error() != want) {
 				t.Fatalf("err %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+// TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
+// model or effort is not a token, and a warning when no layout has the role.
+func TestCheckConfigRoles(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, err, warn string
+	}{
+		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, ""},
+		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", ""},
+		{"project role model not a token", "projects: {p: {path: /r, roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
+		{"project role model a token", "projects: {p: {path: /r, roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
+		{"project role effort not a token", "projects: {p: {path: /r, roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
+		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", ""},
+		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter"},
+		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			errs, warns := CheckConfig(f.e.Home, []byte(tc.config))
+			at := f.e.Home.Path("config.yaml") + ": "
+			for _, c := range []struct {
+				got  []string
+				want string
+			}{{errs, tc.err}, {warns, tc.warn}} {
+				if want := []string{at + c.want}; c.want == "" && len(c.got) != 0 || c.want != "" && !slices.Equal(c.got, want) {
+					t.Fatalf("errors %q, warnings %q; want error %q, warning %q", errs, warns, tc.err, tc.warn)
+				}
 			}
 		})
 	}

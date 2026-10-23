@@ -563,7 +563,7 @@ func TestParsePS(t *testing.T) {
 
 func TestProbe(t *testing.T) {
 	id, err := Probe(os.Getpid())
-	if err != nil || !sameProgram(id.Program, os.Args[0]) || time.Since(id.Start) > time.Hour {
+	if err != nil || !SameProgram(id.Program, os.Args[0]) || time.Since(id.Start) > time.Hour {
 		t.Fatalf("Probe(self) = %+v, %v", id, err)
 	}
 	c := exec.Command("true")
@@ -628,5 +628,26 @@ func TestCallWait(t *testing.T) {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}
 		})
+	}
+}
+
+// TestAncestry: the walk follows ppid from the parent up, nearest first, and stops at a pid the
+// table lacks or one it has seen.
+func TestAncestry(t *testing.T) {
+	table := []byte("  1     0 /sbin/launchd\n 40     1 /Users/u/.local/bin/claude --resume x\n 41    40 /bin/zsh -c munsu start\n 50    50 loop\nbad line\n")
+	for _, c := range []struct {
+		pid  int
+		want []string
+	}{
+		{41, []string{"/bin/zsh -c munsu start", "/Users/u/.local/bin/claude --resume x", "/sbin/launchd"}},
+		{50, []string{"loop"}},
+		{99, nil},
+	} {
+		if got := ancestry(c.pid, table); !slices.Equal(got, c.want) {
+			t.Errorf("ancestry(%d) = %q, want %q", c.pid, got, c.want)
+		}
+	}
+	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
+		t.Fatalf("Ancestry() = %q, %v", cmds, err)
 	}
 }

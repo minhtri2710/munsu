@@ -4,7 +4,7 @@
 ╭────────────────────────────────────────────────────────────────╮
 │ ROLE     HARNESS  N  ACCESS  PROMPT      REPORTS TO  CAN START │
 ├────────────────────────────────────────────────────────────────┤
-│ captain  claude   1  none    captain.md  lead        ✓ yes     │
+│ captain  lead     1  none    captain.md  lead        ✓ yes     │
 ╰────────────────────────────────────────────────────────────────╯
 ╭─ More role keys ─────────────────────────────────────────────────────────────╮
 │ captain  can manage review, restart, stop                                    │

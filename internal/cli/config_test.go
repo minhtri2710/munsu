@@ -301,9 +301,9 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 // $HOME that takes every default and one that sets its keys under a long path; JSON prints the
 // file's keys.
 func TestConfigShowGolden(t *testing.T) {
-	const cfg = "defaults: {host: tmux, layout: solo}\nlabels: {lead: general}\nmax_load: 2\n" +
+	const cfg = "defaults: {host: tmux, layout: solo, roles: {reviewer: {harness: [pi, claude], effort: high}}}\nlabels: {lead: general}\nmax_load: 2\n" +
 		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: $HOME/src/app}\n" +
-		"  scratch: {path: /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd, base: dev, " +
+		"  scratch: {path: /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd, base: dev, roles: {soldier: {model: opus}}, " +
 		"layout: council-review, fence: \"off\", fence_roles: {reviewer: \"off\"}, cache_env: [GOCACHE]}\n"
 	for _, c := range []struct {
 		name  string

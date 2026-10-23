@@ -1,6 +1,6 @@
 name: advisor
 roles:
-  advisor: {harness: pi, count: 1, access: read, prompt: advisor.md}
+  advisor: {count: 1, access: read, prompt: advisor.md}
 council: {mode: vote}
 limits: {max_seats: 1}
 watch: {silent_after: 20m, review_timeout: 45m}

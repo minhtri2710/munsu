@@ -10,6 +10,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -34,6 +35,10 @@ type app struct {
 	width  int
 	host   func(name, home string) (pane.Host, error)
 	ensure func(task.Env) error
+	// models is what each harness's models_cmd listed, run once per command.
+	models map[string][]string
+	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
+	draw *sync.Mutex
 }
 
 func Execute() int {
