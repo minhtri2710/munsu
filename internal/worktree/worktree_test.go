@@ -2,6 +2,7 @@ package worktree
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -118,15 +119,15 @@ func TestRunLookGit(t *testing.T) {
 		return func(p string) error { return os.WriteFile(p, []byte("#!/bin/sh\n"), mode) }
 	}
 	tests := []struct {
-		name string
-		seat bool
-		make func(path string) error
-		want string
+		name  string
+		seat  bool
+		make  func(path string) error
+		noGit bool
 	}{
-		{"git under a seat root", true, script(0o755), "not found on the filtered PATH"},
-		{"git outside the seat roots", false, script(0o755), ""},
-		{"git is a directory", false, func(p string) error { return os.Mkdir(p, 0o755) }, "not found on the filtered PATH"},
-		{"git is not executable", false, script(0o644), "not found on the filtered PATH"},
+		{"git under a seat root", true, script(0o755), true},
+		{"git outside the seat roots", false, script(0o755), false},
+		{"git is a directory", false, func(p string) error { return os.Mkdir(p, 0o755) }, true},
+		{"git is not executable", false, script(0o644), true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,8 +140,8 @@ func TestRunLookGit(t *testing.T) {
 				g.Roots = []string{dir}
 			}
 			_, err := g.Run(context.Background(), "status")
-			if tt.want == "" && err != nil || tt.want != "" && (err == nil || !strings.Contains(err.Error(), tt.want)) {
-				t.Fatalf("err = %v, want %q", err, tt.want)
+			if tt.noGit != errors.Is(err, ErrNoGit) || !tt.noGit && err != nil {
+				t.Fatalf("err = %v, want ErrNoGit %v", err, tt.noGit)
 			}
 		})
 	}

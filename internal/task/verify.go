@@ -83,17 +83,20 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, configHost(err)
 	}
+	vdir, again := e.Home.Path("verify"), fmt.Sprintf("munsu harness verify %s --project %s", h, project)
 	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	if errors.Is(err, syscall.ELOOP) {
+		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.Path("verify.lock"), again)
+	}
 	if err != nil {
 		return nil, err
 	}
 	defer lk.Close()
 	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return nil, fmt.Errorf("another munsu harness verify holds %s; wait for it to end, then run munsu harness verify %s --project %s", lk.Name(), h, project)
+		return nil, fmt.Errorf("another munsu harness verify holds %s; wait for it to end, then run %s", lk.Name(), again)
 	} else if err != nil {
 		return nil, err
 	}
-	vdir, again := e.Home.Path("verify"), fmt.Sprintf("munsu harness verify %s --project %s", h, project)
 	if err := reap(e, vdir, again); err != nil {
 		return nil, err
 	}
@@ -195,7 +198,9 @@ func reap(e Env, vdir, again string) error {
 	var old Task
 	err := store.ReadYAML(filepath.Join(vdir, "task", "task.yaml"), 1<<20, &old)
 	if errors.Is(err, fs.ErrNotExist) {
-		return os.RemoveAll(vdir)
+		if err = os.RemoveAll(vdir); err == nil {
+			return nil
+		}
 	}
 	if err == nil && !verifyRE.MatchString(old.ID) {
 		err = fmt.Errorf("it holds task %q, not a verify task", old.ID)
@@ -218,7 +223,8 @@ func reap(e Env, vdir, again string) error {
 }
 
 // stuck adds the Human's way out to a verify that cannot clear vdir itself: end the seats
-// whose pids vdir records, remove vdir, run again. A stepped refusal keeps its own step.
+// whose pids vdir records and still run as those seats, remove vdir, run again. A stepped
+// refusal keeps its own step.
 func stuck(vdir, again string, err error) error {
 	if errors.As(err, new(stepped)) {
 		return err
@@ -227,7 +233,7 @@ func stuck(vdir, again string, err error) error {
 	idents, _ := filepath.Glob(filepath.Join(vdir, "task", "seats", "*", "ident"))
 	for _, p := range idents {
 		var id pane.Ident
-		if store.ReadYAML(p, 1<<20, &id) == nil {
+		if store.ReadYAML(p, 1<<20, &id) == nil && pane.Running(id, probe) != pane.Dead {
 			pids = append(pids, strconv.Itoa(id.PID))
 		}
 	}

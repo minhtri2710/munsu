@@ -102,6 +102,9 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// ErrNoGit is the error for a git call with no git on the filtered PATH.
+var ErrNoGit = errors.New("git not found on the filtered PATH")
+
 // ErrNoDir matches the error for a git call whose Dir does not exist.
 var ErrNoDir = errors.New("git dir does not exist")
 
@@ -129,7 +132,7 @@ func lookGit(path string) (string, error) {
 			return p, nil
 		}
 	}
-	return "", errors.New("git not found on the filtered PATH")
+	return "", ErrNoGit
 }
 
 type core struct{ g Git }

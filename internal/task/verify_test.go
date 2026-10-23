@@ -282,6 +282,13 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
+	// A seat's process runs the harness command, as exec-seat records it in ident.
+	read := probe
+	probe = func(pid int) (pane.Ident, error) {
+		id, err := read(pid)
+		id.Program = "fakeagent"
+		return id, err
+	}
 	f.e.Host = func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, pane.NotInstalled(name)
@@ -359,6 +366,9 @@ func TestVerifyRefusals(t *testing.T) {
 		{"verify.lock free", func(t *testing.T, f *fixture, _ string) {
 			os.WriteFile(f.e.Home.Path("verify.lock"), nil, 0o600)
 		}, "", false},
+		{"verify.lock is a symlink", func(t *testing.T, f *fixture, outside string) {
+			os.Symlink(filepath.Join(outside, "lock"), f.e.Home.Path("verify.lock"))
+		}, "HOME/verify.lock is a symlink; remove it, then run munsu harness verify fake --project p", false},
 		{"verify is a symlink", func(t *testing.T, f *fixture, outside string) {
 			os.Symlink(outside, f.e.Home.Path("verify"))
 		}, "HOME/verify is a symlink; remove it, then run munsu harness verify fake --project p", false},
@@ -367,6 +377,11 @@ func TestVerifyRefusals(t *testing.T) {
 			os.MkdirAll(f.e.Home.Path("verify", "trees"), 0o700)
 			os.Symlink(outside, f.e.Home.Path("verify", "trees", "soldier-1"))
 		}, "", false},
+		{"verify holds a dir it cannot empty", func(t *testing.T, f *fixture, _ string) {
+			os.MkdirAll(f.e.Home.Path("verify", "x", "y"), 0o700)
+			os.Chmod(f.e.Home.Path("verify", "x"), 0o500)
+			t.Cleanup(func() { os.Chmod(f.e.Home.Path("verify", "x"), 0o700) })
+		}, "permission denied; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat cannot be checked", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.host.state[f.host.spawned[0]] = pane.Unknown
@@ -410,6 +425,20 @@ func TestVerifyRefusals(t *testing.T) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
 		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		{"an earlier verify's seat process is gone", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
+			probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+		}, "layout.yaml: no such file or directory; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		{"an earlier verify's seat process cannot be read", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
+			probe = func(int) (pane.Ident, error) { return pane.Ident{}, errors.New("ps failed") }
+		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		{"an earlier verify's repo is gone", func(t *testing.T, f *fixture, _ string) {
+			crashRun(t, f)
+			os.RemoveAll(f.e.Home.Path("verify", "repo"))
+		}, "HOME/verify/repo does not exist; nothing deleted; end its seats if they still run, then rm -r HOME/verify, then run munsu harness verify fake --project p again", true},
 		{"an earlier verify's seat does not end", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.host.killErr = errors.New("kill-window failed")

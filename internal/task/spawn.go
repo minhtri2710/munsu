@@ -553,8 +553,9 @@ func ExecSeat(e Env, id, name string) error {
 
 // Kill saves the screen and closes the seat's pane when its identity matches. A dead seat,
 // or one that wrote no ident, only has a kept pane closed: an empty ident matches no live
-// process. An unknown one refuses.
-func (t *Task) Kill(host pane.Host, name string) error {
+// process, and a pane running another process is left open with a warning. An unknown one
+// refuses.
+func (t *Task) Kill(e Env, host pane.Host, name string) error {
 	id, err := t.ident(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -568,6 +569,11 @@ func (t *Task) Kill(host pane.Host, name string) error {
 		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return err
 		}
+		cmd, err := host.AttachCmd(t.tag(name))
+		if err != nil {
+			cmd = err.Error()
+		}
+		e.warn(fmt.Sprintf("seat %s: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s", t.tag(name), cmd))
 		return nil
 	case pane.Unknown:
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)

@@ -69,12 +69,11 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	type box struct{ in, ack string }
 	var boxes []box
 	if e.Seat != "" {
-		d, err := e.taskDir(e.Task)
+		t, err := Load(e, e.Task)
 		if err != nil {
 			return nil, err
 		}
-		d = filepath.Join(d, "seats", e.Seat)
-		boxes = []box{{filepath.Join(d, "inbox"), filepath.Join(d, "rw", "ack")}}
+		boxes = []box{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack")}}
 	} else {
 		var ts []*Task
 		var err error
@@ -156,7 +155,7 @@ func List(e Env) ([]*Task, error) {
 	}
 	var ts []*Task
 	for _, d := range ents {
-		if strings.HasPrefix(d.Name(), ".") {
+		if _, err := os.Lstat(e.Home.Path("tasks", d.Name(), "task.yaml")); strings.HasPrefix(d.Name(), ".") || errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		t, err := Load(e, d.Name())

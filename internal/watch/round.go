@@ -168,7 +168,7 @@ func (w *watcher) retire(t *task.Task) {
 func (w *watcher) kill(t *task.Task, seats ...string) {
 	if host, err := w.e.Host(t.Host); err == nil {
 		for _, s := range seats {
-			if err := t.Kill(host, s); err != nil {
+			if err := t.Kill(w.e, host, s); err != nil {
 				w.log(err.Error())
 			}
 		}

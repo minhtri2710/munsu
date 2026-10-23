@@ -139,7 +139,9 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - the host is busy: with the global `max_load` set, its 1-minute load average per CPU is
     over it or cannot be read (`host_busy`) (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). `spawn` of a
     dynamic seat refuses the same way; resume, `restart` and a round's readers never check
-    it, so rounds always spawn (§4). An unset key checks nothing;
+    it, so rounds always spawn (§4). An unset key checks nothing, and loading `config.yaml`
+    refuses a `max_load` below 0, NaN or infinite, with a next step (words: §12, "Duyệt cả lô
+    (Recommended)");
   - a `start` hook refuses (§9);
   - for a direct task, one with a `direct` writer (§8): the primary has a detached HEAD, so
     there is no branch to work on; `git status --porcelain` prints anything, untracked files
@@ -170,8 +172,8 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
 - on `: munsu message waiting`, run `munsu inbox` and read any file it names;
-- writers commit and never push, update with `git merge`, never rebase, and never rewrite a
-  commit they have handed in;
+- writers commit and never push, update with `git merge --no-ff`, never rebase, and never
+  rewrite a commit they have handed in;
 - in a direct task only the hand-in seat commits. Every other writer edits only the files the
   hand-in seat assigned it and never runs a git command that writes (add, commit, merge,
   stash, checkout, switch, reset, rebase) (words: §12, "sao không được writer trên cùng 1
@@ -285,10 +287,10 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
 - `stop` is idempotent.
 - `--seat` retires one dynamic seat, but never the hand-in seat. Seat indices are never
   reused.
-- `munsu gc [--older D] [--dry-run]`, run only by the Human, removes each
-  `tasks/.done/<id>.<UTC seconds>` dir stamped more than D ago (default 720h, 30 days) whose
-  `task.yaml` names that id, and prints what it removed. It never removes one holding a
-  pending-apply record, a name of another form, or a link. A negative D refuses (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+- `munsu gc [--older D] [--dry-run]` removes each `tasks/.done/<id>.<UTC seconds>` dir
+  stamped more than D ago (default 720h, 30 days) whose `task.yaml` names that id, and prints
+  what it removed. It never removes one holding a pending-apply record, a name of another
+  form, or a link. A negative D refuses (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
 
 ## 4. Layouts
 
@@ -461,6 +463,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
 ~/.munsu/watch.*               probe, lock, pid, log
+~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml (uuid, plugin set, plugin_data), layout.yaml,
@@ -480,7 +483,8 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 
 **Process identity.** munsu records each seat's pid, start time and harness program. `Alive`
 and `Kill` compare all three, following piggery's `sameProgram` rule across `exec`. A
-mismatch reads as dead and is never signalled, and a host error reads as unknown.
+mismatch reads as dead and is never signalled: its pane stays open, with a warning naming it,
+and a host error reads as unknown.
 *Borrowed from piggery `internal/driver/local/recover.go:14-40`.*
 
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
@@ -705,18 +709,19 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   that is not installed, since its server may still hold live panes, or a failed kill, tree
   release or branch delete. That refusal, and a run's own failed teardown, names the earlier
   seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and run
-  again; munsu removes nothing then. A `seat.yaml` path it cannot prove contained (§8
+  again; munsu keeps the verify dir then. A `seat.yaml` path it cannot prove contained (§8
   Containment) is refused before any kill, naming that `seat.yaml` to correct before running
   again. Otherwise it removes `~/.munsu/verify` whole, refusing it when it is a symlink and
   unlinking, never following, a symlink inside it, and teardown removes it again. A run holds
   `~/.munsu/verify.lock`, outside `verify/`, and a second `harness verify` refuses while it is
-  held. Every command that loads a task refuses one whose `task.yaml` holds another id, so a
-  seat left from an earlier run cannot act on the next run's task through them; `munsu inbox`
-  in a seat reads its seat dir without that check (words: §12, "sửa harness verify luôn").
+  held. Every command that loads a task, `munsu inbox` in a seat included, refuses one whose
+  `task.yaml` holds another id, so a seat left from an earlier run cannot act on the next run's
+  task through them (words: §12, "sửa harness verify luôn"; §12, "Duyệt cả lô
+  (Recommended)").
 - A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
   claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
-  project settings and `.mcp.json` never load, trusted or not. pi and omp rest on their own
-  `isolate` flags, and codex has no plant.
+  project settings and `.mcp.json` never load, trusted or not, unless the role's args override
+  those flags. pi and omp rest on their own `isolate` flags, and codex has no plant.
 - A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
   which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
   nhiễm đã chấp nhận (Recommended)").
@@ -853,7 +858,9 @@ refuses it until the Human takes one
   `trust_gate`
 - `Adopt` (the lead pane)
 
-Every call resolves the tag to a pane id first.
+Every call resolves the tag to a pane id first. Every call but `Attach`'s terminal hand-over
+has 10 seconds to answer; one that does not is a failed call (words: §12, "10 giây
+(Recommended)").
 
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
@@ -918,10 +925,13 @@ link and never leaves the root (words: §12, "Duyệt, thêm guard (Recommended)
 be a real dir: when one is a link the refusal names the root, not `seat.yaml`, so `t/`,
 `cache/` and `trees/<id>/` cannot be links, while the home and `trees/` can. The roots:
 - a `git-worktree`, `clone` or plugin tree: the task's trees dir, `trees/<id>/` (for a harness
-  verify, `verify/trees/`). A provider that returns a tree outside it refuses the spawn;
+  verify, `verify/trees/`). A provider that returns a tree outside it refuses the spawn. A
+  `git-worktree` or `clone` tree must be exactly `<seat>` there (words: §12, "Duyệt cả lô
+  (Recommended)");
 - the git dir an adopted tree reports, where stale lock files are removed (§5 Recovery 4):
-  the tree itself, or the primary's common dir's `worktrees/`;
-- a TMPDIR: `t/`; a seat cache: `cache/`; a `tasks/.done` dir in `gc`: `tasks/`;
+  the tree itself, or the tree's own entry in the primary's common dir's `worktrees/`, whose
+  `gitdir` file names the tree's `.git`;
+- a TMPDIR: exactly `t/<8 hex>`; a seat cache: `cache/`; a `tasks/.done` dir in `gc`: `tasks/`;
 - a seat's outbox, requests, hand-ins and held messages: that seat's dir, so an `rw/` dir the
   seat replaced with a link is refused and what it points at is never touched;
 - the branch `stop` deletes or a hand-in fetches must be the seat's `munsu/<id>-<seat>`;
@@ -1267,8 +1277,16 @@ Core:
   the containment refusals (§8): a path read from state that is not clean or lies outside its
   root, a root that is not a real dir, a tree that is a link, a branch other than the seat's, a
   `git-worktree` common dir other than the primary's, an adopted tree's git dir outside its tree
-  and the primary's `worktrees/`, a verify repo that is a link, a provider tree outside the
-  trees dir at acquire, and a seat outbox or requests dir that is a link.
+  and its own entry in the primary's `worktrees/`, a verify repo that is a link, a provider tree
+  outside the trees dir at acquire, and a seat outbox or requests dir that is a link.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả lô (Recommended)"`:
+  the narrowed containment refusals (§8): a `git-worktree` or `clone` tree other than
+  `<seat>` in the trees dir, a TMPDIR other than `t/<8 hex>`, and an adopted tree's git dir in
+  the primary's `worktrees/` that is not the tree's own entry; config load refusing a
+  `max_load` below 0, NaN or infinite (§3 Start); and `munsu inbox` in a seat refusing a task
+  whose `task.yaml` holds another id (§7).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "10 giây (Recommended)"`:
+  a pane-host call that does not answer within 10 seconds fails (§8).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

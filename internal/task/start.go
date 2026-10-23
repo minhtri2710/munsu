@@ -175,7 +175,6 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	defer lk.Unlock()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
-		os.RemoveAll(t.dir)
 		return nil, err
 	}
 	var errs []error
@@ -188,22 +187,28 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	return t, nil
 }
 
-// written writes a new task. A direct one writes and re-checks the primary under spawn.lock,
-// taken after the task flocks as spawn takes it, so of two starts on one primary the second
-// sees the first.
+// written writes a new task and removes its dir on failure. A direct one writes, re-checks the
+// primary and is removed under spawn.lock, taken after the task flocks as spawn takes it, so
+// of two starts on one primary the second sees the first, and never a first that refused.
 func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[string][]byte) error {
-	if !direct {
-		return t.write(b, ly, prompts)
+	var lf *os.File
+	var err error
+	if direct {
+		lf, err = lockSpawn(e)
 	}
-	lf, err := lockSpawn(e)
+	if err == nil {
+		err = t.write(b, ly, prompts)
+	}
+	if err == nil && direct {
+		err = t.shared(e)
+	}
 	if err != nil {
-		return err
+		os.RemoveAll(t.dir)
 	}
-	defer lf.Close()
-	if err := t.write(b, ly, prompts); err != nil {
-		return err
+	if lf != nil {
+		lf.Close()
 	}
-	return t.shared(e)
+	return err
 }
 
 func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
