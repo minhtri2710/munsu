@@ -53,6 +53,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		if o.Brief != "" {
 			return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
 		}
+		if o.Harness != "" || o.Layout != "" {
+			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
+		}
 		if o.DryRun {
 			return Load(e, o.ID)
 		}
@@ -105,6 +108,13 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", strings.Fields(out)[0])
 	}
 	t.Layout.Apply(e.Config, o.Project)
+	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		for _, h := range t.Layout.Roles[name].Harness {
+			if _, err := harness.Load(h, e.Home.Path("harnesses")); err != nil {
+				return nil, fmt.Errorf("role %s: %w", name, err)
+			}
+		}
+	}
 	if err := lead(e, t.Layout, o); err != nil {
 		return nil, err
 	}

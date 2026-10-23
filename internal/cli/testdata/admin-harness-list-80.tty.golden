@@ -9,7 +9,7 @@
 │ pi       0.9.1                     ·          ! older  ·             1     │
 ╰────────────────────────────────────────────────────────────────────────────╯
  ✓ level passed at this version   ! needed, older version passed
- ✕ needed, never passed   · not verified                        
+ ✕ needed, never passed   · not verified
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! project app needs direct/off: claude has no live pass for direct at level  │
 │   off with args e3b0c44298fc                                                 │

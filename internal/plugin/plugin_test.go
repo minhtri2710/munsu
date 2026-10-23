@@ -100,7 +100,7 @@ const iso = "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard
 func TestEnableRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, plugin, manifest, project, refuse string
-		broken                                  bool
+		broken, step                            bool
 		setup                                   func(e *env)
 	}{
 		{name: "exec outside the plugin dir refused", broken: true, plugin: "a", manifest: "exec: ../b/run",
@@ -112,7 +112,7 @@ func TestEnableRefusals(t *testing.T) {
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
 		}},
 		{name: "exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
-		{name: "reserved name refused", plugin: "fence-darwin", refuse: `plugin name "fence-darwin" is reserved`},
+		{name: "reserved name refused", plugin: "fence-darwin", refuse: `plugin name "fence-darwin" is reserved for a built-in plugin; rename `, step: true},
 		{name: "unreserved name allowed", plugin: "fence-darwinx"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
@@ -129,14 +129,16 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "core command collision refused", broken: true, plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
 		{name: "dashboard command collision refused", broken: true, plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
-		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x`,
+		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x; disable it first with munsu plugin disable x --project q, or rename the command in a's plugin.yaml`, step: true,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
 		{name: "distinct plugin command allowed", plugin: "a", manifest: "commands: [land]",
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
-		{name: "second isolation plugin refused", plugin: "a", manifest: iso, project: "p", refuse: "isolation plugin f is already enabled",
+		{name: "second isolation plugin refused", plugin: "a", manifest: iso, project: "p", refuse: `isolation plugin f is already enabled for project "p"; disable it first with munsu plugin disable f --project p`, step: true,
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
-		{name: "second isolation plugin globally refused", plugin: "a", manifest: iso, refuse: "isolation plugin f is already enabled",
+		{name: "second isolation plugin globally refused", plugin: "a", manifest: iso, refuse: `isolation plugin f is already enabled for project "p"; disable it first with munsu plugin disable f --project p`, step: true,
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
+		{name: "second isolation plugin for all projects refused", plugin: "a", manifest: iso, refuse: "isolation plugin f is already enabled for all projects; disable it first with munsu plugin disable f", step: true,
+			setup: func(e *env) { e.install("f", iso); e.enable("f", "") }},
 		{name: "isolation plugin in another project allowed", plugin: "a", manifest: iso, project: "q",
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
 		{name: "global isolation plugin disabled where another is enabled allowed", plugin: "a", manifest: iso,
@@ -159,6 +161,9 @@ func TestEnableRefusals(t *testing.T) {
 			contains(t, err, tc.refuse)
 			if errors.Is(err, ErrBroken) != tc.broken {
 				t.Fatalf("errors.Is(%v, ErrBroken) != %v", err, tc.broken)
+			}
+			if errors.Is(err, store.ErrNextStep) != tc.step {
+				t.Fatalf("errors.Is(%v, store.ErrNextStep) != %v", err, tc.step)
 			}
 			_, pinned := e.c.Plugins.Pins[tc.plugin]
 			if active := slices.Contains(e.p.Active(tc.project), tc.plugin); pinned != (tc.refuse == "") || active != pinned {

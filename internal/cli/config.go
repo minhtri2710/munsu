@@ -181,7 +181,10 @@ func (a *app) configView(path string) string {
 		}
 		title := "project " + n
 		cells = append(cells, func(w, h int) string {
-			return r.Panel(title+"  "+ui.Dim(cut(ui.Tilde(plugin.Strip(pc.Path)), w-lipgloss.Width(title)-10, true)), kv(w-4, rows, &short), w, h)
+			p := ui.Tilde(plugin.Strip(pc.Path))
+			c := cut(p, w-lipgloss.Width(title)-10, true)
+			short = short || c != p
+			return r.Panel(title+"  "+ui.Dim(c), kv(w-4, rows, &short), w, h)
 		})
 	}
 	grid := r.Grid(cells...)
