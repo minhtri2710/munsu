@@ -86,11 +86,6 @@ func (a *app) initCmd() *cobra.Command {
 			case project != "" || gerr == nil && repo == "":
 				name, add = cmp.Or(project, filepath.Base(top)), true
 			}
-			if fence != "" || len(fenceRoles) > 0 {
-				if err := a.checkFence(name, fence, fenceRoles); err != nil {
-					return err
-				}
-			}
 			// With --project the flags set that project; otherwise they set the defaults.
 			dh, dw, dl := host, wt, ly
 			if project != "" {
@@ -120,9 +115,32 @@ func (a *app) initCmd() *cobra.Command {
 					return err
 				}
 			}
+			if fence != "" || len(fenceRoles) > 0 {
+				if err := a.checkFence(name, fence, fenceRoles, plugins); err != nil {
+					return err
+				}
+			}
 			// The watcher may have written config.yaml during the form, such as a quarantine.
 			var now store.Config
-			changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+			changed := false
+			write := func(change func(*store.Config) error) error {
+				wrote, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+					if err := change(c); err != nil {
+						return err
+					}
+					now = *c
+					return nil
+				})
+				if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
+					return fmt.Errorf("%w; fix that, then run munsu init again", err)
+				}
+				changed = changed || wrote
+				if err == nil {
+					*a.e.Config = now
+				}
+				return err
+			}
+			if err := write(func(c *store.Config) error {
 				d := &c.Defaults
 				for _, k := range []struct {
 					key      *string
@@ -148,26 +166,17 @@ func (a *app) initCmd() *cobra.Command {
 					if project != "" {
 						pc.Host, pc.Worktree, pc.Layout = cmp.Or(host, pc.Host), cmp.Or(wt, pc.Worktree), cmp.Or(ly, pc.Layout)
 					}
-					pc.Fence = cmp.Or(fence, pc.Fence)
-					if len(fenceRoles) > 0 && pc.FenceRoles == nil {
-						pc.FenceRoles = map[string]string{}
-					}
-					maps.Copy(pc.FenceRoles, fenceRoles)
 					if c.Projects == nil {
 						c.Projects = map[string]store.Project{}
 					}
 					c.Projects[name] = pc
 				}
-				now = *c
 				return nil
-			})
-			if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
-				return fmt.Errorf("%w; fix that, then run munsu init again", err)
-			}
-			if err != nil {
+			}); err != nil {
 				return err
 			}
-			*a.e.Config = now
+			// Plugins are enabled before the fence is recorded, so a plugin that cannot be
+			// enabled never leaves a fence behind.
 			for _, p := range plugins {
 				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
 					continue
@@ -178,6 +187,24 @@ func (a *app) initCmd() *cobra.Command {
 					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
 				}
 				changed = true
+			}
+			if err := write(func(c *store.Config) error {
+				if fence == "" && len(fenceRoles) == 0 {
+					return nil
+				}
+				if err := c.HasProject(name); err != nil {
+					return err
+				}
+				pc := c.Projects[name]
+				pc.Fence = cmp.Or(fence, pc.Fence)
+				if len(fenceRoles) > 0 && pc.FenceRoles == nil {
+					pc.FenceRoles = map[string]string{}
+				}
+				maps.Copy(pc.FenceRoles, fenceRoles)
+				c.Projects[name] = pc
+				return nil
+			}); err != nil {
+				return err
 			}
 			var notes []string
 			pc := now.Projects[name]
@@ -220,13 +247,13 @@ func (a *app) initCmd() *cobra.Command {
 	return c
 }
 
-// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the
-// choices of the config edit form and the levels munsu check accepts.
-func (a *app) checkFence(project, fence string, roles map[string]string) error {
+// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the levels
+// of the plugins that are active once this init call enables its --plugin values.
+func (a *app) checkFence(project, fence string, roles map[string]string, enabling []string) error {
 	if project == "" {
 		return errors.New("--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME")
 	}
-	valid := a.e.Plugins.FenceLevels(project)
+	valid := a.e.Plugins.FenceLevels(project, enabling...)
 	check := func(flag, level string) error {
 		if level != "" && !slices.Contains(valid, level) {
 			return fmt.Errorf("%s: %q is not one of %s for project %s; pick one of them, or enable an isolation plugin that declares it", flag, level, strings.Join(valid, ", "), project)

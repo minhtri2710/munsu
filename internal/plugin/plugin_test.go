@@ -838,6 +838,29 @@ func TestIsolation(t *testing.T) {
 	}
 }
 
+// TestFenceLevels: the plugins being enabled count as active unless the project disables them.
+func TestFenceLevels(t *testing.T) {
+	e := newEnv(t)
+	e.install("f", iso)
+	e.c.Projects["q"] = store.Project{DisabledPlugins: []string{"f"}}
+	for _, tc := range []struct {
+		name, project string
+		enabling      []string
+		want          []string
+	}{
+		{"no isolation plugin", "p", nil, []string{"off"}},
+		{"isolation plugin being enabled", "p", []string{"f"}, []string{"off", "standard", "strict"}},
+		{"plugin that is not isolation", "p", []string{"missing"}, []string{"off"}},
+		{"isolation plugin the project disables", "q", []string{"f"}, []string{"off"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := e.p.FenceLevels(tc.project, tc.enabling...); !slices.Equal(got, tc.want) {
+				t.Errorf("levels %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestCommand(t *testing.T) {
 	e := newEnv(t)
 	e.install("forge", "commands: [merge]", "hooks: [done]")

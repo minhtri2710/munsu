@@ -229,7 +229,10 @@ func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
+			if !wait && c.Flags().Changed("timeout") {
+				return fmt.Errorf("--timeout only applies with --wait; run munsu inbox --wait --timeout %s", dur(timeout))
+			}
 			var msgs []task.Message
 			var err error
 			if wait {

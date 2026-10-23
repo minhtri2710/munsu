@@ -270,13 +270,30 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	host := plugin.Open(h, c)
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		pc, levels := c.Projects[p], host.FenceLevels(p)
+		inactive, unreadable := host.FenceSources(p)
+		inactiveNames := slices.Sorted(maps.Keys(inactive))
 		set := map[string]string{"fence": pc.Fence}
 		for r, l := range pc.FenceRoles {
 			set["fence_roles."+r] = l
 		}
 		for _, k := range slices.Sorted(maps.Keys(set)) {
-			if l := set[k]; l != "" && !slices.Contains(levels, l) {
-				bad(h.Path("config.yaml"), fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with munsu config edit --project %s", p, k, l, strings.Join(levels, ", "), p))
+			l := set[k]
+			if l == "" || slices.Contains(levels, l) {
+				continue
+			}
+			at := h.Path("config.yaml")
+			by := slices.IndexFunc(inactiveNames, func(n string) bool { return slices.Contains(inactive[n], l) })
+			switch {
+			case by >= 0:
+				name, enable := inactiveNames[by], ""
+				if cur, _ := host.Isolation(host.Active(p)); cur != "" {
+					enable = fmt.Sprintf("munsu plugin disable %s --project %s, then ", cur, p)
+				}
+				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run %smunsu plugin enable %s --project %s, or pick another with munsu config edit --project %s", at, p, k, l, name, p, enable, name, p, p))
+			case len(unreadable) > 0:
+				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is not one of %s; it cannot be checked until the manifest of %s can be read: install or fix it", at, p, k, l, strings.Join(levels, ", "), strings.Join(unreadable, ", ")))
+			default:
+				bad(at, fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with munsu config edit --project %s", p, k, l, strings.Join(levels, ", "), p))
 			}
 		}
 	}

@@ -31,16 +31,21 @@ func cwd(t *testing.T, git bool) string {
 	return d
 }
 
-// isoPlugin installs iso, an isolation plugin with the levels standard and strict, and
-// enables it in the config at home.
-func (r *rig) isoPlugin(t *testing.T, c store.Config) store.Config {
+// installIso installs the isolation plugin name with the levels standard and strict.
+func (r *rig) installIso(t *testing.T, name string) {
 	t.Helper()
-	d := filepath.Join(r.home, ".munsu", "plugins", "iso")
-	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: iso\nversion: 1\nexec: run\nisolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]\nplatforms: [darwin, linux]\n"))
+	d := filepath.Join(r.home, ".munsu", "plugins", name)
+	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\nisolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\necho '{\"ok\": true}'\n"))
 	if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// isoPlugin installs iso and enables it in the config at home.
+func (r *rig) isoPlugin(t *testing.T, c store.Config) store.Config {
+	t.Helper()
+	r.installIso(t, "iso")
 	c.Plugins.Enabled = []string{"iso"}
 	return c
 }
@@ -49,8 +54,10 @@ func (r *rig) isoPlugin(t *testing.T, c store.Config) store.Config {
 // with the nearest valid row.
 func TestInitProjectRefusals(t *testing.T) {
 	for _, c := range []struct {
-		name     string
-		git, iso bool
+		name string
+		git  bool
+		// iso is "enabled" when the isolation plugin iso is installed and enabled, "installed" when only installed.
+		iso string
 		// recorded is the cwd repository's own project; others are recorded elsewhere. $dir names
 		// the repository directory, the name init gives a new project.
 		recorded string
@@ -60,29 +67,36 @@ func TestInitProjectRefusals(t *testing.T) {
 		// typed is the answers to the TTY form, which asks the project name, host, provider and layout.
 		typed string
 	}{
-		{"project unrecorded outside a repository", false, false, "", nil, []string{"--project", "web"},
+		{"project unrecorded outside a repository", false, "", "", nil, []string{"--project", "web"},
 			"project web is not recorded and this directory is not a git repository; run munsu init --project web inside its repository", ""},
-		{"project recorded outside a repository", false, false, "", []string{"web"}, []string{"--project", "web"}, "", ""},
-		{"project unrecorded in another project's repository", true, false, "app", nil, []string{"--project", "web"},
+		{"project recorded outside a repository", false, "", "", []string{"web"}, []string{"--project", "web"}, "", ""},
+		{"project unrecorded in another project's repository", true, "", "app", nil, []string{"--project", "web"},
 			"this repository is already project app; run munsu init --project app to change it", ""},
-		{"project unrecorded in an unrecorded repository", true, false, "", nil, []string{"--project", "web"}, "", ""},
-		{"repository name taken by another path", true, false, "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
-		{"repository name recorded at the repository", true, false, "$dir", nil, nil, "", ""},
-		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo\n2\n1\n6\n"},
-		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh\n2\n1\n6\n"},
-		{"fence without a project", false, false, "", nil, []string{"--fence", "off"},
+		{"project unrecorded in an unrecorded repository", true, "", "", nil, []string{"--project", "web"}, "", ""},
+		{"repository name taken by another path", true, "", "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
+		{"repository name taken by another path with a plugin to enable", true, "installed", "", []string{"$dir"}, []string{"--plugin", "iso"}, "already records /src/$dir; pass --project with another name", ""},
+		{"repository name recorded at the repository", true, "", "$dir", nil, nil, "", ""},
+		{"form name taken by another path", true, "", "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo\n2\n1\n6\n"},
+		{"form name free", true, "", "", []string{"demo"}, nil, "", "fresh\n2\n1\n6\n"},
+		{"fence without a project", false, "", "", nil, []string{"--fence", "off"},
 			"--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME", ""},
-		{"fence with a recorded project outside a repository", false, false, "", []string{"web"}, []string{"--project", "web", "--fence", "off"}, "", ""},
-		{"fence level the project does not take", true, false, "", nil, []string{"--fence", "strict"},
+		{"fence with a recorded project outside a repository", false, "", "", []string{"web"}, []string{"--project", "web", "--fence", "off"}, "", ""},
+		{"fence level the project does not take", true, "", "", nil, []string{"--fence", "strict"},
 			`--fence: \"strict\" is not one of off for project`, ""},
-		{"fence off", true, false, "", nil, []string{"--fence", "off"}, "", ""},
-		{"fence level the isolation plugin does not declare", true, true, "", nil, []string{"--fence", "loose"},
+		{"fence off", true, "", "", nil, []string{"--fence", "off"}, "", ""},
+		{"fence level the isolation plugin does not declare", true, "enabled", "", nil, []string{"--fence", "loose"},
 			`--fence: \"loose\" is not one of off, standard, strict for project`, ""},
-		{"fence level the isolation plugin declares", true, true, "", nil, []string{"--fence", "strict"}, "", ""},
-		{"fence role level the project does not take", true, false, "", nil, []string{"--fence-role", "scout=strict"},
+		{"fence level the isolation plugin declares", true, "enabled", "", nil, []string{"--fence", "strict"}, "", ""},
+		{"fence level of a plugin that init does not enable", true, "installed", "", nil, []string{"--fence", "strict"},
+			`--fence: \"strict\" is not one of off for project`, ""},
+		{"fence level of the plugin that init enables", true, "installed", "", nil, []string{"--plugin", "iso", "--fence", "strict"}, "", ""},
+		{"fence level the plugin that init enables does not declare", true, "installed", "", nil, []string{"--plugin", "iso", "--fence", "loose"},
+			`--fence: \"loose\" is not one of off, standard, strict for project`, ""},
+		{"fence role level of the plugin that init enables", true, "installed", "", nil, []string{"--plugin", "iso", "--fence-role", "scout=strict"}, "", ""},
+		{"fence role level the project does not take", true, "", "", nil, []string{"--fence-role", "scout=strict"},
 			`--fence-role scout: \"strict\" is not one of off for project`, ""},
-		{"fence role without a level", true, false, "", nil, []string{"--fence-role", "scout="}, "--fence-role takes ROLE=LEVEL, such as scout=off", ""},
-		{"fence role off", true, false, "", nil, []string{"--fence-role", "scout=off"}, "", ""},
+		{"fence role without a level", true, "", "", nil, []string{"--fence-role", "scout="}, "--fence-role takes ROLE=LEVEL, such as scout=off", ""},
+		{"fence role off", true, "", "", nil, []string{"--fence-role", "scout=off"}, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.typed != "")
@@ -95,8 +109,11 @@ func TestInitProjectRefusals(t *testing.T) {
 			for _, o := range c.others {
 				cfg.Projects[dir(o)] = store.Project{Path: "/src/" + dir(o)}
 			}
-			if c.iso {
+			switch c.iso {
+			case "enabled":
 				cfg = r.isoPlugin(t, cfg)
+			case "installed":
+				r.installIso(t, "iso")
 			}
 			path := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, path, cfg)
@@ -109,10 +126,73 @@ func TestInitProjectRefusals(t *testing.T) {
 			if refusal == "" && code != 0 || refusal != "" && (code != 1 || !strings.Contains(got, refusal)) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, refusal, got)
 			}
-			if after, _ := os.ReadFile(path); c.refusal != "" && !bytes.Equal(before, after) {
+			after, _ := os.ReadFile(path)
+			if c.refusal != "" && !bytes.Equal(before, after) {
 				t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
 			}
+			if refusal == "" && c.iso == "installed" {
+				got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+				if err != nil {
+					t.Fatal(err)
+				}
+				want := ""
+				if i := slices.Index(c.args, "--fence"); i >= 0 {
+					want = c.args[i+1]
+				}
+				role, level := "", ""
+				if i := slices.Index(c.args, "--fence-role"); i >= 0 {
+					role, level, _ = strings.Cut(c.args[i+1], "=")
+				}
+				if p := got.Projects[filepath.Base(repo)]; p.Fence != want || p.FenceRoles[role] != level || !slices.Contains(got.Plugins.Enabled, "iso") {
+					t.Errorf("fence %q roles %v, enabled %v, want fence %q, role %s=%q and iso enabled", p.Fence, p.FenceRoles, got.Plugins.Enabled, want, role, level)
+				}
+			}
 		})
+	}
+}
+
+// TestInitFailedPluginLeavesNoFence: a --plugin that cannot be enabled refuses after the project
+// is recorded, and the fence and fence_roles are not.
+func TestInitFailedPluginLeavesNoFence(t *testing.T) {
+	r := newRig(t, false)
+	repo := cwd(t, true)
+	r.installIso(t, "iso")
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	if code := r.run("init", "--plugin", "missing", "--plugin", "iso", "--fence", "strict", "--fence-role", "scout=strict"); code != 1 ||
+		!strings.Contains(r.err.String(), "plugin missing is not installed") {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := got.Projects[filepath.Base(repo)]; !ok || p.Fence != "" || len(p.FenceRoles) != 0 || len(got.Plugins.Enabled) != 0 {
+		t.Errorf("projects %+v enabled %v", got.Projects, got.Plugins.Enabled)
+	}
+}
+
+// TestInitEnableSeesConfigWrittenDuringForm: a plugin enabled elsewhere while the form is open
+// counts when init enables its --plugin values, so a second isolation plugin is refused.
+func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
+	r := newRig(t, true)
+	cwd(t, true)
+	r.installIso(t, "iso")
+	r.installIso(t, "iso2")
+	path := filepath.Join(r.home, ".munsu", "config.yaml")
+	write(t, path, store.Config{})
+	r.a.in = &onRead{iotest.OneByteReader(strings.NewReader("fresh\n2\n1\n6\n")), func() {
+		write(t, path, store.Config{Plugins: store.PluginConfig{Enabled: []string{"iso2"}}})
+	}}
+	r.a.prompt, r.a.accessible = true, true
+	if code := r.run("init", "--plugin", "iso"); code == 0 || !strings.Contains(r.err.String(), "isolation plugin iso2 is already enabled for all projects") {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(got.Plugins.Enabled, []string{"iso2"}) {
+		t.Errorf("enabled %v", got.Plugins.Enabled)
 	}
 }
 
