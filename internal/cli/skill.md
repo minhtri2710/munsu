@@ -25,6 +25,10 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu start"}}
    ```
+   Where the work lands depends on the project's provider (`munsu config show`). With
+   `direct`, the default, the writers work in your own checkout and commit on the branch it
+   has checked out, so switch to the branch the work should land on, with a clean tree, before
+   you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane, so run
    `munsu inbox` whenever your pane host notifies you and between steps. Reading acks.
@@ -40,25 +44,33 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu send"}}
 {{ex "munsu hold"}}
    ```
-5. **Review.** Each hand-in opens a review round on its exact sha. A FAIL goes back to the
-   writer with every reason, and the next hand-in opens a new round. After a STALLED round, or
-   when the head moved without a hand-in, open one yourself with `munsu review`.
+5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
+   on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
+   round. After a STALLED round, or when the head moved without a hand-in, open one yourself
+   with `munsu review`.
    ```sh
 {{ex "munsu review"}}
    ```
-6. **Integrate.** A PASS names the branch and sha that passed. Push, open the PR and merge with
-   your own git, gh or gh-axi, and integrate exactly that sha, because the round covered
-   nothing else. Merge with a merge commit: `munsu stop` counts work as merged only when the
-   sha is an ancestor of the base branch, so a squash or rebase merge reads as unmerged.
-7. **Stop** the task once its work is merged. Unmerged work needs `--discard`, which drops it.
+6. **Integrate.** A PASS names the sha that passed; push, open the PR and merge with your own
+   git, gh or gh-axi. In a direct task that sha is already on your checked-out branch. In a
+   worktree or clone task it is on the hand-in seat's branch: integrate exactly that sha,
+   because the round covered nothing else, and merge with a merge commit, because `munsu stop`
+   counts work as merged only when the sha is an ancestor of the base branch, so a squash or
+   rebase merge reads as unmerged.
+7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged work needs
+   `--discard`, which drops it. A direct task never needs `--discard`: its commits stay on the
+   branch, and stop switches your checkout back to the project's base branch when it can.
    ```sh
 {{ex "munsu stop"}}
    ```
 
 ## Rules
 
-- Seats commit and never push; only you integrate. That keeps every change on the remote
-  tied to a round that passed it.
+- Seats never push; only you integrate. That keeps every change on the remote tied to a round
+  that passed it.
+- In a direct task, leave your checkout alone until `munsu stop`: no edits, commits or
+  switches. The writers work in it, and a commit of yours on their branch makes munsu refuse
+  the next hand-in.
 - Hold a seat before typing in its pane, and release it with `munsu hold --off` after.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.

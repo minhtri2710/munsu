@@ -90,7 +90,7 @@ munsu check --json`},
 	"munsu gc": {"admin", `munsu gc --dry-run
 munsu gc --older 168h`},
 	"munsu skill": {"admin", `# save it where your agent reads skills
-munsu skill > ~/.claude/skills/munsu/SKILL.md`},
+mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md`},
 	"munsu watch": {"admin", `munsu watch
 munsu watch --once`},
 	"munsu layout": {"admin", `munsu layout list
