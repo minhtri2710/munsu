@@ -317,3 +317,44 @@ func TestCheckConfigRoles(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckConfigFence: a project's fence and fence_roles level is an error unless it is off or
+// a level of the project's active isolation plugin.
+func TestCheckConfigFence(t *testing.T) {
+	const next = "; pick one with munsu config edit --project p"
+	for _, tc := range []struct {
+		name    string
+		iso     bool
+		project store.Project
+		err     string
+	}{
+		{"fence level of no plugin", false, store.Project{Path: "/r", Fence: "strict"}, `projects.p.fence "strict" is not one of off` + next},
+		{"fence off", false, store.Project{Path: "/r", Fence: "off"}, ""},
+		{"fence level the plugin does not declare", true, store.Project{Path: "/r", Fence: "loose"}, `projects.p.fence "loose" is not one of off, standard, strict` + next},
+		{"fence level the plugin declares", true, store.Project{Path: "/r", Fence: "standard"}, ""},
+		{"fence_roles level of no plugin", false, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
+			`projects.p.fence_roles.reviewer "strict" is not one of off` + next},
+		{"fence_roles off", false, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "off"}}, ""},
+		{"fence_roles level the plugin does not declare", true, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "loose"}},
+			`projects.p.fence_roles.reviewer "loose" is not one of off, standard, strict` + next},
+		{"fence_roles level the plugin declares", true, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.iso {
+				f.fakePlugin("fence", isoManifest, nil)
+			}
+			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				c.Projects = map[string]store.Project{"p": tc.project}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			errs, _ := CheckFiles(f.e.Home)
+			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
+			if tc.err == "" && len(errs) != 0 || tc.err != "" && !slices.Equal(errs, want) {
+				t.Fatalf("errors %q, want %q", errs, tc.err)
+			}
+		})
+	}
+}

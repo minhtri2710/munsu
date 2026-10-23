@@ -67,6 +67,10 @@ func (a *app) run(args []string) int {
 	}
 	if err := root.Execute(); err != nil {
 		a.fail(c, err)
+		var x exitError
+		if errors.As(err, &x) {
+			return x.code
+		}
 		return 1
 	}
 	return 0

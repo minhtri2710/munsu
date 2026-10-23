@@ -139,32 +139,49 @@ type Seat struct {
 	Retired   bool          `yaml:"retired,omitempty"`
 }
 
-var idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.]{0,39}$`)
+var (
+	idRE = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{0,39}$`)
+	// badID is a doubled or trailing separator, or a name git refuses in a ref.
+	badID = regexp.MustCompile(`[.-][.-]|[.-]$|\.lock`)
+)
 
 func checkID(id string) error {
-	if idRE.MatchString(id) && !strings.Contains(id, "..") && !strings.HasSuffix(id, ".") && !strings.Contains(id, ".lock") {
+	if verifyRE.MatchString(id) {
+		return fmt.Errorf("task id %s is reserved for munsu harness verify; pick another id", id)
+	}
+	if idRE.MatchString(id) && !badID.MatchString(id) {
 		return nil
 	}
-	return fmt.Errorf("task id %q is not valid: use 1-40 lowercase letters, digits and single dots, for example %s", id, suggest(id))
+	return fmt.Errorf("task id %q is not valid: use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example %s", id, suggest(id))
 }
 
+// suggest turns id into one checkID accepts: any other character becomes a separator, a run of
+// separators becomes its first, and the ends lose theirs.
 func suggest(id string) string {
-	s := strings.Map(func(r rune) rune {
-		if r >= 'A' && r <= 'Z' {
-			r += 'a' - 'A'
+	var b strings.Builder
+	sep := rune(0)
+	for _, r := range strings.ToLower(id) {
+		switch {
+		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
+			if sep != 0 && b.Len() > 0 {
+				b.WriteRune(sep)
+			}
+			sep = 0
+			b.WriteRune(r)
+		case sep == 0:
+			sep = '-'
+			if r == '.' {
+				sep = '.'
+			}
 		}
-		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
-			return r
-		}
-		return '.'
-	}, id)
-	for strings.Contains(s, "..") {
-		s = strings.ReplaceAll(s, "..", ".")
 	}
-	s = strings.ReplaceAll(s, ".lock", ".lk")
-	s = strings.Trim(s[:min(len(s), 40)], ".")
+	s := strings.ReplaceAll(b.String(), ".lock", ".lk")
+	s = strings.TrimRight(s[:min(len(s), 40)], ".-")
 	if s == "" {
 		return "task1"
+	}
+	if verifyRE.MatchString(s) {
+		return strings.Replace(s, "-", ".", 1)
 	}
 	return s
 }

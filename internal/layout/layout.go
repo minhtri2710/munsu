@@ -21,47 +21,49 @@ import (
 var builtin embed.FS
 
 type Layout struct {
-	Name     string
-	Standing bool
-	Roles    map[string]Role
-	Limits   Limits
-	Watch    Watch
-	Council  *Council
-	Children *Children
+	Name     string          `yaml:",omitempty"`
+	Standing bool            `yaml:",omitempty"`
+	Roles    map[string]Role `yaml:",omitempty"`
+	Limits   Limits          `yaml:",omitempty"`
+	Watch    Watch           `yaml:",omitempty"`
+	Council  *Council        `yaml:",omitempty"`
+	Children *Children       `yaml:",omitempty"`
 }
 
 type Role struct {
 	Harness       store.Names `yaml:",omitempty"`
-	Count         int
-	Access        string
-	HandIn        bool `yaml:"hand_in"`
-	Prompt        string
-	ReportsTo     string   `yaml:"reports_to"`
-	CanSpawn      []string `yaml:"can_spawn"`
-	CanStart      bool     `yaml:"can_start"`
-	CanManage     []string `yaml:"can_manage"`
-	Args          []string
-	Model, Effort string
-	Worktree      string
-	ProjectConfig bool `yaml:"project_config"`
-	Fence         string
+	Count         int         `yaml:",omitempty"`
+	Access        string      `yaml:",omitempty"`
+	HandIn        bool        `yaml:"hand_in,omitempty"`
+	Prompt        string      `yaml:",omitempty"`
+	ReportsTo     string      `yaml:"reports_to,omitempty"`
+	CanSpawn      []string    `yaml:"can_spawn,omitempty"`
+	CanStart      bool        `yaml:"can_start,omitempty"`
+	CanManage     []string    `yaml:"can_manage,omitempty"`
+	Args          []string    `yaml:",omitempty"`
+	Model, Effort string      `yaml:",omitempty"`
+	Worktree      string      `yaml:",omitempty"`
+	ProjectConfig bool        `yaml:"project_config,omitempty"`
+	Fence         string      `yaml:",omitempty"`
 }
 
 type Limits struct {
-	MaxSeats int `yaml:"max_seats"`
-	MaxDepth int `yaml:"max_depth"`
+	MaxSeats int `yaml:"max_seats,omitempty"`
+	MaxDepth int `yaml:"max_depth,omitempty"`
 }
 
 type Watch struct {
-	SilentAfter   time.Duration `yaml:"silent_after"`
-	ReviewTimeout time.Duration `yaml:"review_timeout"`
+	SilentAfter   time.Duration `yaml:"silent_after,omitempty"`
+	ReviewTimeout time.Duration `yaml:"review_timeout,omitempty"`
 }
 
-type Council struct{ Mode string }
+type Council struct {
+	Mode string `yaml:",omitempty"`
+}
 
 type Children struct {
-	Layouts, Projects []string
-	Max, Depth        int
+	Layouts, Projects []string `yaml:",omitempty"`
+	Max, Depth        int      `yaml:",omitempty"`
 }
 
 const (
@@ -72,7 +74,8 @@ const (
 
 var (
 	roleRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
-	seatRE = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
+	// SeatRE is the form of a seat name: <role>-<n>, with .r<n> for a reader.
+	SeatRE = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
 	// TokenRE is the form of a role's model or effort.
 	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
 	reserved = []string{lead, "munsu", Chair}
@@ -319,7 +322,7 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	if seat == lead {
 		return lead, nil
 	}
-	m := seatRE.FindStringSubmatch(seat)
+	m := SeatRE.FindStringSubmatch(seat)
 	if m != nil {
 		if r, ok := l.Roles[m[1]]; ok && (r.Access == "read") == (m[2] != "") {
 			return m[1], nil

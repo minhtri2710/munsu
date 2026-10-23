@@ -211,11 +211,35 @@ func (a *app) sendCmd() *cobra.Command {
 	return c
 }
 
+// exitTimeout is the exit code of inbox --wait when nothing arrived; other errors exit 1.
+const exitTimeout = 3
+
+// exitError carries a distinct exit code through run.
+type exitError struct {
+	error
+	code int
+}
+
+func (e exitError) Unwrap() error { return e.error }
+
+// inboxPoll is how often inbox --wait reads the inbox dirs.
+var inboxPoll = time.Second
+
 func (a *app) inboxCmd() *cobra.Command {
-	var all bool
+	var all, wait bool
+	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
-			msgs, err := task.Inbox(a.e, strings.Join(as, ""), all)
+			var msgs []task.Message
+			var err error
+			if wait {
+				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll)
+				if errors.Is(err, task.ErrNoMessage) {
+					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
+				}
+			} else {
+				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
+			}
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
@@ -235,6 +259,8 @@ func (a *app) inboxCmd() *cobra.Command {
 			return err
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
+	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
+	c.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "with --wait, give up after this long and exit 3")
 	return c
 }
 

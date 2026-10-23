@@ -34,36 +34,84 @@ func (a *app) repoProject() (name, top string, err error) {
 	return name, top, err
 }
 
-func optInLine(project string) string {
-	return fmt.Sprintf("reader opt-in: project %s has no active isolation plugin, so its seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}", project)
+// optInLine is the reader opt-in note for projects, which have no active isolation plugin.
+func optInLine(projects []string) string {
+	subject, verb, its := "project "+projects[0], "has", "its"
+	if len(projects) > 1 {
+		subject, verb, its = "projects "+strings.Join(projects, ", "), "have", "their"
+	}
+	return fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}", subject, verb, its)
+}
+
+// unfencedLine is the note for a project whose recorded opt-ins run seats unfenced under an
+// active isolation plugin; it is empty when pc records none.
+func unfencedLine(project string, pc store.Project) string {
+	var on []string
+	if pc.Fence == "off" {
+		on = append(on, "writers (fence: off)")
+	}
+	var roles []string
+	for _, r := range slices.Sorted(maps.Keys(pc.FenceRoles)) {
+		if pc.FenceRoles[r] == "off" {
+			roles = append(roles, r)
+		}
+	}
+	if len(roles) > 0 {
+		on = append(on, "roles "+strings.Join(roles, ", ")+" (fence_roles: off)")
+	}
+	if len(on) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("unfenced opt-in: project %s runs %s unfenced with full credentials", project, strings.Join(on, " and "))
 }
 
 func (a *app) initCmd() *cobra.Command {
-	var project, host, wt, ly string
+	var project, host, wt, ly, fence string
+	var fenceRoles map[string]string
 	var plugins []string
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
 			was := a.e.Config.Defaults
-			name, top, gerr := a.repoProject()
-			add := gerr == nil && name == ""
-			if add {
-				name = cmp.Or(project, filepath.Base(top))
+			repo, top, gerr := a.repoProject()
+			name, add := repo, false
+			_, recorded := a.e.Config.Projects[project]
+			switch {
+			case project != "" && recorded:
+				name = project
+			case project != "" && gerr != nil:
+				return fmt.Errorf("project %s is not recorded and this directory is not a git repository; run munsu init --project %s inside its repository", project, project)
+			case project != "" && repo != "":
+				return fmt.Errorf("this repository is already project %s; run munsu init --project %s to change it", repo, repo)
+			case project != "" || gerr == nil && repo == "":
+				name, add = cmp.Or(project, filepath.Base(top)), true
 			}
-			hv, wv, lv := cmp.Or(host, was.Host, pane.Detect()), cmp.Or(wt, was.Worktree, "direct"), cmp.Or(ly, was.Layout, "solo")
+			if fence != "" || len(fenceRoles) > 0 {
+				if err := a.checkFence(name, fence, fenceRoles); err != nil {
+					return err
+				}
+			}
+			// With --project the flags set that project; otherwise they set the defaults.
+			dh, dw, dl := host, wt, ly
+			if project != "" {
+				dh, dw, dl = "", "", ""
+			}
+			hv, wv, lv := cmp.Or(dh, was.Host, pane.Detect()), cmp.Or(dw, was.Worktree, "direct"), cmp.Or(dl, was.Layout, "solo")
 			if a.prompt {
 				s := settings{offer: a.offer("")}
-				if add && project == "" {
-					s.name = &name
-				}
-				if was.Host == "" && host == "" {
-					s.host = &hv
-				}
-				if was.Worktree == "" && wt == "" {
-					s.worktree = &wv
-				}
-				if was.Layout == "" && ly == "" {
-					s.layout = &lv
+				if project == "" {
+					if add {
+						s.name = &name
+					}
+					if was.Host == "" && dh == "" {
+						s.host = &hv
+					}
+					if was.Worktree == "" && dw == "" {
+						s.worktree = &wv
+					}
+					if was.Layout == "" && dl == "" {
+						s.layout = &lv
+					}
 				}
 				if plugins == nil {
 					s.plugins = &plugins
@@ -74,6 +122,7 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			// The watcher may have written config.yaml during the form, such as a quarantine.
 			var now store.Config
+			var taken error
 			changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
 				d := &c.Defaults
 				for _, k := range []struct {
@@ -87,16 +136,34 @@ func (a *app) initCmd() *cobra.Command {
 				if c.Labels == nil {
 					c.Labels = map[string]string{"lead": "general"}
 				}
-				if add {
+				if name != "" {
+					pc := c.Projects[name]
+					if add {
+						if p, ok := c.Projects[name]; ok && p.Path != top {
+							taken = fmt.Errorf("project %s already records %s; pass --project with another name", name, p.Path)
+							return taken
+						}
+						pc = store.Project{Path: top}
+					} else if err := c.HasProject(name); err != nil {
+						return err
+					}
+					if project != "" {
+						pc.Host, pc.Worktree, pc.Layout = cmp.Or(host, pc.Host), cmp.Or(wt, pc.Worktree), cmp.Or(ly, pc.Layout)
+					}
+					pc.Fence = cmp.Or(fence, pc.Fence)
+					if len(fenceRoles) > 0 && pc.FenceRoles == nil {
+						pc.FenceRoles = map[string]string{}
+					}
+					maps.Copy(pc.FenceRoles, fenceRoles)
 					if c.Projects == nil {
 						c.Projects = map[string]store.Project{}
 					}
-					c.Projects[name] = store.Project{Path: top}
+					c.Projects[name] = pc
 				}
 				now = *c
 				return nil
 			})
-			if errors.Is(err, store.ErrNextStep) {
+			if errors.Is(err, store.ErrNextStep) || taken != nil && err == taken {
 				return err
 			}
 			if err != nil {
@@ -115,12 +182,20 @@ func (a *app) initCmd() *cobra.Command {
 				changed = true
 			}
 			var notes []string
-			if gerr != nil {
+			pc := now.Projects[name]
+			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
-				notes = append(notes, optInLine(name))
+				notes = append(notes, optInLine([]string{name}))
+			} else if line := unfencedLine(name, pc); line != "" {
+				notes = append(notes, line)
 			}
+			if pc.FenceRoles == nil {
+				pc.FenceRoles = map[string]string{}
+			}
+			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
+				"fence": pc.Fence, "fence_roles": pc.FenceRoles,
 				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")
 				if changed {
@@ -137,12 +212,41 @@ func (a *app) initCmd() *cobra.Command {
 			})
 			return nil
 		}}
-	c.Flags().StringVar(&project, "project", "", "project name (default: the repo directory name)")
+	c.Flags().StringVar(&project, "project", "", "project to set up (default: the repo directory name); --host, --worktree and --layout then write that project, not the defaults")
 	c.Flags().StringVar(&host, "host", "", "pane host: tmux or herdr (default: herdr when present)")
 	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: direct)")
-	c.Flags().StringVar(&ly, "layout", "", "default layout (default: solo)")
+	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
+	c.Flags().StringVar(&fence, "fence", "", "the project's fence level: off, or a level of its isolation plugin; off runs its writers unfenced with full credentials")
+	c.Flags().StringToStringVar(&fenceRoles, "fence-role", nil, "ROLE=LEVEL entry of the project's fence_roles, with the levels of --fence; ROLE=off lets that role run unfenced; repeatable")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
+}
+
+// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the
+// choices of the config edit form and the levels munsu check accepts.
+func (a *app) checkFence(project, fence string, roles map[string]string) error {
+	if project == "" {
+		return errors.New("--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME")
+	}
+	valid := a.e.Plugins.FenceLevels(project)
+	check := func(flag, level string) error {
+		if level != "" && !slices.Contains(valid, level) {
+			return fmt.Errorf("%s: %q is not one of %s for project %s; pick one of them, or enable an isolation plugin that declares it", flag, level, strings.Join(valid, ", "), project)
+		}
+		return nil
+	}
+	if err := check("--fence", fence); err != nil {
+		return err
+	}
+	for _, r := range slices.Sorted(maps.Keys(roles)) {
+		if r == "" || roles[r] == "" {
+			return errors.New("--fence-role takes ROLE=LEVEL, such as scout=off")
+		}
+		if err := check("--fence-role "+r, roles[r]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type check struct {
@@ -199,7 +303,6 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
 				Fix: "munsu plugin enable " + wt + ", or set worktree with munsu config edit", group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
 			if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(p)); iso == "" && p != "" {
-				notes = append(notes, optInLine(p))
 				unfenced = append(unfenced, p)
 			}
 		}
@@ -225,6 +328,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: fix, group: "Plugins", label: s.Name, meta: "quarantined"})
 		}
+	}
+	if len(unfenced) > 0 {
+		notes = append(notes, optInLine(unfenced))
 	}
 	unconfined := false
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {

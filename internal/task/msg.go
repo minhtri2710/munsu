@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -63,34 +64,75 @@ type Message struct {
 	Acked bool   `json:"acked"`
 }
 
-// Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
-// and acks each unacked message (§6 Doorbell and ack). all includes acked messages.
-func Inbox(e Env, id string, all bool) ([]Message, error) {
-	type box struct{ in, ack string }
-	var boxes []box
+type inboxDir struct{ in, ack string }
+
+// inboxDirs are the boxes Inbox reads: the seat's own, or the lead's of one task or every live task.
+func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	if e.Seat != "" {
 		t, err := Load(e, e.Task)
 		if err != nil {
 			return nil, err
 		}
-		boxes = []box{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack")}}
+		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack")}}, nil
+	}
+	var ts []*Task
+	var err error
+	if id == "" {
+		ts, err = List(e)
 	} else {
-		var ts []*Task
-		var err error
-		if id == "" {
-			ts, err = List(e)
-		} else {
-			var t *Task
-			t, err = Load(e, id)
-			ts = []*Task{t}
+		var t *Task
+		t, err = Load(e, id)
+		ts = []*Task{t}
+	}
+	if err != nil {
+		return nil, err
+	}
+	var boxes []inboxDir
+	for _, t := range ts {
+		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")})
+	}
+	return boxes, nil
+}
+
+// Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
+// and acks each unacked message (§6 Doorbell and ack). all includes acked messages.
+func Inbox(e Env, id string, all bool) ([]Message, error) {
+	boxes, err := inboxDirs(e, id)
+	if err != nil {
+		return nil, err
+	}
+	return readInbox(boxes, all)
+}
+
+// ErrNoMessage is WaitInbox running out of time.
+var ErrNoMessage = errors.New("no message arrived")
+
+// WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
+// does. It only reads the inbox dirs. The wait ends with an error if the task is gone or stopped,
+// and with ErrNoMessage after timeout.
+func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration) ([]Message, error) {
+	deadline := time.Now().Add(timeout)
+	for {
+		boxes, err := inboxDirs(e, id)
+		if err == nil && len(boxes) == 0 {
+			err = errors.New("no live task to wait on")
 		}
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("stopped waiting: %w", err)
 		}
-		for _, t := range ts {
-			boxes = append(boxes, box{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")})
+		msgs, err := readInbox(boxes, all)
+		if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked }) {
+			return msgs, err
 		}
+		left := time.Until(deadline)
+		if left <= 0 {
+			return nil, ErrNoMessage
+		}
+		time.Sleep(min(poll, left))
 	}
+}
+
+func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
 		ents, err := os.ReadDir(b.in)

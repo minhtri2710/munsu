@@ -50,7 +50,8 @@ git diff | munsu send fix.login/reviewer-1.r1 -
 # explain the route, send nothing
 munsu send fix.login/soldier-1 hi --dry-run`},
 	"munsu inbox": {"seat", `munsu inbox
-munsu inbox fix.login --all`},
+munsu inbox fix.login --all
+munsu inbox --wait --timeout 5m`},
 	"munsu attach": {"seat", `munsu attach fix.login/soldier-1`},
 	"munsu hold": {"seat", `munsu hold fix.login/soldier-1
 munsu hold --off fix.login/soldier-1`},
@@ -70,6 +71,7 @@ munsu done PASS -m "diff matches the brief"
 munsu done FAIL -m "redirect loops on expired sessions"`},
 	"munsu init": {"admin", `munsu init
 munsu init --project app --host tmux --worktree git-worktree --layout council-review
+munsu init --project app --fence off --fence-role scout=off
 munsu init --plugin notify`},
 	"munsu help": {"admin", `munsu help
 munsu help start`},

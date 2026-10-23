@@ -102,10 +102,14 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if t.BaseSha, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
 		return nil, t.gone(e, err)
 	}
-	if out, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*"); err != nil {
+	refs, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*")
+	if err != nil {
 		return nil, err
-	} else if out != "" {
-		return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", strings.Fields(out)[0])
+	}
+	for _, ref := range strings.Fields(refs) {
+		if layout.SeatRE.MatchString(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")) {
+			return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", ref)
+		}
 	}
 	t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {

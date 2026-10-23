@@ -814,6 +814,13 @@ func (p *Host) Isolation(names []string) (string, []string) {
 	return "", nil
 }
 
+// FenceLevels are the values a project's fence and fence_roles take: off, then the levels of
+// its active isolation plugin, loosest first.
+func (p *Host) FenceLevels(project string) []string {
+	_, levels := p.Isolation(p.Active(project))
+	return append([]string{"off"}, levels...)
+}
+
 type provider struct {
 	p                    *Host
 	name, project, event string

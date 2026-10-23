@@ -93,7 +93,7 @@ func dur(d time.Duration) string {
 }
 
 // src is a value's [set] or [default] mark.
-func src(set bool) string { return ui.Src(map[bool]string{true: "set", false: "default"}[set]) }
+func src(set bool) string { return ui.Src(sourceOf(set)) }
 
 // kv renders rows of key, value and an optional mark, with the values cut to fit width w; it
 // sets short when it cuts one.

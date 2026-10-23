@@ -1,38 +1,117 @@
 {
-  "config": {
-    "defaults": {
-      "host": "tmux",
-      "layout": "",
-      "roles": {},
-      "worktree": ""
+  "path": "$HOME/.munsu/config.yaml",
+  "defaults": {
+    "host": {
+      "value": "tmux",
+      "source": "set"
+    },
+    "worktree": {
+      "value": "direct",
+      "source": "default"
+    },
+    "layout": {
+      "value": "solo",
+      "source": "set"
     },
     "labels": {
       "lead": "general"
     },
-    "max_load": 0,
-    "max_tasks": 16,
+    "max_tasks": {
+      "value": 16,
+      "source": "default"
+    },
+    "max_load": {
+      "value": 2,
+      "source": "set"
+    },
     "plugins": {
-      "disabled": [],
-      "enabled": [],
-      "pins": {}
+      "value": [],
+      "source": "default"
     },
-    "projects": {
-      "app": {
-        "base": "",
-        "cache_env": [],
-        "disabled_plugins": [],
-        "fence": "",
-        "fence_roles": {},
-        "host": "",
-        "layout": "",
-        "path": "/src/app",
-        "plugin_keys": {},
-        "plugins": [],
-        "roles": {},
-        "worktree": ""
+    "disabled_plugins": {
+      "value": [],
+      "source": "default"
+    },
+    "prompts": [
+      {
+        "file": "rules.md",
+        "roles": [
+          "soldier"
+        ]
       }
-    },
-    "prompts": []
+    ],
+    "roles": {
+      "reviewer": {
+        "harness": [
+          "pi",
+          "claude"
+        ],
+        "effort": "high"
+      }
+    }
   },
-  "path": "$HOME/.munsu/config.yaml"
+  "projects": {
+    "app": {
+      "path": "$HOME/src/app",
+      "host": {
+        "value": "tmux",
+        "source": "default"
+      },
+      "worktree": {
+        "value": "direct",
+        "source": "default"
+      },
+      "layout": {
+        "value": "solo",
+        "source": "default"
+      },
+      "fence": {
+        "value": "on",
+        "source": "default"
+      },
+      "writers_blocked": true,
+      "fence_roles": {},
+      "roles": {},
+      "cache_env": [],
+      "plugins": [],
+      "disabled_plugins": [],
+      "plugin_keys": []
+    },
+    "scratch": {
+      "path": "/private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd",
+      "host": {
+        "value": "tmux",
+        "source": "default"
+      },
+      "worktree": {
+        "value": "direct",
+        "source": "default"
+      },
+      "layout": {
+        "value": "council-review",
+        "source": "set"
+      },
+      "base": "dev",
+      "fence": {
+        "value": "off",
+        "source": "set"
+      },
+      "writers_blocked": false,
+      "fence_roles": {
+        "reviewer": "off"
+      },
+      "roles": {
+        "soldier": {
+          "harness": [],
+          "model": "opus"
+        }
+      },
+      "cache_env": [
+        "GOCACHE"
+      ],
+      "plugins": [],
+      "disabled_plugins": [],
+      "plugin_keys": []
+    }
+  }
 }

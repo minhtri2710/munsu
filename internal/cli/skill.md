@@ -14,6 +14,10 @@ nothing reaches the remote or your session unless you act.
 ## Workflow
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
+   With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
+   they set the defaults. When no isolation plugin is active, `--fence off` and
+   `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles run
+   unfenced; set them only when the user agreed, and never by editing the YAML by hand.
    `munsu doctor` names what is missing, each with its fix.
    ```sh
 {{ex "munsu init"}}
@@ -33,8 +37,10 @@ nothing reaches the remote or your session unless you act.
    the branch it has checked out, so switch to the branch the work should land on, with a clean
    tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
-   Hand-ins, verdicts, questions and notices land in your inbox, not in your pane, so run
-   `munsu inbox` whenever your pane host notifies you and between steps. Reading acks.
+   Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
+   them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
+   it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
+   limit and run it again. Between steps, `munsu inbox` reads what waits. Reading acks.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
