@@ -332,6 +332,20 @@ func TestSpawnContainment(t *testing.T) {
 			f.mustStart("t1")
 			return Restart(f.e, "t1", "soldier-1", false, "")
 		}, ""},
+		{"writer tree made with relative worktree paths at adoption", func(f *fixture, out string) error {
+			tk := f.mustStart("t1")
+			w, _ := tk.seat("soldier-1")
+			// As git 2.48+ writes it under worktree.useRelativePaths.
+			entry := filepath.Join(f.primary, ".git", "worktrees", "soldier-1")
+			rel, err := filepath.Rel(entry, filepath.Join(w.Tree.Path, ".git"))
+			if err == nil {
+				err = os.WriteFile(filepath.Join(entry, "gitdir"), []byte(rel+"\n"), 0o644)
+			}
+			if err != nil {
+				return err
+			}
+			return Restart(f.e, "t1", "soldier-1", false, "")
+		}, ""},
 		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
 			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
 			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)

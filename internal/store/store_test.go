@@ -255,7 +255,7 @@ func TestConfig(t *testing.T) {
 		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [fence-darwin]\n", ""},
 		{"unknown top key refused", "maxtasks: 3\n", "field maxtasks not found"},
 		{"known top key loads", "max_tasks: 3\n", ""},
-		{"negative max_load refused", "max_load: -1\n", "max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it, with munsu config edit"},
+		{"negative max_load refused", "max_load: -1\n", "max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"},
 		{"NaN max_load refused", "max_load: .nan\n", "max_load NaN is not a number >= 0"},
 		{"infinite max_load refused", "max_load: .inf\n", "max_load +Inf is not a number >= 0"},
 		{"zero max_load loads", "max_load: 0\n", ""},

@@ -91,7 +91,7 @@ func (a *app) open() error {
 	}
 	c, err := store.LoadConfig(h)
 	if err != nil {
-		return fmt.Errorf("%w; fix the file, then run munsu check", err)
+		return fmt.Errorf("%w; fix it with munsu config edit --editor, then run munsu check", err)
 	}
 	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },
 		Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}

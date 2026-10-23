@@ -203,7 +203,7 @@ func ParseConfig(h Home, data []byte) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", h.Path("config.yaml"), err)
 	}
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
-		return nil, fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it, with munsu config edit", h.Path("config.yaml"), c.MaxLoad)
+		return nil, fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad)
 	}
 	if c.MaxTasks == 0 {
 		c.MaxTasks = 16

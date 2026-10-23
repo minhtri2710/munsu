@@ -441,12 +441,18 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 		if common, err = t.commonDir(e); err == nil {
 			p, err = store.Inside(tr.GitDir, filepath.Join(common, "worktrees"))
 		}
-		var named []byte
+		var raw []byte
 		if err == nil {
-			named, err = store.ReadNoFollow(filepath.Join(p, "gitdir"), 4<<10)
+			raw, err = store.ReadNoFollow(filepath.Join(p, "gitdir"), 4<<10)
 		}
-		if own := filepath.Join(tr.Path, ".git"); err == nil && strings.TrimSpace(string(named)) != own {
-			err = fmt.Errorf("its gitdir file names %q, not %s", plugin.Strip(strings.TrimSpace(string(named))), own)
+		// git writes the path relative to the entry under worktree.useRelativePaths.
+		named := strings.TrimSpace(string(raw))
+		if !filepath.IsAbs(named) {
+			named = filepath.Join(p, named)
+		}
+		dir, derr := filepath.EvalSymlinks(filepath.Dir(named))
+		if own := filepath.Join(tr.Path, ".git"); err == nil && (derr != nil || filepath.Base(named) != ".git" || filepath.Join(dir, ".git") != own) {
+			err = fmt.Errorf("its gitdir file names %q, not %s", plugin.Strip(strings.TrimSpace(string(raw))), own)
 		}
 	}
 	if err != nil {
