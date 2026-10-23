@@ -31,10 +31,7 @@ func Review(e Env, id string, managed bool) (int, error) {
 	}
 	s := t.HandinSeat()
 	if s == "" {
-		if t.Layout.Council != nil {
-			return 0, fmt.Errorf("task %s has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox %s, or end it now with munsu stop %[1]s", id, id)
-		}
-		return 0, fmt.Errorf("task %s has no hand-in seat to review; end the task with munsu stop %[1]s", id)
+		return 0, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep())
 	}
 	sha, err := t.Tip(e, s)
 	if err != nil {

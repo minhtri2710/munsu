@@ -76,8 +76,15 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		return s, err
 	}
 	statuses := a.e.Plugins.List()
+	parents := map[string]bool{}
+	for _, t := range ts {
+		if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
+			parents[pid] = true
+		}
+	}
 	for _, t := range ts {
 		v, host := a.taskView(t, statuses)
+		v.Done = v.Done && !parents[t.ID]
 		for _, sv := range v.Seats {
 			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
 		}
@@ -119,7 +126,7 @@ func stoppedView(r *task.Record) dashboard.Task {
 
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
-	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", Council: t.Layout.Council != nil,
+	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
 		Unacked: unacked(dir("seats", "lead", "inbox"), dir("seats", "lead", "ack")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
 	host, herr := a.e.Host(t.Host)
 	ents, _ := os.ReadDir(dir("seats"))
@@ -156,6 +163,9 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		skipped := st.Attention != "" || access == "read" && t.ReaderDone(d.Name())
 		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(fi.ModTime()).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
+		}
+		if sv.State != "alive" {
+			sv.DeadStep = t.DeadStep(d.Name())
 		}
 		v.Seats = append(v.Seats, sv)
 	}

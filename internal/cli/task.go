@@ -417,18 +417,16 @@ func (a *app) attachCmd() *cobra.Command {
 				if tag = t.Lead; tag == "" {
 					return fmt.Errorf("task %s has no lead pane recorded; see the task with munsu ls %s", id, id)
 				}
+			} else if err := t.NotSpawned(seat); err != nil {
+				return err
 			}
 			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
 				return err
 			}
-			at := id + "/" + seat
-			switch {
-			case seat == "lead":
+			if seat == "lead" {
 				return fmt.Errorf("the lead pane of task %s is gone: its process exited or its pane was closed; see the task with munsu ls %s", id, id)
-			case t.EndedReader(seat):
-				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; stop the task with munsu stop %s, or read the seat's last screen with munsu ls %s", at, id, at)
 			}
-			return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; revive it with munsu restart %s, or read its last screen with munsu ls %s", at, at, at)
+			return fmt.Errorf("seat %s/%s is dead: its process exited or its pane was closed; %s; or read its last screen with munsu ls %[1]s/%[2]s", id, seat, t.DeadStep(seat))
 		}}
 }
 

@@ -2,6 +2,7 @@ package task
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -40,6 +41,8 @@ func Stopped(e Env, id string) (*Record, error) {
 	ents, err := os.ReadDir(e.Home.Path("tasks", ".done"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, err
 	}
 	var newest string
 	var at int64
@@ -63,4 +66,23 @@ func Stopped(e Env, id string) (*Record, error) {
 	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 64)
 	r.Why = whys[strings.TrimSpace(string(why))]
 	return r, nil
+}
+
+// CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
+// no ack: the watcher stops the council once the lead reads it (§4 council).
+func (t *Task) CouncilNoticeUnacked(e Env) bool {
+	rs, _ := t.Rounds()
+	if t.Layout.Council == nil || len(rs) == 0 {
+		return false
+	}
+	name, inbox, ack := fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
+	if pid, ps, ok := strings.Cut(t.Parent, "/"); ok {
+		inbox, ack = e.Home.Path("tasks", pid, "seats", ps, "inbox"), e.Home.Path("tasks", pid, "seats", ps, "rw", "ack")
+		if ps == "lead" {
+			ack = e.Home.Path("tasks", pid, "seats", ps, "ack")
+		}
+	}
+	_, ierr := os.Lstat(filepath.Join(inbox, name))
+	_, aerr := os.Lstat(filepath.Join(ack, name))
+	return ierr == nil && aerr != nil
 }

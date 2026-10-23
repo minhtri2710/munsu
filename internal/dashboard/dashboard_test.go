@@ -271,7 +271,7 @@ func doneFixture() Snapshot {
 	dead := []Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead", Level: "strict", Fenced: true}}
 	pass := []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
 	s.Tasks = append(s.Tasks,
-		Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, Council: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []Plugin{}},
+		Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, NoticeUnacked: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []Plugin{}},
 		Task{ID: "fix.done", Project: "munsu", Layout: "solo", Lead: "lead:%3", Done: true, Seats: dead, Rounds: pass, Plugins: []Plugin{}})
 	return s
 }
@@ -351,7 +351,7 @@ func TestDoneLine(t *testing.T) {
 // until munsu restart, and still sends; R on a dead seat asks and shows the restart's result.
 func TestDeadSeat(t *testing.T) {
 	const dead, alive = "fix.child/soldier-1", "fix.login/soldier-1"
-	deadMail := dead + " is dead; the message waits in its inbox until munsu restart " + dead
+	deadMail := dead + " is dead; the message waits in its inbox; revive it with munsu restart " + dead
 	for _, tc := range []struct {
 		name, sel string
 		keys      []string
@@ -368,6 +368,7 @@ func TestDeadSeat(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
 			snap.Tasks[1].Seats[0].Next = []string{"Retry"}
+			snap.Tasks[1].Seats[0].DeadStep = "revive it with munsu restart " + dead
 			r := newRig(t, snap)
 			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
 			for range 10 {
@@ -422,6 +423,70 @@ func TestNoteWraps(t *testing.T) {
 				t.Errorf("note %q over %d rows\n%s", r.m.note, lipgloss.Height(r.m.footer()), got)
 			}
 		})
+	}
+}
+
+// TestSelectionFollows: the selection follows a seat whose task folds into its done row (and back
+// out), and an open send form keeps the target it opened on.
+func TestSelectionFollows(t *testing.T) {
+	const child, seat = "fix.child", "fix.child/soldier-1"
+	fold := func(s *Snapshot) {
+		s.Tasks[1].Done, s.Tasks[1].Rounds = true, []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
+	}
+	gone := func(s *Snapshot) { s.Tasks = s.Tasks[:1] }
+	for _, tc := range []struct {
+		name   string
+		keys   []string
+		change func(*Snapshot)
+		sel    string
+		runs   [][]string
+	}{
+		{"a seat folds into its done row", []string{"j", "j"}, fold, child, nil},
+		{"a done row unfolds into its first seat", []string{"j", "j"}, func(s *Snapshot) { fold(s); s.Tasks[1].Done = false }, seat, nil},
+		{"a seat goes with its task", []string{"j", "j"}, gone, "fix.login/soldier-1", nil},
+		{"a form sends to the seat it opened on after the fold", []string{"j", "j", "s", "h", "i"}, fold, child, [][]string{{"send", seat, "hi"}}},
+		{"a form sends to the seat it opened on after its task goes", []string{"j", "j", "s", "h", "i"}, gone, "fix.login/soldier-1", [][]string{{"send", seat, "hi"}}},
+		{"a form with no change", []string{"j", "j", "s", "h", "i"}, func(*Snapshot) {}, seat, [][]string{{"send", seat, "hi"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, fixture())
+			r.press(tc.keys...)
+			tc.change(&r.snap)
+			r.land(r.m.fetch()())
+			if strings.Contains(strings.Join(tc.keys, ""), "s") {
+				r.press("ctrl+s")
+			}
+			if r.m.sel != tc.sel || !reflect.DeepEqual(r.runs, tc.runs) {
+				t.Errorf("selected %q, ran %q", r.m.sel, r.runs)
+			}
+		})
+	}
+}
+
+// TestFooterCap: whatever the footer holds, it takes at most h-1 rows, so the header stays on top.
+func TestFooterCap(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+	}{
+		{"a long note", []string{"j", "j", "x"}},
+		{"the send form on a dead seat", []string{"j", "j", "s"}},
+		{"the send form on a live seat", []string{"s"}},
+		{"a confirm", []string{"x"}},
+	} {
+		for _, h := range []int{2, 3, 4, 5, 8} {
+			t.Run(fmt.Sprintf("%s at 30x%d", tc.name, h), func(t *testing.T) {
+				snap := fixture()
+				snap.Tasks[1].Seats[0].DeadStep = "revive it with munsu restart fix.child/soldier-1"
+				r := newRig(t, snap)
+				r.m.Update(tea.WindowSizeMsg{Width: 30, Height: h})
+				r.press(tc.keys...)
+				got := frame(t, r.m)
+				if n := lipgloss.Height(r.m.footer()); n > h-1 || !strings.HasPrefix(got, " munsu") {
+					t.Errorf("footer of %d rows at height %d\n%s", n, h, got)
+				}
+			})
+		}
 	}
 }
 

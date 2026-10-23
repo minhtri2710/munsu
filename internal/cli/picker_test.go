@@ -33,32 +33,51 @@ func (h goneHost) Attach(tag string) error {
 	return nil
 }
 
-// TestAttach: attach takes the lead by the tag the task recorded, and a seat or lead with no
-// pane gets what it is and the next command. fix.login has soldier-1, soldier-2 and the
-// reviewer-1.r1 of its ended round 1; live names the tags with a pane.
+// TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
+// gets what it is and the next command, the one Restart's own rules allow. fix.login has
+// soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the tags with a pane.
 func TestAttach(t *testing.T) {
+	const dead = " is dead: its process exited or its pane was closed; "
+	sha := strings.Repeat("a", 40)
 	for _, c := range []struct {
-		name, lead, target string
-		live               []string
-		want               string
+		name, target string
+		live         []string
+		setup        func(t *testing.T, dir string)
+		want         string
 	}{
-		{"the lead by its recorded tag", "lead:%1", "fix.login/lead", []string{"lead:%1"}, "attached lead:%1"},
-		{"a seat with a pane", "lead:%1", "fix.login/soldier-1", []string{"fix.login/soldier-1"}, "attached fix.login/soldier-1"},
-		{"a lead with no pane", "lead:%1", "fix.login/lead", nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
-		{"a task with no lead recorded", "", "fix.login/lead", nil, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
-		{"a dead seat", "lead:%1", "fix.login/soldier-2", nil, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; revive it with munsu restart fix.login/soldier-2, or read its last screen with munsu ls fix.login/soldier-2"},
-		{"a dead reader of an ended round", "lead:%1", "fix.login/reviewer-1.r1", nil, "seat fix.login/reviewer-1.r1 is dead: its process exited or its pane was closed; stop the task with munsu stop fix.login, or read the seat's last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"the lead by its recorded tag", "fix.login/lead", []string{"lead:%1"}, nil, "attached lead:%1"},
+		{"a seat with a pane", "fix.login/soldier-1", []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
+		{"a lead with no pane", "fix.login/lead", nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
+		{"a task with no lead recorded", "fix.login/lead", nil, func(t *testing.T, dir string) {
+			p := filepath.Join(dir, "task.yaml")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
+		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
+		{"a dead seat", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: {mode: synthesis}\n"))
+			write(t, filepath.Join(dir, "seats", "advisor-1.r1", "seat.yaml"), task.Seat{Role: "advisor", Harness: "fake"})
+		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login; or read its last screen with munsu ls fix.login/advisor-1.r1"},
+		{"a dead reader that is absent in the open round", "fix.login/reviewer-1.r1", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "round"), []byte("1 "+sha+" open\n"))
+			write(t, filepath.Join(dir, "seats", "reviewer-1.r1", "verdict"), []byte("BLOCKED\n"))
+		}, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"a seat the task does not have", "fix.login/bogus", nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
+		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}, "fix.login/soldier-2 never finished spawning; resume it with munsu start fix.login"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			if c.lead == "" {
-				p := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "task.yaml")
-				b, err := os.ReadFile(p)
-				if err != nil {
-					t.Fatal(err)
-				}
-				write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
+			if c.setup != nil {
+				c.setup(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
 			}
 			var attached string
 			live := map[string]bool{}

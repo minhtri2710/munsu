@@ -160,11 +160,8 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 // doneLine is a done task's one dim line: its latest round's outcome and how it ends.
 func doneLine(t Task) string {
 	ends := "awaiting stop; x stops it"
-	switch {
-	case t.Council && t.Unacked > 0:
+	if t.NoticeUnacked {
 		ends = "reading its inbox stops it; x stops it now"
-	case t.Council:
-		ends = "the watcher stops it; x stops it now"
 	}
 	return ui.Dim("✓ done, " + ends + " · latest round " + t.Rounds[len(t.Rounds)-1].Outcome)
 }
@@ -632,13 +629,24 @@ func clip(s string, w int) string {
 }
 
 // deadMail is what the send form says of a dead seat, which the message cannot reach yet.
-func deadMail(sel string) string {
-	return sel + " is dead; the message waits in its inbox until munsu restart " + sel
+func deadMail(sel, step string) string {
+	line := sel + " is dead; the message waits in its inbox"
+	if step != "" {
+		line += "; " + step
+	}
+	return line
 }
 
-// footer is the key help, or the note, the confirm, the filter or the send text area; the text
-// area takes up to three rows under its hint, fewer on a short screen.
+// footer is the key help, or the note, the confirm, the filter or the send text area, at most
+// h-1 rows so it never pushes the panes above the header.
 func (m *model) footer() string {
+	lines := strings.Split(m.footerText(), "\n")
+	return strings.Join(lines[:min(len(lines), max(m.h-1, 1))], "\n")
+}
+
+// footerText is the footer before the cap; the text area takes up to three rows under its hint,
+// fewer on a short screen, and the hint rows give way to it.
+func (m *model) footerText() string {
 	t := ui.T()
 	k, desc, sep := lipgloss.NewStyle().Bold(true).Foreground(t.Accent), lipgloss.NewStyle().Foreground(t.Dim), lipgloss.NewStyle().Foreground(t.Border)
 	m.help.Styles = help.Styles{ShortKey: k, ShortDesc: desc, ShortSeparator: sep, FullKey: k, FullDesc: desc, FullSeparator: sep, Ellipsis: sep}
@@ -647,10 +655,11 @@ func (m *model) footer() string {
 	case m.ta.Focused():
 		cancels := keys.Cancel
 		cancels.SetHelp("esc", "cancels")
-		lines := []string{clip("send to "+m.sel+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), m.w)}
-		if m.selected().State == "dead" {
-			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.sel)), max(m.w, 1), ""), "\n")...)
+		lines := []string{clip("send to "+m.to+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), m.w)}
+		if st := m.seat(m.to); st.State == "dead" {
+			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st.DeadStep)), max(m.w, 1), ""), "\n")...)
 		}
+		lines = lines[:min(len(lines), max(m.h-2, 0))]
 		m.ta.SetWidth(max(1, m.w))
 		m.ta.SetHeight(max(1, min(3, m.h-1-len(lines))))
 		hint := strings.Join(lines, "\n")
@@ -658,7 +667,7 @@ func (m *model) footer() string {
 		for i := range lines {
 			lines[i] = clip(lines[i], m.w)
 		}
-		return hint + "\n" + strings.Join(lines, "\n")
+		return strings.TrimPrefix(hint+"\n"+strings.Join(lines, "\n"), "\n")
 	case m.form != nil:
 		return clip(m.form.View(), m.w)
 	case m.find.Focused():

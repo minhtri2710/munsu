@@ -610,7 +610,7 @@ func TestRestartRefusals(t *testing.T) {
 		{"harness in the role's list", "soldier-1", "plain", nil, ""},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
-		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, "reader reviewer-1.r1 belongs to an ended round; open a new one with munsu review t1"},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
 		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, ""},
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
 			Stop(f.e, "t1", StopOpts{Discard: true})
@@ -622,18 +622,18 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			conclude(f.t, f, c, "")
 			*tk = *c
-		}, "reader advisor-1.r1 belongs to an ended round; a council ends when the lead reads its notice with munsu inbox t1, or stop it with munsu stop t1"},
+		}, "reader advisor-1.r1 belongs to an ended round; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
-		}, "reader reviewer-1.r1 is absent, and absence is final"},
+		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
-		}, "is absent"},
+		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader at attention", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			s, _ := tk.seat("reviewer-1.r1")
 			s.Attention = "trust_gate"
 			store.WriteYAML(tk.seatDir("reviewer-1.r1", "seat.yaml"), s)
-		}, "is absent"},
+		}, "is absent, and absence is final; open a new round with munsu review t1"},
 		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("reviewer-1.r1", "verdict"), []byte("PASS\n"), 0o600)
 		}, ""},
