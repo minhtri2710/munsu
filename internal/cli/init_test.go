@@ -57,31 +57,35 @@ func TestInitProjectRefusals(t *testing.T) {
 		others   []string
 		args     []string
 		refusal  string
+		// typed is the answers to the TTY form, which asks the project name, host, provider and layout.
+		typed string
 	}{
 		{"project unrecorded outside a repository", false, false, "", nil, []string{"--project", "web"},
-			"project web is not recorded and this directory is not a git repository; run munsu init --project web inside its repository"},
-		{"project recorded outside a repository", false, false, "", []string{"web"}, []string{"--project", "web"}, ""},
+			"project web is not recorded and this directory is not a git repository; run munsu init --project web inside its repository", ""},
+		{"project recorded outside a repository", false, false, "", []string{"web"}, []string{"--project", "web"}, "", ""},
 		{"project unrecorded in another project's repository", true, false, "app", nil, []string{"--project", "web"},
-			"this repository is already project app; run munsu init --project app to change it"},
-		{"project unrecorded in an unrecorded repository", true, false, "", nil, []string{"--project", "web"}, ""},
-		{"repository name taken by another path", true, false, "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name"},
-		{"repository name recorded at the repository", true, false, "$dir", nil, nil, ""},
+			"this repository is already project app; run munsu init --project app to change it", ""},
+		{"project unrecorded in an unrecorded repository", true, false, "", nil, []string{"--project", "web"}, "", ""},
+		{"repository name taken by another path", true, false, "", []string{"$dir"}, nil, "already records /src/$dir; pass --project with another name", ""},
+		{"repository name recorded at the repository", true, false, "$dir", nil, nil, "", ""},
+		{"form name taken by another path", true, false, "", []string{"demo"}, nil, "project demo already records /src/demo; pass --project with another name", "demo\n2\n1\n6\n"},
+		{"form name free", true, false, "", []string{"demo"}, nil, "", "fresh\n2\n1\n6\n"},
 		{"fence without a project", false, false, "", nil, []string{"--fence", "off"},
-			"--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME"},
-		{"fence with a recorded project outside a repository", false, false, "", []string{"web"}, []string{"--project", "web", "--fence", "off"}, ""},
+			"--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME", ""},
+		{"fence with a recorded project outside a repository", false, false, "", []string{"web"}, []string{"--project", "web", "--fence", "off"}, "", ""},
 		{"fence level the project does not take", true, false, "", nil, []string{"--fence", "strict"},
-			`--fence: \"strict\" is not one of off for project`},
-		{"fence off", true, false, "", nil, []string{"--fence", "off"}, ""},
+			`--fence: \"strict\" is not one of off for project`, ""},
+		{"fence off", true, false, "", nil, []string{"--fence", "off"}, "", ""},
 		{"fence level the isolation plugin does not declare", true, true, "", nil, []string{"--fence", "loose"},
-			`--fence: \"loose\" is not one of off, standard, strict for project`},
-		{"fence level the isolation plugin declares", true, true, "", nil, []string{"--fence", "strict"}, ""},
+			`--fence: \"loose\" is not one of off, standard, strict for project`, ""},
+		{"fence level the isolation plugin declares", true, true, "", nil, []string{"--fence", "strict"}, "", ""},
 		{"fence role level the project does not take", true, false, "", nil, []string{"--fence-role", "scout=strict"},
-			`--fence-role scout: \"strict\" is not one of off for project`},
-		{"fence role without a level", true, false, "", nil, []string{"--fence-role", "scout="}, "--fence-role takes ROLE=LEVEL, such as scout=off"},
-		{"fence role off", true, false, "", nil, []string{"--fence-role", "scout=off"}, ""},
+			`--fence-role scout: \"strict\" is not one of off for project`, ""},
+		{"fence role without a level", true, false, "", nil, []string{"--fence-role", "scout="}, "--fence-role takes ROLE=LEVEL, such as scout=off", ""},
+		{"fence role off", true, false, "", nil, []string{"--fence-role", "scout=off"}, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, false)
+			r := newRig(t, c.typed != "")
 			repo := cwd(t, c.git)
 			dir := func(s string) string { return strings.ReplaceAll(s, "$dir", filepath.Base(repo)) }
 			cfg := store.Config{Projects: map[string]store.Project{}}
@@ -97,6 +101,9 @@ func TestInitProjectRefusals(t *testing.T) {
 			path := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, path, cfg)
 			before, _ := os.ReadFile(path)
+			if c.typed != "" {
+				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.typed)), true, true
+			}
 			code := r.run(append([]string{"init"}, c.args...)...)
 			got, refusal := r.err.String(), dir(c.refusal)
 			if refusal == "" && code != 0 || refusal != "" && (code != 1 || !strings.Contains(got, refusal)) {
@@ -106,23 +113,6 @@ func TestInitProjectRefusals(t *testing.T) {
 				t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
 			}
 		})
-	}
-}
-
-// TestInitProjectNameTaken: a project name typed in the form that another path already records
-// is refused after the form, and config.yaml stays as it was.
-func TestInitProjectNameTaken(t *testing.T) {
-	r := newRig(t, true)
-	cwd(t, true)
-	path := filepath.Join(r.home, ".munsu", "config.yaml")
-	write(t, path, store.Config{Projects: map[string]store.Project{"demo": {Path: "/src/demo"}}})
-	before, _ := os.ReadFile(path)
-	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("demo\n2\n1\n6\n")), true, true
-	if code := r.run("init"); code != 1 || !strings.Contains(r.err.String(), "project demo already records /src/demo; pass --project with another name") {
-		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
-	}
-	if after, _ := os.ReadFile(path); !bytes.Equal(before, after) {
-		t.Errorf("refusal changed config.yaml:\n%s\n%s", before, after)
 	}
 }
 

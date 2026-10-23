@@ -290,7 +290,7 @@ func TestCheckID(t *testing.T) {
 		"FIX.LOCK":                      "for example fix.lk",
 		"a.-lock":                       "for example a.lk",
 		"munsu smoke!":                  "for example munsu-smoke",
-		"verify-deadbeef":               "task id verify-deadbeef is reserved for munsu harness verify; pick another id",
+		"verify-deadbeef":               "task id verify-deadbeef is reserved for munsu harness verify; pick another id, for example verify.deadbeef",
 		"verify-login":                  "",
 		"verify-deadbeef0":              "",
 		"verify-deadbee":                "",

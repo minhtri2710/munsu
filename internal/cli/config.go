@@ -365,7 +365,7 @@ func (a *app) configForm(project string) error {
 	var plugins []string
 	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: a.offer(project)}
 	if project != "" {
-		_, s.levels = a.e.Plugins.Isolation(a.e.Plugins.Active(project))
+		s.levels = a.e.Plugins.FenceLevels(project)
 		s.fence, s.inherit = &v[3], &c.Defaults
 	}
 	if err := a.settingsForm(s); err != nil {
@@ -581,7 +581,7 @@ func (a *app) edited(changed bool) {
 type settings struct {
 	name, host, worktree, layout, fence *string
 	plugins                             *[]string
-	// offer is the plugins to offer for enabling, levels the isolation plugin's fence levels.
+	// offer is the plugins to offer for enabling, levels the fence choices: off, then the isolation plugin's levels.
 	offer, levels []string
 	// inherit is set for a project: each key then offers "", which takes the default.
 	inherit *store.Defaults
@@ -609,7 +609,7 @@ func (a *app) settingsForm(s settings) error {
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux")
 	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
 	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.List(a.e.Home.Path("layouts"))...)
-	sel("Fence", s.fence, "none", append([]string{"off"}, s.levels...)...)
+	sel("Fence", s.fence, "none", s.levels...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))

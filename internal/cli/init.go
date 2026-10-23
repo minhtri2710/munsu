@@ -122,7 +122,6 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			// The watcher may have written config.yaml during the form, such as a quarantine.
 			var now store.Config
-			var taken error
 			changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
 				d := &c.Defaults
 				for _, k := range []struct {
@@ -140,8 +139,7 @@ func (a *app) initCmd() *cobra.Command {
 					pc := c.Projects[name]
 					if add {
 						if p, ok := c.Projects[name]; ok && p.Path != top {
-							taken = fmt.Errorf("project %s already records %s; pass --project with another name", name, p.Path)
-							return taken
+							return fmt.Errorf("project %s already records %s; pass --project with another name", name, p.Path)
 						}
 						pc = store.Project{Path: top}
 					} else if err := c.HasProject(name); err != nil {
@@ -163,11 +161,11 @@ func (a *app) initCmd() *cobra.Command {
 				now = *c
 				return nil
 			})
-			if errors.Is(err, store.ErrNextStep) || taken != nil && err == taken {
-				return err
+			if errors.Is(err, store.ErrUpdateConfig) && !errors.Is(err, store.ErrNextStep) {
+				return fmt.Errorf("%w; fix that, then run munsu init again", err)
 			}
 			if err != nil {
-				return fmt.Errorf("%w; fix that, then run munsu init again", err)
+				return err
 			}
 			*a.e.Config = now
 			for _, p := range plugins {

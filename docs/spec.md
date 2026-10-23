@@ -617,11 +617,12 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
 - `munsu inbox [<id>] [--all] [--wait]` prints messages and acks each one.
-- `munsu inbox --wait` polls the same inbox dirs once a second and reads nothing else; it
-  types into no pane and rings nothing. It returns at once if an unacked message waits, else
+- `munsu inbox --wait` polls the same inbox dirs once a second, reading only them and the task
+  records that say whether the task still runs; it types into no pane and rings nothing. It returns at once if an unacked message waits, else
   when one lands, then prints and acks as above. With `--all` only an unacked message ends the
   wait. It ends with an error if the task is stopped or gone, and after `--timeout` (default
-  10m) it exits 3 with `no message arrived` (words: §12, the inbox wait record).
+  10m) it exits 3, printing nothing on stdout and `no message arrived` with its next step on
+  stderr (words: §12, the inbox wait record).
 - Each body is framed as seat-authored data, stripped of control bytes, and capped at 2 KiB
   plus the file path.
 - A message is delivered only once its ack exists.
@@ -1201,7 +1202,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
-| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing printed if none arrives) |
+| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
 | `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis |
 | `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status) |
 | `munsu review <id>` | new round on the head |
@@ -1281,9 +1282,10 @@ project does not take, or with an empty role or level (words: §12, the init rec
 **`config`.** `show` prints `config.yaml` as munsu reads it: on a TTY, the defaults and each
 project's effective host, provider, layout and fence, each marked `[set]` or `[default]`, and,
 once, the projects whose writers cannot start with the next step; with `--yaml`, the YAML on a
-TTY or not; otherwise one JSON object of the same view: `path`, `defaults` and `projects`, each
-key as `{value, source}` with source `set`, `default` or `unset`, and per project the
-effective `fence` and `writers_blocked`. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
+TTY or not; otherwise one JSON object of the same view: `path`, `defaults` and `projects`. Each
+key that can take a default (host, worktree and layout, the defaults' `max_tasks`, `max_load`,
+`plugins` and `disabled_plugins`, and a project's `fence`) is `{value, source}` with source `set`, `default` or `unset`; the
+other keys hold their recorded values. Per project it adds `writers_blocked`. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
 provider and layout, or a project's host, provider, layout and `fence`, each of which may take
 the default, plugins to enable through `plugin enable`, and the `roles` entries (§4): per role
 name, the harnesses, model and effort, or none. `edit --editor` opens a temp copy
@@ -1306,8 +1308,8 @@ seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`
 print the keys that have values on a TTY (`layout show`: the roles in a table without the
 columns no role sets, then limits, watch and children, each marked `[set]` or `[default]`).
 With `--yaml` they print the YAML on a TTY or not, and otherwise one JSON object with the
-YAML's keys; either holds only the keys the file sets, no zero values; `--yaml` wins over
-`--json`.
+YAML's keys; either holds only the keys the file sets, no zero values, except that a layout
+always holds its effective `watch.review_timeout`; `--yaml` wins over `--json`.
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
 `doctor` hook. It exits non-zero on the same rule as `doctor`, over its plugin rows: a plugin's

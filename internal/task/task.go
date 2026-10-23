@@ -147,7 +147,7 @@ var (
 
 func checkID(id string) error {
 	if verifyRE.MatchString(id) {
-		return fmt.Errorf("task id %s is reserved for munsu harness verify; pick another id", id)
+		return fmt.Errorf("task id %s is reserved for munsu harness verify; pick another id, for example %s", id, suggest(id))
 	}
 	if idRE.MatchString(id) && !badID.MatchString(id) {
 		return nil
