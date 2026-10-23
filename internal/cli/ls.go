@@ -240,7 +240,7 @@ func (a *app) quiet(args ...string) error {
 }
 
 // render draws the title bar, a panel per task tree, the seat's screen or transcript under
-// a rule named by title, then the notes, next steps and the mark legend.
+// a rule named by title, then the notes and next steps.
 func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	r := a.r()
 	n := fmt.Sprintf("%d tasks", len(s.Tasks))
@@ -264,8 +264,5 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	}
 	if f := r.Footer(notes, dashboard.Steps(s)); f != "" {
 		fmt.Fprintln(w, f)
-	}
-	if slices.ContainsFunc(s.Tasks, func(t dashboard.Task) bool { return len(t.Seats) > 0 }) {
-		fmt.Fprintln(w, ui.Dim("● alive · ○ unknown · ✕ dead · ◌ retired"))
 	}
 }

@@ -1,6 +1,6 @@
  munsu  config   ~/.munsu/config.yaml                                                                                   
 
-╭─ Defaults ──────────────────────────────────────────────╮ ╭─ project app  /src/app ──────────────────────────────────╮
+╭─ Defaults ──────────────────────────────────────────────╮ ╭─ project app  ~/src/app ─────────────────────────────────╮
 │ host             tmux       [set]                       │ │ host      tmux    [default]                              │
 │ worktree         direct     [default]                   │ │ worktree  direct  [default]                              │
 │ layout           solo       [set]                       │ │ layout    solo    [default]                              │

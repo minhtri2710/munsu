@@ -1,7 +1,7 @@
  munsu  ls   1 task                                       ‖ HELD 1   ✓ 1 ALIVE  
 ╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────╮
 │ ├── seats                                                                    │
-│ │   ╰── ● soldier-1  soldier · claude · fence off                            │
+│ │   ╰── ● soldier-1  alive  soldier · claude · fence off                     │
 │ │        ! UNFENCED                                                          │
 │ │       ███████░░░░░░░░░░░  40%  tests red                                   │
 │ │        ‖ HELD 1                                                            │
@@ -21,4 +21,3 @@ typed bold
 │ → fix.login/soldier-1 has 1 message held: munsu release fix.login/soldier-1  │
 │ → fix.login has 1 message unacked: munsu inbox fix.login                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-● alive · ○ unknown · ✕ dead · ◌ retired

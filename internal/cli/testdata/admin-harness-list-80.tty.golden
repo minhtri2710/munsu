@@ -8,8 +8,8 @@
 │ omp      ✕ not installed                                                   │
 │ pi       0.9.1                     ·          ! older  ·             1     │
 ╰────────────────────────────────────────────────────────────────────────────╯
- ✓ level passed at this version   ! needed, older version passed   ✕ needed,    
- never passed   · not verified                                                  
+ ✓ level passed at this version   ! needed, older version passed
+ ✕ needed, never passed   · not verified                        
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! project app needs direct/off: claude has no live pass for direct at level  │
 │   off                                                                        │

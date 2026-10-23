@@ -67,3 +67,15 @@ func TestShowYAML(t *testing.T) {
 		}
 	}
 }
+
+// TestHarnessListTilde: a path under $HOME in a harness list note is written with ~.
+func TestHarnessListTilde(t *testing.T) {
+	r := newRig(t, true)
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {app: {path: /src/app}}\n"))
+	if code := r.run("harness", "list"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	if out := r.out.String(); !strings.Contains(out, "~/.munsu/layouts/") || strings.Contains(out, r.home) {
+		t.Errorf("got %s", out)
+	}
+}

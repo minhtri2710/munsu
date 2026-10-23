@@ -1,4 +1,4 @@
- munsu  check   ~/.munsu                                                                     ✕ 2 ERRORS   ! 1 WARNINGS  
+ munsu  check   ~/.munsu                                                                      ✕ 2 ERRORS   ! 1 WARNING  
 
 ╭─ Errors ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ✕ ~/.munsu/config.yaml: yaml: unmarshal errors:                                                                      │

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
@@ -24,21 +25,21 @@ func (a *app) checkCmd() *cobra.Command {
 			errs, warns := task.CheckFiles(h)
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()
-				out := []string{r.Header("check", ui.Tilde(h.Path()), countBadge(ui.Failed, len(errs), "ERRORS"), countBadge(ui.Warning, len(warns), "WARNINGS")), ""}
+				out := []string{r.Header("check", ui.Tilde(h.Path()), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}
 				var steps []string
 				if len(errs) > 0 {
-					out = append(out, r.Panel("Errors", ui.List(ui.Failed, r.W-6, tildes(errs)...), r.W, 0, ui.Failed))
+					out = append(out, r.Panel("Errors", ui.List(ui.Failed, r.W-6, clean(errs)...), r.W, 0, ui.Failed))
 					steps = append(steps, "fix the errors, then run munsu check")
 				} else {
 					out = append(out, " "+ui.Mark(ui.OK, "no errors"))
 				}
 				if len(warns)+len(steps) > 0 {
-					out = append(out, r.Footer(tildes(warns), steps))
+					out = append(out, r.Footer(clean(warns), steps))
 				}
 				fmt.Fprintln(w, strings.Join(out, "\n"))
 			})
 			if len(errs) > 0 {
-				return fmt.Errorf("check found %d errors; fix them, then run munsu check", len(errs))
+				return fmt.Errorf("check found %s; fix %s, then run munsu check", count(len(errs), "error"), map[bool]string{true: "it", false: "them"}[len(errs) == 1])
 			}
 			return nil
 		}}
@@ -60,14 +61,14 @@ func (a *app) gcCmd() *cobra.Command {
 				}
 				kv := make([][2]string, len(gone))
 				for i, g := range gone {
-					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), g}
+					kv[i] = [2]string{ui.Mark(map[bool]ui.Kind{true: ui.Warning, false: ui.OK}[dry], verb), plugin.Strip(g)}
 				}
-				out := []string{r.Header(title, ui.Tilde(a.e.Home.Path("tasks", ".done")), ui.Badge(ui.Info, fmt.Sprint(len(gone))+" TASKS")), "",
+				out := []string{r.Header(title, ui.Tilde(a.e.Home.Path("tasks", ".done")), ui.Badge(ui.Info, strings.ToUpper(count(len(gone), "task")))), "",
 					r.Panel("Tasks", ui.KV(r.W-4, kv), r.W, 0)}
 				if dry {
 					run := "munsu gc"
 					if cmd.Flags().Changed("older") {
-						run += " --older " + older.String()
+						run += " --older " + dur(older)
 					}
 					out = append(out, r.Footer(nil, []string{run}))
 				}
@@ -80,10 +81,11 @@ func (a *app) gcCmd() *cobra.Command {
 	return c
 }
 
-func tildes(ss []string) []string {
+// clean strips control bytes from each line and shows paths under $HOME as ~.
+func clean(ss []string) []string {
 	out := make([]string, len(ss))
 	for i, s := range ss {
-		out[i] = ui.Tilde(s)
+		out[i] = ui.Tilde(plugin.Strip(s))
 	}
 	return out
 }

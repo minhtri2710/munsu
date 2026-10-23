@@ -2,7 +2,7 @@
 ╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────────────────────────────────────────────╮
 │ ├── seats                                                                                                            │
 │ │   ├── ✕ reviewer-1.r1  dead  reviewer · pi · fence off                                                             │
-│ │   ├── ● soldier-1  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                         │
+│ │   ├── ● soldier-1  alive  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                  │
 │ │   │    ! UNFENCED                                                                                                  │
 │ │   │    ‖ HELD 1                                                                                                    │
 │ │   ╰── ✕ soldier-2  dead  soldier · claude · fence off  waiting                                                     │
@@ -20,4 +20,3 @@
 │                                                         │ │   fix.login/soldier-2                                    │
 │                                                         │ │ → fix.login has 1 message unacked: munsu inbox fix.login │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
-● alive · ○ unknown · ✕ dead · ◌ retired

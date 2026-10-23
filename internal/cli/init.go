@@ -259,7 +259,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		var tty []string
 		if len(unfenced) > 0 {
 			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
-			tty = append(tty, strings.Join(unfenced, ", ")+": no active isolation plugin, so "+its+" seats run unfenced with full credentials. "+
+			tty = append(tty, plugin.Strip(strings.Join(unfenced, ", "))+": no active isolation plugin, so "+its+" seats run unfenced with full credentials. "+
 				"Writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}.")
 		}
 		if unconfined {
@@ -306,10 +306,10 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	for _, f := range fs {
 		step(f.Next)
 	}
-	pills := []string{ui.Badge(ui.OK, fmt.Sprint(len(cs)-failed)+" OK"), countBadge(ui.Failed, failed, "FAILED")}
+	pills := []string{ui.Badge(ui.OK, fmt.Sprint(len(cs)-failed)+" OK"), countBadge(ui.Failed, failed, fmt.Sprint(failed)+" FAILED")}
 	title := "plugin doctor"
 	if !pluginsOnly {
-		pills, title = append(pills, countBadge(ui.Failed, len(fs), "STUCK")), "doctor"
+		pills, title = append(pills, countBadge(ui.Failed, len(fs), fmt.Sprint(len(fs))+" STUCK")), "doctor"
 	}
 	// panel's body renders at the panel's inner width.
 	panel := func(title string, body func(w int) string, bad bool) ui.Cell {
@@ -370,9 +370,13 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	if !pluginsOnly {
 		stuck := text(ui.Mark(ui.OK, "nothing stuck"))
 		if len(fs) > 0 {
+			width := 0
+			for _, f := range fs {
+				width = max(width, len(f.Kind))
+			}
 			var kv [][2]string
 			for _, f := range fs {
-				kv = append(kv, [2]string{ui.Mark(ui.Failed, "stuck"), ui.Bold(f.Kind) + "  " + plugin.Strip(f.Detail)})
+				kv = append(kv, [2]string{ui.Mark(ui.Failed, "stuck"), ui.Bold(fmt.Sprintf("%-*s", width, f.Kind)) + "  " + plugin.Strip(f.Detail)})
 			}
 			stuck = func(w int) string { return ui.KV(w, kv) }
 		}
@@ -385,12 +389,12 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	return strings.Join(out, "\n")
 }
 
-// countBadge is a pill "<n> <word>" in k's color, dim when n is 0.
-func countBadge(k ui.Kind, n int, word string) string {
+// countBadge is the pill text in k's color, dim when n is 0.
+func countBadge(k ui.Kind, n int, text string) string {
 	if n == 0 {
 		k = ui.Unset
 	}
-	return ui.Badge(k, fmt.Sprint(n)+" "+word)
+	return ui.Badge(k, text)
 }
 
 func errText(err error) string {

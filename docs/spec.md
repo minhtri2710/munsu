@@ -1198,7 +1198,7 @@ doctor that fails or times out, or a quarantined plugin (words: §12, "Trả mã
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
 `ls`. It draws the same tree as `ls`, a cursor beside the selected seat's lines, and marks each
-seat `●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name unless alive; a
+seat `●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name; a
 seat that needs the Human or runs unfenced says so in a badge on the line under its name, before
 its progress. A live seat whose hook state is
 busy shows a spinner for its mark, and the selected seat's `## Next` lines (§3 Hand-in) show
@@ -1209,8 +1209,7 @@ tree as typed to the tasks whose id matches and the seats whose `<id>/<seat>` ma
 keeps the filter and esc clears it. Pane titles show the scroll position and the filter, and
 the footer lists the keys, in groups on a wide screen. A click on any of a seat's lines selects
 it, and e and n show or hide the events and notices panes. It asks the terminal for its
-background and themes light or dark. `ls` draws each seat as its mark, name, state unless
-alive, role, harness and fence, then what needs the Human, then its progress bar and status,
+background and themes light or dark. `ls` draws each seat as its mark, name, state, role, harness and fence, then what needs the Human, then its progress bar and status,
 then its hold, held mail and unacked mail.
 
 Plugins add their own commands. `exec-seat` and

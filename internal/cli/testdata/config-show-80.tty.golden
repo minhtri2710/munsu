@@ -9,7 +9,7 @@
 │ max load         2 per CPU  [set]                                            │
 │ prompt rules.md  soldier    [set]                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ project app  /src/app ──────────────────────────────────────────────────────╮
+╭─ project app  ~/src/app ─────────────────────────────────────────────────────╮
 │ host      tmux    [default]                                                  │
 │ worktree  direct  [default]                                                  │
 │ layout    solo    [default]                                                  │

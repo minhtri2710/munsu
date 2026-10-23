@@ -95,8 +95,9 @@ func dur(d time.Duration) string {
 // src is a value's [set] or [default] mark.
 func src(set bool) string { return ui.Src(map[bool]string{true: "set", false: "default"}[set]) }
 
-// kv renders rows of key, value and an optional mark, with the values cut to fit width w.
-func kv(w int, rows [][3]string) string {
+// kv renders rows of key, value and an optional mark, with the values cut to fit width w; it
+// sets short when it cuts one.
+func kv(w int, rows [][3]string, short *bool) string {
 	if len(rows) == 0 {
 		return ui.Mark(ui.Unset, "none")
 	}
@@ -111,18 +112,20 @@ func kv(w int, rows [][3]string) string {
 		if r[2] != "" {
 			mw := lipgloss.Width(r[2]) + 2
 			v = cut(v, room-mw, false)
+			*short = *short || v != r[1]
 			v += strings.Repeat(" ", max(0, min(vw, room-mw)-lipgloss.Width(v))) + "  " + r[2]
 		} else {
 			v = cut(v, room, false)
+			*short = *short || v != r[1]
 		}
 		out[i] = [2]string{r[0], v}
 	}
 	return ui.KV(w, out)
 }
 
-// panel is a cell holding a titled panel of kv rows.
-func (a *app) panel(title string, rows [][3]string, k ...ui.Kind) ui.Cell {
-	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows), w, h, k...) }
+// panel is a cell holding a titled panel of kv rows; it sets short when it cuts a value.
+func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) ui.Cell {
+	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows, short), w, h, k...) }
 }
 
 // source is where a layout or adapter file comes from: built-in, a user file, or a user file
@@ -171,7 +174,7 @@ func (a *app) layoutTable(names []string, dir string) string {
 		l, err := layout.Load(n, dir)
 		if err != nil {
 			rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
-			notes = append(notes, plugin.Strip(err.Error()))
+			notes = append(notes, ui.Tilde(plugin.Strip(err.Error())))
 			continue
 		}
 		var hs []string
@@ -201,7 +204,7 @@ func (a *app) layoutTable(names []string, dir string) string {
 // layoutView is a layout's roles in a table with the columns no role sets dropped, then its
 // limits, watch timings and children, each value marked set or default.
 func (a *app) layoutView(name, from string, l *layout.Layout) string {
-	r := a.r()
+	r, short := a.r(), false
 	sub := []string{"[" + from + "]"}
 	if l.Standing {
 		sub = append(sub, "standing, runs until munsu stop")
@@ -234,7 +237,11 @@ func (a *app) layoutView(name, from string, l *layout.Layout) string {
 		{"PROMPT", func(x layout.Role) string { return plugin.Strip(x.Prompt) }, nil},
 		{"MODEL", func(x layout.Role) string { return plugin.Strip(x.Model) }, nil},
 		{"EFFORT", func(x layout.Role) string { return plugin.Strip(x.Effort) }, nil},
-		{"ARGS", func(x layout.Role) string { return cut(plugin.Strip(strings.Join(x.Args, " ")), 24, false) }, nil},
+		{"ARGS", func(x layout.Role) string {
+			args := plugin.Strip(strings.Join(x.Args, " "))
+			short = short || len(args) > 0 && cut(args, 24, false) != args
+			return cut(args, 24, false)
+		}, nil},
 		{"WORKTREE", func(x layout.Role) string { return plugin.Strip(x.Worktree) }, nil},
 		{"FENCE", func(x layout.Role) string { return plugin.Strip(x.Fence) }, nil},
 		{"REPORTS TO", func(x layout.Role) string { return plugin.Strip(x.ReportsTo) }, nil},
@@ -287,10 +294,10 @@ func (a *app) layoutView(name, from string, l *layout.Layout) string {
 		limits = append(limits, [3]string{"max depth", strconv.Itoa(l.Limits.MaxDepth), src(true)})
 	}
 	silent := cmp.Or(l.Watch.SilentAfter, 20*time.Minute)
-	cells := []ui.Cell{a.panel("Limits", limits), a.panel("Watch", [][3]string{
+	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{
 		{"silent after", dur(silent), src(silent != 20*time.Minute)},
 		{"review timeout", dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != 45*time.Minute)},
-	})}
+	}, &short)}
 	if c := l.Children; c != nil {
 		projects := list(c.Projects)
 		if projects == "" {
@@ -301,13 +308,17 @@ func (a *app) layoutView(name, from string, l *layout.Layout) string {
 			{"projects", projects, src(len(c.Projects) > 0)},
 			{"max live", strconv.Itoa(cmp.Or(c.Max, 4)), src(c.Max != 0)},
 			{"max depth", strconv.Itoa(cmp.Or(c.Depth, 1)), src(c.Depth != 0)},
-		}))
+		}, &short))
 	}
 	if len(extra) > 0 {
 		body := strings.Join(extra, "\n")
 		cells = append([]ui.Cell{func(w, h int) string { return r.Panel("More role keys", body, w, h) }}, cells...)
 	}
-	return strings.Join([]string{r.Header("layout "+name, strings.Join(sub, " · ")), "", ui.Bold(" Roles"), r.Table(heads, rows), r.Grid(cells...)}, "\n")
+	out := []string{r.Header("layout "+name, strings.Join(sub, " · ")), "", ui.Bold(" Roles"), r.Table(heads, rows), r.Grid(cells...)}
+	if short {
+		out = append(out, r.Footer(nil, []string{"munsu layout show " + name + " --yaml"}))
+	}
+	return strings.Join(out, "\n")
 }
 
 func (a *app) harnessCmd() *cobra.Command {
@@ -506,17 +517,27 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 		row = append(row, map[bool]string{true: strconv.Itoa(h.older)}[h.older > 0])
 		rows = append(rows, row)
 	}
-	badges := []string{ui.Badge(ui.OK, fmt.Sprintf("%d installed", installed))}
+	badges := []string{countBadge(ui.OK, installed, fmt.Sprint(installed, " installed"))}
 	if missing > 0 {
-		badges = append(badges, ui.Badge(ui.Failed, fmt.Sprintf("%d missing", missing)))
+		badges = append(badges, countBadge(ui.Failed, missing, fmt.Sprint(missing, " missing")))
 	}
-	legend := lipgloss.NewStyle().Width(r.W).PaddingLeft(1).Render(ui.Dim("✓ level passed at this version   ! needed, older version passed   ✕ needed, never passed   · not verified"))
-	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), legend, r.Footer(notes, steps)}, "\n")
+	for i := range notes {
+		notes[i] = ui.Tilde(notes[i])
+	}
+	var legend []string
+	for _, it := range []string{"✓ level passed at this version", "! needed, older version passed", "✕ needed, never passed", "· not verified"} {
+		if n := len(legend) - 1; n >= 0 && lipgloss.Width(legend[n]+"   "+it) < r.W {
+			legend[n] += "   " + it
+		} else {
+			legend = append(legend, " "+it)
+		}
+	}
+	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), ui.Dim(strings.Join(legend, "\n")), r.Footer(notes, steps)}, "\n")
 }
 
 // harnessView is an adapter's keys in panels, those with no value left out, then its passes.
 func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.VerifiedRow) string {
-	r := a.r()
+	r, short, name := a.r(), false, plugin.Strip(ad.Name)
 	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
 	keys := func(m map[string]string) string { return plugin.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
 	some := func(rows ...[3]string) [][3]string {
@@ -540,27 +561,37 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.Ver
 		[3]string{"ready", argv(ad.ReadyMarkers), ""},
 		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
 		[3]string{"pending", argv(ad.Composer.Pending), ""},
-	))}
+	), &short)}
 	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
-		cells = append(cells, a.panel("Isolate", iso))
+		cells = append(cells, a.panel("Isolate", iso, &short))
 	}
 	if len(ad.Markers) > 0 {
 		var att [][3]string
 		for _, k := range slices.Sorted(maps.Keys(ad.Markers)) {
 			att = append(att, [3]string{plugin.Strip(k), plugin.Strip(strings.Join(ad.Markers[k], " · ")), ""})
 		}
-		cells = append(cells, a.panel("Attention", att))
+		cells = append(cells, a.panel("Attention", att, &short))
 	}
-	out := []string{r.Header("harness "+plugin.Strip(ad.Name), "["+from+"]"), "", r.Grid(cells...), ui.Bold(" Live passes")}
+	out := []string{r.Header("harness "+name, "["+from+"]"), "", r.Grid(cells...), ui.Bold(" Live passes")}
+	var steps []string
+	if short {
+		steps = append(steps, "munsu harness show "+name+" --yaml")
+	}
 	if len(passes) == 0 {
-		return strings.Join(append(out, " "+ui.Mark(ui.Unset, "none"), r.Footer(nil, []string{"munsu harness verify " + plugin.Strip(ad.Name)})), "\n")
+		out = append(out, " "+ui.Mark(ui.Unset, "none"))
+		steps = append(steps, "munsu harness verify "+name)
+	} else {
+		rows := make([][]string, len(passes))
+		for i, p := range passes {
+			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date)}
+		}
+		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE"}, rows))
 	}
-	rows := make([][]string, len(passes))
-	for i, p := range passes {
-		rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date)}
+	if len(steps) > 0 {
+		out = append(out, r.Footer(nil, steps))
 	}
-	return strings.Join(append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE"}, rows)), "\n")
+	return strings.Join(out, "\n")
 }
 
 func (a *app) verifyCmd() *cobra.Command {
@@ -657,7 +688,7 @@ func (a *app) pluginTable(l []plugin.Status) string {
 		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled")}[s.State]
 		if state == "" {
 			state = ui.Mark(ui.Failed, plugin.Strip(s.State))
-			notes = append(notes, n+": "+plugin.Strip(s.Cause))
+			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}
 		rows = append(rows, []string{ui.Bold(n), map[bool]string{true: "all projects", false: "project " + plugin.Strip(s.Project)}[s.Project == ""], state})

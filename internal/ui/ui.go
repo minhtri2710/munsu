@@ -61,11 +61,12 @@ func SetDark(dark bool) {
 	theme, asked = NewTheme(dark), true
 }
 
-// T is the current palette: dark unless the terminal answers with a light background.
+// T is the current palette: dark unless the terminal answers with a light background. Under
+// NO_COLOR it never asks, since no color renders.
 func T() Theme {
 	mu.Lock()
 	defer mu.Unlock()
-	if !asked && in != nil {
+	if !asked && in != nil && os.Getenv("NO_COLOR") == "" {
 		theme, asked = NewTheme(lipgloss.HasDarkBackground(in, out)), true
 	}
 	return theme

@@ -113,7 +113,8 @@ func (a *app) configView(path string) string {
 	for _, p := range c.Prompts {
 		defs = append(defs, row("prompt "+plugin.Strip(p.File), list(p.Roles), true))
 	}
-	cells := []ui.Cell{a.panel("Defaults", defs)}
+	short := false
+	cells := []ui.Cell{a.panel("Defaults", defs, &short)}
 	var blocked []string
 	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
 		pc, n := c.Projects[name], plugin.Strip(name)
@@ -162,19 +163,23 @@ func (a *app) configView(path string) string {
 		}
 		title := "project " + n
 		cells = append(cells, func(w, h int) string {
-			return r.Panel(title+"  "+ui.Dim(cut(plugin.Strip(pc.Path), w-lipgloss.Width(title)-10, true)), kv(w-4, rows), w, h)
+			return r.Panel(title+"  "+ui.Dim(cut(ui.Tilde(plugin.Strip(pc.Path)), w-lipgloss.Width(title)-10, true)), kv(w-4, rows, &short), w, h)
 		})
 	}
+	grid := r.Grid(cells...)
 	var notes, steps []string
+	if short {
+		steps = append(steps, "munsu config show --yaml")
+	}
 	if len(blocked) > 0 {
 		notes = []string{strings.Join(blocked, ", ") + ": fence is on and no isolation plugin is active, so writers cannot start"}
 		p := blocked[0]
 		if len(blocked) > 1 {
 			p = "<name>"
 		}
-		steps = []string{"set fence: off with munsu config edit --project " + p + ", or enable an isolation plugin"}
+		steps = append(steps, "set fence: off with munsu config edit --project "+p+", or enable an isolation plugin")
 	}
-	return strings.Join([]string{r.Header("config", cut(ui.Tilde(path), r.W-24, true)), "", r.Grid(cells...), r.Footer(notes, steps)}, "\n")
+	return strings.Join([]string{r.Header("config", cut(ui.Tilde(path), r.W-24, true)), "", grid, r.Footer(notes, steps)}, "\n")
 }
 
 // configForm asks the settings form for the defaults or one project, then re-reads

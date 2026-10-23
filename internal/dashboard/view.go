@@ -42,7 +42,7 @@ var keys = keyMap{
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Restart, k.Stop, k.Filter, k.Quit, k.Events}
+	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Stop, k.Filter, k.Events, k.Quit}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
@@ -102,13 +102,14 @@ func taskLine(label func(string) string, t Task) string {
 	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 
-// seatNode is a seat's lines, w wide: its mark, name, state unless alive, role, harness and
+// seatNode is a seat's lines, w wide: its mark, name, state, role, harness and
 // fence; then what needs the Human; then its progress and status, inline from 100 columns;
 // then its hold, held mail and unacked mail.
 func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
 	switch s.State {
 	case "alive":
+		head += "  " + ui.Good(s.State)
 	case "dead":
 		head += "  " + ui.Bad(s.State)
 	case "unknown":
@@ -589,6 +590,7 @@ func (m *model) footer() string {
 	t := ui.T()
 	k, desc, sep := lipgloss.NewStyle().Bold(true).Foreground(t.Accent), lipgloss.NewStyle().Foreground(t.Dim), lipgloss.NewStyle().Foreground(t.Border)
 	m.help.Styles = help.Styles{ShortKey: k, ShortDesc: desc, ShortSeparator: sep, FullKey: k, FullDesc: desc, FullSeparator: sep, Ellipsis: sep}
+	m.help.ShortSeparator = "  "
 	switch {
 	case m.ta.Focused():
 		m.ta.SetWidth(max(1, m.w))
