@@ -70,6 +70,8 @@ func TestUnknownCommands(t *testing.T) {
 		{"`munsu layout shw` and `munsu plugin frob x`", []string{"munsu layout shw", "munsu plugin frob x"}},
 		{"`munsu layout show squad` and `munsu plugin doctor notify`", nil},
 		{"`munsu hold --of x`\n```sh\nmunsu stop t --discard --kids stop\n```\n", []string{"munsu hold --of x", "munsu stop t --discard --kids stop"}},
+		{"`munsu start t -x a`", []string{"munsu start t -x a"}},
+		{"`munsu start t -m a`", nil},
 		{"`munsu hold --off x`\n```sh\nmunsu ls --json\nmunsu stop t --discard --children=stop\n```\n", nil},
 	} {
 		if got := unknownCommands(root, c.text); !slices.Equal(got, c.want) {
@@ -82,7 +84,7 @@ var commandRef = regexp.MustCompile("munsu( [a-z][a-z-]*(?: [^\\s`|&;>]+)*)")
 
 // unknownCommands lists each `munsu <command> ...` in prose backticks or code lines that
 // resolves to no visible command, leaves a word under a command with subcommands, or names a
-// flag the command lacks.
+// long or short flag the command lacks.
 func unknownCommands(root *cobra.Command, text string) []string {
 	var bad []string
 	code := false
@@ -105,6 +107,8 @@ func unknownCommands(root *cobra.Command, text string) []string {
 			for _, w := range words {
 				if name, found := strings.CutPrefix(w, "--"); found && ok {
 					ok = c.Flag(strings.SplitN(name, "=", 2)[0]) != nil
+				} else if s, found := strings.CutPrefix(w, "-"); found && s != "" && ok {
+					ok = c.Flags().ShorthandLookup(s[:1]) != nil || c.InheritedFlags().ShorthandLookup(s[:1]) != nil
 				}
 			}
 			if !ok {

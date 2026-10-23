@@ -70,7 +70,7 @@ munsu done PASS -m "diff matches the brief"
 munsu done FAIL -m "redirect loops on expired sessions"`},
 	"munsu init": {"admin", `munsu init
 munsu init --project app --host tmux --worktree git-worktree --layout council-review
-munsu init --plugin fence-darwin`},
+munsu init --plugin notify`},
 	"munsu help": {"admin", `munsu help
 munsu help start`},
 	"munsu completion": {"admin", `munsu completion zsh > "${fpath[1]}/_munsu"
@@ -117,13 +117,13 @@ munsu harness verify claude --project app`},
 	"munsu harness verify": {"", `munsu harness verify claude --project app
 munsu harness verify pi --project app --layout council-review`},
 	"munsu plugin": {"admin", `munsu plugin list
-munsu plugin enable fence-darwin`},
+munsu plugin enable notify`},
 	"munsu plugin list": {"", `munsu plugin list`},
-	"munsu plugin enable": {"", `munsu plugin enable fence-darwin
-munsu plugin enable treehouse --project app`},
-	"munsu plugin disable": {"", `munsu plugin disable fence-darwin --project app`},
+	"munsu plugin enable": {"", `munsu plugin enable notify
+munsu plugin enable notify --project app`},
+	"munsu plugin disable": {"", `munsu plugin disable notify --project app`},
 	"munsu plugin doctor": {"", `munsu plugin doctor
-munsu plugin doctor fence-darwin`},
+munsu plugin doctor notify`},
 }
 
 // describe sets every command's group and examples from help.

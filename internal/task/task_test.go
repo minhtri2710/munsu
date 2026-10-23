@@ -356,6 +356,14 @@ func TestStartRefusals(t *testing.T) {
 		}, "t1", ""},
 		{"--harness names no adapter", func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
 		{"--harness names an adapter", func(f *fixture) { f.harness = "fake" }, "t1", ""},
+		{"config roles harness names no adapter", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
+			f.e.Config.Defaults.Roles = map[string]store.Role{"reviewer": {Harness: store.Names{"nope"}}}
+		}, "t1", `role reviewer: unknown harness "nope"; list adapters with munsu harness list`},
+		{"config roles harness names an adapter", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake, ", "reviewer: {", 1)), 0o600)
+			f.e.Config.Defaults.Roles = map[string]store.Role{"reviewer": {Harness: store.Names{"fake"}}}
+		}, "t1", ""},
 		{"pick with no live pass", func(f *fixture) {
 			f.leadless()
 			f.pick = func(c []string) (string, error) { return c[0], nil }
@@ -1005,8 +1013,11 @@ func TestStartWithoutBrief(t *testing.T) {
 	if tk, err := Start(f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {
 		t.Fatalf("dry run on an existing task spawned %v: %v", f.host.spawned, err)
 	}
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 1 {
-		t.Fatalf("resume spawned %v: %v", f.host.spawned, err)
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 1 || strings.Contains(strings.Join(f.warns, "\n"), "--harness") {
+		t.Fatalf("resume spawned %v, warned %q: %v", f.host.spawned, f.warns, err)
+	}
+	if _, err := Start(f.e, StartOpts{ID: "t1", Harness: "fake"}); err != nil || !strings.Contains(strings.Join(f.warns, "\n"), "task t1 exists, so --harness and --layout change nothing") {
+		t.Fatalf("resume with --harness warned %q: %v", f.warns, err)
 	}
 }
 

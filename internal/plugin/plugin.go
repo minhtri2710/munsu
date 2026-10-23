@@ -104,6 +104,11 @@ type broken struct{ error }
 
 func (broken) Is(target error) bool { return target == ErrBroken }
 
+// stepped is an enable refusal whose message already ends in its next step.
+type stepped struct{ error }
+
+func (stepped) Is(target error) bool { return target == store.ErrNextStep }
+
 // load parses the manifest and resolves exec inside the plugin dir. On an exec error it
 // still returns the manifest, so callers know its hooks.
 func (p *Host) load(name string) (*Manifest, error) {
@@ -247,7 +252,7 @@ func (p *Host) quarantine(name, cause string) {
 // fresh pin, which clears any quarantine; a built-in records no pin.
 func (p *Host) Enable(name, project string) error {
 	if _, ok := builtins[name]; !ok && Reserved(name) {
-		return fmt.Errorf("plugin name %q is reserved for a built-in plugin", name)
+		return stepped{fmt.Errorf("plugin name %q is reserved for a built-in plugin; rename the plugin's dir, then run munsu plugin enable <new name>", name)}
 	}
 	if err := p.c.HasProject(project); err != nil {
 		return err
@@ -269,6 +274,10 @@ func (p *Host) Enable(name, project string) error {
 		scopes = append(scopes, slices.Sorted(maps.Keys(p.c.Projects))...)
 	}
 	for _, s := range scopes {
+		scope, where := " --project "+s, fmt.Sprintf("project %q", s)
+		if s == "" {
+			scope, where = "", "all projects"
+		}
 		if slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
 			continue
 		}
@@ -278,11 +287,11 @@ func (p *Host) Enable(name, project string) error {
 				continue
 			}
 			if m.Isolation && om.Isolation {
-				return fmt.Errorf("plugin %s: isolation plugin %s is already enabled for project %q", name, o, s)
+				return stepped{fmt.Errorf("plugin %s: isolation plugin %s is already enabled for %s; disable it first with munsu plugin disable %s%s", name, o, where, o, scope)}
 			}
 			for _, c := range m.Commands {
 				if slices.Contains(om.Commands, c) {
-					return fmt.Errorf("plugin %s command %q collides with plugin %s", name, c, o)
+					return stepped{fmt.Errorf("plugin %s command %q collides with plugin %s; disable it first with munsu plugin disable %s%s, or rename the command in %s's plugin.yaml", name, c, o, o, scope, name)}
 				}
 			}
 		}

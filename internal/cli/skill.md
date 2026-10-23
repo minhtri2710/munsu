@@ -29,9 +29,9 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu start"}}
    ```
    Where the work lands depends on the project's provider (`munsu config show`). With
-   `direct`, the default, the writers work in your own checkout and commit on the branch it
-   has checked out, so switch to the branch the work should land on, with a clean tree, before
-   you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
+   `direct`, the default, the writers work in your own checkout and the hand-in seat commits on
+   the branch it has checked out, so switch to the branch the work should land on, with a clean
+   tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane, so run
    `munsu inbox` whenever your pane host notifies you and between steps. Reading acks.

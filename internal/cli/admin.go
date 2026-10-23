@@ -543,7 +543,10 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 			legend = append(legend, " "+it)
 		}
 	}
-	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), ui.Dim(strings.Join(legend, "\n")), r.Footer(notes, steps)}, "\n")
+	for i := range legend {
+		legend[i] = ui.Dim(legend[i])
+	}
+	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), strings.Join(legend, "\n"), r.Footer(notes, steps)}, "\n")
 }
 
 // harnessView is an adapter's keys in panels, those with no value left out, then its passes.
