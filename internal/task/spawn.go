@@ -334,10 +334,10 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
-		rd, ok := t.CurrentRound()
+		rd, ok := t.readerRound(name)
 		if role == layout.Chair {
 			rd.Sha = t.BaseSha
-		} else if !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {
+		} else if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {

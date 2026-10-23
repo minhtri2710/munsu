@@ -260,8 +260,14 @@ func (t *Task) ReaderDone(seat string) bool {
 	if _, err := os.Lstat(t.seatDir(seat, "verdict")); err == nil {
 		return true
 	}
+	_, ok := t.readerRound(seat)
+	return seat != t.Layout.ChairSeat() && !ok
+}
+
+// readerRound is the open round, if reader seat belongs to it.
+func (t *Task) readerRound(seat string) (Round, bool) {
 	r, ok := t.CurrentRound()
-	return seat != t.Layout.ChairSeat() && (!ok || !strings.HasSuffix(seat, fmt.Sprintf(".r%d", r.N)))
+	return r, ok && strings.HasSuffix(seat, fmt.Sprintf(".r%d", r.N))
 }
 
 func (t *Task) Readers(n int) []string {

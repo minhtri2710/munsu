@@ -1297,6 +1297,8 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
   `fence-darwin`'s `seat_probe` fails when `git credential fill` returns anything, a token
   already in the composed env included (`plugins/fence-darwin.md`).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Giới hạn 4 KiB (Recommended)"`:
+  the `notify` plugin refusing a token file over 4096 bytes (`plugins/notify.md`).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

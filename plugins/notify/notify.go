@@ -164,9 +164,12 @@ func ntfy(topic, title, body string, sound bool) (*http.Request, error) {
 		if fi.Mode().Perm()&0o077 != 0 {
 			return nil, fmt.Errorf("%s is mode %#o; run chmod 600 %s", path, fi.Mode().Perm(), path)
 		}
-		data, err := io.ReadAll(f)
+		data, err := io.ReadAll(io.LimitReader(f, 4097))
 		if err != nil {
 			return nil, err
+		}
+		if len(data) > 4096 {
+			return nil, fmt.Errorf("%s is over 4096 bytes; put only the token in it", path)
 		}
 		tok = strings.TrimSpace(string(data))
 	} else if !errors.Is(err, fs.ErrNotExist) {

@@ -41,7 +41,14 @@ type env struct {
 
 func newEnv(t *testing.T) *env {
 	h := store.Home{Root: filepath.Join(t.TempDir(), ".munsu")}
-	c := &store.Config{Projects: map[string]store.Project{"p": {}, "q": {}}}
+	os.MkdirAll(h.Root, 0o700)
+	if err := store.WriteYAML(h.Path("config.yaml"), store.Config{Projects: map[string]store.Project{"p": {}, "q": {}}}); err != nil {
+		t.Fatal(err)
+	}
+	c, err := store.LoadConfig(h)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &env{t, h, c, Open(h, c)}
 }
 
@@ -310,6 +317,59 @@ func TestPinQuarantine(t *testing.T) {
 			saved, err := store.LoadConfig(e.h)
 			if err != nil || !strings.Contains(saved.Plugins.Pins["a"].Quarantine, tc.cause) || (tc.cause == "") != (saved.Plugins.Pins["a"].Quarantine == "") {
 				t.Fatalf("saved quarantine %q, %v", saved.Plugins.Pins["a"].Quarantine, err)
+			}
+		})
+	}
+}
+
+// TestConfigWritersWaitForLock: each config.yaml writer waits while another holds the home
+// dir's flock, then keeps the change that writer made.
+func TestConfigWritersWaitForLock(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		write func(e *env) error
+		want  func(c *store.Config) bool
+	}{
+		{"quarantine", func(e *env) error {
+			e.out("a", "{")
+			e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"})
+			return nil
+		}, func(c *store.Config) bool {
+			return strings.Contains(c.Plugins.Pins["a"].Quarantine, "malformed output")
+		}},
+		{"enable", func(e *env) error { return e.p.Enable("a", "p") },
+			func(c *store.Config) bool { return slices.Equal(c.Projects["p"].Plugins, []string{"a"}) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.install("a", "hooks: [start]")
+			e.enable("a", "")
+			lk, err := os.Open(e.h.Root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+			done := make(chan error)
+			go func() { done <- tc.write(e) }()
+			select {
+			case err := <-done:
+				t.Fatalf("wrote config.yaml while another writer held the lock: %v", err)
+			case <-time.After(300 * time.Millisecond):
+			}
+			c, err := store.LoadConfig(e.h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.Labels = map[string]string{"lead": "other"}
+			if err := store.WriteYAML(e.h.Path("config.yaml"), c); err != nil {
+				t.Fatal(err)
+			}
+			lk.Close()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+			if c, err = store.LoadConfig(e.h); err != nil || c.Labels["lead"] != "other" || !tc.want(c) {
+				t.Fatalf("config.yaml %+v, %v", c, err)
 			}
 		})
 	}

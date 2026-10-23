@@ -237,7 +237,7 @@ func TestConfig(t *testing.T) {
 		Path: "/src/munsu", Fence: "off", DisabledPlugins: []string{"fence-darwin"}, FenceRoles: map[string]string{"reviewer": "off"},
 		CacheEnv: []string{"GOMODCACHE"}, PluginKeys: map[string]map[string]any{"acme-forge": {"repo": "o/r"}},
 	}}
-	if err := SaveConfig(h, c); err != nil {
+	if _, err := UpdateConfig(h, func(got *Config) error { *got = *c; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	back, err := LoadConfig(h)
@@ -383,5 +383,32 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 		if c.want == "" && (err != nil || v["a"] != 1) || c.want != "" && (err == nil || err.Error() != c.want) {
 			t.Errorf("ReadYAML(%s): %v, want %q", c.path, err, c.want)
 		}
+	}
+}
+
+// TestUpdateConfig: UpdateConfig writes config.yaml only for a change that loads, succeeds and
+// differs, and a config.yaml that does not decode is kept.
+func TestUpdateConfig(t *testing.T) {
+	refused := errors.New("refused")
+	for _, tc := range []struct {
+		name, yaml string
+		change     func(*Config) error
+		err        error
+		want       string
+	}{
+		{"config that does not decode is kept", "projects: [\n", func(c *Config) error { c.MaxTasks = 3; return nil }, ErrBadConfig, "projects: [\n"},
+		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
+		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
+		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := Home{Root: t.TempDir()}
+			os.WriteFile(h.Path("config.yaml"), []byte(tc.yaml), 0o600)
+			changed, err := UpdateConfig(h, tc.change)
+			got, _ := os.ReadFile(h.Path("config.yaml"))
+			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || !strings.Contains(string(got), tc.want) || changed != (string(got) != tc.yaml) {
+				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
+			}
+		})
 	}
 }

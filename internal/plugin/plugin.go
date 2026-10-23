@@ -237,11 +237,10 @@ func (p *Host) quarantine(name, cause string) {
 		return
 	}
 	set(p.c)
-	// Re-read so a concurrent config edit survives.
-	if c, err := store.LoadConfig(p.h); err == nil {
+	store.UpdateConfig(p.h, func(c *store.Config) error {
 		set(c)
-		store.SaveConfig(p.h, c)
-	}
+		return nil
+	})
 }
 
 // Enable checks the manifest and the enable refusals of §9, then records the plugin and a
@@ -250,8 +249,8 @@ func (p *Host) Enable(name, project string) error {
 	if _, ok := builtins[name]; !ok && Reserved(name) {
 		return fmt.Errorf("plugin name %q is reserved for a built-in plugin", name)
 	}
-	if _, ok := p.c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
+	if err := p.c.HasProject(project); err != nil {
+		return err
 	}
 	m, err := p.load(name)
 	if err != nil {
@@ -294,37 +293,51 @@ func (p *Host) Enable(name, project string) error {
 			return broken{fmt.Errorf("plugin %s: %w", name, err)}
 		}
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.c.Plugins.Pins == nil {
-		p.c.Plugins.Pins = map[string]store.Pin{}
-	}
-	if m.argv == nil {
-		p.c.Plugins.Pins[name] = pin
-	} else {
-		delete(p.c.Plugins.Pins, name)
-	}
-	return p.record(name, project, add, del)
+	return p.record(project, func(c *store.Config) {
+		if c.Plugins.Pins == nil {
+			c.Plugins.Pins = map[string]store.Pin{}
+		}
+		if m.argv == nil {
+			c.Plugins.Pins[name] = pin
+		} else {
+			delete(c.Plugins.Pins, name)
+		}
+		toggle(c, name, project, add, del)
+	})
 }
 
 func (p *Host) Disable(name, project string) error {
-	if _, ok := p.c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
+	if err := p.c.HasProject(project); err != nil {
+		return err
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return p.record(name, project, del, add)
+	return p.record(project, func(c *store.Config) { toggle(c, name, project, del, add) })
 }
 
-func (p *Host) record(name, project string, on, off func([]string, string) []string) error {
-	if project == "" {
-		p.c.Plugins.Enabled, p.c.Plugins.Disabled = on(p.c.Plugins.Enabled, name), off(p.c.Plugins.Disabled, name)
-	} else {
-		pc := p.c.Projects[project]
-		pc.Plugins, pc.DisabledPlugins = on(pc.Plugins, name), off(pc.DisabledPlugins, name)
-		p.c.Projects[project] = pc
+// record applies change to config.yaml as it is now and, once written, to p.c.
+func (p *Host) record(project string, change func(*store.Config)) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if _, err := store.UpdateConfig(p.h, func(c *store.Config) error {
+		if err := c.HasProject(project); err != nil {
+			return err
+		}
+		change(c)
+		return nil
+	}); err != nil {
+		return err
 	}
-	return store.SaveConfig(p.h, p.c)
+	change(p.c)
+	return nil
+}
+
+func toggle(c *store.Config, name, project string, on, off func([]string, string) []string) {
+	if project == "" {
+		c.Plugins.Enabled, c.Plugins.Disabled = on(c.Plugins.Enabled, name), off(c.Plugins.Disabled, name)
+		return
+	}
+	pc := c.Projects[project]
+	pc.Plugins, pc.DisabledPlugins = on(pc.Plugins, name), off(pc.DisabledPlugins, name)
+	c.Projects[project] = pc
 }
 
 func add(l []string, s string) []string {

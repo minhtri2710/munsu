@@ -239,3 +239,25 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 	_, err = tk.seatEnv(f.e, "soldier-1", s, a, tk.harnessSpawn("soldier-1", s))
 	want(t, err, "brief.md: not a directory")
 }
+
+// TestTreeReaderRound: a reader's tree is cut only for a seat of the open round; restart
+// refuses an ended round's reader first, so tree is called directly.
+func TestTreeReaderRound(t *testing.T) {
+	for _, tc := range []struct{ seat, err string }{
+		{"reviewer-1.r1", "reader t1/reviewer-1.r1 is not in the open round"},
+		{"reviewer-1.r2", ""},
+	} {
+		f := newFixture(t)
+		tk := f.mustStart("t1")
+		for range 2 {
+			if _, err := Review(f.e, "t1", false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s, err := tk.seat(tc.seat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want(t, tk.tree(f.e, tc.seat, s), tc.err)
+	}
+}
