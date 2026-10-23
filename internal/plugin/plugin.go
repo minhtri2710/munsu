@@ -389,10 +389,13 @@ func (p *Host) List() []Status {
 
 // Active is the global list, then the project's, each plugin once at its first position,
 // without the project's disabled plugins (§9 Ordering).
-func (p *Host) Active(project string) []string {
+func (p *Host) Active(project string) []string { return p.active(project, nil) }
+
+// active is Active as it would be once enabling were enabled globally.
+func (p *Host) active(project string, enabling []string) []string {
 	pc := p.c.Projects[project]
 	var out []string
-	for _, n := range append(slices.Clone(p.c.Plugins.Enabled), pc.Plugins...) {
+	for _, n := range slices.Concat(p.c.Plugins.Enabled, enabling, pc.Plugins) {
 		if !slices.Contains(pc.DisabledPlugins, n) {
 			out = add(out, n)
 		}
@@ -815,10 +818,27 @@ func (p *Host) Isolation(names []string) (string, []string) {
 }
 
 // FenceLevels are the values a project's fence and fence_roles take: off, then the levels of
-// its active isolation plugin, loosest first.
-func (p *Host) FenceLevels(project string) []string {
-	_, levels := p.Isolation(p.Active(project))
+// its active isolation plugin, loosest first. enabling are plugins about to be enabled
+// globally, counted as active unless the project disables them.
+func (p *Host) FenceLevels(project string, enabling ...string) []string {
+	_, levels := p.Isolation(p.active(project, enabling))
 	return append([]string{"off"}, levels...)
+}
+
+// FenceSources are the plugins the global lists and the project's lists name, beyond the
+// active isolation plugin: the levels of each isolation plugin that is not active for the
+// project, and the plugins whose manifest cannot be read here, so whose levels are unknown.
+func (p *Host) FenceSources(project string) (inactive map[string][]string, unreadable []string) {
+	pc, active := p.c.Projects[project], p.Active(project)
+	inactive = map[string][]string{}
+	for _, n := range slices.Concat(p.c.Plugins.Enabled, p.c.Plugins.Disabled, pc.Plugins, pc.DisabledPlugins) {
+		if m, _ := p.load(n); m == nil {
+			unreadable = add(unreadable, n)
+		} else if m.Isolation && !slices.Contains(active, n) {
+			inactive[n] = m.Levels
+		}
+	}
+	return inactive, unreadable
 }
 
 type provider struct {

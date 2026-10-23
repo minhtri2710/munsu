@@ -83,7 +83,10 @@ naming every such project; neither changes `doctor`'s exit code. When an isolati
 active and the project records `fence: off` or a `fence_roles` entry `off`, `init` prints the
 unfenced opt-in line instead.
 `fence` and each `fence_roles` value are `off` or a level of the project's active isolation
-plugin; `check` reports any other value as an error.
+plugin. `check` reports any other value as an error, except two warnings: a level of an
+isolation plugin the global or project lists name but that is not active for the project (a
+seat does not get that level until the plugin is active), and any other value while a plugin
+those lists name has a manifest munsu cannot read, so its levels are unknown.
 
 **What the core guarantees only while every seat reports `fenced: true`.** These rest on the
 isolation contract (§9), which a conforming plugin enforces:
@@ -618,11 +621,13 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 body.
 - `munsu inbox [<id>] [--all] [--wait]` prints messages and acks each one.
 - `munsu inbox --wait` polls the same inbox dirs once a second, reading only them and the task
-  records that say whether the task still runs; it types into no pane and rings nothing. It returns at once if an unacked message waits, else
-  when one lands, then prints and acks as above. With `--all` only an unacked message ends the
+  records that say whether the task still runs; it types into no pane and rings nothing. It
+  returns at once if an unacked message waits, else when one lands, then prints and acks as
+  above. With `--all` only an unacked message ends the
   wait. It ends with an error if the task is stopped or gone, and after `--timeout` (default
   10m) it exits 3, printing nothing on stdout and `no message arrived` with its next step on
-  stderr (words: §12, the inbox wait record).
+  stderr (words: §12, the inbox wait record). `--timeout` without `--wait` is refused before
+  anything is read; `--wait --timeout 0` reads once (words: §12, the inbox timeout record).
 - Each body is framed as seat-authored data, stripped of control bytes, and capped at 2 KiB
   plus the file path.
 - A message is delivered only once its ack exists.
@@ -1264,7 +1269,9 @@ prompt files and harnesses, the adapter files, `verified.yaml` and the plugin ma
 runs no harness, host or plugin. A file that does not parse or validate is an error, and so is
 a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token, and so
 is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
-isolation plugin (words: §12, the fence level record); a harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
+isolation plugin, unless it is a level of a named isolation plugin that is not active for the
+project, or a named plugin's manifest cannot be read, which are warnings (words: §12, the fence
+level record); a harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
 
@@ -1272,8 +1279,10 @@ built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt c
 recording the project from the cwd repository when it is not yet, and the TTY form asks
 nothing about the name or the defaults; without it they write the defaults. `--fence` and
 `--fence-role ROLE=LEVEL` write the fence of the project `init` targets (`--project`'s, else
-the cwd repository's), never the defaults; each level is `off` or a level of the project's
-active isolation plugin. They are the explicit opt-in of §2 without editing the YAML. `init`
+the cwd repository's), never the defaults; each level is `off` or a level of the isolation
+plugin active for the project once the call's `--plugin` values are enabled. `init` records the
+fence only after those plugins are enabled, so a plugin that fails to enable leaves no fence.
+They are the explicit opt-in of §2 without editing the YAML. `init`
 refuses, before it writes anything: a `--project` not recorded outside a git repository; a
 `--project` not recorded when the cwd repository is recorded under another name; a new project
 whose name records another path; `--fence` or `--fence-role` with no project, with a level the
@@ -1428,10 +1437,13 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt, từ chối khi gõ sai (Recommended)"`
   (the fence level record): `check` reports a `fence` or `fence_roles` value that is not `off` or
   a level of the project's active isolation plugin as an error, so `config edit --editor`
-  refuses a new one (§2, §10 `check`).
+  refuses a new one, except the two warning cases of §2 (§10 `check`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm --wait (Recommended)"`
   (the inbox wait record): `munsu inbox --wait` blocks until a message arrives, bounded by
   `--timeout`, and types into no pane (§6 Doorbell and ack).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Chỉ chặn khi thiếu --wait (Recommended)"`
+  (the inbox timeout record): `munsu inbox` refuses `--timeout` without `--wait`, and
+  `--wait --timeout 0` reads once and exits 3 when nothing waits (§6 Doorbell and ack).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config"`,
   `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu"`,
   `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thừa hưởng hết (Recommended)"`

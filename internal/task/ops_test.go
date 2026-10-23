@@ -319,25 +319,59 @@ func TestCheckConfigRoles(t *testing.T) {
 }
 
 // TestCheckConfigFence: a project's fence and fence_roles level is an error unless it is off or
-// a level of the project's active isolation plugin.
+// a level of the project's active isolation plugin; a level of a named plugin that is not
+// active, or any level while a named plugin's manifest cannot be read, is a warning.
 func TestCheckConfigFence(t *testing.T) {
 	const next = "; pick one with munsu config edit --project p"
+	enableOnly := func(names ...string) func(*fixture) {
+		return func(f *fixture) {
+			store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				c.Plugins.Enabled = names
+				return nil
+			})
+		}
+	}
+	disable := func(project string) func(*fixture) {
+		return func(f *fixture) { f.e.Plugins.Disable("fence", project) }
+	}
+	inactive := func(level string) string {
+		return `projects.p.fence "` + level + `" is a level of plugin fence, which is not active for project p; a seat does not get that level until it is: run munsu plugin enable fence --project p, or pick another with munsu config edit --project p`
+	}
+	unread := func(level string) string {
+		return `projects.p.fence "` + level + `" is not one of off; it cannot be checked until the manifest of ghost can be read: install or fix it`
+	}
 	for _, tc := range []struct {
-		name    string
-		iso     bool
-		project store.Project
-		err     string
+		name       string
+		iso        bool
+		setup      func(*fixture)
+		project    store.Project
+		err, warn  string
+		ghostError bool
 	}{
-		{"fence level of no plugin", false, store.Project{Path: "/r", Fence: "strict"}, `projects.p.fence "strict" is not one of off` + next},
-		{"fence off", false, store.Project{Path: "/r", Fence: "off"}, ""},
-		{"fence level the plugin does not declare", true, store.Project{Path: "/r", Fence: "loose"}, `projects.p.fence "loose" is not one of off, standard, strict` + next},
-		{"fence level the plugin declares", true, store.Project{Path: "/r", Fence: "standard"}, ""},
-		{"fence_roles level of no plugin", false, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
-			`projects.p.fence_roles.reviewer "strict" is not one of off` + next},
-		{"fence_roles off", false, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "off"}}, ""},
-		{"fence_roles level the plugin does not declare", true, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "loose"}},
-			`projects.p.fence_roles.reviewer "loose" is not one of off, standard, strict` + next},
-		{"fence_roles level the plugin declares", true, store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}}, ""},
+		{name: "fence level of no plugin", project: store.Project{Path: "/r", Fence: "strict"}, err: `projects.p.fence "strict" is not one of off` + next},
+		{name: "fence off", project: store.Project{Path: "/r", Fence: "off"}},
+		{name: "fence level the plugin does not declare", iso: true, project: store.Project{Path: "/r", Fence: "loose"}, err: `projects.p.fence "loose" is not one of off, standard, strict` + next},
+		{name: "fence level the plugin declares", iso: true, project: store.Project{Path: "/r", Fence: "standard"}},
+		{name: "fence_roles level of no plugin", project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
+			err: `projects.p.fence_roles.reviewer "strict" is not one of off` + next},
+		{name: "fence_roles off", project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "off"}}},
+		{name: "fence_roles level the plugin does not declare", iso: true, project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "loose"}},
+			err: `projects.p.fence_roles.reviewer "loose" is not one of off, standard, strict` + next},
+		{name: "fence_roles level the plugin declares", iso: true, project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}}},
+		{name: "level of a plugin the Human disabled", iso: true, setup: disable(""), project: store.Project{Path: "/r", Fence: "strict"}, warn: inactive("strict")},
+		{name: "level of a plugin the project disabled", iso: true, setup: disable("p"), project: store.Project{Path: "/r", Fence: "strict"}, warn: inactive("strict")},
+		{name: "fence_roles level of a plugin the Human disabled", iso: true, setup: disable(""), project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
+			warn: strings.Replace(inactive("strict"), "p.fence ", "p.fence_roles.reviewer ", 1)},
+		{name: "level a disabled plugin does not declare", iso: true, setup: disable(""), project: store.Project{Path: "/r", Fence: "loose"}, err: `projects.p.fence "loose" is not one of off` + next},
+		{name: "unknown level, a named plugin is not installed", setup: enableOnly("ghost"), project: store.Project{Path: "/r", Fence: "strict"}, warn: unread("strict"), ghostError: true},
+		{name: "unknown level, a disabled plugin is not installed", setup: func(f *fixture) {
+			store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				c.Plugins.Disabled = []string{"ghost"}
+				return nil
+			})
+		}, project: store.Project{Path: "/r", Fence: "strict"}, warn: unread("strict")},
+		{name: "unknown level, every named plugin is installed", setup: func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) },
+			project: store.Project{Path: "/r", Fence: "strict"}, err: `projects.p.fence "strict" is not one of off` + next},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -350,10 +384,35 @@ func TestCheckConfigFence(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			errs, _ := CheckFiles(f.e.Home)
-			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
-			if tc.err == "" && len(errs) != 0 || tc.err != "" && !slices.Equal(errs, want) {
-				t.Fatalf("errors %q, want %q", errs, tc.err)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			errs, warns := CheckFiles(f.e.Home)
+			at := f.e.Home.Path("config.yaml") + ": "
+			var wantErrs, wantWarns []string
+			if tc.err != "" {
+				wantErrs = []string{at + tc.err}
+			}
+			if tc.warn != "" {
+				wantWarns = []string{at + tc.warn}
+			}
+			if tc.ghostError {
+				if len(errs) != 1 || !strings.Contains(errs[0], "plugin ghost") {
+					t.Fatalf("errors %q, want only the error of plugin ghost", errs)
+				}
+				errs = nil
+			}
+			if !slices.Equal(errs, wantErrs) {
+				t.Errorf("errors %q, want %q", errs, wantErrs)
+			}
+			var fenceWarns []string
+			for _, w := range warns {
+				if strings.Contains(w, "projects.p.fence") {
+					fenceWarns = append(fenceWarns, w)
+				}
+			}
+			if !slices.Equal(fenceWarns, wantWarns) {
+				t.Errorf("warnings %q, want %q", fenceWarns, wantWarns)
 			}
 		})
 	}
