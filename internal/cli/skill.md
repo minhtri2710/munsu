@@ -1,0 +1,80 @@
+---
+name: munsu
+description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi, omp and codex seats in tmux or herdr panes, with reviewer rounds, an inbox and a lead who integrates. Use this skill whenever the user asks to start, watch, message, review, merge or stop a munsu task, mentions seats, layouts, rounds, hand-ins or `munsu inbox`, or wants several coding agents to work on a repo under your lead, even if they do not name munsu.
+---
+
+# Leading munsu tasks
+
+munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane.
+Writers change the code and hand in; readers review the hand-in and vote. You are the lead:
+the agent in the pane that ran `munsu start`. You start the task, answer the seats, and
+integrate the work that passed review. munsu never pushes and never types into your pane, so
+nothing reaches the remote or your session unless you act.
+
+## Workflow
+
+1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
+   `munsu doctor` names what is missing, each with its fix.
+   ```sh
+{{ex "munsu init"}}
+   ```
+2. **Start the task** from your own pane. The layout picks the seats: `munsu layout list`
+   shows them, `munsu layout show <name>` shows one. `solo` is one writer and one reviewer;
+   `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
+   Run with `--dry-run` first when unsure; it validates and starts nothing.
+   ```sh
+{{ex "munsu start"}}
+   ```
+3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
+   Hand-ins, verdicts, questions and notices land in your inbox, not in your pane, so run
+   `munsu inbox` whenever your pane host notifies you and between steps. Reading acks.
+   ```sh
+{{ex "munsu ls"}}
+{{ex "munsu inbox"}}
+   ```
+4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
+   `munsu spawn` adds a seat, `munsu restart` respawns a stuck seat. To type in a seat's
+   pane yourself, hold it first, because the watcher rings unheld seats by typing a line into
+   their pane and would land in the middle of your text.
+   ```sh
+{{ex "munsu send"}}
+{{ex "munsu hold"}}
+   ```
+5. **Review.** Each hand-in opens a review round on its exact sha. A FAIL goes back to the
+   writer with every reason, and the next hand-in opens a new round. After a STALLED round, or
+   when the head moved without a hand-in, open one yourself with `munsu review`.
+   ```sh
+{{ex "munsu review"}}
+   ```
+6. **Integrate.** A PASS names the branch and sha that passed. Push, open the PR and merge with
+   your own git, gh or gh-axi, and integrate exactly that sha, because the round covered
+   nothing else. Merge with a merge commit: `munsu stop` counts work as merged only when the
+   sha is an ancestor of the base branch, so a squash or rebase merge reads as unmerged.
+7. **Stop** the task once its work is merged. Unmerged work needs `--discard`, which drops it.
+   ```sh
+{{ex "munsu stop"}}
+   ```
+
+## Rules
+
+- Seats commit and never push; only you integrate. That keeps every change on the remote
+  tied to a round that passed it.
+- Hold a seat before typing in its pane, and release it with `munsu hold --off` after.
+- munsu never types into your pane, so it can never land in the middle of your own turn. Your
+  inbox is the only channel: check it before deciding anything.
+- Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
+- A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
+  (lessons). You or the Human decide what to keep.
+
+## Many tasks at once
+
+Start a standing `fleet` task instead of leading each task yourself. Its captain seat starts
+child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
+with `munsu send lead`. You talk to the captain, and `munsu ls` shows the whole tree. Stopping
+a task with live children needs `--children stop` or `--children reparent`.
+
+## Commands
+
+Run `munsu <command> --help` for flags and more examples.
+
+{{commands}}

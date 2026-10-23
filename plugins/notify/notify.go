@@ -111,6 +111,8 @@ func Main(args []string, in io.Reader, out io.Writer) error {
 // ownFix is a refusal that names its own next step.
 type ownFix struct{ error }
 
+func (e ownFix) Unwrap() error { return e.error }
+
 // refusal gives each failed check, one per line, exactly one next step: its own, or else
 // the config.
 func refusal(err error) string {
