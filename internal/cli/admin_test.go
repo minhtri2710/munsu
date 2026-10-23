@@ -202,3 +202,41 @@ func TestAdminErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestHarnessListConcurrent: harness list runs every version_cmd at once and prints the
+// adapters in order. Each fake exits 1 unless all four have started within 5 s.
+func TestHarnessListConcurrent(t *testing.T) {
+	r := newRig(t, true)
+	bin, marks := t.TempDir(), t.TempDir()
+	t.Setenv("MARKS", marks)
+	for _, name := range []string{"claude", "codex", "omp", "pi"} {
+		write(t, filepath.Join(bin, name), []byte(`#!/bin/sh
+touch "$MARKS/$(basename "$0")"
+i=0
+while [ "$(ls "$MARKS" | wc -l)" -lt 4 ]; do
+	i=$((i+1))
+	[ $i -gt 50 ] && exit 1
+	sleep 0.1
+done
+echo 1.0.0
+`))
+		if err := os.Chmod(filepath.Join(bin, name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", bin+":/usr/bin:/bin")
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	if code := r.run("harness", "list"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	var heads []string
+	for _, l := range strings.Split(r.out.String(), "\n") {
+		if f := strings.Fields(l); len(f) > 1 && !strings.HasPrefix(l, " ") {
+			heads = append(heads, f[0]+" "+f[1])
+		}
+	}
+	want := []string{"claude 1.0.0", "codex 1.0.0", "omp 1.0.0", "pi 1.0.0"}
+	if !reflect.DeepEqual(heads, want) {
+		t.Errorf("got %q, want %q", heads, want)
+	}
+}

@@ -90,8 +90,9 @@ func write(t *testing.T, path string, v any) {
 }
 
 // fixture writes task fix.login on solo: a live unfenced soldier with a transcript and a held
-// message, a spawned soldier on hold, a passed round with one reason holding control bytes,
-// one unacked lead message and a plugin dropped since start. A watcher runs.
+// message, a spawned soldier on hold, a passed round with one reason holding control bytes
+// after a Remember section and a heading, one unacked lead message and a plugin dropped since
+// start. A watcher runs.
 func (r *rig) fixture(t *testing.T) {
 	t.Helper()
 	r.watcher(t)
@@ -112,7 +113,7 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("looks \x1b[1mgood\x1b[0m\nsecond line\n"))
+	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("## Remember\n- keep\n\n# Review\n\nlooks \x1b[1mgood\x1b[0m\nsecond line\n"))
 	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), []byte("from: fix.login/soldier-1\n\nhi\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jstarted\r\n\x1b]52;c;cGF3bmVk\x07typed \x1b[1mbold\x1b[0m\r\n"))
 	write(t, filepath.Join(d, "seats", "soldier-1", "held", "m2"), []byte("from: fix.login/soldier-1\nto: fix.login/lead\n\nagain\n"))
@@ -498,25 +499,65 @@ func TestUnconfinedIsHomeWide(t *testing.T) {
 	}
 }
 
+// TestTrimRows: trailing spaces go, also those before or between the escapes that end a line,
+// which stay; spaces inside a line stay.
+func TestTrimRows(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"a  b  \n\x1b[2mc\x1b[m  ", "a  b\n\x1b[2mc\x1b[m"},
+		{"tool git      \x1b[2m\x1b[m           \nx", "tool git\x1b[2m\x1b[m\nx"},
+		{"a \x1b[2m b\x1b[m", "a \x1b[2m b\x1b[m"},
+	} {
+		if got := trimRows(tc.in); got != tc.want {
+			t.Errorf("trimRows(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
 // TestClocks: a live seat that is not idle and has access counts toward silent_after from its
-// last.txt; an idle seat or one without access does not; only an open round runs its timer.
+// last.txt; an idle seat, one without access or with attention, and a reader with a verdict or,
+// but for the chair, off the open round do not, as the watcher never calls them silent; only an
+// open round runs its timer.
 func TestClocks(t *testing.T) {
+	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
 		name, seat, busy, access string
 		busyOut, silent          bool
-		round                    string
+		round, attention         string
+		verdict                  bool
 	}{
 		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
 		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy", busyOut: true},
 		{name: "idle", busy: "gen=0 state=idle"},
 		{name: "no hook state yet", silent: true},
 		{name: "no access", busy: "gen=0 state=busy", access: "none", busyOut: true},
+		{name: "attention", busy: "gen=0 state=busy", attention: "login", busyOut: true},
 		{name: "open round", round: "1 sha open\n", silent: true},
+		{name: "reader on the open round", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", silent: true},
+		{name: "reader with a verdict", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", verdict: true},
+		{name: "reader off the open round", seat: "reviewer-1.r1"},
+		{name: "chair off the open round", seat: "chair-1.r1", silent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+			if tc.attention != "" {
+				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention, Wrap: plugin.Wrap{Level: "off"}})
+			}
+			if tc.seat == "chair-1.r1" {
+				l, _ := layout.Load("solo", "")
+				l.Roles[layout.Chair] = layout.Role{Harness: layout.Names{"pi"}, Count: 1, Access: "read"}
+				write(t, filepath.Join(d, "layout.yaml"), l)
+				write(t, filepath.Join(d, "seats", tc.seat, "seat.yaml"), task.Seat{Role: layout.Chair, Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
+			}
+			if strings.Contains(tc.seat, ".r") {
+				write(t, filepath.Join(d, "seats", tc.seat, "ident"), pane.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})
+				host := fakeHost{alive: map[string]pane.State{"fix.login/" + tc.seat: pane.Alive}}
+				r.a.host = func(string, string) (pane.Host, error) { return host, nil }
+				if !tc.verdict {
+					os.Remove(filepath.Join(d, "seats", tc.seat, "verdict"))
+				}
+			}
 			if tc.access != "" {
 				l, _ := layout.Load("solo", "")
 				role := l.Roles["soldier"]

@@ -334,7 +334,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
-		rd, ok := t.openRound()
+		rd, ok := t.CurrentRound()
 		if role == layout.Chair {
 			rd.Sha = t.BaseSha
 		} else if !ok || !strings.HasSuffix(name, fmt.Sprintf(".r%d", rd.N)) {

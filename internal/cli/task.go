@@ -145,6 +145,11 @@ func (a *app) sendCmd() *cobra.Command {
 				// A lone address is the target with the text forgotten, never the text; an
 				// ambiguous bare seat is picked from its hits first.
 				to, text := as[0], ""
+				if amb == nil && !dry {
+					if _, err := task.Send(a.e, to, nil, true); err != nil {
+						return err
+					}
+				}
 				var gs []*huh.Group
 				if amb != nil {
 					gs = append(gs, huh.NewGroup(huh.NewSelect[string]().Title("Send to which seat?").Options(huh.NewOptions(amb.Hits...)...).Value(&to)))
@@ -413,7 +418,14 @@ func (a *app) target(as []string, n int, title string, seats bool, id string) ([
 		}
 		for _, sv := range t.Seats {
 			if seats && sv.State != "retired" {
-				opts = append(opts, huh.NewOption(fmt.Sprintf("%s/%s  (%s, %s)", t.ID, sv.Name, sv.State, a.label(sv.Role)), t.ID+"/"+sv.Name))
+				notes := []string{sv.State, a.label(sv.Role)}
+				if sv.Hold {
+					notes = append(notes, "on hold")
+				}
+				if sv.Held > 0 {
+					notes = append(notes, fmt.Sprintf("%d held", sv.Held))
+				}
+				opts = append(opts, huh.NewOption(fmt.Sprintf("%s/%s  (%s)", t.ID, sv.Name, strings.Join(notes, ", ")), t.ID+"/"+sv.Name))
 			}
 		}
 	}

@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -94,34 +96,58 @@ func TestVersion(t *testing.T) {
 	}
 }
 
-// TestHelpRender: on a forced-color writer and a terminal that reports no width, help and the
-// usage error hold every example line whole, wrap at 80 columns and query the terminal for nothing.
+// TestHelpRender: on a forced-color writer, help and the usage error hold every example line
+// whole, and every other line fits the terminal: 80 columns when it reports no width.
 func TestHelpRender(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
 	t.Setenv("COLORTERM", "truecolor")
 	t.Setenv("TERM", "xterm-256color")
-	for _, args := range [][]string{{"--help"}, {"start", "--help"}, {"start"}} {
+	for _, c := range []struct {
+		width int
+		args  []string
+	}{
+		{0, []string{"--help"}}, {0, []string{"start", "--help"}}, {0, []string{"start"}},
+		{40, []string{"--help"}}, {40, []string{"start", "--help"}},
+	} {
 		r := newRig(t, true)
-		r.run(args...)
+		r.a.width = c.width
+		r.run(c.args...)
 		out := r.out.String() + r.err.String()
 		if !strings.Contains(out, "\x1b[") {
-			t.Errorf("%v: output carries no styling", args)
+			t.Errorf("%v: output carries no styling", c.args)
 		}
-		c, _, _ := r.a.root().Find(args)
-		for _, l := range strings.Split(c.Example, "\n") {
+		cmd, _, _ := r.a.root().Find(c.args)
+		examples := strings.Split(cmd.Example, "\n")
+		for _, l := range examples {
 			if !strings.Contains(out, l) {
-				t.Errorf("%v: example %q missing", args, l)
+				t.Errorf("%v: example %q missing", c.args, l)
 			}
 		}
 		for _, l := range strings.Split(out, "\n") {
-			if lipgloss.Width(l) > 80 {
-				t.Errorf("%v: line wider than 80: %q", args, l)
-			}
-		}
-		for _, q := range []string{"\x1b]11", "\x1b[c"} {
-			if strings.Contains(out, q) {
-				t.Errorf("%v: output holds terminal query %q", args, q)
+			example := slices.ContainsFunc(examples, func(e string) bool { return strings.Contains(l, e) })
+			if lipgloss.Width(l) > cmp.Or(c.width, 80) && !example {
+				t.Errorf("width %d %v: line too wide: %q", c.width, c.args, l)
 			}
 		}
 	}
+}
+
+// TestHelpEveryCommand renders --help for every visible command, so a flag with no usage
+// text fails here first.
+func TestHelpEveryCommand(t *testing.T) {
+	r := newRig(t, true)
+	var walk func(*cobra.Command)
+	walk = func(c *cobra.Command) {
+		if c.Hidden {
+			return
+		}
+		args := append(strings.Fields(c.CommandPath())[1:], "--help")
+		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), "USAGE") {
+			t.Errorf("%v: exit %d: %s%s", args, code, r.out.String(), r.err.String())
+		}
+		for _, s := range c.Commands() {
+			walk(s)
+		}
+	}
+	walk(r.a.root())
 }

@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"cmp"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
@@ -11,7 +14,7 @@ import (
 
 // TestConfigRefusals holds each config edit refusal's blocking row and its nearest valid row.
 // A row with in runs the form on a terminal; a row with editor runs --editor with $EDITOR
-// writing that file. A refused row leaves config.yaml as it was.
+// writing that file. A refused row leaves config.yaml as it was, or as during wrote it.
 func TestConfigRefusals(t *testing.T) {
 	const prompts = "prompts: [{file: rules.md, roles: [soldier]}]\n"
 	const project = "projects: {app: {path: /src/app}}\n"
@@ -20,33 +23,45 @@ func TestConfigRefusals(t *testing.T) {
 		files                    map[string]string
 		args                     []string
 		refusal, wrote           string
+		// during is written over config.yaml while the editor runs; tmpdir, under $HOME, is TMPDIR.
+		during, tmpdir string
 	}{
 		{"form without a terminal", "", "", "", nil, nil,
-			"munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor", ""},
+			"munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor", "", "", ""},
 		// Accessible huh: host 2 = tmux, provider 2 = git-worktree, layout 6 = solo.
-		{"form on a terminal", "", "2\n2\n6\n", "", nil, nil, "", "worktree: git-worktree"},
+		{"form on a terminal", "", "2\n2\n6\n", "", nil, nil, "", "worktree: git-worktree", "", ""},
 		{"form for an unknown project", project, "1\n", "", nil, []string{"--project", "web"},
-			`no project \"web\" in config.yaml; list them with munsu config show`, ""},
+			`no project \"web\" in config.yaml; list them with munsu config show`, "", "", ""},
 		// Project keys: host 3 = tmux, provider 1 = default, layout 1 = default, fence 2 = off.
-		{"form for a known project", project, "3\n1\n1\n2\n", "", nil, []string{"--project", "app"}, "", "fence: \"off\""},
+		{"form for a known project", project, "3\n1\n1\n2\n", "", nil, []string{"--project", "app"}, "", "fence: \"off\"", "", ""},
+		{"editor for an unknown project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "web"},
+			`no project \"web\" in config.yaml; list them with munsu config show`, "", "", ""},
+		{"editor for a known project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "app"}, "", "max_tasks: 3", "", ""},
 		{"editor adds an error check reports", "", "", prompts, nil, []string{"--editor"},
-			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit", ""},
-		{"editor keeps an error check already reports", prompts, "", prompts + "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3"},
+			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit", "", "", ""},
+		{"editor keeps an error check already reports", prompts, "", prompts + "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", "", ""},
 		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", "2\n2\n6\n", "",
-			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux"},
+			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", "", ""},
 		{"form with a config that does not parse", "projects: [\n", "", "", nil, nil,
-			"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content; fix it with munsu config edit --editor, then run munsu check", ""},
-		{"editor fixes a config that does not parse", "projects: [\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3"},
+			"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content; fix it with munsu config edit --editor, then run munsu check", "", "", ""},
+		{"editor fixes a config that does not parse", "projects: [\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", "", ""},
 		{"form with a negative max_load", "max_load: -1\n", "", "", nil, nil,
-			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it; fix it with munsu config edit --editor, then run munsu check\"", ""},
+			"$HOME/.munsu/config.yaml: max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it; fix it with munsu config edit --editor, then run munsu check\"", "", "", ""},
 		{"form with config.yaml a directory", "", "", "", map[string]string{"config.yaml/x": ""}, nil,
-			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu check\"", ""},
-		{"editor fixes a negative max_load", "max_load: -1\n", "", "max_load: 2\n", nil, []string{"--editor"}, "", "max_load: 2"},
+			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu check\"", "", "", ""},
+		{"editor with config.yaml a directory", "", "", "max_tasks: 3\n", map[string]string{"config.yaml/x": ""}, []string{"--editor"},
+			"read $HOME/.munsu/config.yaml: is a directory; make it a readable file, then run munsu config edit --editor\"", "", "", ""},
+		{"editor fixes a negative max_load", "max_load: -1\n", "", "max_load: 2\n", nil, []string{"--editor"}, "", "max_load: 2", "", ""},
 		{"editor unset", "", "", "", nil, []string{"--editor"},
-			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit", ""},
-		{"editor set", "", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3"},
-		{"editor writes an unknown key", "", "", "max_lode: 3\n", nil, []string{"--editor"}, "field max_lode not found", ""},
-		{"editor writes a known key", "", "", "max_load: 3\n", nil, []string{"--editor"}, "", "max_load: 3"},
+			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu config edit", "", "", ""},
+		{"editor set", "", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", "", ""},
+		{"editor with a missing TMPDIR", "", "", "max_tasks: 3\n", nil, []string{"--editor"},
+			"no such file or directory; config.yaml is unchanged; set TMPDIR to a writable dir, then run munsu config edit --editor", "", "", "nope"},
+		{"editor while config.yaml changes", "max_tasks: 2\n", "", "max_tasks: 3\n", nil, []string{"--editor"},
+			"config.yaml not written; it changed while you edited, and your edit is kept in ", "", "max_tasks: 4\n", ""},
+		{"editor while config.yaml stays", "max_tasks: 2\n", "", "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", "", ""},
+		{"editor writes an unknown key", "", "", "max_lode: 3\n", nil, []string{"--editor"}, "field max_lode not found", "", "", ""},
+		{"editor writes a known key", "", "", "max_load: 3\n", nil, []string{"--editor"}, "", "max_load: 3", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -60,10 +75,18 @@ func TestConfigRefusals(t *testing.T) {
 			t.Setenv("VISUAL", "")
 			t.Setenv("EDITOR", "")
 			t.Setenv("TMPDIR", t.TempDir())
+			if c.tmpdir != "" {
+				t.Setenv("TMPDIR", filepath.Join(r.home, c.tmpdir))
+			}
 			if c.editor != "" {
 				dir := t.TempDir()
 				write(t, filepath.Join(dir, "new.yaml"), []byte(c.editor))
-				write(t, filepath.Join(dir, "ed"), []byte("cp "+filepath.Join(dir, "new.yaml")+" \"$1\"\n"))
+				script := "cp " + filepath.Join(dir, "new.yaml") + " \"$1\"\n"
+				if c.during != "" {
+					write(t, filepath.Join(dir, "during.yaml"), []byte(c.during))
+					script += "cp " + filepath.Join(dir, "during.yaml") + " " + cfg + "\n"
+				}
+				write(t, filepath.Join(dir, "ed"), []byte(script))
 				t.Setenv("EDITOR", "sh "+filepath.Join(dir, "ed"))
 				r.a.in = strings.NewReader("")
 			}
@@ -76,7 +99,7 @@ func TestConfigRefusals(t *testing.T) {
 				if errOut := strings.ReplaceAll(r.err.String(), r.home, "$HOME"); code != 1 || !strings.Contains(errOut, c.refusal) {
 					t.Errorf("exit %d, want 1 and %q in %s", code, c.refusal, errOut)
 				}
-				if string(got) != c.config {
+				if string(got) != cmp.Or(c.during, c.config) {
 					t.Errorf("refused edit wrote config.yaml:\n%s", got)
 				}
 				return
@@ -85,6 +108,53 @@ func TestConfigRefusals(t *testing.T) {
 				t.Errorf("exit %d, want %q in config.yaml:\n%s\n%s%s", code, c.wrote, got, r.out.String(), r.err.String())
 			}
 		})
+	}
+}
+
+// TestFormKeepsConcurrentWrite: a quarantine the watcher writes while the config edit or init
+// form is open survives the form's write.
+func TestFormKeepsConcurrentWrite(t *testing.T) {
+	for _, args := range [][]string{{"config", "edit"}, {"init"}} {
+		r := newRig(t, false)
+		t.Chdir(t.TempDir())
+		cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+		write(t, cfg, []byte("plugins: {enabled: [p1]}\n"))
+		write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
+		quarantine := func() { write(t, cfg, []byte("plugins: {enabled: [p1], pins: {p1: {quarantine: exec changed}}}\n")) }
+		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
+		r.a.in, r.a.prompt, r.a.accessible = &onRead{iotest.OneByteReader(strings.NewReader("2\n1\n6\n")), quarantine}, true, true
+		code := r.run(args...)
+		if got, _ := os.ReadFile(cfg); code != 0 || !strings.Contains(string(got), "quarantine: exec changed") || !strings.Contains(string(got), "host: tmux") {
+			t.Errorf("%v: exit %d\n%s%s", args, code, got, r.err.String())
+		}
+	}
+}
+
+// onRead calls f before its first read.
+type onRead struct {
+	r io.Reader
+	f func()
+}
+
+func (o *onRead) Read(p []byte) (int, error) {
+	if o.f != nil {
+		o.f()
+		o.f = nil
+	}
+	return o.r.Read(p)
+}
+
+// TestOffer: the forms offer an installed plugin dir, but not one with a built-in name.
+func TestOffer(t *testing.T) {
+	r := newRig(t, false)
+	for _, n := range []string{"notify", "p1"} {
+		write(t, filepath.Join(r.home, ".munsu", "plugins", n, "plugin.yaml"), []byte("name: "+n+"\nhooks: [doctor]\n"))
+	}
+	if err := r.a.open(); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.a.offer(""); !slices.Equal(got, []string{"p1"}) {
+		t.Errorf("offer %v, want [p1]", got)
 	}
 }
 

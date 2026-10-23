@@ -831,7 +831,7 @@ func TestRounds(t *testing.T) {
 	if want := []Round{{1, "aa", "FAIL"}, {2, "bb", "STALLED"}, {3, "cc", ""}}; !slices.Equal(rs, want) {
 		t.Fatalf("rounds %+v", rs)
 	}
-	if r, ok := tk.openRound(); !ok || r.N != 3 {
+	if r, ok := tk.CurrentRound(); !ok || r.N != 3 {
 		t.Fatalf("open round %+v %v", r, ok)
 	}
 }

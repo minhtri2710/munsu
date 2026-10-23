@@ -6,7 +6,6 @@ import (
 	"cmp"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -156,7 +155,7 @@ func Run(d Deps) error {
 
 func newModel(d Deps) *model {
 	m := &model{d: d, w: 80, h: 24, ta: textarea.New(), find: textinput.New(), spin: spinner.New(spinner.WithSpinner(spinner.MiniDot), spinner.WithStyle(Good)),
-		timers: map[string]timer.Model{}, list: viewport.New(), scr: viewport.New(), help: help.New()}
+		list: viewport.New(), scr: viewport.New(), help: help.New()}
 	ts := m.ta.Styles()
 	ts.Cursor.Blink = false
 	m.ta.SetStyles(ts)
@@ -273,7 +272,8 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.sel == msg.sel {
 			m.screen = msg.screen
 		}
-		return m, tea.Batch(tea.Tick(every, func(time.Time) tea.Msg { return tick{} }), m.reselect(), m.clocks(), m.spinIf())
+		m.clocks()
+		return m, tea.Batch(tea.Tick(every, func(time.Time) tea.Msg { return tick{} }), m.reselect(), m.spinIf())
 	case tick:
 		return m, m.fetch()
 	case screened:
@@ -287,14 +287,6 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			var c tea.Cmd
 			m.spin, c = m.spin.Update(msg)
 			return m, c
-		}
-	case timer.TickMsg:
-		for k, t := range m.timers {
-			if t.ID() == msg.ID {
-				var c tea.Cmd
-				m.timers[k], c = t.Update(msg)
-				return m, c
-			}
 		}
 	case tea.MouseClickMsg:
 		if m.form == nil && !m.ta.Focused() && msg.Button == tea.MouseLeft {
@@ -542,33 +534,21 @@ func (m *model) spinIf() tea.Cmd {
 }
 
 // clocks sets each live seat's silent timer and each open round's timer from the snapshot.
-func (m *model) clocks() tea.Cmd {
-	left := map[string]time.Duration{}
+// They do not tick: each fetch sets them anew.
+func (m *model) clocks() {
+	m.timers = map[string]timer.Model{}
 	for _, t := range m.snap.Tasks {
 		for _, s := range t.Seats {
 			if s.SilentAfter > 0 && s.State == "alive" {
-				left[t.ID+"/"+s.Name] = s.SilentAfter - s.Quiet
+				m.timers[t.ID+"/"+s.Name] = timer.New(s.SilentAfter - s.Quiet)
 			}
 		}
 		for _, r := range t.Rounds {
 			if r.Timeout > 0 && r.Outcome == "open" {
-				left[fmt.Sprintf("%s round %d", t.ID, r.N)] = r.Timeout - r.Age
+				m.timers[roundKey(t.ID, r.N)] = timer.New(r.Timeout - r.Age)
 			}
 		}
 	}
-	maps.DeleteFunc(m.timers, func(k string, _ timer.Model) bool { _, ok := left[k]; return !ok })
-	var cs []tea.Cmd
-	for k, d := range left {
-		t, ok := m.timers[k]
-		if ok {
-			t.Timeout = d
-			m.timers[k] = t
-			continue
-		}
-		m.timers[k] = timer.New(d)
-		cs = append(cs, m.timers[k].Init())
-	}
-	return tea.Batch(cs...)
 }
 
 func (m *model) label(role string) string { return cmp.Or(m.d.Labels[role], role) }

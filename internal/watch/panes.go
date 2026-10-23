@@ -72,8 +72,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		return
 	}
 	reader := t.Layout.Roles[st.Role].Access == "read"
-	rd, open := current(t)
-	if _, err := os.Lstat(w.seatPath(t, s, "verdict")); reader && (err == nil || s != t.Layout.ChairSeat() && (!open || roundOf(s) != rd.N)) {
+	if reader && t.ReaderDone(s) {
 		return
 	}
 	host, err := w.e.Host(t.Host)

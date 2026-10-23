@@ -37,14 +37,6 @@ func Tally(n, pass, fail int, allIn bool) Outcome {
 	return Open
 }
 
-func current(t *task.Task) (task.Round, bool) {
-	rs, _ := t.Rounds()
-	if len(rs) == 0 || rs[len(rs)-1].Outcome != "" {
-		return task.Round{}, false
-	}
-	return rs[len(rs)-1], true
-}
-
 // roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
 	n, _ := strconv.Atoi(seat[strings.LastIndex(seat, ".r")+2:])
@@ -54,7 +46,7 @@ func roundOf(seat string) int {
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
 // open round. A line for an ended round, or after the reader's first line, is late and ignored.
 func (w *watcher) mark(t *task.Task, s, line string) string {
-	rd, open := current(t)
+	rd, open := t.CurrentRound()
 	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) {
 		return "late"
 	}
