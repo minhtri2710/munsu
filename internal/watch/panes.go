@@ -188,11 +188,6 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	}
 }
 
-func (w *watcher) busy(t *task.Task, s string, gen int) harness.Busy {
-	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
-	return harness.ParseBusy(data, gen)
-}
-
 // acked reports an ack written since the seat's process started, so an earlier
 // generation's acks never close this one's window.
 func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
@@ -236,7 +231,8 @@ func (w *watcher) tick(t *task.Task) {
 }
 
 // pluginNotices delivers a hook's notices, framed and capped by the plugin host, to the
-// task's seats or its lead, never to a reader (§9 Plugin rules).
+// task's seats or its lead, never to a reader (§9 Plugin rules). They are not core notices,
+// so they run no notice hook.
 func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
 	for _, n := range r.Notices {
 		to := cmp.Or(n.To, "lead")
@@ -259,7 +255,7 @@ func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
 			}
 			return -1
 		}, n.Kind)
-		w.notice(b, key(cmp.Or(kind, "notice"), t.ID, id), n.Text)
+		w.post(b, key(cmp.Or(kind, "notice"), t.ID, id), n.Text)
 	}
 }
 
@@ -376,7 +372,8 @@ func (w *watcher) ring(b box) ringState {
 	case s == pane.Unknown:
 		return wait
 	}
-	bz := w.busy(t, b.seat, st.Gen)
+	data, _ := store.ReadNoFollow(w.seatPath(t, b.seat, "rw", "busy"), 256)
+	bz := harness.ParseBusy(data, st.Gen)
 	if bz == harness.Working {
 		return busy
 	}
@@ -389,7 +386,7 @@ func (w *watcher) ring(b box) ringState {
 	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return wait
 	}
-	if _, ok := a.Attention(screen, harness.Window{}); ok {
+	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return wait
 	}
 	if a.Pending(screen) || host.Ring(b.addr()) != nil {

@@ -42,7 +42,8 @@ func TestHostVerdict(t *testing.T) {
 
 // TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
 // recorded and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
-// is unreadable, in another format or missing a field proves nothing, so all of it stays.
+// is unreadable, in another format or missing a field proves nothing, so all of it stays. A
+// recorded pid that now belongs to another process, by start time or program, is not killed.
 func TestEndProvesOwnership(t *testing.T) {
 	sleep := func() (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
@@ -61,13 +62,23 @@ func TestEndProvesOwnership(t *testing.T) {
 		}
 		return read(p)
 	}
-	// munsuIdent writes pid the way munsu records it: a seat's ident names the harness, and
-	// watch.beat holds the full command line under ident.
-	munsuIdent := func(path string, pid int, beat bool) {
+	// recordAt writes pid, passed through recycle when set, the way its writer records it: the
+	// rig's server record, watch.beat with the full command line under ident, and a seat's
+	// ident naming the harness.
+	recordAt := func(path string, pid int, recycle func(pane.Ident) pane.Ident) {
 		id, err := pane.Probe(pid)
-		var v any = pane.Ident{PID: id.PID, Start: id.Start, Program: "sleep"}
-		if beat {
+		if filepath.Base(path) == "ident" {
+			id.Program = "sleep"
+		}
+		if recycle != nil {
+			id = recycle(id)
+		}
+		var v any = identRecord{identFormat, id.PID, id.Start, id.Program}
+		switch filepath.Base(path) {
+		case "watch.beat":
 			v = map[string]any{"ident": id, "version": "e2e"}
+		case "ident":
+			v = id
 		}
 		data, merr := yaml.Marshal(v)
 		for _, err := range []error{err, merr, os.MkdirAll(filepath.Dir(path), 0o700)} {
@@ -88,21 +99,26 @@ func TestEndProvesOwnership(t *testing.T) {
 	gone.Process.Kill()
 	<-exited
 	alive, _ := sleep()
+	laterStart := func(id pane.Ident) pane.Ident { id.Start = id.Start.Add(time.Second); return id }
+	otherProgram := func(id pane.Ident) pane.Ident { id.Program = "other"; return id }
 
 	for _, tc := range []struct {
 		name, owner string
 		kept        bool
+		recycle     func(pane.Ident) pane.Ident
 	}{
-		{"no owner record", "", true},
-		{"an unreadable owner record", "\x00{not yaml", true},
-		{"an owner record with an empty ident", "format: " + identFormat + "\n", true},
-		{"an owner record without the format", strings.SplitN(goneRec, "\n", 2)[1], true},
-		{"an owner record with an unknown field", goneRec + "host: elsewhere\n", true},
-		{"an owner record in another format", fmt.Sprintf(`{"PID":%d,"Start":"2026-10-20T12:00:00+07:00","Program":"sleep 60"}`, gone.Process.Pid), true},
-		{"an owner that still runs", rec(alive.Process.Pid), true},
-		{"an owner pid running another program", strings.Replace(rec(alive.Process.Pid), "sleep 60", "other", 1), true},
-		{"an owner that is gone", goneRec, false},
-		{"this process as owner", rec(os.Getpid()), false},
+		{"no owner record", "", true, nil},
+		{"an unreadable owner record", "\x00{not yaml", true, nil},
+		{"an owner record with an empty ident", "format: " + identFormat + "\n", true, nil},
+		{"an owner record without the format", strings.SplitN(goneRec, "\n", 2)[1], true, nil},
+		{"an owner record with an unknown field", goneRec + "host: elsewhere\n", true, nil},
+		{"an owner record in another format", fmt.Sprintf(`{"PID":%d,"Start":"2026-10-20T12:00:00+07:00","Program":"sleep 60"}`, gone.Process.Pid), true, nil},
+		{"an owner that still runs", rec(alive.Process.Pid), true, nil},
+		{"an owner pid running another program", strings.Replace(rec(alive.Process.Pid), "sleep 60", "other", 1), true, nil},
+		{"an owner that is gone", goneRec, false, nil},
+		{"this process as owner", rec(os.Getpid()), false, nil},
+		{"this process as owner, recorded pids started later", rec(os.Getpid()), false, laterStart},
+		{"this process as owner, recorded pids run another program", rec(os.Getpid()), false, otherProgram},
 	} {
 		// Short, since a tmux socket path is capped near 104 bytes.
 		root, err := os.MkdirTemp("", "end")
@@ -111,18 +127,17 @@ func TestEndProvesOwnership(t *testing.T) {
 		}
 		t.Cleanup(func() { os.RemoveAll(root) })
 		var tmuxSrvs []pane.Ident
-		if tmuxErr == nil {
+		kill := !tc.kept && tc.recycle == nil
+		if tmuxErr == nil && tc.recycle == nil {
 			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
 				tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")}
 		}
 		srv, srvExited := sleep()
 		watcher, watcherExited := sleep()
 		seat, seatExited := sleep()
-		if err := record(filepath.Join(root, "server"), srv.Process.Pid); err != nil {
-			t.Fatal(err)
-		}
-		munsuIdent(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, true)
-		munsuIdent(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, false)
+		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
+		recordAt(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, tc.recycle)
+		recordAt(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, tc.recycle)
 		if tc.owner != "" {
 			if err := os.WriteFile(filepath.Join(root, "owner"), []byte(tc.owner), 0o600); err != nil {
 				t.Fatal(err)
@@ -131,7 +146,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		end(root)
 		_, err = os.Lstat(root)
 		wait := 200 * time.Millisecond
-		if !tc.kept {
+		if kill {
 			wait = 5 * time.Second
 		}
 		for _, id := range tmuxSrvs {
@@ -151,8 +166,8 @@ func TestEndProvesOwnership(t *testing.T) {
 				killed = true
 			case <-time.After(wait):
 			}
-			if kept := err == nil; kept != tc.kept || killed == tc.kept {
-				t.Errorf("%s: root kept %v, %s killed %v; want kept %v", tc.name, kept, p.what, killed, tc.kept)
+			if kept := err == nil; kept != tc.kept || killed != kill {
+				t.Errorf("%s: root kept %v, %s killed %v; want kept %v, killed %v", tc.name, kept, p.what, killed, tc.kept, kill)
 			}
 		}
 	}

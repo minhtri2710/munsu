@@ -32,6 +32,7 @@ func (w *watcher) files() {
 		w.route(t)
 		w.locked(t.ID, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
+				w.heldNotice(t, s)
 				w.requests(t, s)
 				w.handins(t, s)
 				w.young(t, s)
@@ -46,14 +47,24 @@ func (w *watcher) files() {
 
 // sidebar shows each seat's status beside its pane, and per host how many seats need the
 // Human (§8), down to none once a host's last task ends. Only a changed value is sent; a failed
-// call logs one line and is not tried again until the value changes.
+// call logs one line and is not tried again until the value changes. watch.needs names the hosts
+// showing a count, so a restarted watcher clears the count on one that has no task left.
 func (w *watcher) sidebar(ts []*task.Task) {
 	hosts, needs := map[string]pane.Host{}, map[string]int{}
+	var names []string
+	if len(w.shown) == 0 {
+		data, _ := store.ReadNoFollow(w.e.Home.Path("watch.needs"), 4<<10)
+		w.noted = string(data)
+		names = strings.Fields(w.noted)
+	}
 	for k := range w.shown {
 		if name, ok := strings.CutPrefix(k, "needs "); ok {
-			if host, err := w.e.Host(name); err == nil {
-				hosts[name] = host
-			}
+			names = append(names, name)
+		}
+	}
+	for _, name := range names {
+		if host, err := w.e.Host(name); err == nil {
+			hosts[name] = host
 		}
 	}
 	for _, t := range ts {
@@ -78,12 +89,22 @@ func (w *watcher) sidebar(ts []*task.Task) {
 			w.show(fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, status.Text, progress) })
 		}
 	}
+	var showing []string
 	for name, host := range hosts {
 		text := ""
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
+			showing = append(showing, name+"\n")
 		}
 		w.show("needs "+name, text, func() error { return host.ReportNeeds(text) })
+	}
+	slices.Sort(showing)
+	if s := strings.Join(showing, ""); s != w.noted {
+		if err := store.WriteFile(w.e.Home.Path("watch.needs"), []byte(s), 0o600); err != nil {
+			w.once("watch.needs", err.Error())
+			return
+		}
+		w.noted = s
 	}
 }
 
@@ -203,11 +224,9 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 }
 
 // hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
-// for munsu release. The root lead, who alone can release, gets one notice per hold: the
-// message that starts one names it.
+// for munsu release; heldNotice tells the root lead.
 func (w *watcher) hold(t *task.Task, s, own, p string, fi os.FileInfo) {
 	dir := w.seatPath(t, s, "held")
-	ents, _ := os.ReadDir(dir)
 	dst := filepath.Join(dir, filepath.Base(p))
 	if err := cmp.Or(os.MkdirAll(dir, 0o700), store.Rename(own, p, dst)); err != nil {
 		w.once("hold "+p, err.Error())
@@ -216,11 +235,30 @@ func (w *watcher) hold(t *task.Task, s, own, p string, fi os.FileInfo) {
 	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
 		store.RemoveAll(own, dst)
 		w.log(fmt.Sprintf("message %s refused: it changed while it was held", p))
+	}
+}
+
+// heldNotice gives the root lead, who alone can release, one notice per hold, keyed by a held
+// message: it is sent when no message in held/ has its notice, so a watcher that died after
+// the move still sends it. The caller holds the flock, which release takes.
+func (w *watcher) heldNotice(t *task.Task, s string) {
+	dir := w.seatPath(t, s, "held")
+	ents, _ := os.ReadDir(dir)
+	if len(ents) == 0 {
 		return
 	}
-	if root, err := w.rootLead(t); err == nil && len(ents) == 0 {
-		w.notice(root, key("held", t.ID, s, filepath.Base(p)), fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
+	k := key("held", t.ID, s, ents[0].Name())
+	root, err := w.rootLead(t)
+	if err != nil {
+		w.once("notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+		return
 	}
+	for _, d := range ents {
+		if exists(filepath.Join(w.inbox(root), key("held", t.ID, s, d.Name()))) {
+			return
+		}
+	}
+	w.notice(root, k, fmt.Sprintf("seat %s/%s sent over %d messages in a minute; munsu holds the rest, undelivered, in %s. Read them there, then deliver them with munsu release %s/%s", t.ID, s, mailCap, dir, t.ID, s))
 }
 
 // rootLead is the root pane lead's inbox above t, up its parent links.

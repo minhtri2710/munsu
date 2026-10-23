@@ -2,6 +2,7 @@ package notify
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -9,7 +10,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 type fake struct {
@@ -19,11 +22,21 @@ type fake struct {
 	reply    int
 	fail     error
 	redirect string
+	hang     bool
 }
+
+var prodRun = run
 
 func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 	b, _ := io.ReadAll(r.Body)
 	f.reqs, f.body = append(f.reqs, r), append(f.body, string(b))
+	if f.hang {
+		select {
+		case <-r.Context().Done():
+			return nil, r.Context().Err()
+		case <-time.After(10 * time.Second):
+		}
+	}
 	if f.fail != nil {
 		return nil, f.fail
 	}
@@ -35,8 +48,8 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func setup(t *testing.T, platform string, tool bool) *fake {
 	f := &fake{reply: 200}
-	g, l, r, c := goos, lookPath, run, client
-	t.Cleanup(func() { goos, lookPath, run, client = g, l, r, c })
+	g, l, r, c, d := goos, lookPath, run, client, deadline
+	t.Cleanup(func() { goos, lookPath, run, client, deadline = g, l, r, c, d })
 	prod := *client
 	prod.Transport = f
 	goos, client = platform, &prod
@@ -49,7 +62,7 @@ func setup(t *testing.T, platform string, tool bool) *fake {
 		}
 		return "/usr/bin/" + name, nil
 	}
-	run = func(argv ...string) error { f.argv = append(f.argv, argv); return nil }
+	run = func(_ context.Context, argv ...string) error { f.argv = append(f.argv, argv); return nil }
 	t.Setenv("HOME", t.TempDir())
 	return f
 }
@@ -61,6 +74,19 @@ func token(t *testing.T, tok string, mode os.FileMode) {
 		t.Fatal(err)
 	}
 	os.Chmod(filepath.Join(dir, "ntfy-token"), mode)
+}
+
+// linkToken makes ntfy-token a symbolic link to an owner-only regular token file.
+func linkToken(t *testing.T, tok string) {
+	dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+	os.MkdirAll(dir, 0o700)
+	real := filepath.Join(os.Getenv("HOME"), "real-token")
+	if err := os.WriteFile(real, []byte(tok), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(real, filepath.Join(dir, "ntfy-token")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 const marker = "SEAT-MARKER-7f3a"
@@ -183,19 +209,32 @@ func TestMute(t *testing.T) {
 	}
 }
 
-// A notice never follows a redirect, so the token never reaches an http URL.
+// A notice refuses what doctor refuses, before anything is sent, and never follows a
+// redirect, so the token never reaches an http URL.
 func TestNoticeRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name, redirect, refuse string
+		name, config, redirect, refuse string
+		noTool, link                   bool
+		mode                           os.FileMode
 	}{
 		{name: "https redirect to http refused", redirect: "http://ntfy.example/topic", refuse: "ntfy answered 307 Temporary Redirect"},
 		{name: "https 200 allowed"},
+		{name: "missing desktop tool refused", config: `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`, noTool: true, refuse: "/usr/bin/osascript: executable file not found"},
+		{name: "desktop tool found allowed", config: `{"desktop":true,"ntfy":"https://ntfy.example/topic"}`},
+		{name: "group-readable token refused", mode: 0o640, refuse: "is mode 0640; run chmod 600"},
+		{name: "owner-only token allowed", mode: 0o600},
+		{name: "symlinked token refused", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
+		{name: "regular token allowed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := setup(t, "darwin", true)
+			f := setup(t, "darwin", !tc.noTool)
 			f.redirect = tc.redirect
-			token(t, "tk_secret", 0o600)
-			out, err := hook(t, "notice", `{"ntfy":"https://ntfy.example/topic"}`)
+			if tc.link {
+				linkToken(t, "tk_secret")
+			} else {
+				token(t, "tk_secret", cmp.Or(tc.mode, 0o600))
+			}
+			out, err := hook(t, "notice", cmp.Or(tc.config, `{"ntfy":"https://ntfy.example/topic"}`))
 			for _, r := range f.reqs {
 				if r.URL.Scheme != "https" {
 					t.Fatalf("a request went to %s with Authorization %q", r.URL, r.Header.Get("Authorization"))
@@ -203,6 +242,31 @@ func TestNoticeRefusals(t *testing.T) {
 			}
 			if tc.refuse == "" && (err != nil || out != `{"ok":true}`) || tc.refuse != "" && (err == nil || out != "" || !strings.Contains(err.Error(), tc.refuse)) {
 				t.Fatalf("out %q err %v, want %q", out, err, tc.refuse)
+			}
+			if tc.refuse != "" && tc.redirect == "" && (len(f.argv) != 0 || len(f.reqs) != 0) {
+				t.Fatalf("a refused notice ran %q and sent %d requests", f.argv, len(f.reqs))
+			}
+		})
+	}
+}
+
+// A notice ends by its deadline when the desktop tool or the ntfy server hangs.
+func TestNoticeDeadline(t *testing.T) {
+	for _, tc := range []struct {
+		name, config string
+	}{
+		{"hung desktop tool ends", `{"desktop":true}`},
+		{"hung ntfy server ends", `{"ntfy":"https://ntfy.example/topic"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := setup(t, "darwin", true)
+			deadline = 100 * time.Millisecond
+			run = func(ctx context.Context, _ ...string) error { return prodRun(ctx, "sleep", "30") }
+			f.hang = true
+			start := time.Now()
+			out, err := hook(t, "notice", tc.config)
+			if err == nil || out != "" || time.Since(start) > 5*time.Second {
+				t.Fatalf("out %q err %v after %s", out, err, time.Since(start))
 			}
 		})
 	}
@@ -213,7 +277,7 @@ func TestDoctorRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name, platform, config, tok string
 		mode                        os.FileMode
-		tool                        bool
+		tool, link, fifo            bool
 		refuse                      string
 	}{
 		{name: "no channel refused", config: `{}`, refuse: "notify sets neither desktop: true nor ntfy"},
@@ -227,10 +291,21 @@ func TestDoctorRefusals(t *testing.T) {
 		{name: "http URL without token allowed", config: `{"ntfy":"http://n.example/t"}`},
 		{name: "group-readable token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o640, refuse: "is mode 0640; run chmod 600"},
 		{name: "owner-only token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", mode: 0o600},
+		{name: "symlinked token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
+		{name: "fifo token refused", config: `{"ntfy":"https://n.example/t"}`, fifo: true, refuse: "ntfy-token is not a regular file"},
+		{name: "regular token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, cmp.Or(tc.platform, "darwin"), tc.tool)
-			if tc.tok != "" {
+			if tc.link {
+				linkToken(t, tc.tok)
+			} else if tc.fifo {
+				dir := filepath.Join(os.Getenv("HOME"), ".munsu", "secrets", "notify")
+				os.MkdirAll(dir, 0o700)
+				if err := syscall.Mkfifo(filepath.Join(dir, "ntfy-token"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if tc.tok != "" {
 				token(t, tc.tok, cmp.Or(tc.mode, 0o600))
 			}
 			out, err := hook(t, "doctor", tc.config)

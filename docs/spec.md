@@ -462,7 +462,7 @@ children: {layouts: [solo, council-review, squad, scout], max: 4, depth: 1}
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes: harness, version, provider, isolation level, date
-~/.munsu/watch.*               probe, lock, pid, log
+~/.munsu/watch.*               probe, lock, pid, log, and needs: the pane hosts showing "N need you" (§8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
@@ -1283,10 +1283,14 @@ Core:
   the narrowed containment refusals (§8): a `git-worktree` or `clone` tree other than
   `<seat>` in the trees dir, a TMPDIR other than `t/<8 hex>`, and an adopted tree's git dir in
   the primary's `worktrees/` that is not the tree's own entry; config load refusing a
-  `max_load` below 0, NaN or infinite (§3 Start); and `munsu inbox` in a seat refusing a task
-  whose `task.yaml` holds another id (§7).
+  `max_load` below 0, NaN or infinite (§3 Start); `munsu inbox` in a seat refusing a task
+  whose `task.yaml` holds another id (§7); and the `notify` plugin refusing a token file that
+  is a symbolic link or not a regular file (`plugins/notify.md`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "10 giây (Recommended)"`:
   a pane-host call that does not answer within 10 seconds fails (§8).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
+  `fence-darwin`'s `seat_probe` fails when `git credential fill` returns anything, a token
+  already in the composed env included (`plugins/fence-darwin.md`).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

@@ -53,6 +53,7 @@ type watcher struct {
 	seen   map[string]*seen
 	sent   map[string][]time.Time // each seat's capped sends in the last minute
 	shown  map[string]string      // each sidebar value last sent
+	noted  string                 // watch.needs as last read or written
 	later  []func()
 	hooks  sync.WaitGroup
 }
@@ -288,11 +289,14 @@ func (w *watcher) leadBox(t *task.Task) (box, error) {
 	return box{p, s}, err
 }
 
-// toLead sends a notice to t's lead; a lead that does not load gets none.
+// toLead sends a notice to t's lead; a lead that does not load gets none, and the log says so.
 func (w *watcher) toLead(t *task.Task, k, text string) {
-	if lb, err := w.leadBox(t); err == nil {
-		w.notice(lb, k, text)
+	lb, err := w.leadBox(t)
+	if err != nil {
+		w.once("notice "+k, fmt.Sprintf("notice %s: no lead gets it: %v", k, err))
+		return
 	}
+	w.notice(lb, k, text)
 }
 
 func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
@@ -312,9 +316,17 @@ func key(parts ...any) string {
 	return strings.Join(s, "_")
 }
 
-// notice delivers a message from munsu into b's inbox; linking it under its key makes it
-// once-only (§6 Messages).
+// notice is a core notice: post, then the notice hooks when it is first linked into the pane
+// lead's inbox.
 func (w *watcher) notice(b box, k, text string) {
+	if w.post(b, k, text) && b.seat == "lead" {
+		w.remote(b.t, k, text)
+	}
+}
+
+// post delivers a message from munsu into b's inbox; linking it under its key makes it
+// once-only (§6 Messages). It reports whether this call linked it.
+func (w *watcher) post(b box, k, text string) (linked bool) {
 	in := w.inbox(b)
 	err := os.MkdirAll(in, 0o700)
 	var f *os.File
@@ -324,8 +336,8 @@ func (w *watcher) notice(b box, k, text string) {
 	if err == nil {
 		_, err = fmt.Fprintf(f, "from: munsu\nto: %s\n\n%s\n", b.addr(), text)
 		if err = cmp.Or(err, f.Sync(), f.Close()); err == nil {
-			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil && b.seat == "lead" {
-				w.remote(b.t, k, text)
+			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
+				linked = true
 			} else if errors.Is(err, fs.ErrExist) {
 				err = nil
 			}
@@ -335,6 +347,7 @@ func (w *watcher) notice(b box, k, text string) {
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
 	}
+	return linked
 }
 
 // remote runs the notice hooks for a notice the Human must act on, once, when it is first
