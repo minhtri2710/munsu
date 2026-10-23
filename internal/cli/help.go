@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 )
@@ -128,8 +129,6 @@ func describe(root *cobra.Command) {
 	walk(root)
 }
 
-var errHeader = bad.Bold(true).Reverse(true).Padding(0, 1)
-
 // helpFunc prints c's description, usage, examples, commands by group and flags.
 func (a *app) helpFunc(c *cobra.Command, _ []string) {
 	// A terminal that reports no width gets 80.
@@ -152,7 +151,7 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 			key += " [--flags]"
 		}
 		byGroup[s.GroupID] = append(byGroup[s.GroupID], len(keys))
-		keys, descs = append(keys, good.Render(key)), append(descs, s.Short)
+		keys, descs = append(keys, ui.Good(key)), append(descs, s.Short)
 	}
 	nc := len(keys)
 	c.Flags().VisitAll(func(f *pflag.Flag) {
@@ -165,9 +164,9 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 		}
 		desc := strings.ToUpper(f.Usage[:1]) + f.Usage[1:]
 		if f.DefValue != "" && f.DefValue != "false" && f.DefValue != "0" && f.DefValue != "[]" {
-			desc += dim.Render(" (" + f.DefValue + ")")
+			desc += ui.Dim(" (" + f.DefValue + ")")
 		}
-		keys, descs = append(keys, good.Render(key)), append(descs, desc)
+		keys, descs = append(keys, ui.Good(key)), append(descs, desc)
 	})
 	space := 10
 	for _, k := range keys {
@@ -223,14 +222,14 @@ func examples(c *cobra.Command) string {
 	fmt.Fprintf(&b, "\n%s\n", title("examples"))
 	for _, l := range strings.Split(c.Example, "\n") {
 		if strings.HasPrefix(l, "# ") {
-			l = dim.Render(l)
+			l = ui.Dim(l)
 		}
 		fmt.Fprintf(&b, "    %s\n", l)
 	}
 	return b.String()
 }
 
-func title(s string) string { return "  " + bold.Render(strings.ToUpper(s)) }
+func title(s string) string { return "  " + ui.Bold(strings.ToUpper(s)) }
 
 // usageError keeps the refusal text one line; on a TTY the error also shows the command's examples.
 type usageError struct{ c *cobra.Command }
@@ -249,12 +248,12 @@ func (a *app) fail(c *cobra.Command, err error) {
 		c = u.c
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", errHeader.Render("ERROR"), err.Error())
+	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), err.Error())
 	if usage {
 		b.WriteString(examples(c))
 	}
 	if !strings.Contains(err.Error(), "--help") {
-		fmt.Fprintf(&b, "\n  %s%s%s\n", dim.Render("run "), good.Render(c.CommandPath()+" --help"), dim.Render(" for usage and examples"))
+		fmt.Fprintf(&b, "\n  %s%s%s\n", ui.Dim("run "), ui.Good(c.CommandPath()+" --help"), ui.Dim(" for usage and examples"))
 	}
 	lipgloss.Fprintln(a.err, b.String())
 }

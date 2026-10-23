@@ -1,10 +1,23 @@
-fix.login  solo  app  general lead:%1 (1 unacked)
-├──   SEAT       STATE  ROLE     HARNESS  FENCE  NOTES
-│   ● soldier-1  alive  soldier  claude   off    unfenced  1 held  40%  tests red
-├── round 1  aaaaaaaaaaaa  PASS
-│   └── reviewer-1.r1 PASS: looks good
-└── plugin acme not in config; not active now; the snapshot still runs it
-unconfined seat present: isolation guarantees void for the whole home
-── screen ──
+ munsu  ls   1 task                                       ‖ HELD 1   ✓ 1 ALIVE  
+╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────╮
+│ ├── seats                                                                    │
+│ │   ╰── ● soldier-1  alive  soldier · claude · fence off                     │
+│ │        ! UNFENCED                                                          │
+│ │       ███████░░░░░░░░░░░  40%  tests red                                   │
+│ │        ‖ HELD 1                                                            │
+│ ├── review                                                                   │
+│ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                       │
+│ │       ╰── reviewer-1.r1  ✓ PASS  looks good                                │
+│ ╰── plugins                                                                  │
+│     ╰── acme  ! not in config  not active now; the snapshot still runs it    │
+╰──────────────────────────────────────────────────────────────────────────────╯
+── Screen fix.login/soldier-1 ──────────────────────────────────────────────────
 working red
 done
+╭─ Notes ──────────────────────────────────────────────────────────────────────╮
+│ ! unconfined seat present: isolation guarantees void for the whole home      │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Next steps ─────────────────────────────────────────────────────────────────╮
+│ → fix.login/soldier-1 has 1 message held: munsu release fix.login/soldier-1  │
+│ → fix.login has 1 message unacked: munsu inbox fix.login                     │
+╰──────────────────────────────────────────────────────────────────────────────╯

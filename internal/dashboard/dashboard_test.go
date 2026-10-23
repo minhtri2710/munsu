@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image/color"
 	"maps"
 	"os"
 	"path/filepath"
@@ -21,6 +22,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/ui"
 )
 
 var update = flag.Bool("update", false, "rewrite golden files")
@@ -73,7 +75,7 @@ func newRig(t *testing.T, snap Snapshot) *rig {
 			}
 			return nil
 		}})
-	r.m.Update(r.m.Init()())
+	r.land(r.m.Init()())
 	return r
 }
 
@@ -213,15 +215,16 @@ func TestStaleScreen(t *testing.T) {
 func TestLines(t *testing.T) {
 	label := func(r string) string { return map[string]string{"lead": "general"}[r] }
 	for _, tc := range []struct{ got, want string }{
-		{TaskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
-		{TaskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
-		{TaskLine(label, Task{ID: "a"}), "general has no pane"},
-		{TaskLine(label, Task{ID: "a", Parent: "b/captain-1", FenceFloor: "strict"}), "general b/captain-1  fence floor strict"},
-		{RoundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc  " + Good.Render("PASS")},
-		{RoundLine(Round{N: 2, Outcome: "STALLED"}), Bad.Render("STALLED")},
-		{RoundLine(Round{N: 2, Outcome: "open"}), Warn.Render("open")},
+		{taskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
+		{taskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
+		{taskLine(label, Task{ID: "a"}), "general has no pane"},
+		{taskLine(label, Task{ID: "a", Parent: "b/captain-1", FenceFloor: "strict"}), "general b/captain-1 · fence floor strict"},
+		{roundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
+		{roundLine(Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
+		{roundLine(Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
+		{roundLine(Round{N: 2, Outcome: "open"}), ui.Badge(ui.Held, "OPEN")},
 	} {
-		if !strings.HasSuffix(tc.got, tc.want) {
+		if !strings.HasSuffix(tc.got, tc.want) && !strings.HasSuffix(plain(tc.got), tc.want) {
 			t.Errorf("%q does not end in %q", tc.got, tc.want)
 		}
 	}
@@ -321,7 +324,7 @@ func TestTimers(t *testing.T) {
 	r := newRig(t, fixture())
 	r.m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
 	got := plain(frame(t, r.m))
-	for _, want := range []string{"silent in 17m40s", "round 2  fedcba987654  open  40m0s left", "fence off  silent"} {
+	for _, want := range []string{"silent in 17m40s", "round 2  fedcba987654   ‖ OPEN   40m0s left", "fence off  silent"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("frame lacks %q:\n%s", want, got)
 		}
@@ -335,7 +338,7 @@ func TestTimers(t *testing.T) {
 	snap.Tasks[0].Rounds[1].Age = time.Hour
 	r.snap = snap
 	r.m.Update(r.m.fetch()())
-	if got := plain(frame(t, r.m)); !strings.Contains(got, "claude  fence strict  silent") || !strings.Contains(got, "open  past review_timeout") {
+	if got := plain(frame(t, r.m)); !strings.Contains(got, "claude · fence strict  silent") || !strings.Contains(got, "OPEN   past review_timeout") {
 		t.Errorf("run-out timers:\n%s", got)
 	}
 	snap.Tasks[0].Seats[0].Quiet = 0
@@ -351,8 +354,8 @@ func TestTimers(t *testing.T) {
 	}
 }
 
-// TestClick: a left click on a seat's row selects it, in a scrolled list too; another button,
-// or a click elsewhere in the list, on its border or outside it, changes nothing.
+// TestClick: a left click on any of a seat's lines selects it, in a scrolled list too; another
+// button, or a click elsewhere in the list, on its border or outside it, changes nothing.
 func TestClick(t *testing.T) {
 	for _, tc := range []struct {
 		x, y   int
@@ -360,22 +363,21 @@ func TestClick(t *testing.T) {
 		sel    string
 		h      int
 	}{
-		{4, 4, tea.MouseLeft, "fix.child/soldier-1", 13},
-		{4, 3, tea.MouseLeft, "fix.child/soldier-1", 13},
-		{79, 4, tea.MouseLeft, "fix.login/soldier-1", 0},
-		{4, 4, tea.MouseLeft, "fix.login/reviewer-1.r1", 0},
-		{4, 4, tea.MouseRight, "fix.login/soldier-1", 0},
-		{4, 10, tea.MouseLeft, "fix.child/soldier-1", 0},
+		{4, 3, tea.MouseLeft, "fix.login/soldier-1", 13},
+		{79, 7, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 7, tea.MouseLeft, "fix.login/reviewer-1.r1", 0},
+		{4, 8, tea.MouseLeft, "fix.login/reviewer-1.r1", 0},
+		{4, 7, tea.MouseRight, "fix.login/soldier-1", 0},
 		{4, 2, tea.MouseLeft, "fix.login/soldier-1", 0},
 		{4, 3, tea.MouseLeft, "fix.login/soldier-1", 0},
-		{0, 4, tea.MouseLeft, "fix.login/soldier-1", 0},
-		{4, 1, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{0, 7, tea.MouseLeft, "fix.login/soldier-1", 0},
+		{4, 11, tea.MouseLeft, "fix.login/soldier-1", 0},
 		{4, 20, tea.MouseLeft, "fix.login/soldier-1", 0},
 	} {
 		r := newRig(t, fixture())
 		if r.press("j", "k"); tc.h > 0 {
 			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: tc.h})
-			r.press("j", "j")
+			r.press("j")
 		}
 		frame(t, r.m)
 		r.land(tea.MouseClickMsg{X: tc.x, Y: tc.y, Button: tc.button})
@@ -392,17 +394,31 @@ func TestClickBelowNext(t *testing.T) {
 		y   int
 		sel string
 	}{
-		{12, "fix.child/soldier-1"},
-		{5, "fix.login/reviewer-1.r1"},
+		{20, "fix.child/soldier-1"},
+		{10, "fix.login/reviewer-1.r1"},
 	} {
 		r := newRig(t, fixture())
-		r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 40})
+		r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 44})
 		r.press("j")
 		frame(t, r.m)
 		r.land(tea.MouseClickMsg{X: 4, Y: tc.y, Button: tea.MouseLeft})
 		if r.m.sel != tc.sel {
 			t.Errorf("click 4,%d: sel %q\n%s", tc.y, r.m.sel, frame(t, r.m))
 		}
+	}
+}
+
+// TestBackground: Init asks the terminal for its background, and the answer sets the palette.
+func TestBackground(t *testing.T) {
+	r := newRig(t, fixture())
+	defer ui.SetDark(true)
+	asked := false
+	for _, c := range r.m.Init()().(tea.BatchMsg) {
+		asked = asked || reflect.TypeOf(c()) == reflect.TypeOf(tea.RequestBackgroundColor())
+	}
+	r.m.Update(tea.BackgroundColorMsg{Color: color.White})
+	if !asked || ui.T() != ui.NewTheme(false) {
+		t.Errorf("asked %v, light palette %v", asked, ui.T() == ui.NewTheme(false))
 	}
 }
 
@@ -453,14 +469,14 @@ func TestScreenScroll(t *testing.T) {
 	}
 }
 
-// TestClip: a cut line ends in an ellipsis in every pane and the title, and keeps what needs the
-// Human; an uncut one is left alone.
+// TestClip: a cut line ends in an ellipsis in a pane and the title bar, whose pills put what
+// needs the Human first; an uncut one is left alone.
 func TestClip(t *testing.T) {
 	for _, c := range []struct {
 		in   string
 		w    int
 		want string
-	}{{"abcdef", 6, "abcdef"}, {"abcdef", 5, "abcd…"}, {"abcdef", 1, "…"}, {"abcdef", 0, ""}, {Bad.Render("abcdef"), 4, "abc…"}} {
+	}{{"abcdef", 6, "abcdef"}, {"abcdef", 5, "abcd…"}, {"abcdef", 1, "…"}, {"abcdef", 0, ""}, {ui.Bad("abcdef"), 4, "abc…"}} {
 		if got := plain(clip(c.in, c.w)); got != c.want {
 			t.Errorf("clip(%q, %d) = %q, want %q", c.in, c.w, got, c.want)
 		}
@@ -471,7 +487,7 @@ func TestClip(t *testing.T) {
 	r.m.screen = []string{strings.Repeat("w", 200), "\tx\ttab"}
 	r.m.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
 	got := frame(t, r.m)
-	for _, want := range []string{"needs you: per…", "w… │", "◌ soldier-1  retired"} {
+	for _, want := range []string{"! NEEDS YOU 1   ! UNCONFINED   ✓ 1 ALI…", "w… │", "◌ soldier-1  retired"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("40x14 frame lacks %q:\n%s", want, got)
 		}
@@ -543,7 +559,6 @@ func TestAnySize(t *testing.T) {
 	for _, snap := range []Snapshot{fixture(), {Tasks: []Task{}}} {
 		for _, open := range [][]string{{"j", "j"}, {"s", "a", "enter", "b"}, {"x"}, {"/", "f"}} {
 			r := newRig(t, snap)
-			r.press("e", "n")
 			r.press(open...)
 			r.m.screen, r.m.events = []string{"\tx\ttab", strings.Repeat("w", 300)}, []string{"\tx"}
 			for _, s := range sizes {
@@ -561,7 +576,7 @@ func TestGolden(t *testing.T) {
 		keys []string
 	}{
 		{"80x24", 80, 24, []string{"j"}},
-		{"150x32", 150, 32, []string{"e", "n"}},
+		{"120x32", 120, 32, nil},
 		{"empty", 80, 24, nil},
 		{"30x9", 30, 9, []string{"j", "j"}},
 		{"send", 80, 24, []string{"s", "h", "i", "enter", "t", "h", "e", "r", "e"}},

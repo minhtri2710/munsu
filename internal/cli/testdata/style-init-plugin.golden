@@ -1,7 +1,7 @@
 
-  [7;31m [m[1;7;31mERROR[m[7;31m [m
+  [1;38;2;22;22;30;48;2;247;118;142m ✕ ERROR [m
 
   plugin nosuch is not installed in $HOME/.munsu/plugins/nosuch/; fix it, then run munsu plugin enable nosuch
 
-  [2mrun [m[32mmunsu init --help[m[2m for usage and examples[m
+  [38;2;107;114;153mrun [m[38;2;158;206;106mmunsu init --help[m[38;2;107;114;153m for usage and examples[m
 

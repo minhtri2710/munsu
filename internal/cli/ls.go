@@ -5,20 +5,18 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"charm.land/lipgloss/v2"
-	"charm.land/lipgloss/v2/table"
-	"charm.land/lipgloss/v2/tree"
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -46,7 +44,11 @@ func (a *app) lsCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.emit(s, func(w io.Writer) { a.render(w, s) })
+			title := "Screen " + id + "/" + seat
+			if tr {
+				title = "Transcript " + id + "/" + seat
+			}
+			a.emit(s, func(w io.Writer) { a.render(w, s, title) })
 			return nil
 		}}
 	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's whole transcript instead of its screen")
@@ -237,77 +239,30 @@ func (a *app) quiet(args ...string) error {
 	return r.Execute()
 }
 
-func (a *app) render(w io.Writer, s dashboard.Snapshot) {
+// render draws the title bar, a panel per task tree, the seat's screen or transcript under
+// a rule named by title, then the notes and next steps.
+func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
+	r := a.r()
+	n := fmt.Sprintf("%d tasks", len(s.Tasks))
+	if len(s.Tasks) == 1 {
+		n = "1 task"
+	}
+	fmt.Fprintln(w, r.Header("ls", n, dashboard.Pills(s, false)...))
 	if len(s.Tasks) == 0 {
-		fmt.Fprintln(w, dim.Render("no tasks; start one with munsu start <id> -m TEXT"))
-	}
-	nodes, roots := map[string]*tree.Tree{}, []*tree.Tree{}
-	for _, v := range s.Tasks {
-		n := tree.Root(dashboard.TaskLine(a.label, v))
-		if len(v.Seats) > 0 {
-			n.Child(a.seatTable(v.Seats))
-		}
-		for _, r := range v.Rounds {
-			rt := tree.Root(dashboard.RoundLine(r))
-			for _, rs := range r.Reasons {
-				rt.Child(fmt.Sprintf("%s %s: %s", rs.Seat, rs.Verdict, rs.Text))
-			}
-			n.Child(rt)
-		}
-		for _, p := range v.Plugins {
-			n.Child(dashboard.PluginLine(p))
-		}
-		nodes[v.ID] = n
-	}
-	for _, v := range s.Tasks {
-		if pid, _, _ := strings.Cut(v.Parent, "/"); nodes[pid] != nil {
-			nodes[pid].Child(nodes[v.ID])
-		} else {
-			roots = append(roots, nodes[v.ID])
-		}
-	}
-	for _, n := range roots {
-		fmt.Fprintln(w, trimRows(n.String()))
-	}
-	if s.Unconfined {
-		fmt.Fprintln(w, warn.Render(unconfinedLine))
+		fmt.Fprintln(w, ui.Dim("no tasks; start one with munsu start <id> -m TEXT"))
+	} else {
+		fmt.Fprintln(w, dashboard.Panels(a.label, s, r))
 	}
 	if s.Screen != nil {
-		fmt.Fprintln(w, dim.Render("── screen ──"))
+		head := ui.Dim("── ") + ui.Bold(title) + " "
+		fmt.Fprintln(w, head+ui.Dim(strings.Repeat("─", max(0, r.W-lipgloss.Width(head)))))
 		fmt.Fprintln(w, strings.Join(s.Screen, "\n"))
 	}
-}
-
-// seatTable is a task's seats in aligned columns, what needs the Human first in its notes.
-func (a *app) seatTable(seats []dashboard.Seat) string {
-	head := []string{"", "SEAT", "STATE", "ROLE", "HARNESS", "FENCE", "NOTES"}
-	t := table.New().Border(lipgloss.HiddenBorder()).BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
-		StyleFunc(func(row, col int) lipgloss.Style {
-			pad := 2
-			switch col {
-			case 0:
-				pad = 1
-			case len(head) - 1:
-				pad = 0
-			}
-			st := lipgloss.NewStyle().PaddingRight(pad)
-			if row == table.HeaderRow {
-				return st.Inherit(dim)
-			}
-			return st
-		}).Headers(head...)
-	for _, s := range seats {
-		urgent, rest := dashboard.Flags(s)
-		t.Row(dashboard.Mark(s), s.Name, s.State, a.label(s.Role), s.Harness, cmp.Or(s.Level, "?"), strings.Join(append(urgent, rest...), "  "))
+	var notes []string
+	if s.Unconfined {
+		notes = append(notes, unconfinedLine)
 	}
-	return t.String()
-}
-
-var lineTail = regexp.MustCompile(`(?m)(?: |\x1b\[[0-9;:]*m)+$`)
-
-// trimRows drops the spaces from each line's tail of spaces and SGR escapes, keeping the
-// escapes: lipgloss pads a table's cells to their column's width, an empty styled cell too, and
-// a tree child's lines to the child's width.
-func trimRows(s string) string {
-	return lineTail.ReplaceAllStringFunc(s, func(t string) string { return strings.ReplaceAll(t, " ", "") })
+	if f := r.Footer(notes, dashboard.Steps(s)); f != "" {
+		fmt.Fprintln(w, f)
+	}
 }

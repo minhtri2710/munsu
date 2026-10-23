@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -9,17 +10,19 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
+	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
@@ -30,49 +33,123 @@ func group(use, short string, cmds ...*cobra.Command) *cobra.Command {
 	return c
 }
 
-// show prints v as highlighted YAML on a TTY, or as one JSON object with v's YAML keys.
-func (a *app) show(v any) error {
+// show prints v as one JSON object with v's YAML keys, its YAML with --yaml, or text on a TTY.
+func (a *app) show(v any, raw bool, text func(w io.Writer)) error {
 	y, err := yaml.Marshal(v)
-	var obj any
-	if err == nil {
-		err = yaml.Unmarshal(y, &obj)
-	}
 	if err != nil {
 		return err
 	}
-	a.emit(obj, func(w io.Writer) { fmt.Fprint(w, highlightYAML(string(y))) })
+	if raw {
+		_, err := a.out.Write(y)
+		return err
+	}
+	var obj any
+	if err := yaml.Unmarshal(y, &obj); err != nil {
+		return err
+	}
+	a.emit(obj, text)
 	return nil
 }
 
-var yamlKey = regexp.MustCompile(`^(\s*(?:- )*)([^\s#'"-][^:]*|'[^']*'|"[^"]*"):(\s|$)`)
+func yamlFlag(c *cobra.Command, raw *bool) *cobra.Command {
+	c.Flags().BoolVar(raw, "yaml", false, "print the raw YAML, on a TTY or not")
+	return c
+}
 
-// highlightYAML strips control bytes from s and styles its keys, list dashes and comments.
-func highlightYAML(s string) string {
-	lines := strings.SplitAfter(plugin.Strip(s), "\n")
-	for i, l := range lines {
-		body := strings.TrimLeft(l, " ")
-		switch {
-		case strings.HasPrefix(body, "#"):
-			lines[i] = l[:len(l)-len(body)] + dim.Render(body)
-		case yamlKey.MatchString(l):
-			m := yamlKey.FindStringSubmatchIndex(l)
-			lines[i] = dim.Render(l[:m[3]]) + bold.Render(l[m[4]:m[5]]) + dim.Render(":") + l[m[5]+1:]
-		case strings.HasPrefix(body, "- "):
-			lines[i] = l[:len(l)-len(body)] + dim.Render("-") + body[1:]
+// cut shortens s to n cells, ending in …; left cuts from the left instead.
+func cut(s string, n int, left bool) string {
+	rs := []rune(s)
+	if n < 2 || lipgloss.Width(s) <= n {
+		return s
+	}
+	for lipgloss.Width(string(rs)) > n-1 {
+		if left {
+			rs = rs[1:]
+		} else {
+			rs = rs[:len(rs)-1]
 		}
 	}
-	return strings.Join(lines, "")
+	if left {
+		return "…" + string(rs)
+	}
+	return string(rs) + "…"
+}
+
+// count is n and noun, plural unless n is 1.
+func count(n int, noun string) string {
+	return fmt.Sprintf("%d %s%s", n, noun, map[bool]string{true: "s"}[n != 1])
+}
+
+// dur prints d without its zero minutes and seconds: 20m, 1h, 90s.
+func dur(d time.Duration) string {
+	s := d.String()
+	if strings.HasSuffix(s, "m0s") {
+		s = s[:len(s)-2]
+	}
+	if strings.HasSuffix(s, "h0m") {
+		s = s[:len(s)-2]
+	}
+	return s
+}
+
+// src is a value's [set] or [default] mark.
+func src(set bool) string { return ui.Src(map[bool]string{true: "set", false: "default"}[set]) }
+
+// kv renders rows of key, value and an optional mark, with the values cut to fit width w; it
+// sets short when it cuts one.
+func kv(w int, rows [][3]string, short *bool) string {
+	if len(rows) == 0 {
+		return ui.Mark(ui.Unset, "none")
+	}
+	kw, vw := 0, 0
+	for _, r := range rows {
+		kw, vw = max(kw, lipgloss.Width(r[0])), max(vw, lipgloss.Width(r[1]))
+	}
+	room := w - kw - 2
+	out := make([][2]string, len(rows))
+	for i, r := range rows {
+		v := r[1]
+		if r[2] != "" {
+			mw := lipgloss.Width(r[2]) + 2
+			v = cut(v, room-mw, false)
+			*short = *short || v != r[1]
+			v += strings.Repeat(" ", max(0, min(vw, room-mw)-lipgloss.Width(v))) + "  " + r[2]
+		} else {
+			v = cut(v, room, false)
+			*short = *short || v != r[1]
+		}
+		out[i] = [2]string{r[0], v}
+	}
+	return ui.KV(w, out)
+}
+
+// panel is a cell holding a titled panel of kv rows; it sets short when it cuts a value.
+func (a *app) panel(title string, rows [][3]string, short *bool, k ...ui.Kind) ui.Cell {
+	return func(w, h int) string { return a.r().Panel(title, kv(w-4, rows, short), w, h, k...) }
+}
+
+// source is where a layout or adapter file comes from: built-in, a user file, or a user file
+// shadowing the built-in of that name.
+func source(name, dir string, builtins []string) string {
+	if _, err := os.Stat(filepath.Join(dir, name+".yaml")); err != nil {
+		return "built-in"
+	}
+	if slices.Contains(builtins, name) {
+		return "user, shadows built-in"
+	}
+	return "user"
 }
 
 func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("layouts") }
+	var raw bool
 	return group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			names := layout.List(dir())
-			a.emit(names, func(w io.Writer) { fmt.Fprintln(w, layoutTable(names, dir())) })
+			a.emit(names, func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
-		&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			l, err := layout.Load(as[0], dir())
 			if errors.Is(err, layout.ErrNoLayout) {
 				return err
@@ -80,28 +157,24 @@ func (a *app) layoutCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
-			return a.show(l)
-		}})
+			return a.show(l, raw, func(w io.Writer) {
+				fmt.Fprintln(w, a.layoutView(plugin.Strip(as[0]), source(as[0], dir(), layout.List("")), l))
+			})
+		}}, &raw))
 }
 
-// layoutTable shows each layout's source (built-in, a user file, or a user file shadowing the
-// built-in of that name), writer seats, harnesses and roles, then why each invalid one fails.
-func layoutTable(names []string, dir string) string {
-	builtins := layout.List("")
-	t := plainTable("NAME", "SOURCE", "WRITERS", "HARNESSES", "ROLES")
-	var errs []string
+// layoutTable shows each layout's source, writer seats, harnesses and roles, then why each
+// invalid one fails.
+func (a *app) layoutTable(names []string, dir string) string {
+	r, builtins := a.r(), layout.List("")
+	var rows [][]string
+	var notes []string
 	for _, n := range names {
-		src := "built-in"
-		if _, err := os.Stat(filepath.Join(dir, n+".yaml")); err == nil {
-			src = "user"
-			if slices.Contains(builtins, n) {
-				src = "user, shadows built-in"
-			}
-		}
+		src := source(n, dir, builtins)
 		l, err := layout.Load(n, dir)
 		if err != nil {
-			t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), bad.Render("invalid"), "", "")
-			errs = append(errs, "\n"+bad.Render(plugin.Strip(err.Error())+"; fix it, then run munsu check"))
+			rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, ui.Mark(ui.Failed, "invalid"), "", ""})
+			notes = append(notes, ui.Tilde(plugin.Strip(err.Error())))
 			continue
 		}
 		var hs []string
@@ -117,14 +190,140 @@ func layoutTable(names []string, dir string) string {
 			}
 		}
 		slices.Sort(hs)
-		t.Row(bold.Render(plugin.Strip(n)), dim.Render(src), strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
-			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", ")))
+		rows = append(rows, []string{ui.Bold(plugin.Strip(n)), src, strconv.Itoa(writers), plugin.Strip(strings.Join(hs, ", ")),
+			plugin.Strip(strings.Join(slices.Sorted(maps.Keys(l.Roles)), ", "))})
 	}
-	return t.String() + strings.Join(errs, "")
+	head := r.Header("layout list", count(len(names), "layout"))
+	out := []string{head, "", r.Table([]string{"NAME", "SOURCE", "WRITERS", "HARNESSES", "ROLES"}, rows)}
+	if len(notes) > 0 {
+		out = append(out, r.Footer(notes, []string{"fix each invalid layout, then run munsu check"}))
+	}
+	return strings.Join(out, "\n")
+}
+
+// layoutView is a layout's roles in a table with the columns no role sets dropped, then its
+// limits, watch timings and children, each value marked set or default.
+func (a *app) layoutView(name, from string, l *layout.Layout) string {
+	r, short := a.r(), false
+	sub := []string{"[" + from + "]"}
+	if l.Standing {
+		sub = append(sub, "standing, runs until munsu stop")
+	}
+	if l.Council != nil {
+		sub = append(sub, "council "+plugin.Strip(l.Council.Mode))
+	}
+	names := slices.SortedFunc(maps.Keys(l.Roles), func(x, y string) int {
+		if hx, hy := l.Roles[x].HandIn, l.Roles[y].HandIn; hx != hy {
+			return map[bool]int{true: -1, false: 1}[hx]
+		}
+		return strings.Compare(x, y)
+	})
+	yes := func(b bool) string {
+		if b {
+			return ui.Mark(ui.OK, "yes")
+		}
+		return ui.Mark(ui.Unset, "no")
+	}
+	list := func(s []string) string { return plugin.Strip(strings.Join(s, ", ")) }
+	cols := []struct {
+		head string
+		cell func(layout.Role) string
+		set  func(layout.Role) bool
+	}{
+		{"HARNESS", func(x layout.Role) string { return list(x.Harness) }, nil},
+		{"N", func(x layout.Role) string { return strconv.Itoa(x.Count) }, nil},
+		{"ACCESS", func(x layout.Role) string { return plugin.Strip(x.Access) }, nil},
+		{"HAND-IN", func(x layout.Role) string { return yes(x.HandIn) }, func(x layout.Role) bool { return x.HandIn }},
+		{"PROMPT", func(x layout.Role) string { return plugin.Strip(x.Prompt) }, nil},
+		{"MODEL", func(x layout.Role) string { return plugin.Strip(x.Model) }, nil},
+		{"EFFORT", func(x layout.Role) string { return plugin.Strip(x.Effort) }, nil},
+		{"ARGS", func(x layout.Role) string {
+			args := plugin.Strip(strings.Join(x.Args, " "))
+			short = short || len(args) > 0 && cut(args, 24, false) != args
+			return cut(args, 24, false)
+		}, nil},
+		{"WORKTREE", func(x layout.Role) string { return plugin.Strip(x.Worktree) }, nil},
+		{"FENCE", func(x layout.Role) string { return plugin.Strip(x.Fence) }, nil},
+		{"REPORTS TO", func(x layout.Role) string { return plugin.Strip(x.ReportsTo) }, nil},
+		{"CAN SPAWN", func(x layout.Role) string { return list(x.CanSpawn) }, nil},
+		{"CAN START", func(x layout.Role) string { return yes(x.CanStart) }, func(x layout.Role) bool { return x.CanStart }},
+		{"CAN MANAGE", func(x layout.Role) string { return list(x.CanManage) }, nil},
+		{"PROJECT CONFIG", func(x layout.Role) string { return yes(x.ProjectConfig) }, func(x layout.Role) bool { return x.ProjectConfig }},
+	}
+	heads := []string{"ROLE"}
+	rows := make([][]string, len(names))
+	for i, n := range names {
+		rows[i] = []string{plugin.Strip(n)}
+	}
+	for _, c := range cols {
+		used := false
+		for _, n := range names {
+			used = used || c.set == nil && c.cell(l.Roles[n]) != "" || c.set != nil && c.set(l.Roles[n])
+		}
+		if !used {
+			continue
+		}
+		heads = append(heads, c.head)
+		for i, n := range names {
+			rows[i] = append(rows[i], c.cell(l.Roles[n]))
+		}
+	}
+	// Columns past PROMPT that do not fit the width move, last first, to a line per role below.
+	more := make([][]string, len(names))
+	for len(heads) > 6 && lipgloss.Width(ui.R{W: 1 << 16}.Table(heads, rows)) > r.W {
+		last := len(heads) - 1
+		for i := range rows {
+			if v := rows[i][last]; v != "" && v != ui.Mark(ui.Unset, "no") {
+				more[i] = append([]string{ui.Dim(strings.ToLower(heads[last])) + " " + v}, more[i]...)
+			}
+			rows[i] = rows[i][:last]
+		}
+		heads = heads[:last]
+	}
+	var extra []string
+	for i, m := range more {
+		if len(m) > 0 {
+			extra = append(extra, ui.Bold(rows[i][0])+"  "+strings.Join(m, ui.Dim(" · ")))
+		}
+	}
+	var limits [][3]string
+	if l.Limits.MaxSeats > 0 {
+		limits = append(limits, [3]string{"max seats", strconv.Itoa(l.Limits.MaxSeats), src(true)})
+	}
+	if l.Limits.MaxDepth > 0 {
+		limits = append(limits, [3]string{"max depth", strconv.Itoa(l.Limits.MaxDepth), src(true)})
+	}
+	silent := cmp.Or(l.Watch.SilentAfter, 20*time.Minute)
+	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{
+		{"silent after", dur(silent), src(silent != 20*time.Minute)},
+		{"review timeout", dur(l.Watch.ReviewTimeout), src(l.Watch.ReviewTimeout != 45*time.Minute)},
+	}, &short)}
+	if c := l.Children; c != nil {
+		projects := list(c.Projects)
+		if projects == "" {
+			projects = "the parent's"
+		}
+		cells = append(cells, a.panel("Children", [][3]string{
+			{"layouts", list(c.Layouts), ""},
+			{"projects", projects, src(len(c.Projects) > 0)},
+			{"max live", strconv.Itoa(cmp.Or(c.Max, 4)), src(c.Max != 0)},
+			{"max depth", strconv.Itoa(cmp.Or(c.Depth, 1)), src(c.Depth != 0)},
+		}, &short))
+	}
+	if len(extra) > 0 {
+		body := strings.Join(extra, "\n")
+		cells = append([]ui.Cell{func(w, h int) string { return r.Panel("More role keys", body, w, h) }}, cells...)
+	}
+	out := []string{r.Header("layout "+name, strings.Join(sub, " · ")), "", ui.Bold(" Roles"), r.Table(heads, rows), r.Grid(cells...)}
+	if short {
+		out = append(out, r.Footer(nil, []string{"munsu layout show " + name + " --yaml"}))
+	}
+	return strings.Join(out, "\n")
 }
 
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("harnesses") }
+	var raw bool
 	passes := func(name string) ([]harness.VerifiedRow, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
@@ -152,22 +351,17 @@ func (a *app) harnessCmd() *cobra.Command {
 				}
 			}
 			a.emit(names, func(w io.Writer) {
-				lines := make([]strings.Builder, len(names))
+				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
-					wg.Go(func() { a.harnessLines(&lines[i], n, dir(), v, needs[n]) })
+					wg.Go(func() { hs[i] = harnessLine(n, dir(), v, needs[n]) })
 				}
 				wg.Wait()
-				for i := range lines {
-					fmt.Fprint(w, lines[i].String())
-				}
-				if needErr != nil {
-					fmt.Fprintln(w, bad.Render(needErr.Error()))
-				}
+				fmt.Fprintln(w, a.harnessTable(hs, needErr))
 			})
 			return nil
 		}},
-		&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			ad, err := harness.Load(as[0], dir())
 			if errors.Is(err, harness.ErrNoHarness) {
 				return err
@@ -179,63 +373,225 @@ func (a *app) harnessCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return a.show(map[string]any{"adapter": ad, "verified": rows})
-		}},
+			return a.show(map[string]any{"adapter": ad, "verified": rows}, raw, func(w io.Writer) {
+				fmt.Fprintln(w, a.harnessView(ad, source(as[0], dir(), harness.List("")), rows))
+			})
+		}}, &raw),
 		a.verifyCmd())
 }
 
-// harnessLines prints adapter n: its installed version and min_version, each live pass, and
-// what the §7 start gate says for each provider and level a configured project's layout needs.
-func (a *app) harnessLines(w io.Writer, n, dir string, v *harness.Verified, needs []task.Need) {
+// harnessRow is one adapter in harness list: its installed version, its passes at that version
+// by provider, the providers a configured project needs with no live pass at any version, the
+// count of passes at other versions, and what the §7 start gate says.
+type harnessRow struct {
+	name, version, min string
+	failed             bool
+	current            map[string][]string
+	none, stale        []string
+	older              int
+	notes, steps       []string
+}
+
+// harnessLine runs adapter n's version_cmd and checks each need against the §7 start gate.
+func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
+	h := harnessRow{name: plugin.Strip(n), current: map[string][]string{}}
 	ad, err := harness.Load(n, dir)
 	if err != nil {
-		fmt.Fprintf(w, "%s  %s\n", bold.Render(n), bad.Render(err.Error()+"; fix it, then run munsu check"))
-		return
+		h.version, h.failed = "invalid", true
+		h.notes, h.steps = []string{plugin.Strip(err.Error())}, []string{"fix " + h.name + "'s adapter file, then run munsu check"}
+		return h
 	}
+	h.min = plugin.Strip(ad.MinVersion)
 	ver, err := ad.Version()
-	head := good.Render(ver)
+	h.version = ver
 	var pe *fs.PathError
 	switch {
 	case errors.Is(err, exec.ErrNotFound), errors.Is(err, fs.ErrNotExist):
-		head = warn.Render("not installed") + dim.Render("; install "+plugin.Strip(ad.VersionCmd[0]))
+		h.version, h.failed = "not installed", true
+		if len(needs) > 0 {
+			h.notes = append(h.notes, fmt.Sprintf("%s: project %s needs it, and it is not installed", h.name, plugin.Strip(needs[0].Project)))
+			h.steps = append(h.steps, "install "+plugin.Strip(ad.VersionCmd[0]))
+		}
 	case errors.As(err, &pe):
-		head = warn.Render(plugin.Strip(strings.Join(ad.VersionCmd, " ") + ": " + pe.Err.Error()))
+		h.version, h.failed = "no version", true
+		h.notes = append(h.notes, plugin.Strip(strings.Join(ad.VersionCmd, " ")+": "+pe.Err.Error()))
 	case err != nil:
-		head = warn.Render(plugin.Strip(err.Error()))
+		h.version, h.failed = "no version", true
+		h.notes = append(h.notes, plugin.Strip(err.Error()))
 	}
-	if ad.MinVersion != "" {
-		head += dim.Render("  min_version " + ad.MinVersion)
-	}
-	fmt.Fprintf(w, "%s  %s\n", bold.Render(n), head)
-	passed := false
 	for _, r := range v.Rows {
-		if r.Harness == n {
-			mark := good.Render("pass")
-			if r.Version != ver {
-				mark = dim.Render("pass")
-			}
-			fmt.Fprintf(w, "  %s %s %s/%s %s\n", mark, r.Version, r.Provider, r.Level, dim.Render(r.Date))
-			passed = true
+		switch {
+		case r.Harness != n:
+		case r.Version == ver:
+			h.current[r.Provider] = append(h.current[r.Provider], plugin.Strip(r.Level))
+		default:
+			h.older++
 		}
 	}
-	var seen []string
 	for _, nd := range needs {
 		if ver == "" {
 			break
 		}
 		msg, err := ad.Check(v, ver, nd.Provider, nd.Level)
-		style := warn
+		if ok, other := v.Pass(n, ver, nd.Provider, nd.Level); !ok && !slices.Contains(h.none, nd.Provider) && !slices.Contains(h.stale, nd.Provider) {
+			if other {
+				h.stale = append(h.stale, nd.Provider)
+			} else {
+				h.none = append(h.none, nd.Provider)
+			}
+		}
 		if err != nil {
-			msg, style = err.Error(), bad
+			msg = err.Error()
 		}
-		if msg != "" && !slices.Contains(seen, msg) {
-			seen = append(seen, msg)
-			fmt.Fprintf(w, "  %s\n", style.Render(fmt.Sprintf("project %s, %s/%s: %s", nd.Project, nd.Provider, nd.Level, msg)))
+		if msg == "" {
+			continue
+		}
+		note, step, ok := strings.Cut(plugin.Strip(msg), "; run ")
+		if !ok {
+			note, step, _ = strings.Cut(note, "; ")
+		}
+		note = fmt.Sprintf("project %s needs %s/%s: %s", plugin.Strip(nd.Project), plugin.Strip(nd.Provider), plugin.Strip(nd.Level), note)
+		if !slices.Contains(h.notes, note) {
+			h.notes = append(h.notes, note)
+		}
+		if step != "" && !slices.Contains(h.steps, step) {
+			h.steps = append(h.steps, step)
 		}
 	}
-	if !passed && len(needs) == 0 {
-		fmt.Fprintf(w, "  %s\n", warn.Render("no live pass; run munsu harness verify "+n))
+	return h
+}
+
+// harnessTable is one row per adapter with a column per provider: the levels it passed at the
+// installed version, or whether a configured project needs a pass there that it lacks.
+func (a *app) harnessTable(hs []harnessRow, needErr error) string {
+	r := a.r()
+	providers := []string{"direct", "clone", "git-worktree"}
+	var extra, notes, steps []string
+	installed, missing := 0, 0
+	for _, h := range hs {
+		for p := range h.current {
+			extra = append(extra, p)
+		}
+		extra = append(append(extra, h.none...), h.stale...)
+		notes, steps = append(notes, h.notes...), append(steps, h.steps...)
+		if h.failed {
+			missing++
+		} else {
+			installed++
+		}
 	}
+	slices.Sort(extra)
+	for _, p := range slices.Compact(extra) {
+		if !slices.Contains(providers, p) {
+			providers = append(providers, p)
+		}
+	}
+	if needErr != nil {
+		notes = append(notes, plugin.Strip(needErr.Error()))
+	}
+	heads := []string{"HARNESS", "VERSION", "MIN"}
+	for _, p := range providers {
+		heads = append(heads, strings.ToUpper(plugin.Strip(p)))
+	}
+	heads = append(heads, "OLDER")
+	var rows [][]string
+	for _, h := range hs {
+		row := []string{ui.Bold(h.name), h.version, h.min}
+		if h.failed {
+			row[1] = ui.Mark(ui.Failed, h.version)
+		}
+		for _, p := range providers {
+			switch {
+			case slices.Contains(h.none, p):
+				row = append(row, ui.Mark(ui.Failed, "no pass"))
+			case len(h.current[p]) > 0:
+				row = append(row, ui.Mark(ui.OK, strings.Join(slices.Compact(slices.Sorted(slices.Values(h.current[p]))), ",")))
+			case slices.Contains(h.stale, p):
+				row = append(row, ui.Mark(ui.Warning, "older"))
+			case h.failed:
+				row = append(row, "")
+			default:
+				row = append(row, ui.Mark(ui.Unset, ""))
+			}
+		}
+		row = append(row, map[bool]string{true: strconv.Itoa(h.older)}[h.older > 0])
+		rows = append(rows, row)
+	}
+	badges := []string{countBadge(ui.OK, installed, fmt.Sprint(installed, " installed"))}
+	if missing > 0 {
+		badges = append(badges, countBadge(ui.Failed, missing, fmt.Sprint(missing, " missing")))
+	}
+	for i := range notes {
+		notes[i] = ui.Tilde(notes[i])
+	}
+	var legend []string
+	for _, it := range []string{"✓ level passed at this version", "! needed, older version passed", "✕ needed, never passed", "· not verified"} {
+		if n := len(legend) - 1; n >= 0 && lipgloss.Width(legend[n]+"   "+it) < r.W {
+			legend[n] += "   " + it
+		} else {
+			legend = append(legend, " "+it)
+		}
+	}
+	return strings.Join([]string{r.Header("harness list", "", badges...), "", r.Table(heads, rows), ui.Dim(strings.Join(legend, "\n")), r.Footer(notes, steps)}, "\n")
+}
+
+// harnessView is an adapter's keys in panels, those with no value left out, then its passes.
+func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.VerifiedRow) string {
+	r, short, name := a.r(), false, plugin.Strip(ad.Name)
+	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
+	keys := func(m map[string]string) string { return plugin.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
+	some := func(rows ...[3]string) [][3]string {
+		return slices.DeleteFunc(rows, func(r [3]string) bool { return r[1] == "" })
+	}
+	cells := []ui.Cell{a.panel("Adapter", some(
+		[3]string{"version cmd", argv(ad.VersionCmd), ""},
+		[3]string{"min version", plugin.Strip(ad.MinVersion), ""},
+		[3]string{"command", argv(ad.Command), ""},
+		[3]string{"session new", argv(ad.SessionNew), ""},
+		[3]string{"session resume", argv(ad.SessionResume), ""},
+		[3]string{"session dir", plugin.Strip(ad.SessionDir), ""},
+		[3]string{"approval", argv(ad.Approval), ""},
+		[3]string{"deny tools", argv(ad.DenyTools), ""},
+		[3]string{"args", argv(ad.Args), ""},
+		[3]string{"model", argv(ad.Model), ""},
+		[3]string{"effort", argv(ad.Effort), ""},
+		[3]string{"prompt arg", argv(ad.PromptArg), ""},
+		[3]string{"env", keys(ad.EnvVars), ""},
+		[3]string{"env pass", argv(ad.EnvPass), ""},
+		[3]string{"ready", argv(ad.ReadyMarkers), ""},
+		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
+		[3]string{"pending", argv(ad.Composer.Pending), ""},
+	), &short)}
+	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
+		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
+		cells = append(cells, a.panel("Isolate", iso, &short))
+	}
+	if len(ad.Markers) > 0 {
+		var att [][3]string
+		for _, k := range slices.Sorted(maps.Keys(ad.Markers)) {
+			att = append(att, [3]string{plugin.Strip(k), plugin.Strip(strings.Join(ad.Markers[k], " · ")), ""})
+		}
+		cells = append(cells, a.panel("Attention", att, &short))
+	}
+	out := []string{r.Header("harness "+name, "["+from+"]"), "", r.Grid(cells...), ui.Bold(" Live passes")}
+	var steps []string
+	if short {
+		steps = append(steps, "munsu harness show "+name+" --yaml")
+	}
+	if len(passes) == 0 {
+		out = append(out, " "+ui.Mark(ui.Unset, "none"))
+		steps = append(steps, "munsu harness verify "+name)
+	} else {
+		rows := make([][]string, len(passes))
+		for i, p := range passes {
+			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date)}
+		}
+		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE"}, rows))
+	}
+	if len(steps) > 0 {
+		out = append(out, r.Footer(nil, steps))
+	}
+	return strings.Join(out, "\n")
 }
 
 func (a *app) verifyCmd() *cobra.Command {
@@ -254,11 +610,11 @@ func (a *app) verifyCmd() *cobra.Command {
 		}
 		a.emit(ps, func(w io.Writer) {
 			for _, p := range ps {
-				fmt.Fprintf(w, "%s %s %s/%s %s\n", bold.Render(p.Harness), p.Version, p.Provider, p.Level, dim.Render(p.Seat))
+				fmt.Fprintf(w, "%s %s %s/%s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, p.Level, ui.Dim(p.Seat))
 				for _, c := range p.Checks {
-					mark := good.Render("pass")
+					mark := ui.Good("pass")
 					if !c.OK {
-						mark = bad.Render("fail") + " " + plugin.Strip(c.Why)
+						mark = ui.Bad("fail") + " " + plugin.Strip(c.Why)
 					}
 					fmt.Fprintf(w, "  %s %s\n", c.Name, mark)
 				}
@@ -288,12 +644,12 @@ func (a *app) pluginCmd() *cobra.Command {
 				return err
 			}
 			a.emit(map[string]string{"plugin": as[0], "project": project, "state": use + "d"}, func(w io.Writer) {
-				scope := " for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""]
-				line := good.Render("enabled") + dim.Render(scope+"; check it with munsu plugin doctor "+n)
+				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""])
 				if use == "disable" {
-					line = dim.Render("disabled" + scope)
+					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.Unset, "disabled"), ui.Bold(n), scope)
+					return
 				}
-				fmt.Fprintf(w, "plugin %s %s\n", bold.Render(n), line)
+				fmt.Fprintf(w, "%s plugin %s%s\n%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope, ui.Mark(ui.Info, "check it with munsu plugin doctor "+n))
 			})
 			return nil
 		}}
@@ -306,18 +662,7 @@ func (a *app) pluginCmd() *cobra.Command {
 			if l == nil {
 				l = []plugin.Status{}
 			}
-			a.emit(l, func(w io.Writer) {
-				for _, s := range l {
-					state := map[string]string{"enabled": good.Render(s.State), "disabled": dim.Render(s.State)}[s.State]
-					if state == "" {
-						state = bad.Render(s.State) + " " + plugin.Strip(s.Cause) + dim.Render("; fix it, then run munsu plugin enable "+s.Name)
-					}
-					fmt.Fprintf(w, "%s  %s  %s\n", bold.Render(s.Name), dim.Render(map[bool]string{true: "all projects", false: "project " + s.Project}[s.Project == ""]), state)
-				}
-				if len(l) == 0 {
-					fmt.Fprintln(w, dim.Render("no plugins; install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"))
-				}
-			})
+			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},
 		toggle("enable", "Enable a plugin and pin it", (*plugin.Host).Enable),
@@ -325,4 +670,28 @@ func (a *app) pluginCmd() *cobra.Command {
 		&cobra.Command{Use: "doctor [<name>]", Short: "Run the plugins' doctor hooks", Args: args(0, 1), RunE: func(_ *cobra.Command, as []string) error {
 			return a.doctor(true, strings.Join(as, ""))
 		}})
+}
+
+// pluginTable is each plugin's scope and state; a quarantined plugin's cause and next step go
+// in the footer.
+func (a *app) pluginTable(l []plugin.Status) string {
+	r := a.r()
+	head := r.Header("plugin list", count(len(l), "plugin"))
+	if len(l) == 0 {
+		return strings.Join([]string{head, "", " " + ui.Mark(ui.Unset, "no plugins"),
+			r.Footer(nil, []string{"install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"})}, "\n")
+	}
+	var rows [][]string
+	var notes, steps []string
+	for _, s := range l {
+		n := plugin.Strip(s.Name)
+		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled")}[s.State]
+		if state == "" {
+			state = ui.Mark(ui.Failed, plugin.Strip(s.State))
+			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
+			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
+		}
+		rows = append(rows, []string{ui.Bold(n), map[bool]string{true: "all projects", false: "project " + plugin.Strip(s.Project)}[s.Project == ""], state})
+	}
+	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SCOPE", "STATE"}, rows), r.Footer(notes, steps)}, "\n")
 }

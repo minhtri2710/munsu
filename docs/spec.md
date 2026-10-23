@@ -1121,19 +1121,19 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree with each task's seats in a table, rounds, unacked, attention, fence, hold, held mail, seat status, plugin status; a seat's screen or transcript |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom |
 | `munsu attach <id>/<seat>` | take over a seat |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat |
 | `munsu watch [--once]` | the watcher |
-| `munsu layout list\|show` | layouts |
-| `munsu harness list\|show\|verify [--project P] [--layout L]` | adapters and live passes |
+| `munsu layout list\|show [--yaml]` | layouts |
+| `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
 | `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state |
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
 | `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop) |
-| `munsu config show\|edit [--project P] [--editor]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
+| `munsu config show\|edit [--project P] [--editor] [--yaml]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
 | `munsu skill` | print a SKILL.md that teaches an agent to lead munsu tasks: the workflow, the rules, the `fleet` alternative, and the command list and examples from the help; plain text, with or without a TTY or `--json`; it reads no config and writes no file |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
@@ -1152,8 +1152,9 @@ that exited and was never reported, a pane tagged as a seat of a stopped task or
 seat, a pending-apply record, and, while no watcher runs, every live task, each consumed
 request with no result and each round open past `review_timeout`. It judges the watcher by
 the `watch.beat` ident under the §5 identity rule and takes no lock; an unknown watcher is not
-a missing one. Each finding prints its next command, and `doctor` exits non-zero when it finds
-any.
+a missing one. Each failed check and each finding prints its next command, and `doctor` exits
+non-zero when any check fails or it finds any; the reader opt-in and unconfined-seat lines never
+change the exit (words: §12, "Duyệt (Recommended)", the doctor exit record).
 
 **`check`** validates `config.yaml` with its `prompts` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
@@ -1162,8 +1163,10 @@ with no live pass, a `prompts` role no layout has, or a dir in `~/.munsu/plugins
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
 
-**`config`.** `show` prints `config.yaml` as munsu reads it, highlighted on a TTY and as one
-JSON object otherwise. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
+**`config`.** `show` prints `config.yaml` as munsu reads it: on a TTY, the defaults and each
+project's effective host, provider, layout and fence, each marked `[set]` or `[default]`, and,
+once, the projects whose writers cannot start with the next step; with `--yaml`, the YAML on a
+TTY or not; otherwise one JSON object. `edit` asks, on a TTY, in the same form as `init`: the defaults' host,
 provider and layout, or a project's host, provider, layout and `fence`, each of which may take
 the default, and plugins to enable through `plugin enable`. `edit --editor` opens a temp copy
 of the file in `$VISUAL` or `$EDITOR`, even when the file does not parse. Either writes
@@ -1174,31 +1177,40 @@ file changed since the edit began (words: §12, "Duyệt cả lô (Recommended)"
 without a TTY unless `--editor`, a `--project` not in the file, and `--editor` with neither
 variable set.
 
-**`harness list`** runs each adapter's `version_cmd` on a TTY and prints the version, or
-`not installed` with the binary to install, `min_version`, each live pass with its date, and,
-for each provider and level a configured project's layout needs, what the §7 start gate would
-refuse or warn. With `--json` it prints the adapter names. **`layout list`** prints a table on
+**`harness list`** runs each adapter's `version_cmd` on a TTY and prints a row per adapter: the
+version, or `not installed`; `min_version`; for each provider, the levels it passed at the
+installed version; and the count of passes at other versions. For each provider and level a
+configured project's layout needs, what the §7 start gate would refuse or warn is printed once,
+below the table, with its next step, and a not-installed adapter that a project needs names the
+binary to install. With `--json` it prints the adapter names. **`layout list`** prints a table on
 a TTY: each layout's source (built-in, user, or a user file shadowing a built-in), writer
 seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`layout show`**
-print the YAML highlighted on a TTY, and otherwise one JSON object with the YAML's keys.
+print the keys that have values on a TTY (`layout show`: the roles in a table without the
+columns no role sets, then limits, watch and children, each marked `[set]` or `[default]`).
+With `--yaml` they print the YAML on a TTY or not, and otherwise one JSON object with the
+YAML's keys; `--yaml` wins over `--json`.
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
-`doctor` hook. It exits non-zero when a plugin's doctor fails, times out or is quarantined
-(words: §12, "Trả mã khác 0 khi lỗi (Recommended)").
+`doctor` hook. It exits non-zero on the same rule as `doctor`, over its plugin rows: a plugin's
+doctor that fails or times out, or a quarantined plugin (words: §12, "Trả mã khác 0 khi lỗi
+(Recommended)").
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
-`ls`. It draws the same tree as `ls`, the selected seat's row reversed, and marks each seat
-`●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name unless alive; a seat
-that needs the Human or runs unfenced says so first, in reverse. A live seat whose hook state is
+`ls`. It draws the same tree as `ls`, a cursor beside the selected seat's lines, and marks each
+seat `●` alive, `○` unknown, `✕` dead or `◌` otherwise, with the state's name; a
+seat that needs the Human or runs unfenced says so in a badge on the line under its name, before
+its progress. A live seat whose hook state is
 busy shows a spinner for its mark, and the selected seat's `## Next` lines (§3 Hand-in) show
 under it, numbered for their keys. A live seat the watcher can call silent (§6) counts down to
 `silent_after` from its `last.txt` time, then says `silent`; an open round counts down to
 `review_timeout` from its `round` file time, then says `past review_timeout`. `/` filters the
 tree as typed to the tasks whose id matches and the seats whose `<id>/<seat>` matches; enter
 keeps the filter and esc clears it. Pane titles show the scroll position and the filter, and
-the footer lists the keys, in groups on a wide screen. `ls` draws each task's seats as a table
-of mark, seat, state, role, harness, fence and notes, what needs the Human first.
+the footer lists the keys, in groups on a wide screen. A click on any of a seat's lines selects
+it, and e and n show or hide the events and notices panes. It asks the terminal for its
+background and themes light or dark. `ls` draws each seat as its mark, name, state, role, harness and fence, then what needs the Human, then its progress bar and status,
+then its hold, held mail and unacked mail.
 
 Plugins add their own commands. `exec-seat` and
 `plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
@@ -1210,17 +1222,22 @@ usage error shows the command's examples, and every error names its `--help`. `-
 prints the module version and VCS commit, or the linker's when the build has no VCS stamp.
 
 Dependencies: `cobra` (with its `pflag` flag types), `charm.land/lipgloss/v2` (with its
-`table` for `ls`, and help and errors),
+`table`, `tree` and `list` for the info views, and help and errors),
 `charm.land/huh/v2` (the `init` and `config edit` forms on a TTY, the task and seat pickers
 when a TTY command lacks its argument, and the `dashboard`'s stop and restart confirm),
 `charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
-scrolling panes, `send` text area, filter input, spinner, timers and key help, and the CLI
-spinner for `start`, `spawn`, `restart`, `review` and `harness verify`),
+scrolling panes, `send` text area, filter input, spinner, timers and key help, the CLI
+spinner for `start`, `spawn`, `restart`, `review` and `harness verify`, and the seat progress
+bar of `ls` and the `dashboard`, whose `progress` brings `github.com/charmbracelet/harmonica`),
 `golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
 `Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
 `Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. The text area,
 spinner, timers, filter, confirm, click and `ls` table:
 `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`.
+The info views' look, one theme for every styled surface, and the progress bar:
+`Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "sao nhìn nó xấu vậy, cần dùng thêm bubble charm vào"`,
+`Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"` (the prototype) and
+`Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm bubbles/progress"`.
 
 The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
 `refuse` path in a first-party plugin, carries a `Words:` trailer.
@@ -1305,6 +1322,10 @@ Core:
   `plugin doctor` exits non-zero when a plugin's doctor fails or is stuck (§10).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "phần munsu skill chỉ cần tạo lệnh rồi hướng dẫn chạy, nó print ra text là được mà"`
   and `"chỗ munsu skill cần tham khảo cách viết nội dung của /skill-creator"`: `munsu skill` (§10).
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"`, on a
+  council of three that agreed: `doctor` exits non-zero when any check fails (tool, pane host,
+  provider, a plugin's doctor that fails or times out, a quarantined plugin) or it finds stuck
+  state, and `plugin doctor` on the same rule over its plugin rows (§10).
 - `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
   `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
   Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat

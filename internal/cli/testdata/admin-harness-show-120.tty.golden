@@ -1,0 +1,31 @@
+ munsu  harness claude   [built-in]                                                                                     
+
+╭─ Adapter ───────────────────────────────────────────────╮ ╭─ Isolate ────────────────────────────────────────────────╮
+│ version cmd     claude --version                        │ │ argv   --setting-sources user --strict-mcp-config --mcp… │
+│ min version     2.1.300                                 │ │ plant  {asset:claude-plant/}                             │
+│ command         claude                                  │ │                                                          │
+│ session new     --session-id {session}                  │ │                                                          │
+│ session resume  --resume {session}                      │ │                                                          │
+│ approval        --permission-mode bypassPermissions     │ │                                                          │
+│ deny tools      --disallowedTools AskUserQuestion Agen… │ │                                                          │
+│ args            --settings {asset:claude-busy.json}     │ │                                                          │
+│ model           --model {model}                         │ │                                                          │
+│ effort          --effort {effort}                       │ │                                                          │
+│ prompt arg      -- {prompt}                             │ │                                                          │
+│ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, … │ │                                                          │
+╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ Attention ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ login_required     Not logged in · Run /login                                                                        │
+│ session_not_found  No conversation found                                                                             │
+│ trust_gate         Yes, I trust this folder                                                                          │
+│ usage_limit        You've hit your session limit · You've hit your weekly limit · You've hit your Opus limit · You'… │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+ Live passes
+╭──────────────────────────────────────╮
+│ VERSION  PROVIDER  LEVEL  DATE       │
+├──────────────────────────────────────┤
+│ 2.1.400  clone     off    2026-10-20 │
+╰──────────────────────────────────────╯
+╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ → munsu harness show claude --yaml                                                                                   │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

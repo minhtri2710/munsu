@@ -2,6 +2,7 @@ package cli
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,38 +30,91 @@ func TestDoctorStuckState(t *testing.T) {
 	}
 }
 
-// TestPluginDoctorExit: plugin doctor exits non-zero when a plugin's doctor fails, in JSON
-// and on a TTY, and zero when every check passes.
-func TestPluginDoctorExit(t *testing.T) {
+// TestDoctorExit: doctor and plugin doctor exit 1 on each class of failed check, with exactly
+// one next step, and 0 on its nearest valid case; the notes alone never change the exit.
+func TestDoctorExit(t *testing.T) {
 	const one = "plugin doctor found 1 failed check; fix it, then run munsu plugin doctor"
-	for _, c := range []struct {
-		name, reply string
-		tty         bool
-		projects    int
-		code        int
-		row, error  string
-	}{
-		{"failing doctor in JSON", `{"refuse": "token missing"}`, false, 0, 1, `"ok": false`, one},
-		{"failing doctor on a TTY", `{"refuse": "token missing"}`, true, 0, 1, "FAIL", one},
-		{"failing doctor in two projects", `{"refuse": "token missing"}`, false, 2, 1, `"ok": false`,
-			"plugin doctor found 2 failed checks; fix them, then run munsu plugin doctor"},
-		{"passing doctor", `{"ok": true}`, false, 0, 0, `"ok": true`, ""},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, c.tty)
-			cfg := store.Config{Projects: map[string]store.Project{}}
-			for i := range c.projects {
-				cfg.Projects["app"+strconv.Itoa(i)] = store.Project{Path: "/src/app" + strconv.Itoa(i)}
+	some, all := t.TempDir(), t.TempDir()
+	for _, tool := range []string{"git", "ps", "lsof"} {
+		p, err := exec.LookPath(tool)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{some, all} {
+			if dir == all || tool != "lsof" {
+				if err := os.Symlink(p, filepath.Join(dir, tool)); err != nil {
+					t.Fatal(err)
+				}
 			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
+		}
+	}
+	config := func(projects string) func(*testing.T, *rig) {
+		return func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: tmux}\nprojects: {"+projects+"}\n"))
+		}
+	}
+	enable := func(reply string) func(*testing.T, *rig) {
+		return func(t *testing.T, r *rig) {
 			r.plugin(t)
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\necho '"+c.reply+"'\n"))
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\necho '"+reply+"'\n"))
 			if code := r.run("plugin", "enable", "p1"); code != 0 {
 				t.Fatalf("enable: %s", r.err.String())
 			}
-			code := r.run("plugin", "doctor")
-			if code != c.code || !strings.Contains(r.err.String(), c.error) || c.error == "" && r.err.Len() > 0 || !strings.Contains(r.out.String(), c.row) {
-				t.Errorf("exit %d, want %d\n%s%s", code, c.code, r.out.String(), r.err.String())
+		}
+	}
+	tamper := func(t *testing.T, r *rig) {
+		enable(`{"ok": true}`)(t, r)
+		write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\n# changed\necho '{\"ok\": true}'\n"))
+	}
+	reenable := func(t *testing.T, r *rig) {
+		if code := r.run("plugin", "enable", "p1"); code != 0 {
+			t.Fatalf("enable: %s", r.err.String())
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		args  []string
+		path  string
+		setup []func(*testing.T, *rig)
+		tty   bool
+		code  int
+		out   string
+		steps int
+		error string
+	}{
+		{"tool missing", []string{"doctor"}, some, nil, true, 1, "→ install lsof", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
+		{"tools present", []string{"doctor"}, all, nil, true, 0, "✓ lsof", 0, ""},
+		{"provider unknown", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: nope}")}, true, 1,
+			"→ munsu plugin enable nope, or set worktree with munsu config edit", 1, "doctor found 1 failed check;"},
+		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
+		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
+			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},
+		{"plugin doctor passes", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"ok": true}`)}, true, 0, "✓ ok  p1  project app", 0, ""},
+		{"plugin quarantined", []string{"doctor"}, "", []func(*testing.T, *rig){tamper}, true, 1,
+			"→ fix it, then run munsu plugin enable p1", 1, "doctor found 2 failed checks; fix them, then run munsu doctor"},
+		{"plugin enabled again after quarantine", []string{"doctor"}, "", []func(*testing.T, *rig){tamper, reenable}, true, 0, "✓ ok  p1  project app", 0, ""},
+		{"notes only", []string{"doctor"}, "", nil, true, 0, "! app: no active isolation plugin, so its seats run unfenced", 0, ""},
+		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
+		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
+			"→ fix it, then run munsu plugin doctor p1", 1, one},
+		{"plugin doctor fails in two projects", []string{"plugin", "doctor"}, "",
+			[]func(*testing.T, *rig){config("app: {path: /src/app}, app1: {path: /src/app1}"), enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0,
+			"plugin doctor found 2 failed checks; fix them, then run munsu plugin doctor"},
+		{"plugin doctor passes in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"ok": true}`)}, false, 0, `"ok": true`, 0, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			r.fixture(t)
+			for _, f := range c.setup {
+				f(t, r)
+			}
+			if c.path != "" {
+				t.Setenv("PATH", c.path)
+			}
+			code := r.run(c.args...)
+			out := r.out.String()
+			if code != c.code || !strings.Contains(out, c.out) || strings.Count(out, "→") != c.steps || !strings.Contains(r.err.String(), c.error) || c.error == "" && r.err.Len() > 0 {
+				t.Errorf("exit %d, want %d\n%s%s", code, c.code, out, r.err.String())
 			}
 		})
 	}
@@ -132,5 +186,36 @@ func TestGCDefault(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(r.home, ".munsu", "tasks", ".done", young)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestOpsGolden pins the TTY renders of check, with an error and a warning, and gc --dry-run,
+// at 80 and 120 columns.
+func TestOpsGolden(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		width int
+		args  []string
+	}{
+		{"check-80.tty.golden", 80, []string{"check"}},
+		{"check-120.tty.golden", 120, []string{"check"}},
+		{"gc-dry-run-80.tty.golden", 80, []string{"gc", "--dry-run", "--older", "24h"}},
+		{"gc-dry-run-120.tty.golden", 120, []string{"gc", "--dry-run", "--older", "24h"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.a.width = c.width
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(map[bool]string{true: "max_lode: 1\n", false: "{}\n"}[c.args[0] == "check"]))
+			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"))
+			for _, name := range []string{"fix.login.1700000000", "fix.docs.1700000100"} {
+				id, _, _ := strings.Cut(name, ".1")
+				write(t, filepath.Join(r.home, ".munsu", "tasks", ".done", name, "task.yaml"), task.Task{ID: id})
+			}
+			code := r.run(c.args...)
+			if code != map[bool]int{true: 1}[c.args[0] == "check"] {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
+		})
 	}
 }

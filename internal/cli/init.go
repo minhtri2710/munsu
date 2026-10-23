@@ -12,12 +12,11 @@ import (
 	"slices"
 	"strings"
 
-	"charm.land/lipgloss/v2"
-	"charm.land/lipgloss/v2/table"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
 )
@@ -123,17 +122,17 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
-				head := bold.Render("config")
+				head := ui.Bold("config")
 				if changed {
-					head = good.Render("wrote")
+					head = ui.Good("wrote")
 				}
-				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), dim.Render("project "), cmp.Or(name, "none"),
-					dim.Render(", host "), hv, dim.Render(", provider "), wv, dim.Render(", layout "), lv)
+				fmt.Fprintf(w, "%s %s\n%s%s%s%s%s%s%s%s\n", head, a.e.Home.Path("config.yaml"), ui.Dim("project "), cmp.Or(name, "none"),
+					ui.Dim(", host "), hv, ui.Dim(", provider "), wv, ui.Dim(", layout "), lv)
 				if !changed {
-					fmt.Fprintln(w, dim.Render("nothing changed"))
+					fmt.Fprintln(w, ui.Dim("nothing changed"))
 				}
 				for _, n := range notes {
-					fmt.Fprintln(w, warn.Render(n))
+					fmt.Fprintln(w, ui.Warn(n))
 				}
 			})
 			return nil
@@ -150,8 +149,10 @@ type check struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
-	// Fix is the TTY hint for a failed check.
+	// Fix is the next command of a failed check, printed on a TTY.
 	Fix string `json:"-"`
+	// group is the TTY panel; label and meta name the row in it.
+	group, label, meta string
 }
 
 func (a *app) doctorCmd() *cobra.Command {
@@ -160,10 +161,11 @@ func (a *app) doctorCmd() *cobra.Command {
 }
 
 // doctor runs the core checks unless pluginsOnly, then the doctor hook of every active
-// plugin, or of only that one. A missing host binary refuses (§8).
+// plugin, or of only that one. A missing host binary refuses (§8); any other failed check
+// or stuck state exits non-zero too, and the notes never do.
 func (a *app) doctor(pluginsOnly bool, only string) error {
 	var cs []check
-	var notes []string
+	var notes, unfenced []string
 	var refusal error
 	c := a.e.Config
 	projects := slices.Sorted(maps.Keys(c.Projects))
@@ -173,7 +175,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	if !pluginsOnly {
 		for _, tool := range []string{"git", "ps", "lsof"} {
 			_, err := exec.LookPath(tool)
-			cs = append(cs, check{"tool " + tool, err == nil, errText(err), "install " + tool})
+			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: "Tools", label: tool})
 		}
 		seen := map[string]bool{}
 		for _, p := range projects {
@@ -187,16 +189,18 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				} else if err != nil {
 					refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
 				}
-				cs = append(cs, check{"host " + host, err == nil, errText(err), "install " + host + " or set host with munsu config edit"})
+				cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err),
+					Fix: "install " + host + ", or set host with munsu config edit", group: "Hosts", label: host})
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
 			if !ok {
 				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p))
 			}
-			cs = append(cs, check{"provider " + wt + " for project " + p, ok, map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
-				"munsu plugin enable " + wt + " or set worktree with munsu config edit"})
+			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
+				Fix: "munsu plugin enable " + wt + ", or set worktree with munsu config edit", group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
 			if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(p)); iso == "" && p != "" {
 				notes = append(notes, optInLine(p))
+				unfenced = append(unfenced, p)
 			}
 		}
 	}
@@ -207,16 +211,25 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
-			cs = append(cs, check{"plugin " + r.Plugin + " for project " + p, r.OK && r.Failed == nil, strings.Trim(plugin.Strip(detail), "; "), ""})
+			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(plugin.Strip(detail), "; "),
+				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
 		}
 	}
 	for _, s := range a.e.Plugins.List() {
 		if s.State == "quarantined" && (only == "" || s.Name == only) {
-			cs = append(cs, check{"plugin " + s.Name + " quarantined", false, s.Cause + "; clear it with munsu plugin enable " + s.Name, ""})
+			fix := "fix it, then run munsu plugin enable " + s.Name
+			for i := range cs {
+				if cs[i].group == "Plugins" && cs[i].label == s.Name {
+					cs[i].Fix = fix
+				}
+			}
+			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: fix, group: "Plugins", label: s.Name, meta: "quarantined"})
 		}
 	}
+	unconfined := false
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
 		notes = append(notes, unconfinedLine)
+		unconfined = true
 	}
 	failed := 0
 	for _, ch := range cs {
@@ -224,12 +237,15 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			failed++
 		}
 	}
-	if pluginsOnly && failed > 0 {
-		s, them := "s", "them"
+	if failed > 0 {
+		s, them, name, run := "s", "them", "doctor", "doctor"
 		if failed == 1 {
 			s, them = "", "it"
 		}
-		refusal = fmt.Errorf("plugin doctor found %d failed check%s; fix %s, then run munsu plugin doctor%s", failed, s, them, map[bool]string{true: " " + plugin.Strip(only)}[only != ""])
+		if pluginsOnly {
+			name, run = "plugin doctor", strings.TrimSpace("plugin doctor "+plugin.Strip(only))
+		}
+		refusal = cmp.Or(refusal, fmt.Errorf("%s found %d failed check%s; fix %s, then run munsu %s", name, failed, s, them, run))
 	}
 	fs := []task.Finding{}
 	if !pluginsOnly {
@@ -240,41 +256,145 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		refusal = cmp.Or(refusal, err)
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
-		empty := len(cs)+len(fs) == 0
-		switch {
-		case empty && only != "" && enabled:
-			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" has no doctor check"))
-		case empty && only != "":
-			fmt.Fprintln(w, dim.Render("plugin "+plugin.Strip(only)+" is not enabled"))
-		case empty && enabled:
-			fmt.Fprintln(w, dim.Render("no enabled plugin has a doctor check"))
-		case empty:
-			fmt.Fprintln(w, dim.Render("no plugins enabled"))
-		default:
-			t := plainTable("", "CHECK", "DETAIL", "FIX")
-			for _, ch := range cs {
-				if ch.OK {
-					t.Row(good.Render("ok"), ch.Name, dim.Render(ch.Detail), "")
-				} else {
-					t.Row(bad.Render("FAIL"), ch.Name, ch.Detail, ch.Fix)
-				}
-			}
-			for _, f := range fs {
-				t.Row(bad.Render("STUCK"), f.Kind, plugin.Strip(f.Detail), plugin.Strip(f.Next))
-			}
-			fmt.Fprintln(w, t.String())
-			sum := fmt.Sprintf("%d ok, %d failed, %d stuck", len(cs)-failed, failed, len(fs))
-			if failed+len(fs) == 0 {
-				fmt.Fprintln(w, good.Render(sum))
-			} else {
-				fmt.Fprintln(w, bad.Render(sum))
-			}
+		var tty []string
+		if len(unfenced) > 0 {
+			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
+			tty = append(tty, plugin.Strip(strings.Join(unfenced, ", "))+": no active isolation plugin, so "+its+" seats run unfenced with full credentials. "+
+				"Writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}.")
 		}
-		for _, n := range notes {
-			fmt.Fprintln(w, warn.Render(n))
+		if unconfined {
+			tty = append(tty, unconfinedLine)
 		}
+		if len(cs)+len(fs) == 0 {
+			switch {
+			case only != "" && enabled:
+				fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" has no doctor check"))
+			case only != "":
+				fmt.Fprintln(w, ui.Dim("plugin "+plugin.Strip(only)+" is not enabled"))
+			case enabled:
+				fmt.Fprintln(w, ui.Dim("no enabled plugin has a doctor check"))
+			default:
+				fmt.Fprintln(w, ui.Dim("no plugins enabled"))
+			}
+			if len(tty) > 0 {
+				fmt.Fprintln(w, a.r().Footer(tty, nil))
+			}
+			return
+		}
+		fmt.Fprintln(w, a.doctorView(pluginsOnly, enabled, cs, fs, tty))
 	})
 	return refusal
+}
+
+// doctorView is doctor's TTY render: pills, one panel per check group, then the notes and
+// every next command, each once.
+func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Finding, notes []string) string {
+	r := a.r()
+	failed := 0
+	var steps []string
+	step := func(s string) {
+		if s = plugin.Strip(s); !slices.Contains(steps, s) {
+			steps = append(steps, s)
+		}
+	}
+	for _, ch := range cs {
+		if !ch.OK {
+			failed++
+			step(ch.Fix)
+		}
+	}
+	for _, f := range fs {
+		step(f.Next)
+	}
+	pills := []string{ui.Badge(ui.OK, fmt.Sprint(len(cs)-failed)+" OK"), countBadge(ui.Failed, failed, fmt.Sprint(failed)+" FAILED")}
+	title := "plugin doctor"
+	if !pluginsOnly {
+		pills, title = append(pills, countBadge(ui.Failed, len(fs), fmt.Sprint(len(fs))+" STUCK")), "doctor"
+	}
+	// panel's body renders at the panel's inner width.
+	panel := func(title string, body func(w int) string, bad bool) ui.Cell {
+		var k []ui.Kind
+		if bad {
+			k = []ui.Kind{ui.Failed}
+		}
+		return func(w, h int) string { return r.Panel(title, body(w-4), w, h, k...) }
+	}
+	text := func(s string) func(int) string { return func(int) string { return s } }
+	group := func(name string) ui.Cell {
+		var rows []check
+		bad := false
+		for _, ch := range cs {
+			if ch.group == name {
+				rows, bad = append(rows, ch), bad || !ch.OK
+			}
+		}
+		if name == "Plugins" && len(rows) == 0 {
+			return panel(name, text(ui.Mark(ui.Unset, map[bool]string{true: "no doctor check", false: "none enabled"}[enabled])), false)
+		}
+		var body []string
+		if name == "Tools" {
+			var badges []string
+			for _, ch := range rows {
+				badges = append(badges, ui.Badge(map[bool]ui.Kind{true: ui.OK, false: ui.Failed}[ch.OK], ch.label))
+			}
+			body = append(body, strings.Join(badges, " "))
+			rows = slices.DeleteFunc(rows, func(ch check) bool { return ch.OK })
+		}
+		width := 0
+		for _, ch := range rows {
+			width = max(width, len(plugin.Strip(ch.label)))
+		}
+		var kv [][2]string
+		for _, ch := range rows {
+			k, word, detail := ui.OK, "ok", ui.Dim(plugin.Strip(ch.Detail))
+			if !ch.OK {
+				k, word, detail = ui.Failed, "failed", ui.Bad(plugin.Strip(ch.Detail))
+			}
+			v := ui.Bold(fmt.Sprintf("%-*s", width, plugin.Strip(ch.label)))
+			if ch.meta != "" {
+				v += "  " + ui.Dim(plugin.Strip(ch.meta))
+			}
+			if ch.Detail != "" {
+				v += "  " + detail
+			}
+			kv = append(kv, [2]string{ui.Mark(k, word), v})
+		}
+		return panel(name, func(w int) string {
+			if len(kv) > 0 {
+				return strings.Join(append(slices.Clone(body), ui.KV(w, kv)), "\n")
+			}
+			return strings.Join(body, "\n")
+		}, bad)
+	}
+	cells := []ui.Cell{group("Plugins")}
+	if !pluginsOnly {
+		stuck := text(ui.Mark(ui.OK, "nothing stuck"))
+		if len(fs) > 0 {
+			width := 0
+			for _, f := range fs {
+				width = max(width, len(f.Kind))
+			}
+			var kv [][2]string
+			for _, f := range fs {
+				kv = append(kv, [2]string{ui.Mark(ui.Failed, "stuck"), ui.Bold(fmt.Sprintf("%-*s", width, f.Kind)) + "  " + plugin.Strip(f.Detail)})
+			}
+			stuck = func(w int) string { return ui.KV(w, kv) }
+		}
+		cells = []ui.Cell{group("Tools"), group("Hosts"), group("Providers"), cells[0], panel("Stuck state", stuck, len(fs) > 0)}
+	}
+	out := []string{r.Header(title, "", pills...), "", r.Grid(cells...)}
+	if len(notes)+len(steps) > 0 {
+		out = append(out, r.Footer(notes, steps))
+	}
+	return strings.Join(out, "\n")
+}
+
+// countBadge is the pill text in k's color, dim when n is 0.
+func countBadge(k ui.Kind, n int, text string) string {
+	if n == 0 {
+		k = ui.Unset
+	}
+	return ui.Badge(k, text)
 }
 
 func errText(err error) string {
@@ -282,23 +402,4 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
-}
-
-type plain struct{ *table.Table }
-
-func (t plain) String() string { return trimRows(t.Table.String()) }
-
-// plainTable is a borderless table with a dim header row.
-func plainTable(head ...string) plain {
-	return plain{table.New().BorderTop(false).BorderBottom(false).BorderLeft(false).BorderRight(false).BorderHeader(false).BorderColumn(false).
-		StyleFunc(func(row, col int) lipgloss.Style {
-			st := lipgloss.NewStyle().PaddingRight(2)
-			if col == len(head)-1 {
-				st = st.PaddingRight(0)
-			}
-			if row == table.HeaderRow {
-				return st.Inherit(dim)
-			}
-			return st
-		}).Headers(head...)}
 }

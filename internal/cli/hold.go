@@ -13,6 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
@@ -29,9 +30,9 @@ func (a *app) holdCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"seat": as[0], "hold": !off}, func(w io.Writer) {
 				if off {
-					fmt.Fprintf(w, "%s is %s%s\n", bold.Render(as[0]), good.Render("off hold"), dim.Render("; the watcher rings it again"))
+					fmt.Fprintf(w, "%s is %s%s\n", ui.Bold(as[0]), ui.Good("off hold"), ui.Dim("; the watcher rings it again"))
 				} else {
-					fmt.Fprintf(w, "%s is %s%s\n", bold.Render(as[0]), warn.Render("on hold"), dim.Render("; its mail waits until munsu hold --off "+as[0]))
+					fmt.Fprintf(w, "%s is %s%s\n", ui.Bold(as[0]), ui.Warn("on hold"), ui.Dim("; its mail waits until munsu hold --off "+as[0]))
 				}
 			})
 			return nil
@@ -53,14 +54,14 @@ func (a *app) releaseCmd() *cobra.Command {
 			}
 			a.emit(map[string]any{"seat": as[0], "released": n}, func(w io.Writer) {
 				if n == 0 {
-					fmt.Fprintf(w, "%s %s\n", bold.Render(as[0]), dim.Render("has no held messages"))
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(as[0]), ui.Dim("has no held messages"))
 					return
 				}
 				msgs := "messages"
 				if n == 1 {
 					msgs = "message"
 				}
-				fmt.Fprintf(w, "%s %s %d held %s%s\n", bold.Render(as[0]), good.Render("released"), n, msgs, dim.Render("; the watcher delivers them"))
+				fmt.Fprintf(w, "%s %s %d held %s%s\n", ui.Bold(as[0]), ui.Good("released"), n, msgs, ui.Dim("; the watcher delivers them"))
 			})
 			return nil
 		}}

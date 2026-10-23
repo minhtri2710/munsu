@@ -14,17 +14,20 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
 
 func (a *app) configCmd() *cobra.Command {
-	show := &cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0),
-		RunE: func(*cobra.Command, []string) error { return a.configShow() }}
+	var raw bool
+	show := yamlFlag(&cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0),
+		RunE: func(*cobra.Command, []string) error { return a.configShow(raw) }}, &raw)
 	var project string
 	var editor bool
 	edit := &cobra.Command{Use: "edit", Short: "Edit the defaults or one project's keys in a form, or the whole file in $EDITOR",
@@ -49,9 +52,13 @@ func (a *app) configCmd() *cobra.Command {
 	return group("config", "Show or edit config.yaml", show, edit)
 }
 
-func (a *app) configShow() error {
+func (a *app) configShow(raw bool) error {
 	data, err := yaml.Marshal(a.e.Config)
 	if err != nil {
+		return err
+	}
+	if raw {
+		_, err := a.out.Write(data)
 		return err
 	}
 	var v map[string]any
@@ -59,10 +66,120 @@ func (a *app) configShow() error {
 		return err
 	}
 	path := a.e.Home.Path("config.yaml")
-	a.emit(map[string]any{"path": path, "config": v}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s\n%s", bold.Render("config"), path, highlightYAML(string(data)))
-	})
+	a.emit(map[string]any{"path": path, "config": v}, func(w io.Writer) { fmt.Fprintln(w, a.configView(path)) })
 	return nil
+}
+
+// configView is the defaults and each project's effective values, each marked set or default,
+// then the projects whose writers cannot start.
+func (a *app) configView(path string) string {
+	r, c := a.r(), a.e.Config
+	unset := ui.Mark(ui.Warning, "unset")
+	or := func(v, d string) (string, bool) {
+		switch {
+		case v != "":
+			return plugin.Strip(v), true
+		case d != "":
+			return plugin.Strip(d), false
+		}
+		return unset, false
+	}
+	row := func(k, v string, set bool) [3]string {
+		if v == unset {
+			return [3]string{k, v, ""}
+		}
+		return [3]string{k, v, src(set)}
+	}
+	list := func(s []string) string { return plugin.Strip(strings.Join(s, ", ")) }
+	host, hset := or(c.Defaults.Host, "")
+	wt, wset := or(c.Defaults.Worktree, "direct")
+	ly, lset := or(c.Defaults.Layout, "")
+	defs := [][3]string{row("host", host, hset), row("worktree", wt, wset), row("layout", ly, lset)}
+	for _, k := range slices.Sorted(maps.Keys(c.Labels)) {
+		defs = append(defs, row(plugin.Strip(k)+" label", plugin.Strip(c.Labels[k]), true))
+	}
+	defs = append(defs, row("max tasks", fmt.Sprint(c.MaxTasks), c.MaxTasks != 16))
+	if c.MaxLoad == 0 {
+		defs = append(defs, row("max load", "no limit", false))
+	} else {
+		defs = append(defs, row("max load", fmt.Sprintf("%g per CPU", c.MaxLoad), true))
+	}
+	if len(c.Plugins.Enabled) > 0 {
+		defs = append(defs, row("plugins", list(c.Plugins.Enabled), true))
+	}
+	if len(c.Plugins.Disabled) > 0 {
+		defs = append(defs, row("disabled", list(c.Plugins.Disabled), true))
+	}
+	for _, p := range c.Prompts {
+		defs = append(defs, row("prompt "+plugin.Strip(p.File), list(p.Roles), true))
+	}
+	short := false
+	cells := []ui.Cell{a.panel("Defaults", defs, &short)}
+	var blocked []string
+	for _, name := range slices.Sorted(maps.Keys(c.Projects)) {
+		pc, n := c.Projects[name], plugin.Strip(name)
+		host, hset := or(pc.Host, c.Defaults.Host)
+		wt, wset := or(pc.Worktree, cmp.Or(c.Defaults.Worktree, "direct"))
+		ly, lset := or(pc.Layout, c.Defaults.Layout)
+		rows := [][3]string{row("host", host, hset), row("worktree", wt, wset), row("layout", ly, lset)}
+		if pc.Base != "" {
+			rows = append(rows, row("base", plugin.Strip(pc.Base), true))
+		}
+		active := a.e.Plugins.Active(name)
+		iso, levels := a.e.Plugins.Isolation(active)
+		off, _ := a.e.Plugins.Isolation(slices.Concat(c.Plugins.Disabled, pc.DisabledPlugins))
+		fence := plugin.Strip(pc.Fence)
+		if fence == "" {
+			fence = "on"
+			if len(levels) > 0 {
+				fence = plugin.Strip(levels[len(levels)-1])
+			}
+		}
+		if iso == "" && pc.Fence != "off" && off == "" {
+			blocked = append(blocked, n)
+			fence = ui.Warn(fence)
+		}
+		rows = append(rows, row("fence", fence, pc.Fence != ""))
+		if len(pc.FenceRoles) > 0 {
+			var fr []string
+			for _, k := range slices.Sorted(maps.Keys(pc.FenceRoles)) {
+				fr = append(fr, plugin.Strip(k+": "+pc.FenceRoles[k]))
+			}
+			rows = append(rows, row("fence roles", strings.Join(fr, ", "), true))
+		}
+		if len(pc.CacheEnv) > 0 {
+			rows = append(rows, row("cache env", list(pc.CacheEnv), true))
+		}
+		on := ui.Mark(ui.Unset, "none")
+		if len(active) > 0 {
+			on = list(active)
+		}
+		rows = append(rows, [3]string{"plugins", on, ""})
+		if len(pc.DisabledPlugins) > 0 {
+			rows = append(rows, row("disabled", list(pc.DisabledPlugins), true))
+		}
+		if len(pc.PluginKeys) > 0 {
+			rows = append(rows, row("plugin keys", list(slices.Sorted(maps.Keys(pc.PluginKeys))), true))
+		}
+		title := "project " + n
+		cells = append(cells, func(w, h int) string {
+			return r.Panel(title+"  "+ui.Dim(cut(ui.Tilde(plugin.Strip(pc.Path)), w-lipgloss.Width(title)-10, true)), kv(w-4, rows, &short), w, h)
+		})
+	}
+	grid := r.Grid(cells...)
+	var notes, steps []string
+	if short {
+		steps = append(steps, "munsu config show --yaml")
+	}
+	if len(blocked) > 0 {
+		notes = []string{strings.Join(blocked, ", ") + ": fence is on and no isolation plugin is active, so writers cannot start"}
+		p := blocked[0]
+		if len(blocked) > 1 {
+			p = "<name>"
+		}
+		steps = append(steps, "set fence: off with munsu config edit --project "+p+", or enable an isolation plugin")
+	}
+	return strings.Join([]string{r.Header("config", cut(ui.Tilde(path), r.W-24, true)), "", grid, r.Footer(notes, steps)}, "\n")
 }
 
 // configForm asks the settings form for the defaults or one project, then re-reads
@@ -255,9 +372,9 @@ func (a *app) edited(changed bool) {
 	path := a.e.Home.Path("config.yaml")
 	a.emit(map[string]any{"config": path, "changed": changed}, func(w io.Writer) {
 		if changed {
-			fmt.Fprintf(w, "%s %s\n", good.Render("wrote"), path)
+			fmt.Fprintf(w, "%s %s\n", ui.Good("wrote"), path)
 		} else {
-			fmt.Fprintln(w, dim.Render("nothing changed"))
+			fmt.Fprintln(w, ui.Dim("nothing changed"))
 		}
 	})
 }

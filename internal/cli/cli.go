@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +12,11 @@ import (
 	"strings"
 
 	"charm.land/lipgloss/v2"
-	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -35,13 +36,14 @@ type app struct {
 	ensure func(task.Env) error
 }
 
-var bold, dim, good, warn, bad = dashboard.Bold, dashboard.Dim, dashboard.Good, dashboard.Warn, dashboard.Bad
-
 func Execute() int {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && term.IsTerminal(int(os.Stdin.Fd())),
 		width: w, host: pane.New, ensure: watch.Ensure}
+	if tty {
+		ui.Terminal(os.Stdin, os.Stdout)
+	}
 	return a.run(os.Args[1:])
 }
 
@@ -106,7 +108,7 @@ func (a *app) open() error {
 
 func (a *app) warn(s string) {
 	if a.tty {
-		lipgloss.Fprintln(a.err, warn.Render("warning: ")+s)
+		lipgloss.Fprintln(a.err, ui.Warn("warning: ")+s)
 	} else {
 		fmt.Fprintln(a.err, "warning: "+s)
 	}
@@ -129,6 +131,9 @@ func (a *app) emit(v any, text func(w io.Writer)) {
 	text(&b)
 	lipgloss.Fprint(a.out, b.String())
 }
+
+// r renders at the terminal width, 80 when it reports none.
+func (a *app) r() ui.R { return ui.R{W: cmp.Or(a.width, 80)} }
 
 // args bounds the positional arguments.
 func args(lo, hi int) cobra.PositionalArgs {

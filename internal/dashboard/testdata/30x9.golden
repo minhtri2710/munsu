@@ -1,9 +1,9 @@
- munsu   needs you 1  unconfi…
-┏━ Seats 3/3 ━━━━━━━━━━━━━━━━┓
-┃     └── ✕ soldier-1  dead… ┃
-┗━━━━━━━━━━━━━━━━━━━━━━━━━━━━┛
-╭─ Screen fix.child/soldier…─╮
-│ $ go test ./...            │
+ munsu  dashboard   2 tasks ·…
+ ! NEEDS YOU 1   ! UNCONFINED…
+╭─ Seats 3/3 ────────────────╮
+│ ▌         ╰── ✕ soldier-1… │
+╰────────────────────────────╯
+╭─ Screen fix.child/soldier… ╮
 │ ok  fix.child/soldier-1    │
 ╰────────────────────────────╯
 j/k move  ⏎ attach  s send …

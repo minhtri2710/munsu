@@ -158,24 +158,35 @@ func golden(t *testing.T, name, got string) {
 
 func TestLsGolden(t *testing.T) {
 	for _, c := range []struct {
-		name string
-		tty  bool
-		args []string
+		name  string
+		tty   bool
+		width int
+		color bool
+		args  []string
 	}{
-		{"ls.tty.golden", true, []string{"ls"}},
-		{"ls.json.golden", false, []string{"ls"}},
-		{"ls-seat.tty.golden", true, []string{"ls", "fix.login/soldier-1"}},
-		{"ls-seat.json.golden", true, []string{"ls", "fix.login/soldier-1", "--json"}},
-		{"ls-transcript.tty.golden", true, []string{"ls", "fix.login/soldier-1", "--transcript"}},
+		{"ls.tty.golden", true, 80, false, []string{"ls"}},
+		{"ls-120.tty.golden", true, 120, false, []string{"ls"}},
+		{"ls-120.color.golden", true, 120, true, []string{"ls"}},
+		{"ls.json.golden", false, 0, false, []string{"ls"}},
+		{"ls-seat.tty.golden", true, 80, false, []string{"ls", "fix.login/soldier-1"}},
+		{"ls-seat-120.tty.golden", true, 120, false, []string{"ls", "fix.login/soldier-1"}},
+		{"ls-seat.json.golden", true, 0, false, []string{"ls", "fix.login/soldier-1", "--json"}},
+		{"ls-transcript.tty.golden", true, 80, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			if c.color {
+				t.Setenv("CLICOLOR_FORCE", "1")
+				t.Setenv("COLORTERM", "truecolor")
+				t.Setenv("TERM", "xterm-256color")
+			}
 			r := newRig(t, c.tty)
+			r.a.width = c.width
 			r.fixture(t)
 			if code := r.run(c.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
 			got := strings.ReplaceAll(r.out.String(), r.home, "$HOME")
-			if strings.Contains(got, "\x1b") || strings.Contains(got, "\x07") {
+			if !c.color && strings.Contains(got, "\x1b") || strings.Contains(got, "\x07") {
 				t.Errorf("output carries control bytes: %q", got)
 			}
 			golden(t, c.name, got)
@@ -506,17 +517,6 @@ func TestUnconfinedIsHomeWide(t *testing.T) {
 
 // TestTrimRows: trailing spaces go, also those before or between the escapes that end a line,
 // which stay; spaces inside a line stay.
-func TestTrimRows(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"a  b  \n\x1b[2mc\x1b[m  ", "a  b\n\x1b[2mc\x1b[m"},
-		{"tool git      \x1b[2m\x1b[m           \nx", "tool git\x1b[2m\x1b[m\nx"},
-		{"a \x1b[2m b\x1b[m", "a \x1b[2m b\x1b[m"},
-	} {
-		if got := trimRows(tc.in); got != tc.want {
-			t.Errorf("trimRows(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
 
 // TestClocks: a live seat that is not idle and has access counts toward silent_after from its
 // last.txt; an idle seat, one without access or with attention, and a reader with a verdict or,
