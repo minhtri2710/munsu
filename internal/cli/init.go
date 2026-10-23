@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"errors"
@@ -21,7 +20,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v3"
 )
 
 // repoProject returns the git toplevel of the cwd and the recorded project with that path,
@@ -74,44 +72,43 @@ func (a *app) initCmd() *cobra.Command {
 				if err := a.settingsForm(s); err != nil {
 					return err
 				}
-				// The watcher may have written config.yaml during the form, such as a quarantine.
-				if err := a.open(); err != nil {
-					return err
+			}
+			// The watcher may have written config.yaml during the form, such as a quarantine.
+			var now store.Config
+			changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+				d := &c.Defaults
+				for _, k := range []struct {
+					key      *string
+					was, now string
+				}{{&d.Host, was.Host, hv}, {&d.Worktree, was.Worktree, wv}, {&d.Layout, was.Layout, lv}} {
+					if k.now != k.was {
+						*k.key = k.now
+					}
 				}
-			}
-			c, d := a.e.Config, &a.e.Config.Defaults
-			before, _ := yaml.Marshal(c)
-			for _, k := range []struct {
-				key      *string
-				was, now string
-			}{{&d.Host, was.Host, hv}, {&d.Worktree, was.Worktree, wv}, {&d.Layout, was.Layout, lv}} {
-				if k.now != k.was {
-					*k.key = k.now
+				if c.Labels == nil {
+					c.Labels = map[string]string{"lead": "general"}
 				}
-			}
-			if c.Labels == nil {
-				c.Labels = map[string]string{"lead": "general"}
-			}
-			if add {
-				if c.Projects == nil {
-					c.Projects = map[string]store.Project{}
+				if add {
+					if c.Projects == nil {
+						c.Projects = map[string]store.Project{}
+					}
+					c.Projects[name] = store.Project{Path: top}
 				}
-				c.Projects[name] = store.Project{Path: top}
+				now = *c
+				return nil
+			})
+			if err != nil {
+				return fmt.Errorf("%w; fix that, then run munsu init again", err)
 			}
+			*a.e.Config = now
 			for _, p := range plugins {
-				if slices.Contains(c.Plugins.Enabled, p) && c.Plugins.Pins[p].Quarantine == "" {
+				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
 					continue
 				}
 				if err := a.e.Plugins.Enable(p, ""); err != nil {
 					return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, p)
 				}
-			}
-			after, _ := yaml.Marshal(c)
-			changed := !bytes.Equal(before, after)
-			if changed {
-				if err := store.SaveConfig(a.e.Home, c); err != nil {
-					return fmt.Errorf("%w; fix that, then run munsu init again", err)
-				}
+				changed = true
 			}
 			var notes []string
 			if gerr != nil {

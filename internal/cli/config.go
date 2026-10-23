@@ -73,7 +73,7 @@ func (a *app) configForm(project string) error {
 		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor")
 	}
 	c := a.e.Config
-	if err := hasProject(c, project); err != nil {
+	if err := c.HasProject(project); err != nil {
 		return err
 	}
 	if project == "" && len(c.Projects) > 0 {
@@ -118,33 +118,33 @@ func (a *app) configForm(project string) error {
 		return nil
 	}
 	// The watcher may have written config.yaml during the form, such as a quarantine.
-	if err := a.open(); err != nil {
-		return err
-	}
-	c = a.e.Config
-	if err := hasProject(c, project); err != nil {
-		return err
-	}
-	before, _ := yaml.Marshal(c)
-	k := get(c)
-	for i := range k {
-		if v[i] != was[i] {
-			k[i] = v[i]
+	var refused error
+	changed, err := store.UpdateConfig(a.e.Home, func(c *store.Config) error {
+		if refused = c.HasProject(project); refused != nil {
+			return refused
 		}
-	}
-	set(c, k)
-	after, err := yaml.Marshal(c)
-	if err != nil {
-		return err
-	}
-	changed := !bytes.Equal(before, after)
-	if changed {
-		if err := a.passesCheck(after, "fix them, then run munsu config edit again"); err != nil {
+		k := get(c)
+		for i := range k {
+			if v[i] != was[i] {
+				k[i] = v[i]
+			}
+		}
+		if k == get(c) {
+			return nil
+		}
+		set(c, k)
+		after, err := yaml.Marshal(c)
+		if err != nil {
 			return err
 		}
-		if err := store.SaveConfig(a.e.Home, c); err != nil {
-			return fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
-		}
+		refused = a.passesCheck(after, "fix them, then run munsu config edit again")
+		return refused
+	})
+	if err != nil && err != refused {
+		err = fmt.Errorf("%w; config.yaml is unchanged; fix that, then run munsu config edit again", err)
+	}
+	if err != nil {
+		return err
 	}
 	for _, p := range plugins {
 		if err := a.e.Plugins.Enable(p, project); err != nil {
@@ -169,7 +169,7 @@ func (a *app) configEditor(project string) error {
 		return fmt.Errorf("%w; make it a readable file, then run munsu config edit --editor", err)
 	}
 	if c, err := store.ParseConfig(a.e.Home, before); err == nil {
-		if err := hasProject(c, project); err != nil {
+		if err := c.HasProject(project); err != nil {
 			return err
 		}
 	}
@@ -204,20 +204,30 @@ func (a *app) configEditor(project string) error {
 		if err := a.passesCheck(after, "your edit is kept in "+f.Name()+"; fix it there, copy it over config.yaml and run munsu check"); err != nil {
 			return err
 		}
-		if now, err := readConfig(path); err != nil || !bytes.Equal(now, before) {
-			return fmt.Errorf("config.yaml not written; it changed while you edited, and your edit is kept in %s; run munsu config edit --editor again and redo it there", f.Name())
-		}
-		err := os.MkdirAll(a.e.Home.Root, 0o700)
-		if err == nil {
-			err = store.WriteFile(path, after, 0o600)
-		}
-		if err != nil {
+		if same, err := writeIfSame(a.e.Home, before, after); err != nil {
 			return fmt.Errorf("%w; config.yaml is unchanged and your edit is kept in %s; fix that, copy it over config.yaml and run munsu check", err, f.Name())
+		} else if !same {
+			return fmt.Errorf("config.yaml not written; it changed while you edited, and your edit is kept in %s; run munsu config edit --editor again and redo it there", f.Name())
 		}
 	}
 	os.Remove(f.Name())
 	a.edited(changed)
 	return nil
+}
+
+// writeIfSame writes after as config.yaml under store.LockConfig only if config.yaml still
+// holds before, and reports whether it did.
+func writeIfSame(h store.Home, before, after []byte) (bool, error) {
+	l, err := store.LockConfig(h)
+	if err != nil {
+		return false, err
+	}
+	defer l.Unlock()
+	now, err := readConfig(h.Path("config.yaml"))
+	if err != nil || !bytes.Equal(now, before) {
+		return false, err
+	}
+	return true, store.WriteFile(h.Path("config.yaml"), after, 0o600)
 }
 
 // readConfig is config.yaml's bytes, nil when it does not exist.
@@ -227,13 +237,6 @@ func readConfig(path string) ([]byte, error) {
 		return nil, nil
 	}
 	return data, err
-}
-
-func hasProject(c *store.Config, project string) error {
-	if _, ok := c.Projects[project]; project != "" && !ok {
-		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", project)
-	}
-	return nil
 }
 
 // passesCheck refuses data as config.yaml when munsu check would report an error for the home

@@ -56,7 +56,8 @@ It refuses when (words: §12, "làm 1-9 thêm các giá trị đáng giá vào l
 - a token is set and `ntfy` is not https;
 - the token file is readable or writable by group or others;
 - the token file is a symbolic link or not a regular file (words: §12, "Duyệt cả lô
-  (Recommended)").
+  (Recommended)");
+- the token file is over 4096 bytes (words: §12, "Giới hạn 4 KiB (Recommended)").
 
 Each of these also fails a `notice`, before anything is sent.
 
@@ -70,3 +71,5 @@ readable by anyone who knows the topic's name.
   the title with project and seat, the sound only for `attention` and `held`, and `mute`.
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả lô (Recommended)"`:
   the refusal of a token file that is a symbolic link or not a regular file.
+- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Giới hạn 4 KiB (Recommended)"`:
+  the refusal of a token file over 4096 bytes.

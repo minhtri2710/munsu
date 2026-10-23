@@ -1233,8 +1233,8 @@ func TestRemember(t *testing.T) {
 
 // TestSidebar: each seat's status and attention, and the count that needs the Human, reach the
 // host once per change, the count down to none once the host's last task ends; a failed call
-// logs one line and is not retried while the value holds, and a respawned seat gets its value
-// again.
+// logs one line and is not retried while the value holds, a host whose clear failed stays in
+// watch.needs until a clear succeeds, and a respawned seat gets its value again.
 func TestSidebar(t *testing.T) {
 	for _, tc := range []struct {
 		name, needs string
@@ -1282,12 +1282,12 @@ func TestSidebar(t *testing.T) {
 		{"a failed call logs once", func() {
 			f.host.report = errors.New("herdr down")
 			edit(func(st *task.Seat) { st.Attention = "" })
-		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2, ""},
-		{"a failed value is not retried", func() {}, nil, 2, ""},
+		}, []string{"t1/soldier-1 writing tests|40%", "needs "}, 2, "fake\n"},
+		{"a failed value is not retried", func() {}, nil, 2, "fake\n"},
 		{"a respawn sends its value again", func() {
 			f.host.report = nil
 			edit(func(st *task.Seat) { st.Gen++ })
-		}, []string{"t1/soldier-1 writing tests|40%"}, 2, ""},
+		}, []string{"t1/soldier-1 writing tests|40%"}, 2, "fake\n"},
 		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
 		{"the last task ends, the count clears", func() { os.RemoveAll(f.path("t1")) }, []string{"needs "}, 2, ""},
 		{"a cleared count is not sent again", func() {}, nil, 2, ""},

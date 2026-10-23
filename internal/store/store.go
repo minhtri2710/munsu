@@ -218,11 +218,58 @@ func ParseConfig(h Home, data []byte) (*Config, error) {
 	return c, nil
 }
 
-func SaveConfig(h Home, c *Config) error {
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return err
+// HasProject refuses a project name that c does not hold; "" names the defaults.
+func (c *Config) HasProject(name string) error {
+	if _, ok := c.Projects[name]; name != "" && !ok {
+		return fmt.Errorf("no project %q in config.yaml; list them with munsu config show", name)
 	}
-	return WriteYAML(h.Path("config.yaml"), c)
+	return nil
+}
+
+// LockConfig flocks the home dir, which every config.yaml writer holds from its read to its
+// write. It is a leaf lock: nothing else is locked while it is held.
+func LockConfig(h Home) (*Lock, error) {
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(h.Root, os.O_RDONLY|syscall.O_DIRECTORY, 0)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return &Lock{fds: []*os.File{f}}, nil
+}
+
+// UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes the
+// result when it differs. A change error writes nothing and is returned as is.
+func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
+	l, err := LockConfig(h)
+	if err != nil {
+		return false, err
+	}
+	defer l.Unlock()
+	c, err := LoadConfig(h)
+	if err != nil {
+		return false, err
+	}
+	before, err := yaml.Marshal(c)
+	if err != nil {
+		return false, err
+	}
+	if err := change(c); err != nil {
+		return false, err
+	}
+	after, err := yaml.Marshal(c)
+	if err != nil || bytes.Equal(before, after) {
+		return false, err
+	}
+	if err := WriteFile(h.Path("config.yaml"), after, 0o600); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // DecodeYAML decodes data into v, refusing unknown fields. Empty data returns io.EOF.

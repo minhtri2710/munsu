@@ -294,6 +294,8 @@ func TestDoctorRefusals(t *testing.T) {
 		{name: "symlinked token refused", config: `{"ntfy":"https://n.example/t"}`, tok: "tk", link: true, refuse: "ntfy-token is a symbolic link, not a regular file"},
 		{name: "fifo token refused", config: `{"ntfy":"https://n.example/t"}`, fifo: true, refuse: "ntfy-token is not a regular file"},
 		{name: "regular token allowed", config: `{"ntfy":"https://n.example/t"}`, tok: "tk"},
+		{name: "token over 4096 bytes refused", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4097), refuse: "ntfy-token is over 4096 bytes; put only the token in it"},
+		{name: "token of 4096 bytes allowed", config: `{"ntfy":"https://n.example/t"}`, tok: strings.Repeat("t", 4096)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := setup(t, cmp.Or(tc.platform, "darwin"), tc.tool)

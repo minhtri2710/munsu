@@ -48,7 +48,8 @@ func (w *watcher) files() {
 // sidebar shows each seat's status beside its pane, and per host how many seats need the
 // Human (§8), down to none once a host's last task ends. Only a changed value is sent; a failed
 // call logs one line and is not tried again until the value changes. watch.needs names the hosts
-// showing a count, so a restarted watcher clears the count on one that has no task left.
+// that may show a count, kept until a clear succeeds, so a restarted watcher clears the count on
+// one that has no task left.
 func (w *watcher) sidebar(ts []*task.Task) {
 	hosts, needs := map[string]pane.Host{}, map[string]int{}
 	var names []string
@@ -90,13 +91,16 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		}
 	}
 	var showing []string
+	listed := strings.Fields(w.noted)
 	for name, host := range hosts {
 		text := ""
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
+		}
+		sent := w.show("needs "+name, text, func() error { return host.ReportNeeds(text) })
+		if text != "" || !sent && slices.Contains(listed, name) {
 			showing = append(showing, name+"\n")
 		}
-		w.show("needs "+name, text, func() error { return host.ReportNeeds(text) })
 	}
 	slices.Sort(showing)
 	if s := strings.Join(showing, ""); s != w.noted {
@@ -108,14 +112,17 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	}
 }
 
-func (w *watcher) show(k, v string, send func() error) {
+// show reports whether it sent v now and the send succeeded.
+func (w *watcher) show(k, v string, send func() error) bool {
 	if old, ok := w.shown[k]; ok && old == v {
-		return
+		return false
 	}
 	w.shown[k] = v
 	if err := send(); err != nil {
 		w.log(fmt.Sprintf("sidebar %s: %v", k, err))
+		return false
 	}
+	return true
 }
 
 // route links each outbox message into its recipient's inbox once its route checks (§6

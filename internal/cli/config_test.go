@@ -8,8 +8,10 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
+	"time"
 )
 
 // TestConfigRefusals holds each config edit refusal's blocking row and its nearest valid row.
@@ -158,22 +160,85 @@ func TestOffer(t *testing.T) {
 	}
 }
 
-// TestConfigEditorKeepsRefusedEdit: a refused --editor edit stays in the temp copy it names.
+// TestConfigEditorKeepsRefusedEdit: a refused --editor edit stays in the temp copy it names,
+// whether check refuses it or config.yaml cannot be read again before the write.
 func TestConfigEditorKeepsRefusedEdit(t *testing.T) {
-	r := newRig(t, false)
-	dir := t.TempDir()
-	t.Setenv("TMPDIR", dir)
-	write(t, filepath.Join(dir, "ed"), []byte("echo 'max_lode: 3' > \"$1\"\n"))
-	t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
-	r.a.in = strings.NewReader("")
-	if code := r.run("config", "edit", "--editor"); code != 1 {
-		t.Fatalf("exit %d: %s", code, r.err.String())
+	for _, c := range []struct{ name, edit, during, refusal string }{
+		{"check refuses", "max_lode: 3", "", "config.yaml not written; munsu check would report new errors"},
+		{"config.yaml becomes a directory", "max_tasks: 3", "rm \"$HOME/.munsu/config.yaml\"; mkdir \"$HOME/.munsu/config.yaml\"\n",
+			"read $HOME/.munsu/config.yaml: is a directory; config.yaml is unchanged and your edit is kept in "},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("max_tasks: 2\n"))
+			dir := t.TempDir()
+			t.Setenv("TMPDIR", dir)
+			write(t, filepath.Join(dir, "ed"), []byte("echo '"+c.edit+"' > \"$1\"\n"+c.during))
+			t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
+			r.a.in = strings.NewReader("")
+			if code := r.run("config", "edit", "--editor"); code != 1 || !strings.Contains(strings.ReplaceAll(r.err.String(), r.home, "$HOME"), c.refusal) {
+				t.Fatalf("exit %d, want 1 and %q: %s", code, c.refusal, r.err.String())
+			}
+			_, after, _ := strings.Cut(r.err.String(), "your edit is kept in ")
+			kept, _, _ := strings.Cut(after, ";")
+			data, err := os.ReadFile(kept)
+			if err != nil || filepath.Dir(kept) != dir || string(data) != c.edit+"\n" {
+				t.Fatalf("kept copy %q: %q %v", kept, data, err)
+			}
+		})
 	}
-	_, after, _ := strings.Cut(r.err.String(), "your edit is kept in ")
-	kept, _, _ := strings.Cut(after, ";")
-	data, err := os.ReadFile(kept)
-	if err != nil || filepath.Dir(kept) != dir || string(data) != "max_lode: 3\n" {
-		t.Fatalf("kept copy %q: %q %v", kept, data, err)
+}
+
+// TestConfigWritersWaitForLock: the form, init and --editor wait while another config.yaml
+// writer holds the home dir's flock, then keep that writer's change.
+func TestConfigWritersWaitForLock(t *testing.T) {
+	const other = "max_tasks: 2\nlabels: {lead: other}\n"
+	for _, c := range []struct {
+		name string
+		args []string
+		in   string
+		code int
+		want string
+	}{
+		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
+		{"form", []string{"config", "edit"}, "2\n1\n6\n", 0, "host: tmux"},
+		{"init", []string{"init"}, "2\n1\n6\n", 0, "host: tmux"},
+		{"editor", []string{"config", "edit", "--editor"}, "", 1, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			t.Chdir(t.TempDir())
+			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			write(t, cfg, []byte("max_tasks: 2\n"))
+			if c.in != "" {
+				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
+			} else {
+				dir := t.TempDir()
+				write(t, filepath.Join(dir, "ed"), []byte("echo 'max_tasks: 3' > \"$1\"\n"))
+				t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
+				t.Setenv("TMPDIR", dir)
+				r.a.in = strings.NewReader("")
+			}
+			lk, err := os.Open(filepath.Dir(cfg))
+			if err != nil {
+				t.Fatal(err)
+			}
+			syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+			done := make(chan int)
+			go func() { done <- r.run(c.args...) }()
+			select {
+			case code := <-done:
+				t.Fatalf("exit %d while another writer held the lock: %s", code, r.err.String())
+			case <-time.After(300 * time.Millisecond):
+			}
+			write(t, cfg, []byte(other))
+			lk.Close()
+			code := <-done
+			got, _ := os.ReadFile(cfg)
+			if code != c.code || !strings.Contains(string(got), "lead: other") || !strings.Contains(string(got), c.want) {
+				t.Fatalf("exit %d, want %d and %q in config.yaml:\n%s\n%s", code, c.code, c.want, got, r.err.String())
+			}
+		})
 	}
 }
 
