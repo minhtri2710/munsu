@@ -13,13 +13,18 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// waiters adds sc1, a scout whose round passed, pc1, the same scout as a child of boss/captain,
-// and so1, a solo task whose only seat is retired, so that a resume spawns nothing. Each lead
-// inbox holds one message: sc1 and pc1 the council notice, so1 a plain one.
+// pcSeat is the live reader seat of pc1.
+const pcSeat = "scout-1.r1"
+
+// waiters adds sc1, a scout whose round passed, pc1, the same scout as a child of boss/captain
+// with one live reader seat, and so1, a solo task whose only seat is retired, so that a resume
+// spawns nothing. A resume of pc1 asks the host whether that reader lives, which is how a test
+// sees it ran. Each lead inbox holds one message: sc1 and pc1 the council notice, so1 a plain one.
 func (r *rig) waiters(t *testing.T) {
 	t.Helper()
 	r.fixture(t)
@@ -30,7 +35,13 @@ func (r *rig) waiters(t *testing.T) {
 			t.Fatal(err)
 		}
 		d := filepath.Join(r.home, ".munsu", "tasks", c.id)
-		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Parent: c.parent})
+		tk := task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Parent: c.parent}
+		if c.parent != "" {
+			tk.Dynamic = map[string]int{pcSeat: 1}
+			write(t, filepath.Join(d, "seats", pcSeat, "ident"), pane.Ident{PID: 1, Program: "claude"})
+			r.host.alive[c.id+"/"+pcSeat] = pane.Alive
+		}
+		write(t, filepath.Join(d, "task.yaml"), tk)
 		write(t, filepath.Join(d, "layout.yaml"), l)
 		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), []byte("from: munsu\n\nhello from "+c.id+"\n"))
 		if c.layout == "scout" {
@@ -271,6 +282,11 @@ func TestStartWaitRefusals(t *testing.T) {
 			}
 			reqs := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
 			code := r.run(append(tc.args, "--json")...)
+			if tc.args[1] == "pc1" {
+				if resumed := r.host.asked["pc1/"+pcSeat] > 0; resumed != (tc.err == "") {
+					t.Errorf("resume of pc1 ran %v, want %v", resumed, tc.err == "")
+				}
+			}
 			if tc.err == "" {
 				if code != 0 {
 					t.Fatalf("valid case exit %d: %s%s", code, r.out.String(), r.err.String())

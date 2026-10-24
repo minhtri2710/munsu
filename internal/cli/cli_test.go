@@ -30,12 +30,18 @@ var update = flag.Bool("update", false, "rewrite golden files")
 type fakeHost struct {
 	pane.Host
 	alive  map[string]pane.State
+	asked  map[string]int // Alive calls per tag, when set
 	screen []string
 }
 
-func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.alive[tag] }
-func (f fakeHost) Read(string, int) ([]string, error)        { return f.screen, nil }
-func (fakeHost) Adopt() (string, error)                      { return "", pane.ErrNoPane }
+func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
+	if f.asked != nil {
+		f.asked[tag]++
+	}
+	return f.alive[tag]
+}
+func (f fakeHost) Read(string, int) ([]string, error) { return f.screen, nil }
+func (fakeHost) Adopt() (string, error)               { return "", pane.ErrNoPane }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
@@ -50,6 +56,7 @@ type rig struct {
 	out, err bytes.Buffer
 	home     string
 	ensured  int
+	host     fakeHost
 }
 
 func newRig(t *testing.T, tty bool) *rig {
@@ -58,8 +65,9 @@ func newRig(t *testing.T, tty bool) *rig {
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
 	t.Setenv("MUNSU_SEAT", "")
-	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive},
+	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}, asked: map[string]int{},
 		screen: []string{"working \x1b[31mred\x1b[0m", "\x1b]0;title\x07done"}}
+	r.host = host
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,
 		host: func(name, _ string) (pane.Host, error) {
 			if name != "tmux" {

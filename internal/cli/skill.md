@@ -34,7 +34,8 @@ nothing reaches the remote or your session unless you act.
    and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
    `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
    `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`.
-   A task with a parent never waits: its results land in the inbox of the parent seat, and `--wait` or `--timeout` on it is refused.
+   A task with a parent never waits: its results land in the inbox of the parent seat, and
+   `--wait` or `--timeout` on it is refused.
    ```sh
 {{ex "munsu start"}}
    ```
