@@ -517,6 +517,25 @@ func TestStartDefaultProject(t *testing.T) {
 	}
 }
 
+// TestStartConcludedCouncil: a reader-only council past its round has no seats left, and start
+// prints an empty list, never null.
+func TestStartConcludedCouncil(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	l, err := layout.Load("scout", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+	write(t, filepath.Join(d, "layout.yaml"), l)
+	sha := strings.Repeat("a", 40)
+	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+	if code := r.run("start", "sc1", "--dry-run", "--json"); code != 0 || !strings.Contains(r.out.String(), `"seats": []`) {
+		t.Errorf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+}
+
 func TestUnconfinedIsHomeWide(t *testing.T) {
 	for _, args := range [][]string{{"ls", "fix.login/reviewer-1.r1"}, {"ls", "other"}} {
 		r := newRig(t, false)

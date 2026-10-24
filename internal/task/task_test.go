@@ -1276,19 +1276,20 @@ func TestCouncilResume(t *testing.T) {
 		setup   func(f *fixture, tk *Task)
 		spawned []string
 		outcome string
+		seats   []string
 	}{
 		{"crash before the round line", func(f *fixture, tk *Task) {
 			for _, d := range []string{filepath.Join(tk.dir, "round"), filepath.Join(tk.dir, "seats"), f.e.Home.Path("trees", "t1")} {
 				os.RemoveAll(d)
 			}
-		}, advisors, ""},
-		{"open round", func(*fixture, *Task) {}, nil, ""},
+		}, advisors, "", []string{"advisor-1.r1", "advisor-2.r1"}},
+		{"open round", func(*fixture, *Task) {}, nil, "", []string{"advisor-1.r1", "advisor-2.r1"}},
 		{"chair dead before concluding", func(f *fixture, tk *Task) {
 			conclude(t, f, tk, "")
-		}, []string{"t1/chair-1.r1"}, "PASS"},
+		}, []string{"t1/chair-1.r1"}, "PASS", []string{"chair-1.r1"}},
 		{"after conclusion", func(f *fixture, tk *Task) {
 			conclude(t, f, tk, "SYNTHESIS x\n")
-		}, nil, "PASS"},
+		}, nil, "PASS", []string{"chair-1.r1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -1309,6 +1310,9 @@ func TestCouncilResume(t *testing.T) {
 			}
 			if got := f.host.spawned[n:]; !slices.Equal(got, tc.spawned) {
 				t.Fatalf("resume spawned %v, want %v", got, tc.spawned)
+			}
+			if got := tk.Spawns(); !slices.Equal(got, tc.seats) {
+				t.Fatalf("Spawns %v, want %v", got, tc.seats)
 			}
 		})
 	}

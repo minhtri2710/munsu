@@ -329,8 +329,8 @@ func (t *Task) seats() []string {
 	return s
 }
 
-// Spawns lists the seats a start of t spawns: the recovery set, plus a council's first readers
-// while it has no round, as convene opens one.
+// Spawns lists the task's seats as start sees them: the recovery set, plus a council's first
+// readers while it has no round, as convene opens one. A resume skips the live and finished ones.
 func (t *Task) Spawns() []string {
 	s := t.seats()
 	if rs, _ := t.Rounds(); len(rs) == 0 && t.Layout.Council != nil {

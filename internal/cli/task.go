@@ -70,6 +70,9 @@ func (a *app) startCmd() *cobra.Command {
 				verb = "valid"
 			}
 			seats := t.Spawns()
+			if seats == nil {
+				seats = []string{}
+			}
 			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
 			next := ""
 			if !o.DryRun {
@@ -77,7 +80,7 @@ func (a *app) startCmd() *cobra.Command {
 				res["next"] = next
 			}
 			a.emit(res, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), strings.Join(seats, ", "))
+				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
 				if next != "" {
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
 				}
