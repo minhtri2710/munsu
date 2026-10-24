@@ -134,6 +134,7 @@ func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration) ([]Messa
 	}
 }
 
+// readInbox returns every message it acked, even with an error, so a caller shows what it acked.
 func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
