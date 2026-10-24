@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -2222,6 +2223,35 @@ func TestCouncilRetire(t *testing.T) {
 				t.Fatalf("stopped record %+v: %v", r, err)
 			}
 		})
+	}
+}
+
+// TestCouncilTextSurvivesStop: a lead holding only the council notice reaches each whole text
+// after the council's stop moves the task dir, from the relative path the notice names and the
+// record path munsu ls prints.
+func TestCouncilTextSurvivesStop(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "poll")
+	f.vote("t1", "advisor-1.r1", "PASS")
+	f.vote("t1", "advisor-2.r1", "PASS")
+	f.w.files()
+	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
+	rels := regexp.MustCompile(`\[whole text: \S+; once t1 stops: (seats/\S+\.md) under the record path munsu ls t1 prints\]`).FindAllStringSubmatch(n, -1)
+	if len(rels) != 2 {
+		t.Fatalf("council notice %q", n)
+	}
+	ack := f.path("t1", "seats", "lead", "ack")
+	os.MkdirAll(ack, 0o700)
+	os.WriteFile(filepath.Join(ack, "council_t1_1"), nil, 0o600)
+	f.w.files()
+	r, err := task.Stopped(f.e, "t1")
+	if err != nil || r == nil {
+		t.Fatalf("stopped record %+v: %v", r, err)
+	}
+	for _, m := range rels {
+		if b, err := os.ReadFile(filepath.Join(r.Dir, m[1])); err != nil || !strings.HasPrefix(string(b), "reasons of advisor-") {
+			t.Fatalf("%s in the record: %q %v", m[1], b, err)
+		}
 	}
 }
 

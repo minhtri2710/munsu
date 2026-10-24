@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -1409,6 +1410,57 @@ func TestDirectStartRace(t *testing.T) {
 			want(t, err, tc.err)
 			if _, terr := os.Lstat(f.e.Home.Path("tasks", "t1")); (terr == nil) != (tc.err == "") {
 				t.Fatalf("task dir %v after err %v", terr, err)
+			}
+		})
+	}
+}
+
+// TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume
+// before it writes or spawns; the nearest valid case, a Gate that accepts, goes through.
+func TestStartGate(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		resume bool
+		refuse bool
+	}{
+		{"new task refused", false, true},
+		{"new task accepted", false, false},
+		{"resume refused", true, true},
+		{"resume accepted", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.resume {
+				f.mustStart("t1")
+				f.host.state["t1/soldier-1"] = pane.Dead
+			}
+			spawned := len(f.host.spawned)
+			var saw string
+			o := StartOpts{ID: "t1", Project: f.project, Gate: func(l *layout.Layout) error {
+				if saw = l.Name; tc.refuse {
+					return errors.New("gate says no")
+				}
+				return nil
+			}}
+			if !tc.resume {
+				o.Brief = "do it"
+			}
+			_, err := Start(f.e, o)
+			_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
+			switch {
+			case tc.refuse:
+				want(t, err, "gate says no")
+				if len(f.host.spawned) != spawned || (terr == nil) != tc.resume {
+					t.Fatalf("refused start spawned %v, task dir %v", f.host.spawned[spawned:], terr)
+				}
+			default:
+				want(t, err, "")
+				if len(f.host.spawned) == spawned {
+					t.Fatalf("accepted start spawned nothing")
+				}
+			}
+			if saw == "" {
+				t.Fatal("the gate never saw a layout")
 			}
 		})
 	}

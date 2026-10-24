@@ -29,6 +29,11 @@ nothing reaches the remote or your session unless you act.
    harness runs yours, the agent running munsu, unless `config.yaml` sets the role's
    (`munsu config edit`); `--harness` names another.
    Run with `--dry-run` first when unsure; it validates and starts nothing.
+   A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
+   wait by default: it blocks until the task's first message lands, then prints and acks it,
+   and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
+   `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
+   `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`.
    ```sh
 {{ex "munsu start"}}
    ```
@@ -40,7 +45,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again. Between steps, `munsu inbox` reads what waits. Reading acks.
+   limit and run it again; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}

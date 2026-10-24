@@ -13,6 +13,9 @@
     munsu start fix.login --project app -m "fix it" --harness pi
     # validate only
     munsu start fix.login --project app -m "fix it" --dry-run
+    # start a council without waiting, then wait on every task's inbox
+    munsu start sc1 --project app --layout scout -m "which way?" --wait=false
+    munsu inbox --wait
 
   FLAGS
     --brief       Read the task text from a file
@@ -24,4 +27,7 @@
     --layout      Layout name
     -m --message  The task text
     --project     Project name from config.yaml
+    --timeout     With a wait, give up after this long and exit 3 (5m0s)
+    --wait        Wait for the task's first message, then print and ack it;
+                  default: on for a council layout, --wait=false opts out
 
