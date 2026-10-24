@@ -1209,7 +1209,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); in a seat, request a child |
+| `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included, and, unless `--dry-run`, the next step `munsu inbox <id> --wait --timeout 5m` (words: §12, the start next-step record); in a seat, request a child |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
@@ -1449,6 +1449,10 @@ Core:
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Chỉ chặn khi thiếu --wait (Recommended)"`
   (the inbox timeout record): `munsu inbox` refuses `--timeout` without `--wait`, and
   `--wait --timeout 0` reads once and exits 3 when nothing waits (§6 Doorbell and ack).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-24: "Oki tìm hiểu rồi upgrade đi"`
+  (the start next-step record): `start` prints the task's seats, a council's first readers
+  included, and, once it starts or resumes a task, the next step `munsu inbox <id> --wait
+  --timeout 5m`, since the lead pane is never rung (§6, §10 `start`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
   (the done line record): the dashboard folds a task whose seats are all dead and whose
   latest round has an outcome into one dim line with the stop key on it; nothing is stopped
