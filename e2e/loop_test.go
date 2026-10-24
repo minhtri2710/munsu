@@ -31,11 +31,15 @@ func TestLocalLoop(t *testing.T) {
 			`reviewer: [ "$(cat hello.txt)" = hello ] && munsu done PASS -m "hello.txt says hello" || munsu done FAIL -m "hello.txt is wrong"`,
 		}, "\n"))
 		var started struct {
-			Seats []string
-			Next  string
+			Seats    []string
+			Next     string
+			Messages *json.RawMessage
 		}
 		if err := json.Unmarshal([]byte(out), &started); err != nil || !slices.Equal(started.Seats, []string{"soldier-1"}) || started.Next != "munsu inbox loop1 --wait --timeout 5m" {
 			t.Fatalf("start printed %s (%v)", out, err)
+		}
+		if started.Messages != nil {
+			t.Fatalf("a solo start waited: %s", out)
 		}
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
 		const branch = "munsu/loop1-soldier-1"

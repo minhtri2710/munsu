@@ -118,18 +118,27 @@ func (a *app) startCmd() *cobra.Command {
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
 			}
-			if o.DryRun || !startWaits(c, wait, t.Layout) {
-				if !o.DryRun {
+			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
+				switch {
+				case o.DryRun:
+				case t.Parent != "":
+					res["result_to"] = t.Parent
+				default:
 					res["next"] = next
 				}
 				a.emit(res, func(w io.Writer) {
 					line(w)
-					if !o.DryRun {
+					switch {
+					case o.DryRun:
+					case t.Parent != "":
+						fmt.Fprintf(w, "%s\n", ui.Dim("results land in the inbox of "+plugin.Strip(t.Parent)+", not yours; there is nothing here to wait on"))
+					default:
 						nextLine(w)
 					}
 				})
 				return nil
 			}
+			notice, _, _, ok := t.CouncilNotice(a.e)
 			if a.tty {
 				a.emit(res, line)
 			}
@@ -141,7 +150,6 @@ func (a *app) startCmd() *cobra.Command {
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
-			notice, _, _, ok := t.CouncilNotice(a.e)
 			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice })
 			res["messages"] = msgs
 			if !concluded {
@@ -150,6 +158,7 @@ func (a *app) startCmd() *cobra.Command {
 			a.emit(res, func(w io.Writer) {
 				switch {
 				case timedOut:
+					nextLine(w)
 				case concluded:
 					a.inboxView(w, msgs)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))

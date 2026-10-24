@@ -1,11 +1,14 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -14,23 +17,23 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// waiters adds sc1, a scout whose round passed, and so1, a solo task whose only seat is retired,
-// so that a resume spawns nothing. Each lead inbox holds one message: sc1 the council notice,
-// so1 a plain one.
+// waiters adds sc1, a scout whose round passed, pc1, the same scout as a child of boss/captain,
+// and so1, a solo task whose only seat is retired, so that a resume spawns nothing. Each lead
+// inbox holds one message: sc1 and pc1 the council notice, so1 a plain one.
 func (r *rig) waiters(t *testing.T) {
 	t.Helper()
 	r.fixture(t)
 	sha := strings.Repeat("a", 40)
-	for _, c := range []struct{ id, layout, msg string }{{"sc1", "scout", "council_sc1_1"}, {"so1", "solo", "m1"}} {
+	for _, c := range []struct{ id, layout, msg, parent string }{{"sc1", "scout", "council_sc1_1", ""}, {"pc1", "scout", "council_pc1_1", "boss/captain"}, {"so1", "solo", "m1", ""}} {
 		l, err := layout.Load(c.layout, "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		d := filepath.Join(r.home, ".munsu", "tasks", c.id)
-		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Parent: c.parent})
 		write(t, filepath.Join(d, "layout.yaml"), l)
 		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), []byte("from: munsu\n\nhello from "+c.id+"\n"))
-		if c.id == "sc1" {
+		if c.layout == "scout" {
 			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
 		} else {
 			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: true, Wrap: plugin.Wrap{Level: "off"}})
@@ -58,6 +61,7 @@ func TestStartWait(t *testing.T) {
 		code     int
 		msgs     int
 		next     bool
+		resultTo string
 		ackName  string
 		err      string
 	}{
@@ -66,6 +70,8 @@ func TestStartWait(t *testing.T) {
 		{name: "solo does not wait", id: "so1", next: true},
 		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
+		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
+		{name: "a parented council does not wait when asked", id: "pc1", args: []string{"--wait"}, resultTo: "boss/captain"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
@@ -94,6 +100,7 @@ func TestStartWait(t *testing.T) {
 			}
 			var res struct {
 				Task, Layout, State, Next string
+				ResultTo                  string `json:"result_to"`
 				Seats                     []string
 				Messages                  *[]task.Message
 			}
@@ -101,13 +108,13 @@ func TestStartWait(t *testing.T) {
 				t.Fatalf("stdout %q: %v", r.out.String(), err)
 			}
 			waited := tc.msgs > 0 || tc.empty
-			if res.Task != tc.id || res.State != "resumed" || res.Seats == nil || (res.Next != "") != tc.next || (res.Messages != nil) != waited || (waited && len(*res.Messages) != tc.msgs) {
+			if res.Task != tc.id || res.State != "resumed" || res.Seats == nil || (res.Next != "") != tc.next || res.ResultTo != tc.resultTo || (res.Messages != nil) != waited || (waited && len(*res.Messages) != tc.msgs) {
 				t.Fatalf("result %s", r.out.String())
 			}
 			if tc.ackName != "" && !r.acked(tc.id, tc.ackName) {
 				t.Fatalf("%s not acked", tc.ackName)
 			}
-			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1")) {
+			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_1")) {
 				t.Fatal("start acked a message it was not meant to read")
 			}
 		})
@@ -115,25 +122,37 @@ func TestStartWait(t *testing.T) {
 }
 
 // TestStartWaitText: text mode prints the start line before the panels, then says the council
-// concluded when the notice was read, else keeps the next step.
+// concluded when the notice was read, else keeps the next step, a timeout included. A parented
+// task names where its result goes and waits on nothing.
 func TestStartWaitText(t *testing.T) {
+	inboxPoll = 5 * time.Millisecond
+	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name, id string
+		args     []string
+		empty    bool // the council notice is removed, so nothing waits
+		code     int
 		wants    []string
 		nots     []string
+		err      string
 	}{
-		{"council notice read", "sc1", []string{"sc1 resumed", "from munsu", "council_sc1_1", "the council concluded; munsu stops sc1 now"}, []string{"munsu inbox sc1 --wait"}},
-		{"another message keeps next", "so1", []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, []string{"concluded"}},
+		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "council_sc1_1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
+		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
+		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
+			wants: []string{"sc1 resumed", "munsu inbox sc1 --wait --timeout 5m"}, nots: []string{"concluded"}, err: "no message arrived within 60ms"},
+		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.waiters(t)
-			args := []string{"start", tc.id}
-			if tc.id == "so1" {
-				args = append(args, "--wait")
+			if tc.empty {
+				os.Remove(filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_1"))
 			}
-			if code := r.run(args...); code != 0 {
-				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			if code := r.run(append([]string{"start", tc.id}, tc.args...)...); code != tc.code {
+				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())
+			}
+			if !strings.Contains(r.err.String(), tc.err) {
+				t.Fatalf("stderr %q lacks %q", r.err.String(), tc.err)
 			}
 			out, last := r.out.String(), -1
 			for _, w := range tc.wants {
@@ -149,6 +168,43 @@ func TestStartWaitText(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// startSignal reports the write of the start line, which comes after the notice name is fixed
+// and before the wait begins.
+type startSignal struct {
+	w    io.Writer
+	once sync.Once
+	fn   func()
+}
+
+func (s *startSignal) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte("resumed")) {
+		s.once.Do(s.fn)
+	}
+	return s.w.Write(p)
+}
+
+// TestStartWaitNoticeSurvivesStop: the watcher stops a council once its notice is read, so the
+// task's round can be gone when the wait ends; start still says the council concluded.
+func TestStartWaitNoticeSurvivesStop(t *testing.T) {
+	inboxPoll = 5 * time.Millisecond
+	t.Cleanup(func() { inboxPoll = time.Second })
+	r := newRig(t, true)
+	r.waiters(t)
+	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+	notice := filepath.Join(d, "seats", "lead", "inbox", "council_sc1_1")
+	os.Remove(notice)
+	r.a.out = &startSignal{w: &r.out, fn: func() {
+		os.Remove(filepath.Join(d, "round"))
+		write(t, notice, []byte("from: munsu\n\nthe council is done\n"))
+	}}
+	if code := r.run("start", "sc1"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if out := r.out.String(); !strings.Contains(out, "the council concluded; munsu stops sc1 now") || strings.Contains(out, "munsu inbox sc1 --wait") {
+		t.Fatalf("output after the round vanished:\n%s", out)
 	}
 }
 

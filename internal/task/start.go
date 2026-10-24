@@ -58,17 +58,14 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		if o.Harness != "" || o.Layout != "" {
 			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
 		}
+		if !o.DryRun {
+			return resume(e, o.ID, o.Gate)
+		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
 			err = o.Gate(t.Layout)
 		}
-		if err != nil {
-			return nil, err
-		}
-		if o.DryRun {
-			return t, nil
-		}
-		return resume(e, o.ID)
+		return t, err
 	}
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
@@ -266,15 +263,18 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock; a standing task then resumes its children
-// depth-first, taking their flocks after its own.
-func resume(e Env, id string) (*Task, error) {
+// resume is §5 Recovery 1-5 under the task flock, after gate, if any, accepts its layout; a
+// standing task then resumes its children depth-first, taking their flocks after its own.
+func resume(e Env, id string, gate func(*layout.Layout) error) (*Task, error) {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
 		return nil, err
 	}
 	defer lk.Unlock()
 	t, err := Load(e, id)
+	if err == nil && gate != nil {
+		err = gate(t.Layout)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -299,7 +299,7 @@ func resume(e Env, id string) (*Task, error) {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
 		for _, k := range kids {
-			_, err := resume(e, k.ID)
+			_, err := resume(e, k.ID, nil)
 			errs = append(errs, err)
 		}
 	}
@@ -315,7 +315,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		return resume(e, o.ID)
+		return resume(e, o.ID, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)

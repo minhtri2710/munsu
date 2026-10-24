@@ -1436,7 +1436,12 @@ func TestStartGate(t *testing.T) {
 			}
 			spawned := len(f.host.spawned)
 			var saw string
+			locked := false
 			o := StartOpts{ID: "t1", Project: f.project, Gate: func(l *layout.Layout) error {
+				if fd, err := syscall.Open(f.e.Home.Path("tasks", "t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
+					locked = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
+					syscall.Close(fd)
+				}
 				if saw = l.Name; tc.refuse {
 					return errors.New("gate says no")
 				}
@@ -1461,6 +1466,9 @@ func TestStartGate(t *testing.T) {
 			}
 			if saw == "" {
 				t.Fatal("the gate never saw a layout")
+			}
+			if locked != tc.resume {
+				t.Fatalf("gate ran with the task flock held = %v, want %v", locked, tc.resume)
 			}
 		})
 	}

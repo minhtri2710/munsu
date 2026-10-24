@@ -87,8 +87,19 @@ func (h *simHost) Kill(tag string, id pane.Ident) error {
 	return h.fakeHost.Kill(tag, id)
 }
 
-// run plays every verify seat through its files until stop. It sets sawTasks when any
-// task dir appears in tasks/, where the watcher, ls and stop look.
+// start plays every verify seat through its files until end, which waits out the step in
+// flight so none writes into a tree after the test returns. sawTasks is set when any task
+// dir appears in tasks/, where the watcher, ls and stop look.
+func (m sim) start(e Env, h *simHost) (sawTasks *atomic.Bool, end func()) {
+	sawTasks = new(atomic.Bool)
+	stop, done := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		m.run(e, h, stop, sawTasks)
+	}()
+	return sawTasks, func() { close(stop); <-done }
+}
+
 func (m sim) run(e Env, h *simHost, stop <-chan struct{}, sawTasks *atomic.Bool) {
 	for {
 		select {
@@ -206,13 +217,11 @@ func TestVerify(t *testing.T) {
 			f.host.screen, f.host.exits = tc.screen, tc.exits
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
-			stop := make(chan struct{})
-			var sawTasks atomic.Bool
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
-			go tc.sim.run(f.e, h, stop, &sawTasks)
+			sawTasks, end := tc.sim.start(f.e, h)
 			ps, err := Verify(f.e, "p", tc.flag, "fake")
-			close(stop)
+			end()
 			want(t, err, tc.errWords)
 			if _, err := os.Lstat(ran); (tc.want == "") != os.IsNotExist(err) {
 				t.Fatalf("version_cmd ran: %v, want %v", err == nil, tc.want != "")
@@ -312,11 +321,9 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 // spawned in.
 func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
 	h := verifyHost(t, f, worktree)
-	stop := make(chan struct{})
-	var sawTasks atomic.Bool
-	go allSteps.run(f.e, h, stop, &sawTasks)
+	_, end := allSteps.start(f.e, h)
 	ps, err := Verify(f.e, "p", "", "fake")
-	close(stop)
+	end()
 	for _, p := range ps {
 		if !p.OK() {
 			t.Fatalf("%s failed: %+v", p.Seat, p.Checks)
