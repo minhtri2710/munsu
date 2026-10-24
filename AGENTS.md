@@ -24,5 +24,7 @@ CI runs the last three on ubuntu and macos, with tmux installed.
   `charm.land/lipgloss/v2`, `charm.land/huh/v2`, `charm.land/bubbletea/v2`,
   `charm.land/bubbles/v2`, `golang.org/x/term`, `go.yaml.in/yaml/v3`.
 - **Comments.** Only where the code cannot say it.
+- **Pty captures.** Capture munsu screens only through `scripts/pty-capture.sh`; it refuses
+  to run munsu against the real HOME or with `HERDR_*` set.
 - **No compat.** Pre-release: no shims, aliases, fallbacks or dual paths. Change the
   interface and update every caller.

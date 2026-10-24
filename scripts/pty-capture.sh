@@ -1,0 +1,248 @@
+#!/bin/sh
+# Capture a munsu screen under a real pty on a private tmux server.
+# Exit 0 captured, 1 refused, 2 usage error, timeout, or tmux failure.
+set -u
+
+USAGE='usage: pty-capture.sh -b BINARY -H FIXTURE_HOME -s COLSxROWS -o OUTDIR [-t SECONDS] STEP... [-- ARGS...]
+
+  -b BINARY        absolute path of the munsu binary under test
+  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home
+  -s COLSxROWS     pane size, e.g. 100x30
+  -o OUTDIR        existing directory that receives the captures
+  -t SECONDS       deadline for each -w step and for settling (default 10)
+  ARGS             passed to the binary; put them after --
+
+Steps run in the order given, and the first one must be -w:
+  -w TEXT          wait until TEXT is on the screen
+  -k KEYS          send tmux key names, space separated, e.g. "j Enter"
+  -c NAME          capture now to OUTDIR/NAME.raw (capture-pane -e -p) and NAME.txt (-p)
+A capture named "final" is always taken last.'
+
+NL='
+'
+ROOT=
+SOCK=
+TMP=
+TMUX_BIN=
+TPATH=
+ESC=$(printf '\033')
+
+usage() { printf '%s\n' "$USAGE" >&2; exit 2; }
+die() { printf 'pty-capture: %s\n' "$*" >&2; exit 2; }
+refuse() { printf 'pty-capture: refused: %s\n' "$*" >&2; exit 1; }
+
+tm() {
+	env -i HOME="$ROOT/home" PATH="$TPATH" TERM=xterm-256color COLORTERM=truecolor \
+		TMUX_TMPDIR="$ROOT/tmux" "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@" </dev/null
+}
+
+# near_real_home DIR: DIR is the real home, holds it, or is inside it.
+near_real_home() {
+	d=${1%/}
+	case $REAL_HOME/ in "$d"/*) return 0 ;; esac
+	case $d/ in "$REAL_HOME"/*) return 0 ;; esac
+	return 1
+}
+
+# The ownership proof for a stray process is this run's unique root in its environment.
+# macOS hides the environment of Apple binaries (SIP), so there it finds the others, such as
+# munsu and tmux; /proc shows every process on Linux.
+if [ -r /proc/self/environ ]; then
+	env_pids() {
+		grep -lFxz -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux" /proc/[0-9]*/environ 2>/dev/null |
+			sed 's|^/proc/\([0-9]*\)/environ$|\1|'
+	}
+	env_match() {
+		tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null |
+			grep -Fxq -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux"
+	}
+else
+	env_pids() {
+		ps -E -ww -A -o pid=,command= | while read -r pid rest; do
+			case " $rest " in
+			*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) echo "$pid" ;;
+			esac
+		done
+	}
+	env_match() {
+		case " $(ps -E -ww -p "$1" -o command= 2>/dev/null) " in
+		*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) return 0 ;;
+		esac
+		return 1
+	}
+fi
+
+reap() {
+	i=0
+	while [ "$i" -lt 5 ]; do
+		pids=$(env_pids | grep -vx "$$")
+		[ -n "$pids" ] || return 0
+		for p in $pids; do
+			env_match "$p" && kill -KILL "$p" 2>/dev/null
+		done
+		sleep 0.2
+		i=$((i + 1))
+	done
+}
+
+cleanup() {
+	rc=$?
+	trap '' INT TERM HUP
+	case $ROOT in
+	"$TMP"/pty-capture.??????)
+		if [ -d "$ROOT" ] && [ ! -L "$ROOT" ] && [ "$(cat "$ROOT/.owner" 2>/dev/null)" = "$$" ]; then
+			reap
+			rm -rf "$ROOT"
+		fi
+		;;
+	esac
+	exit "$rc"
+}
+
+now() { date +%s; }
+screen() { tm capture-pane -p -t cap; }
+pane_dead() { [ "$(tm display-message -p -t cap '#{pane_dead}')" = 1 ]; }
+
+check_refused() {
+	[ -s "$ROOT/refused" ] || return 0
+	cp "$ROOT/refused" "$OUT/final.txt"
+	cp "$ROOT/refused" "$OUT/final.raw"
+	cat "$ROOT/refused" >&2
+	exit 1
+}
+
+settle() {
+	end=$(( $(now) + TIMEOUT ))
+	prev=$(screen)
+	while [ "$(now)" -le "$end" ]; do
+		sleep 0.2
+		cur=$(screen)
+		[ "$cur" = "$prev" ] && return 0
+		prev=$cur
+	done
+}
+
+capture() {
+	settle
+	tm capture-pane -e -p -t cap > "$OUT/$1.raw" || die "capture-pane failed"
+	tm capture-pane -p -t cap > "$OUT/$1.txt" || die "capture-pane failed"
+	n=$(grep -o "$ESC\[[34]8;2;" "$OUT/$1.raw" | wc -l | tr -d ' ')
+	printf 'pty-capture: %s: %s truecolor escapes\n' "$1" "$n"
+}
+
+fail() {
+	capture final
+	die "$1"
+}
+
+wait_for() {
+	end=$(( $(now) + TIMEOUT ))
+	while [ "$(now)" -le "$end" ]; do
+		check_refused
+		dead=0
+		pane_dead && dead=1
+		screen | grep -F -q -- "$1" && return 0
+		if [ "$dead" = 1 ]; then
+			check_refused
+			fail "pane exited before: $1"
+		fi
+		sleep 0.1
+	done
+	fail "timed out after ${TIMEOUT}s waiting for: $1"
+}
+
+BIN= FIXTURE= SIZE= OUT= TIMEOUT=10 STEPS=
+while getopts b:H:s:o:t:w:k:c: opt; do
+	case $opt in
+	b) BIN=$OPTARG ;;
+	H) FIXTURE=$OPTARG ;;
+	s) SIZE=$OPTARG ;;
+	o) OUT=$OPTARG ;;
+	t) TIMEOUT=$OPTARG ;;
+	c)
+		case $OPTARG in '' | *[!A-Za-z0-9._-]*) usage ;; esac
+		STEPS="$STEPS$opt$OPTARG$NL"
+		;;
+	w | k)
+		case $OPTARG in *"$NL"*) usage ;; esac
+		STEPS="$STEPS$opt$OPTARG$NL"
+		;;
+	*) usage ;;
+	esac
+done
+shift $((OPTIND - 1))
+
+[ -n "$BIN" ] && [ -n "$FIXTURE" ] && [ -n "$SIZE" ] && [ -n "$OUT" ] || usage
+case $TIMEOUT in '' | *[!0-9]*) usage ;; esac
+[ "$TIMEOUT" -gt 0 ] || usage
+case $SIZE in *x*x*) usage ;; esac
+COLS=${SIZE%x*}
+ROWS=${SIZE#*x}
+case $COLS in '' | *[!0-9]*) usage ;; esac
+case $ROWS in '' | *[!0-9]*) usage ;; esac
+case $STEPS in w*) ;; *) usage ;; esac
+
+case $BIN in /*) ;; *) refuse "binary is not an absolute path: $BIN" ;; esac
+{ [ -f "$BIN" ] && [ -x "$BIN" ]; } || refuse "binary is not an executable file: $BIN"
+[ -d "$OUT" ] || refuse "output dir is missing: $OUT"
+[ -d "$FIXTURE" ] || refuse "fixture home is not a directory: $FIXTURE"
+
+REAL_RAW=$(eval echo ~"$(id -un)")
+case $REAL_RAW in /*) ;; *) refuse "cannot determine the real home" ;; esac
+REAL_HOME=$(cd "$REAL_RAW" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
+FIX=$(cd "$FIXTURE" && pwd -P) || refuse "fixture home is not readable: $FIXTURE"
+near_real_home "$FIX" && refuse "fixture home is, contains, or is inside the real home: $FIX"
+link=$(find "$FIX" -type l -print | sed -n 1p)
+[ -z "$link" ] || refuse "fixture home holds a symlink: $link"
+named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
+[ -z "$named" ] || refuse "fixture home names the real home: $named"
+OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
+
+TMUX_BIN=$(command -v tmux) || die "tmux not found"
+case $TMUX_BIN in /*) ;; *) die "tmux is not an absolute path: $TMUX_BIN" ;; esac
+
+TMP=${TMPDIR:-/tmp}
+TMP=${TMP%/}
+TMPP=$(cd "${TMP:-/}" 2>/dev/null && pwd -P) && near_real_home "$TMPP" &&
+	refuse "TMPDIR is, contains, or is inside the real home: $TMPP"
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+ROOT=$(mktemp -d "$TMP/pty-capture.XXXXXX") || die "mktemp failed"
+printf '%s\n' "$$" > "$ROOT/.owner"
+printf 'pty-capture: root %s\n' "$ROOT"
+mkdir "$ROOT/home" "$ROOT/tmux" "$ROOT/bin" "$ROOT/libexec" || die "cannot create $ROOT/home"
+ln -s "$TMUX_BIN" "$ROOT/libexec/tmux" || die "cannot link tmux"
+cp "$(dirname "$0")/pty-tmux.sh" "$ROOT/bin/tmux" || die "cannot copy pty-tmux.sh"
+chmod 755 "$ROOT/bin/tmux"
+TPATH=$ROOT/bin:/bin:/usr/bin
+cp -R "$FIX/." "$ROOT/home/" || die "cannot copy the fixture home"
+cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
+SOCK=$ROOT/tmux/sock
+
+tm new-session -d -s sentinel -x 80 -y 24 cat || die "cannot start tmux"
+tm set-option -gw remain-on-exit on && tm set-option -gw remain-on-exit-format "" || die "tmux 3.3 or newer is required"
+tm new-session -d -s cap -c "$ROOT/home" -x "$COLS" -y "$ROWS" \
+	env -i HOME="$ROOT/home" PATH="$TPATH" TERM=xterm-256color COLORTERM=truecolor \
+	TMUX_TMPDIR="$ROOT/tmux" /bin/sh "$ROOT/guard.sh" "$ROOT" "$BIN" "$@" || die "cannot start the capture pane"
+
+while IFS= read -r step; do
+	[ -n "$step" ] || continue
+	check_refused
+	arg=${step#?}
+	case $step in
+	w*) wait_for "$arg" ;;
+	k*)
+		set -f
+		# shellcheck disable=SC2086
+		tm send-keys -t cap -- $arg || fail "send-keys failed: $arg"
+		set +f
+		;;
+	c*) capture "$arg" ;;
+	esac
+done <<EOF
+$STEPS
+EOF
+check_refused
+capture final
