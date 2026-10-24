@@ -203,8 +203,14 @@ case $TMUX_BIN in /*) ;; *) die "tmux is not an absolute path: $TMUX_BIN" ;; esa
 
 TMP=${TMPDIR:-/tmp}
 TMP=${TMP%/}
-TMPP=$(cd "${TMP:-/}" 2>/dev/null && pwd -P) && near_real_home "$TMPP" &&
-	refuse "TMPDIR is, contains, or is inside the real home: $TMPP"
+if TMPP=$(cd "${TMP:-/}" 2>/dev/null && pwd -P); then
+	near_real_home "$TMPP" && refuse "TMPDIR is, contains, or is inside the real home: $TMPP"
+	# tmux resolves TMUX_TMPDIR, and a socket path holds at most 103 bytes on macOS.
+	probe=$TMPP/pty-capture.XXXXXX/tmux/tmux-$(id -u)/default
+	n=$(printf '%s' "$probe" | wc -c | tr -d ' ')
+	[ "$n" -le 103 ] ||
+		refuse "TMPDIR is too long for tmux sockets: $probe is $n bytes, over 103; set TMPDIR to a short dir such as /tmp"
+fi
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM

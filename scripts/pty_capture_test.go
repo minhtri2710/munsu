@@ -61,7 +61,7 @@ type row struct {
 	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, names-real, names-temp, unreadable
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
-	tmpdir  string // "" for the default, real for the real home, tmp for /tmp
+	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
 	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label-munsu for a plain -L label
 	detach  bool
 	hup     bool // send SIGHUP once the detached processes are up
@@ -104,7 +104,9 @@ var rows = []row{
 	{name: "output dir unreadable", mode: "script", outdir: "unreadable", refused: "output dir is not readable"},
 	{name: "output dir readable", mode: "script", outdir: "ok"},
 	{name: "TMPDIR is the real home", mode: "script", tmpdir: "real", refused: "TMPDIR is, contains, or is inside the real home"},
-	{name: "TMPDIR is the default", mode: "script"},
+	{name: "TMPDIR is a short dir", mode: "script"},
+	{name: "TMPDIR too long for tmux sockets", mode: "script", tmpdir: "long", refused: "TMPDIR is too long for tmux sockets"},
+	{name: "TMPDIR at the tmux socket limit", mode: "script", tmpdir: "limit"},
 	{name: "fixture socket outside the root", mode: "script", sock: "decoy", refused: "tmux socket outside the root", ranFake: true},
 	{name: "fixture socket under the root", mode: "script", sock: "root"},
 	{name: "-L label reaches a server outside the root", mode: "script", sock: "decoy-label", tmpdir: "tmp", refused: "tmux socket label holds a slash", ranFake: true},
@@ -370,6 +372,25 @@ func TestPtyCapture(t *testing.T) {
 	}
 }
 
+// shortTmp is a dir under /tmp, so no row depends on the caller's TMPDIR. With size set, the
+// resolved tmux-<uid>/default socket path pty-capture.sh checks is size bytes long.
+func shortTmp(t *testing.T, size int) string {
+	base, err := os.MkdirTemp("/tmp", "pc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(base) })
+	if size == 0 {
+		return base
+	}
+	resolved, err := filepath.EvalSymlinks(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tail := "/pty-capture.XXXXXX/tmux/tmux-" + strconv.Itoa(os.Getuid()) + "/default"
+	return mkdir(t, filepath.Join(base, strings.Repeat("d", size-len(resolved)-1-len(tail))))
+}
+
 func runScript(t *testing.T, r row, real string) (res result) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -423,11 +444,15 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		cmd.Env = append(cmd.Env, "TMPDIR=/tmp")
 	case r.tmpdir == "real":
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Dir(real))
+	case r.tmpdir == "limit":
+		cmd.Env = append(cmd.Env, "TMPDIR="+shortTmp(t, 103))
+	case r.tmpdir == "long":
+		cmd.Env = append(cmd.Env, "TMPDIR="+shortTmp(t, 104))
 	case r.refused != "" && !r.ranFake:
 		// A pre-flight that stops refusing dies at mktemp, before it can copy anything.
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(t.TempDir(), "absent"))
 	default:
-		cmd.Env = append(cmd.Env, "TMPDIR="+os.TempDir())
+		cmd.Env = append(cmd.Env, "TMPDIR="+shortTmp(t, 0))
 	}
 	if r.hup {
 		res.stdout, res.stderr, res.code = runHup(t, cmd, marker)
