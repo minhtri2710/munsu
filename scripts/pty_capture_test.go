@@ -301,14 +301,15 @@ func envWithout(prefixes ...string) []string {
 }
 
 // decoy starts a tmux server outside any root, as a fixture copied from a real ~/.munsu would
-// point at, and returns its socket.
-func decoy(t *testing.T, parent string) string {
+// point at, and returns its socket. It lives under /tmp, so its socket path never depends on the
+// caller's TMPDIR.
+func decoy(t *testing.T) string {
 	t.Helper()
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatalf("tmux is required: %v", err)
 	}
-	dir, err := os.MkdirTemp(parent, "d")
+	dir, err := os.MkdirTemp("/tmp", "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -418,12 +419,12 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	case "root-env":
 		sock = "env:@root"
 	case "decoy":
-		sock = decoy(t, "")
+		sock = decoy(t)
 	case "decoy-env":
-		sock = "env:" + decoy(t, "")
+		sock = "env:" + decoy(t)
 	case "decoy-label":
 		// From /tmp/pty-capture.X/tmux/tmux-UID, four levels up is /.
-		sock = "label:../../../../" + strings.TrimPrefix(decoy(t, "/tmp"), "/")
+		sock = "label:../../../../" + strings.TrimPrefix(decoy(t), "/")
 	case "label-munsu":
 		sock = "label:munsu"
 	}
