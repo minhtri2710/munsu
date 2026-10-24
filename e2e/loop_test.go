@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -25,10 +26,17 @@ func read(p string) string {
 // reaches the lead, and stop holds unmerged work until its branch is merged into main.
 func TestLocalLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
-		r.must("start", "loop1", "-m", strings.Join([]string{
+		out := r.must("start", "loop1", "-m", strings.Join([]string{
 			"soldier: printf 'hello\\n' > hello.txt && git add hello.txt && git commit -qm hello && munsu done -m hello",
 			`reviewer: [ "$(cat hello.txt)" = hello ] && munsu done PASS -m "hello.txt says hello" || munsu done FAIL -m "hello.txt is wrong"`,
 		}, "\n"))
+		var started struct {
+			Seats []string
+			Next  string
+		}
+		if err := json.Unmarshal([]byte(out), &started); err != nil || !slices.Equal(started.Seats, []string{"soldier-1"}) || started.Next != "munsu inbox loop1 --wait --timeout 5m" {
+			t.Fatalf("start printed %s (%v)", out, err)
+		}
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
 		const branch = "munsu/loop1-soldier-1"
 		o, sha := r.outcome("loop1", 1)

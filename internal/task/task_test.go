@@ -1226,6 +1226,10 @@ func TestCouncilStart(t *testing.T) {
 			p := f.e.Config.Projects["p"]
 			p.FenceRoles = tc.roles
 			f.e.Config.Projects["p"] = p
+			var dry []string
+			if d, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
+				dry = d.Spawns()
+			}
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			want(t, err, tc.err)
 			if tc.err != "" {
@@ -1240,6 +1244,9 @@ func TestCouncilStart(t *testing.T) {
 			}
 			if !slices.Equal(f.host.spawned, []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}) {
 				t.Fatalf("spawned %v", f.host.spawned)
+			}
+			if seats := []string{"advisor-1.r1", "advisor-2.r1"}; !slices.Equal(dry, seats) || !slices.Equal(tk.Spawns(), seats) {
+				t.Fatalf("Spawns: dry run %v, started %v; want %v", dry, tk.Spawns(), seats)
 			}
 			if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("advisor tree %+v", s.Tree)

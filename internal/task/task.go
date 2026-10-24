@@ -329,6 +329,16 @@ func (t *Task) seats() []string {
 	return s
 }
 
+// Spawns lists the seats a start of t spawns: the recovery set, plus a council's first readers
+// while it has no round, as convene opens one.
+func (t *Task) Spawns() []string {
+	s := t.seats()
+	if rs, _ := t.Rounds(); len(rs) == 0 && t.Layout.Council != nil {
+		s = append(s, t.Readers(1)...)
+	}
+	return s
+}
+
 // kids lists t's live children; with seat set, only that seat's.
 func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	ts, err := List(e)

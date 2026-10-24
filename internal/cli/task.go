@@ -69,9 +69,18 @@ func (a *app) startCmd() *cobra.Command {
 			if o.DryRun {
 				verb = "valid"
 			}
-			seats := t.Layout.Seats()
-			a.emit(map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}, func(w io.Writer) {
+			seats := t.Spawns()
+			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
+			next := ""
+			if !o.DryRun {
+				next = "munsu inbox " + t.ID + " --wait --timeout 5m"
+				res["next"] = next
+			}
+			a.emit(res, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), strings.Join(seats, ", "))
+				if next != "" {
+					fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
+				}
 			})
 			return nil
 		}}
