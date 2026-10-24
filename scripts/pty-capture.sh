@@ -91,10 +91,7 @@ cleanup() {
 	case $ROOT in
 	"$TMP"/pty-capture.??????)
 		if [ -d "$ROOT" ] && [ ! -L "$ROOT" ] && [ "$(cat "$ROOT/.owner" 2>/dev/null)" = "$$" ]; then
-			find "$ROOT/tmux" -type s > "$ROOT/socks" 2>/dev/null
-			while IFS= read -r SOCK; do
-				tm kill-server >/dev/null 2>&1
-			done < "$ROOT/socks"
+			[ -n "$SOCK" ] && tm kill-server >/dev/null 2>&1
 			reap
 			rm -rf "$ROOT"
 		fi
@@ -191,13 +188,15 @@ case $BIN in /*) ;; *) refuse "binary is not an absolute path: $BIN" ;; esac
 [ -d "$OUT" ] || refuse "output dir is missing: $OUT"
 [ -d "$FIXTURE" ] || refuse "fixture home is not a directory: $FIXTURE"
 
-REAL_HOME=$(eval echo ~"$(id -un)")
-case $REAL_HOME in /*) ;; *) refuse "cannot determine the real home" ;; esac
-REAL_HOME=$(cd "$REAL_HOME" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
+REAL_RAW=$(eval echo ~"$(id -un)")
+case $REAL_RAW in /*) ;; *) refuse "cannot determine the real home" ;; esac
+REAL_HOME=$(cd "$REAL_RAW" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
 FIX=$(cd "$FIXTURE" && pwd -P) || refuse "fixture home is not readable: $FIXTURE"
 near_real_home "$FIX" && refuse "fixture home is, contains, or is inside the real home: $FIX"
 link=$(find "$FIX" -type l -print | sed -n 1p)
 [ -z "$link" ] || refuse "fixture home holds a symlink: $link"
+named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
+[ -z "$named" ] || refuse "fixture home names the real home: $named"
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
 
 TMUX_BIN=$(command -v tmux) || die "tmux not found"
@@ -205,7 +204,7 @@ case $TMUX_BIN in /*) ;; *) die "tmux is not an absolute path: $TMUX_BIN" ;; esa
 
 TMP=${TMPDIR:-/tmp}
 TMP=${TMP%/}
-TMPP=$(cd "$TMP" 2>/dev/null && pwd -P) && near_real_home "$TMPP" &&
+TMPP=$(cd "${TMP:-/}" 2>/dev/null && pwd -P) && near_real_home "$TMPP" &&
 	refuse "TMPDIR is, contains, or is inside the real home: $TMPP"
 trap cleanup EXIT
 trap 'exit 130' INT
