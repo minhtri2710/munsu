@@ -221,7 +221,7 @@ cp -R "$FIX/." "$ROOT/home/" || die "cannot copy the fixture home"
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock
 
-tm new-session -d -s sentinel -x 80 -y 24 cat || die "cannot start tmux"
+tm new-session -d -s sentinel -x 80 -y 24 cat -u || die "cannot start tmux"
 tm set-option -gw remain-on-exit on && tm set-option -gw remain-on-exit-format "" || die "tmux 3.3 or newer is required"
 tm new-session -d -s cap -c "$ROOT/home" -x "$COLS" -y "$ROWS" \
 	env -i HOME="$ROOT/home" PATH="$TPATH" TERM=xterm-256color COLORTERM=truecolor \

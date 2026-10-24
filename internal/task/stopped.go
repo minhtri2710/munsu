@@ -76,14 +76,18 @@ func Stopped(e Env, id string) (*Record, error) {
 
 // CouncilNotice names t's council notice and the dirs it sits in and the lead acks it in: the
 // lead's, or the parent seat's for a child task. ok is false for a task that is not a council
-// or has no round yet.
+// or has no round yet, or whose parent is not a task and seat name.
 func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 	rs, _ := t.Rounds()
 	if t.Layout.Council == nil || len(rs) == 0 {
 		return "", "", "", false
 	}
 	name, inbox, ack = fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
-	if pid, ps, ok := strings.Cut(t.Parent, "/"); ok {
+	if t.Parent != "" {
+		pid, ps, ok := t.ParentSeat()
+		if !ok {
+			return "", "", "", false
+		}
 		inbox, ack = e.Home.Path("tasks", pid, "seats", ps, "inbox"), e.Home.Path("tasks", pid, "seats", ps, "rw", "ack")
 		if ps == "lead" {
 			ack = e.Home.Path("tasks", pid, "seats", ps, "ack")

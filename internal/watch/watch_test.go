@@ -1087,6 +1087,60 @@ func TestChildHeld(t *testing.T) {
 	}
 }
 
+// TestLeadBoxParent: a child's notice goes to the parent seat's inbox; a parent that is not a
+// task and seat name has no lead box, so nothing is written and the root lead is not found.
+func TestLeadBoxParent(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent, inbox string
+	}{
+		{"a parent seat", "boss/captain-1", "boss/seats/captain-1/inbox"},
+		{"a parent seat that climbs out of its dir", "boss/../../x", ""},
+		{"a parent id that climbs out of tasks", "../../x/lead", ""},
+		{"a parent with no seat", "boss", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			kid := f.load("kid")
+			kid.Parent = tc.parent
+			store.WriteYAML(f.path("kid", "task.yaml"), kid)
+			files := func() []string {
+				var fs []string
+				filepath.WalkDir(f.e.Home.Root, func(p string, d os.DirEntry, _ error) error {
+					fs = append(fs, p)
+					return nil
+				})
+				return fs
+			}
+			before := files()
+			f.w.toLead(kid, key("exit", "kid", "soldier-1", 1), "x")
+			_, rootErr := f.w.rootLead(kid)
+			if tc.inbox != "" {
+				if got := f.read(filepath.FromSlash(tc.inbox), key("exit", "kid", "soldier-1", 1)); got == "" || rootErr != nil {
+					t.Fatalf("parent %q: delivered %q, rootLead %v", tc.parent, got, rootErr)
+				}
+				return
+			}
+			if after := files(); !slices.Equal(before, after) || rootErr == nil {
+				t.Fatalf("parent %q: files changed %v -> %v, rootLead %v", tc.parent, before, after, rootErr)
+			}
+			text := fmt.Sprintf("task kid: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop kid", tc.parent)
+			if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice exit_kid_soldier-1_1: no lead gets it: "+text) {
+				t.Fatalf("parent %q: logs %q, want %q", tc.parent, f.logs, text)
+			}
+			if _, err := f.w.leadBox(kid); err == nil || err.Error() != text {
+				t.Fatalf("leadBox error %v, want %q", err, text)
+			}
+			if _, err := f.w.rootLead(kid); err == nil || err.Error() != text {
+				t.Fatalf("rootLead error %v, want %q", err, text)
+			}
+			if _, why := f.w.check(kid, "soldier-1", "kid/lead"); why != text {
+				t.Fatalf("route refusal %q, want %q", why, text)
+			}
+		})
+	}
+}
+
 // TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
 // ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
 // escalates its mail at once (§6).

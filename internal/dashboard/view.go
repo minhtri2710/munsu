@@ -643,6 +643,25 @@ func (m *model) footer() string {
 	return strings.Join(lines[:min(len(lines), max(m.h-1, 1))], "\n")
 }
 
+// packUnits joins units with two spaces and breaks lines only between units, so a key stays on
+// the line of its action; a unit wider than w wraps inside itself.
+func packUnits(units []string, w int) []string {
+	var lines []string
+	cur := ""
+	for _, u := range units {
+		switch {
+		case cur == "":
+			cur = u
+		case lipgloss.Width(cur)+2+lipgloss.Width(u) <= w:
+			cur += "  " + u
+		default:
+			lines = append(lines, strings.Split(lipgloss.Wrap(cur, w, ""), "\n")...)
+			cur = u
+		}
+	}
+	return append(lines, strings.Split(lipgloss.Wrap(cur, w, ""), "\n")...)
+}
+
 // footerText is the footer before the cap; the text area takes up to three rows under its hint,
 // fewer on a short screen, and the hint rows give way to it.
 func (m *model) footerText() string {
@@ -654,7 +673,11 @@ func (m *model) footerText() string {
 	case m.ta.Focused():
 		cancels := keys.Cancel
 		cancels.SetHelp("esc", "cancels")
-		lines := strings.Split(lipgloss.Wrap("send to "+m.to+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), max(m.w, 1), ""), "\n")
+		units := []string{"send to " + m.to}
+		for _, b := range []key.Binding{keys.Submit, keys.Newline, cancels} {
+			units = append(units, m.help.ShortHelpView([]key.Binding{b}))
+		}
+		lines := packUnits(units, max(m.w, 1))
 		if st := m.seat(m.to); st.State == "dead" {
 			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st)), max(m.w, 1), ""), "\n")...)
 		}

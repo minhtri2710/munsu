@@ -57,6 +57,9 @@ func TestAttach(t *testing.T) {
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
 		{"a dead seat", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a dead seat whose state cannot be read", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
+		}, "); check it with munsu ls fix.login/soldier-2"},
 		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
 		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: {mode: synthesis}\n"))
@@ -92,6 +95,9 @@ func TestAttach(t *testing.T) {
 			}
 			if !strings.Contains(got, c.want) {
 				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+			if ref := "munsu ls " + c.target; strings.Count(got, ref) > 1 {
+				t.Errorf("%q named more than once in:\n%s", ref, got)
 			}
 		})
 	}

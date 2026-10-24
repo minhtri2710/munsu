@@ -357,11 +357,13 @@ func TestDeadSeat(t *testing.T) {
 		w         int // columns; 80 when 0
 		keys      []string
 		in, out   []string
+		oneLine   []string // each sits whole on one footer line
 		runs      [][]string
 		note      string
 		final     bool // the seat's next step does not revive it
 	}{
-		{name: "s at 40 columns", sel: "fix.login/soldier-1", w: 40, keys: []string{"s"}, in: []string{"send to fix.login/soldier-1 ctrl+s sends", "esc cancels"}},
+		{name: "s at 40 columns", sel: "fix.login/soldier-1", w: 40, keys: []string{"s"}, in: []string{"send to fix.login/soldier-1 ctrl+s sends", "esc cancels"},
+			oneLine: []string{"ctrl+s sends", "⏎ new line", "esc cancels"}},
 		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}, out: []string{"will not run again"}},
 		{name: "s on a dead seat that will not run again", sel: dead, keys: []string{"s"}, final: true,
 			in: []string{"ctrl+s sends", dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
@@ -387,7 +389,22 @@ func TestDeadSeat(t *testing.T) {
 				}
 			}
 			r.press(tc.keys...)
-			foot := strings.Join(strings.Fields(plain(r.m.footer())), " ")
+			lines := strings.Split(plain(r.m.footer()), "\n")
+			for _, l := range lines {
+				if lipgloss.Width(l) > cmp.Or(tc.w, 80) {
+					t.Errorf("footer line %q is wider than %d", l, cmp.Or(tc.w, 80))
+				}
+			}
+			hint := lines
+			if i := slices.IndexFunc(lines, func(l string) bool { return strings.HasPrefix(l, "┃") }); i >= 0 {
+				hint = lines[:i]
+			}
+			for _, w := range tc.oneLine {
+				if !slices.ContainsFunc(hint, func(l string) bool { return strings.Contains(l, w) }) {
+					t.Errorf("%q is split across hint lines in\n%s", w, strings.Join(hint, "\n"))
+				}
+			}
+			foot := strings.Join(strings.Fields(strings.Join(lines, "\n")), " ")
 			for _, w := range tc.in {
 				if !strings.Contains(foot, w) {
 					t.Errorf("no %q in\n%s", w, foot)

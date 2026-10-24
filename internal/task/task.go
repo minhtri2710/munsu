@@ -155,6 +155,16 @@ func checkID(id string) error {
 	return fmt.Errorf("task id %q is not valid: use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example %s", id, suggest(id))
 }
 
+// ParentSeat splits t.Parent into the parent task id and seat. ok is false for a task with no
+// parent and for a parent that is not a task id and a seat name, so no path is built from it.
+func (t *Task) ParentSeat() (pid, ps string, ok bool) {
+	pid, ps, ok = strings.Cut(t.Parent, "/")
+	if !ok || checkID(pid) != nil || ps != "lead" && !layout.SeatRE.MatchString(ps) {
+		return "", "", false
+	}
+	return pid, ps, true
+}
+
 // suggest turns id into one checkID accepts: any other character becomes a separator, a run of
 // separators becomes its first, and the ends lose theirs.
 func suggest(id string) string {

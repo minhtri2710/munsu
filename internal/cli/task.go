@@ -427,7 +427,11 @@ func (a *app) attachCmd() *cobra.Command {
 				return fmt.Errorf("the lead pane of task %s is gone: its process exited or its pane was closed; see the task with munsu ls %s", id, id)
 			}
 			step, _ := t.DeadStep(seat)
-			return fmt.Errorf("seat %s/%s is dead: its process exited or its pane was closed; %s; or read its last screen with munsu ls %[1]s/%[2]s", id, seat, step)
+			ls := "munsu ls " + tag
+			if !strings.Contains(step, ls) {
+				step += "; or read its last screen with " + ls
+			}
+			return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
 		}}
 }
 
