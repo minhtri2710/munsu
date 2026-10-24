@@ -279,12 +279,19 @@ type box struct {
 
 func (b box) addr() string { return b.t.ID + "/" + b.seat }
 
+func badParent(t *task.Task) error {
+	return fmt.Errorf("task %s: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop %[1]s", t.ID, t.Parent)
+}
+
 // leadBox is the task's lead: the root pane's inbox, or the parent seat's for a child.
 func (w *watcher) leadBox(t *task.Task) (box, error) {
 	if t.Parent == "" {
 		return box{t, "lead"}, nil
 	}
-	id, s, _ := strings.Cut(t.Parent, "/")
+	id, s, ok := t.ParentSeat()
+	if !ok {
+		return box{}, badParent(t)
+	}
 	p, err := task.Load(w.e, id)
 	return box{p, s}, err
 }

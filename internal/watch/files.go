@@ -274,7 +274,10 @@ func (w *watcher) rootLead(t *task.Task) (box, error) {
 		if t.Parent == "" {
 			return box{t, "lead"}, nil
 		}
-		id, _, _ := strings.Cut(t.Parent, "/")
+		id, _, ok := t.ParentSeat()
+		if !ok {
+			return box{}, badParent(t)
+		}
 		var err error
 		if t, err = task.Load(w.e, id); err != nil {
 			return box{}, err
