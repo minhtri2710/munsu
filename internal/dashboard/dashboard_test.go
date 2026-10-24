@@ -354,12 +354,14 @@ func TestDeadSeat(t *testing.T) {
 	deadMail := dead + " is dead; the message waits in its inbox; revive it with munsu restart " + dead
 	for _, tc := range []struct {
 		name, sel string
+		w         int // columns; 80 when 0
 		keys      []string
 		in, out   []string
 		runs      [][]string
 		note      string
 		final     bool // the seat's next step does not revive it
 	}{
+		{name: "s at 40 columns", sel: "fix.login/soldier-1", w: 40, keys: []string{"s"}, in: []string{"send to fix.login/soldier-1 ctrl+s sends", "esc cancels"}},
 		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}, out: []string{"will not run again"}},
 		{name: "s on a dead seat that will not run again", sel: dead, keys: []string{"s"}, final: true,
 			in: []string{"ctrl+s sends", dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
@@ -378,7 +380,7 @@ func TestDeadSeat(t *testing.T) {
 				snap.Tasks[1].Seats[0].DeadStep, snap.Tasks[1].Seats[0].Revives = "open a new round with munsu review fix.child", false
 			}
 			r := newRig(t, snap)
-			r.m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+			r.m.Update(tea.WindowSizeMsg{Width: cmp.Or(tc.w, 80), Height: 24})
 			for range 10 {
 				if r.m.sel != tc.sel {
 					r.press("j")
@@ -429,6 +431,50 @@ func TestNoteWraps(t *testing.T) {
 			if r.m.note != tc.note || lipgloss.Height(r.m.footer()) != tc.rows ||
 				!strings.HasSuffix(strings.Join(strings.Fields(got), " "), tc.note) {
 				t.Errorf("note %q over %d rows\n%s", r.m.note, lipgloss.Height(r.m.footer()), got)
+			}
+		})
+	}
+}
+
+// TestPanelsWrap: ls <id> of a stopped task wraps each node to the columns its tree leaves, so
+// every line fits and a wrapped line keeps the tree's guides, with the stopped record at depth 2
+// and at depth 3.
+func TestPanelsWrap(t *testing.T) {
+	const path = "/var/x/.munsu/tasks/.done/old.task.1761290000"
+	stopped := func(id, parent string) Task {
+		return Task{ID: id, Project: "munsu", Layout: "solo", Parent: parent, Seats: []Seat{}, Rounds: []Round{}, Plugins: []Plugin{},
+			Stopped: &Stopped{At: "2026-10-24T10:00:00Z", Why: "council", Path: path}}
+	}
+	for _, tc := range []struct {
+		name  string
+		w     int
+		tasks []Task
+	}{
+		{"depth 2 at 40", 40, []Task{stopped("old.task", "")}},
+		{"depth 2 and 3 at 40", 40, []Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
+		{"depth 2 and 3 at 31", 31, []Task{stopped("old.task", ""), stopped("old.kid", "old.task/soldier-1")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var text strings.Builder
+			lines := strings.Split(plain(Panels(func(s string) string { return s }, Snapshot{Tasks: tc.tasks}, ui.R{W: tc.w})), "\n")
+			for i, l := range lines {
+				if w := lipgloss.Width(l); w > tc.w {
+					t.Errorf("line %d is %d wide: %q", i, w, l)
+				}
+				if i == 0 || i == len(lines)-1 {
+					continue
+				}
+				body := strings.TrimRight(string([]rune(l)[2:len([]rune(l))-1]), " ")
+				rest := strings.TrimLeft(body, "│ ")
+				text.WriteString(strings.TrimLeft(rest, "├╰─ "))
+				if !strings.HasPrefix(rest, "├──") && !strings.HasPrefix(rest, "╰──") {
+					if lead := len([]rune(body)) - len([]rune(rest)); lead < 4 || lead%4 != 0 {
+						t.Errorf("line %d lost its tree guides: %q", i, l)
+					}
+				}
+			}
+			if n := strings.Count(text.String(), path); n != len(tc.tasks) {
+				t.Errorf("the record path appears %d times in\n%s", n, text.String())
 			}
 		})
 	}

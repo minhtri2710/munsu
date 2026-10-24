@@ -28,7 +28,7 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	case errors.As(err, &r):
 		return r.step, false
 	}
-	return err.Error(), false
+	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
 }
 
 // NotSpawned is the refusal for a seat with no seat.yaml, nil for one that has it.

@@ -303,8 +303,8 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
   4. releases the trees;
   5. deletes local branches and caches without following links;
   6. runs the `stop` apply hooks, passing `discard`;
-  7. writes `stop-reason` (`stop`, `discard` or `council`) in the task dir and moves the task
-     to `tasks/.done/<id>.<UTC seconds>`.
+  7. writes `stop-reason` (`stop`, `discard`, `council`, `parent` or `request`) in the task dir
+     and moves the task to `tasks/.done/<id>.<UTC seconds>`.
 - For a direct task, the primary keeps every file, commit and branch: stop releases nothing
   there, and `restart` and `--fresh` never reset it. When the primary is dirty, stop prints
   that the uncommitted changes stay for the Human. With `--discard` it prints
@@ -321,8 +321,9 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
   dir. `stop <id>` finds it and retries only the apply.
 - `stop` is idempotent.
 - `ls <id>` finds a stopped task through its newest `.done` record, matching the id whole.
-- `stop-reason` is `council` for the watcher's stop of a concluded council (§4), `discard` for
-  `--discard`, else `stop`; `ls <id>` reports it.
+- `stop-reason` is `council` for the watcher's stop of a concluded council (§4), `parent` for a
+  child stopped by its parent's `--children stop`, `request` for a lead's managed stop (§4),
+  `discard` for `--discard`, else `stop`; `ls <id>` reports it.
 - `--seat` retires one dynamic seat, but never the hand-in seat. Seat indices are never
   reused.
 - `munsu gc [--older D] [--dry-run]` removes each `tasks/.done/<id>.<UTC seconds>` dir
@@ -1217,7 +1218,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, or `council concluded; its notice was read`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read). `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
 | `munsu attach <id>/<seat>` | take over a seat |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |

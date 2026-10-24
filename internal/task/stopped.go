@@ -17,6 +17,8 @@ var whys = map[string]string{
 	"stop":    "stopped with munsu stop",
 	"discard": "stopped with munsu stop --discard",
 	"council": "council concluded; its notice was read",
+	"parent":  "stopped with its parent task, munsu stop <parent> --children stop",
+	"request": "stopped at a lead's request",
 }
 
 // Record is the newest tasks/.done entry of a stopped task. Why is empty for a record with no
@@ -64,23 +66,38 @@ func Stopped(e Env, id string) (*Record, error) {
 	}
 	r := &Record{Task: t, Dir: dir, At: time.Unix(at, 0).UTC(), Older: n - 1}
 	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 64)
-	r.Why = whys[strings.TrimSpace(string(why))]
+	reason := strings.TrimSpace(string(why))
+	r.Why = whys[reason]
+	if parent, _, _ := strings.Cut(t.Parent, "/"); reason == "parent" {
+		r.Why = strings.ReplaceAll(r.Why, "<parent>", parent)
+	}
 	return r, nil
 }
 
-// CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
-// no ack: the watcher stops the council once the lead reads it (§4 council).
-func (t *Task) CouncilNoticeUnacked(e Env) bool {
+// CouncilNotice names t's council notice and the dirs it sits in and the lead acks it in: the
+// lead's, or the parent seat's for a child task. ok is false for a task that is not a council
+// or has no round yet.
+func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 	rs, _ := t.Rounds()
 	if t.Layout.Council == nil || len(rs) == 0 {
-		return false
+		return "", "", "", false
 	}
-	name, inbox, ack := fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
+	name, inbox, ack = fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
 	if pid, ps, ok := strings.Cut(t.Parent, "/"); ok {
 		inbox, ack = e.Home.Path("tasks", pid, "seats", ps, "inbox"), e.Home.Path("tasks", pid, "seats", ps, "rw", "ack")
 		if ps == "lead" {
 			ack = e.Home.Path("tasks", pid, "seats", ps, "ack")
 		}
+	}
+	return name, inbox, ack, true
+}
+
+// CouncilNoticeUnacked reports whether t is a council whose notice sits in its lead's inbox with
+// no ack: the watcher stops the council once the lead reads it (§4 council).
+func (t *Task) CouncilNoticeUnacked(e Env) bool {
+	name, inbox, ack, ok := t.CouncilNotice(e)
+	if !ok {
+		return false
 	}
 	_, ierr := os.Lstat(filepath.Join(inbox, name))
 	_, aerr := os.Lstat(filepath.Join(ack, name))
