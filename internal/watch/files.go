@@ -676,7 +676,7 @@ func (w *watcher) manage(id, seat string, m manage) error {
 	case "restart":
 		return task.Restart(w.e, id, seat, m.Fresh, m.Harness)
 	case "stop":
-		return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat})
+		return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
 	}
 	return fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }

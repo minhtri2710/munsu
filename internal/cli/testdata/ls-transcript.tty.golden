@@ -3,7 +3,7 @@
 │ ├── seats                                                                    │
 │ │   ╰── ● soldier-1  alive  soldier · claude · fence off                     │
 │ │        ! UNFENCED                                                          │
-│ │       ███████░░░░░░░░░░░  40%  tests red                                   │
+│ │       ███████░░░░░░░░░░  40%  tests red                                    │
 │ │        ‖ HELD 1                                                            │
 │ ├── review                                                                   │
 │ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                       │

@@ -26,18 +26,19 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
-	// Council marks the watcher's stop of a council once its notice is read.
-	Council bool
+	// By names who stops the task when it is not the Human's CLI: council (the watcher, once a
+	// council's notice is read), parent (a --children stop) or request (a lead's managed stop).
+	By string
 }
 
 // whyFile is the file in a tasks/.done record that names what stopped the task; its text is
-// council, discard or stop.
+// council, parent, request, discard or stop.
 const whyFile = "stop-reason"
 
 func (o StopOpts) why() string {
 	switch {
-	case o.Council:
-		return "council"
+	case o.By != "":
+		return o.By
 	case o.Discard:
 		return "discard"
 	}
@@ -147,7 +148,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	case "stop":
 		// --discard never propagates.
 		for _, k := range p.kids {
-			kp, err := planStop(e, k.ID, StopOpts{Children: "stop"})
+			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent"})
 			if err != nil {
 				return nil, fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)
 			}

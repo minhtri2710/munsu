@@ -199,9 +199,14 @@ func TestStopChildren(t *testing.T) {
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "stop"}
 		}, "", nil, func(f *fixture) {
-			for _, id := range []string{"boss", "kid", "k1", "gk"} {
-				if len(f.stopped(id)) != 1 {
-					f.t.Errorf("%s not in tasks/.done", id)
+			for id, why := range map[string]string{
+				"boss": "stopped with munsu stop",
+				"kid":  "stopped with its parent task, munsu stop boss --children stop",
+				"k1":   "stopped with its parent task, munsu stop boss --children stop",
+				"gk":   "stopped with its parent task, munsu stop k1 --children stop",
+			} {
+				if r, err := Stopped(f.e, id); len(f.stopped(id)) != 1 || err != nil || r.Why != why {
+					f.t.Errorf("%s: record %+v, %v; want one in tasks/.done, why %q", id, r, err, why)
 				}
 			}
 		}},

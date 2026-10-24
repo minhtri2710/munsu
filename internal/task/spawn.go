@@ -121,7 +121,7 @@ func (t *Task) full() error {
 		}
 	}
 	if used >= t.Layout.Limits.MaxSeats {
-		return fmt.Errorf("%d seats fill max_seats %d; retire one with munsu stop %s --seat S", used, t.Layout.Limits.MaxSeats, t.ID)
+		return &refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}
 	}
 	return nil
 }

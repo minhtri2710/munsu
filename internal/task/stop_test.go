@@ -577,7 +577,8 @@ func TestStopped(t *testing.T) {
 	}{
 		{"plain stop", StopOpts{}, false, "stopped with munsu stop"},
 		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard"},
-		{"the watcher's council stop", StopOpts{Council: true}, false, "council concluded; its notice was read"},
+		{"the watcher's council stop", StopOpts{By: "council"}, false, "council concluded; its notice was read"},
+		{"a lead's managed stop", StopOpts{By: "request"}, false, "stopped at a lead's request"},
 		{"a record without the file", StopOpts{}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

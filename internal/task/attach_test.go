@@ -1,7 +1,9 @@
 package task
 
 import (
+	"fmt"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -19,6 +21,8 @@ func TestDeadStep(t *testing.T) {
 			os.WriteFile(tk.seatDir(seat, "verdict"), []byte(text), 0o600)
 		}
 	}
+	fitted := strings.Replace(crew, "name: crew", "name: board", 1) + "limits: {max_seats: 4, max_depth: 1}\n"
+	open := map[string]string{"soldier": "off", "worker": "off", "reviewer": "off"}
 	for _, tc := range []struct {
 		name, layout, seat string
 		roles              map[string]string
@@ -45,6 +49,18 @@ func TestDeadStep(t *testing.T) {
 			os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml"))
 		}, "list the seats with munsu ls t1", false},
 		{"a seat the layout lacks", "", "soldier-99", nil, nil, "list the seats with munsu ls t1", false},
+		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", open, func(f *fixture, tk *Task) {
+			Spawn(f.e, "t1", "worker", "", "lead")
+			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(f.e, "t1", "worker", "", "lead")
+		}, "retire one with munsu stop t1 --seat S", false},
+		{"a retired dynamic seat when a slot is free", fitted, "worker-2", open, func(f *fixture, tk *Task) {
+			Spawn(f.e, "t1", "worker", "", "lead")
+			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+		}, "revive it with munsu restart t1/worker-2", true},
+		{"a seat.yaml that cannot be parsed", "", "soldier-1", nil, func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("soldier-1", "seat.yaml"), []byte("{"), 0o600)
+		}, "its state cannot be read (%v); check it with munsu ls t1/soldier-1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -67,8 +83,13 @@ func TestDeadStep(t *testing.T) {
 				tc.setup(f, tk)
 			}
 			tk, _ = Load(f.e, "t1")
-			if got, revives := tk.DeadStep(tc.seat); got != tc.want || revives != tc.revives {
-				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, tc.want, tc.revives)
+			want := tc.want
+			if strings.Contains(want, "%v") {
+				_, serr := tk.seat(tc.seat)
+				want = fmt.Sprintf(want, serr)
+			}
+			if got, revives := tk.DeadStep(tc.seat); got != want || revives != tc.revives {
+				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, want, tc.revives)
 			}
 		})
 	}

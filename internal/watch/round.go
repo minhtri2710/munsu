@@ -141,18 +141,14 @@ func concluded(t *task.Task) string {
 // its result must reach the lead before the task moves to tasks/.done. A refused stop is
 // logged once and tried again on the next pass.
 func (w *watcher) retire(t *task.Task) {
-	if t.Layout.Council == nil {
+	name, _, ack, ok := t.CouncilNotice(w.e)
+	if !ok {
 		return
 	}
-	rs, _ := t.Rounds()
-	lb, err := w.leadBox(t)
-	if len(rs) == 0 || err != nil {
+	if _, err := os.Lstat(filepath.Join(ack, name)); err != nil {
 		return
 	}
-	if _, err := os.Lstat(filepath.Join(w.acks(lb), key("council", t.ID, rs[0].N))); err != nil {
-		return
-	}
-	if err := task.Stop(w.e, t.ID, task.StopOpts{Council: true}); err != nil {
+	if err := task.Stop(w.e, t.ID, task.StopOpts{By: "council"}); err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
 }
@@ -251,6 +247,7 @@ func (w *watcher) conclude(t *task.Task, s, line string) string {
 		req := strings.TrimPrefix(line, "SYNTHESIS ")
 		msg += "The chair's synthesis:\n" + w.preview(t, s, req) + w.remember(t, s, req)
 	}
-	w.toLead(t, key("council", t.ID, rs[0].N), msg+concluded(t))
+	name, _, _, _ := t.CouncilNotice(w.e)
+	w.toLead(t, name, msg+concluded(t))
 	return "ok"
 }

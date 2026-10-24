@@ -53,12 +53,7 @@ func (k keyMap) FullHelp() [][]key.Binding {
 }
 
 // indent is the columns a tree draws before the text of a node depth levels under its root.
-func indent(depth int) int {
-	if depth == 0 {
-		return 0
-	}
-	return 3*depth + 1
-}
+func indent(depth int) int { return 4 * depth }
 
 // mark is a seat's state glyph: ● alive, ○ unknown, ✕ dead, ◌ otherwise.
 func mark(s Seat) string {
@@ -659,7 +654,7 @@ func (m *model) footerText() string {
 	case m.ta.Focused():
 		cancels := keys.Cancel
 		cancels.SetHelp("esc", "cancels")
-		lines := []string{clip("send to "+m.to+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), m.w)}
+		lines := strings.Split(lipgloss.Wrap("send to "+m.to+"  "+m.help.ShortHelpView([]key.Binding{keys.Submit, keys.Newline, cancels}), max(m.w, 1), ""), "\n")
 		if st := m.seat(m.to); st.State == "dead" {
 			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st)), max(m.w, 1), ""), "\n")...)
 		}

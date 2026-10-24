@@ -800,6 +800,11 @@ func TestRequestRefusals(t *testing.T) {
 			if _, err := os.Lstat(p); err == nil {
 				t.Fatal("request not consumed")
 			}
+			if tc.gone != "" {
+				if r, err := task.Stopped(f.e, tc.gone); err != nil || r == nil || r.Why != "stopped at a lead's request" {
+					t.Fatalf("stopped record %+v: %v", r, err)
+				}
+			}
 		})
 	}
 }
