@@ -371,10 +371,10 @@ func Diagnose(e Env) ([]Finding, error) {
 		if err != nil {
 			continue
 		}
-		inbox, reported := filepath.Join(t.dir, "seats", "lead", "inbox"), true
+		inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
 		if t.Parent != "" {
-			var pid, ps string
-			if pid, ps, reported = t.ParentSeat(); reported {
+			inbox = ""
+			if pid, ps, ok := t.ParentSeat(); ok {
 				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
 			}
 		}
@@ -385,8 +385,11 @@ func Diagnose(e Env) ([]Finding, error) {
 			}
 			id, ierr := t.ident(s)
 			_, verr := os.Lstat(t.seatDir(s, "verdict"))
-			_, nerr := os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
-			if reported && err == nil && ierr == nil && !st.Retired && st.Attention == "" && verr != nil && nerr != nil && host.Alive(t.tag(s), id) == pane.Dead {
+			nerr := os.ErrNotExist
+			if inbox != "" {
+				_, nerr = os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
+			}
+			if err == nil && ierr == nil && !st.Retired && st.Attention == "" && verr != nil && nerr != nil && host.Alive(t.tag(s), id) == pane.Dead {
 				add("dead_seat", "munsu restart "+t.tag(s), "seat %s exited and was never reported", t.tag(s))
 			}
 		}

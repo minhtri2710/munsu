@@ -21,7 +21,8 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"no parent", "", "", "", true},
 		{"a parent seat", "boss/captain-1", dir + "boss/seats/captain-1/inbox", dir + "boss/seats/captain-1/rw/ack", true},
 		{"the parent lead", "boss/lead", dir + "boss/seats/lead/inbox", dir + "boss/seats/lead/ack", true},
-		{"a parent id that climbs out of tasks", "../../x/lead", "", "", false},
+		{"a parent id that climbs out of tasks", "../lead", "", "", false},
+		{"a parent id that climbs out of tasks to a writer seat", "../soldier-1", "", "", false},
 		{"a parent seat that climbs out of its dir", "boss/../../x", "", "", false},
 		{"a parent seat with a separator", "boss/captain-1/x", "", "", false},
 		{"a parent id that is not a task id", "Boss/lead", "", "", false},
@@ -37,7 +38,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 			if tc.parent == "" {
 				tc.inbox, tc.ack = tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
 			}
-			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || ok && name != "council_c1_1" {
+			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name != "council_c1_1" {
 				t.Errorf("CouncilNotice(%q) = %q, %q, %q, %v; want %q, %q, %v", tc.parent, name, inbox, ack, ok, tc.inbox, tc.ack, tc.ok)
 			}
 		})
@@ -46,7 +47,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 
 // TestStopCorruptParent: munsu stop, the step a corrupt-parent refusal names, ends the task.
 func TestStopCorruptParent(t *testing.T) {
-	for _, parent := range []string{"boss/../../x", "../../x/lead", "boss"} {
+	for _, parent := range []string{"boss/../../x", "../lead", "boss"} {
 		t.Run(parent, func(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")

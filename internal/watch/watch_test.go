@@ -1095,7 +1095,8 @@ func TestLeadBoxParent(t *testing.T) {
 	}{
 		{"a parent seat", "boss/captain-1", "boss/seats/captain-1/inbox"},
 		{"a parent seat that climbs out of its dir", "boss/../../x", ""},
-		{"a parent id that climbs out of tasks", "../../x/lead", ""},
+		{"a parent id that climbs out of tasks", "../lead", ""},
+		{"a parent id that climbs out of tasks to a writer seat", "../soldier-1", ""},
 		{"a parent with no seat", "boss", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2221,6 +2222,59 @@ func TestCouncilRetire(t *testing.T) {
 				t.Fatalf("stopped record %+v: %v", r, err)
 			}
 		})
+	}
+}
+
+// TestCouncilCorruptParent: a council whose parent is corrupt still names its conclusion
+// notice, so the log says whose notice has no lead; nothing is written outside tasks/t1 and the
+// council is not stopped, since no ack path exists for it.
+func TestCouncilCorruptParent(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "poll")
+	tk := f.load("t1")
+	tk.Parent = "boss/../../x"
+	store.WriteYAML(f.path("t1", "task.yaml"), tk)
+	f.vote("t1", "advisor-1.r1", "PASS")
+	f.vote("t1", "advisor-2.r1", "PASS")
+	f.w.files()
+	f.w.files()
+	want := fmt.Sprintf("notice council_t1_1: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", tk.Parent)
+	if len(f.logs) != 1 || f.logs[0] != want {
+		t.Fatalf("logs %q, want [%q]", f.logs, want)
+	}
+	if _, err := os.Lstat(f.path("t1")); err != nil {
+		t.Fatalf("the council was stopped: %v", err)
+	}
+	if _, err := os.Lstat(f.path("x")); err == nil {
+		t.Fatal("a notice dir was made outside t1")
+	}
+}
+
+// TestCouncilSynthesisCorruptParent: a synthesis council with a corrupt parent concludes under
+// its own notice name, so the one log line says whose notice has no lead.
+func TestCouncilSynthesisCorruptParent(t *testing.T) {
+	f := newFixture(t)
+	f.host.start = f.clock
+	f.start("t1", "board")
+	tk := f.load("t1")
+	tk.Parent = "boss/../../x"
+	store.WriteYAML(f.path("t1", "task.yaml"), tk)
+	f.vote("t1", "advisor-1.r1", "PASS")
+	f.vote("t1", "advisor-2.r1", "PASS")
+	f.w.files()
+	f.w.absent(f.load("t1"), "advisor-3.r1", "review_timeout")
+	f.w.files()
+	if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
+		t.Fatal(err)
+	}
+	f.w.files()
+	f.w.files()
+	want := fmt.Sprintf("notice council_t1_1: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", tk.Parent)
+	if len(f.logs) != 1 || f.logs[0] != want {
+		t.Fatalf("logs %q, want [%q]", f.logs, want)
+	}
+	if _, err := os.Lstat(f.path("x")); err == nil {
+		t.Fatal("a notice dir was made outside t1")
 	}
 }
 

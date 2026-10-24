@@ -179,19 +179,25 @@ func TestDiagnose(t *testing.T) {
 		os.MkdirAll(tk.seatDir("soldier-2"), 0o700)
 		store.WriteYAML(tk.seatDir("soldier-2", "seat.yaml"), Seat{Role: "soldier", Retired: true})
 	}
-	childExited := func(parent string, notice bool) func(f *fixture) {
+	// childExited makes t1's soldier-1 a dead seat of a child of parent, with its exit notice
+	// planted in inbox when that is set.
+	childExited := func(parent string, inbox func(f *fixture) string) func(f *fixture) {
 		return func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
 			tk.Parent = parent
 			tk.save()
-			if notice {
-				inbox := f.e.Home.Path("tasks", "boss", "seats", "captain-1", "inbox")
-				os.MkdirAll(inbox, 0o700)
-				os.WriteFile(filepath.Join(inbox, "exit_t1_soldier-1_1"), nil, 0o600)
+			if inbox != nil {
+				dir := inbox(f)
+				os.MkdirAll(dir, 0o700)
+				os.WriteFile(filepath.Join(dir, "exit_t1_soldier-1_1"), nil, 0o600)
 			}
 		}
 	}
+	at := func(elem ...string) func(f *fixture) string {
+		return func(f *fixture) string { return f.e.Home.Path(elem...) }
+	}
+	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
 		watcher pane.State
@@ -215,11 +221,11 @@ func TestDiagnose(t *testing.T) {
 			s.Attention = "trust_gate"
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 		}, nil, nil},
-		{"child seat exited, unreported", pane.Alive, childExited("boss/captain-1", false), nil,
-			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}},
-		{"child seat exited, exit notice in the parent seat's inbox", pane.Alive, childExited("boss/captain-1", true), nil, nil},
-		{"child seat exited, parent climbs out of tasks", pane.Alive, childExited("../../x/lead", false), nil, nil},
-		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", false), nil, nil},
+		{"child seat exited, unreported", pane.Alive, childExited("boss/captain-1", nil), nil, unreported},
+		{"child seat exited, exit notice in the parent seat's inbox", pane.Alive, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, nil},
+		{"child seat exited, parent id climbs out of tasks", pane.Alive, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
+		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
+		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, unreported},
 		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
