@@ -15,7 +15,7 @@ import (
 )
 
 // The fake takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
-// "env:<path>" through $TMUX instead of -S),
+// "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
 // "1" to leave detached processes behind, and the path of a binary that sleeps when run with
 // "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
 // before the capture.
@@ -28,6 +28,7 @@ case $2 in
 @root) tmux -S "$TMUX_TMPDIR/sock" list-sessions > "$1.tmux" 2>&1 ;;
 env:@root) TMUX="$TMUX_TMPDIR/sock,1,0" tmux list-sessions > "$1.tmux" 2>&1 ;;
 env:*) TMUX="${2#env:},1,0" tmux list-sessions > "$1.tmux" 2>&1 ;;
+label:*) tmux -L "${2#label:}" list-sessions > "$1.tmux" 2>&1 ;;
 *) tmux -S "$2" list-sessions > "$1.tmux" 2>&1 ;;
 esac
 if [ "$3" = 1 ]; then
@@ -57,11 +58,11 @@ type row struct {
 	name string
 	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
 	// script mode
-	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, names-real, names-temp
+	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, names-real, names-temp, unreadable
 	bin     string // abs, relative, noexec
-	outdir  string // ok, missing
-	tmpdir  string // "" for the default, real for the real home
-	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root
+	outdir  string // ok, missing, unreadable
+	tmpdir  string // "" for the default, real for the real home, tmp for /tmp
+	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label-munsu for a plain -L label
 	detach  bool
 	hup     bool // send SIGHUP once the detached processes are up
 	// guard mode
@@ -90,6 +91,8 @@ var rows = []row{
 	{name: "fixture holds no symlink", mode: "script", fixture: "temp"},
 	{name: "fixture file names the real home", mode: "script", fixture: "names-real", refused: "fixture home names the real home"},
 	{name: "fixture file names a temp path", mode: "script", fixture: "names-temp"},
+	{name: "fixture is unreadable", mode: "script", fixture: "unreadable", refused: "fixture home is not readable"},
+	{name: "fixture is readable", mode: "script", fixture: "temp"},
 	{name: "fixture is a file", mode: "script", fixture: "file", refused: "fixture home is not a directory"},
 	{name: "fixture is a directory", mode: "script", fixture: "temp"},
 	{name: "relative binary", mode: "script", bin: "relative", refused: "not an absolute path"},
@@ -98,10 +101,14 @@ var rows = []row{
 	{name: "binary executable", mode: "script", bin: "abs"},
 	{name: "output dir missing", mode: "script", outdir: "missing", refused: "output dir is missing"},
 	{name: "output dir present", mode: "script", outdir: "ok"},
+	{name: "output dir unreadable", mode: "script", outdir: "unreadable", refused: "output dir is not readable"},
+	{name: "output dir readable", mode: "script", outdir: "ok"},
 	{name: "TMPDIR is the real home", mode: "script", tmpdir: "real", refused: "TMPDIR is, contains, or is inside the real home"},
 	{name: "TMPDIR is the default", mode: "script"},
 	{name: "fixture socket outside the root", mode: "script", sock: "decoy", refused: "tmux socket outside the root", ranFake: true},
 	{name: "fixture socket under the root", mode: "script", sock: "root"},
+	{name: "-L label reaches a server outside the root", mode: "script", sock: "decoy-label", tmpdir: "tmp", refused: "tmux socket label holds a slash", ranFake: true},
+	{name: "-L label without a slash", mode: "script", sock: "label-munsu", tmpdir: "tmp"},
 	{name: "TMUX names a server outside the root", mode: "script", sock: "decoy-env", refused: "tmux socket outside the root", ranFake: true},
 	{name: "TMUX names the pane server", mode: "script", sock: "root-env"},
 	{name: "binary leaves detached processes", mode: "script", detach: true},
@@ -116,6 +123,8 @@ var rows = []row{
 	{name: "no -S, TMUX_TMPDIR outside the root", mode: "wrapper", args: []string{"list-panes"}, wenv: []string{"TMUX_TMPDIR=@outdir"}, refused: "tmux socket outside the root"},
 	{name: "no -S, TMUX_TMPDIR under the root", mode: "wrapper", args: []string{"list-panes"}},
 	{name: "no -S, TMUX_TMPDIR missing so tmux falls back to /tmp", mode: "wrapper", args: []string{"list-panes"}, wenv: []string{"TMUX_TMPDIR=@indir/missing"}, refused: "tmux socket outside the root"},
+	{name: "-L label leaves the socket directory", mode: "wrapper", args: []string{"-L", "../x", "list-panes"}, refused: "tmux socket label holds a slash"},
+	{name: "-L label without a slash", mode: "wrapper", args: []string{"-L", "munsu", "list-panes"}},
 	{name: "-L, TMUX_TMPDIR outside the root", mode: "wrapper", args: []string{"-L", "human", "list-panes"}, wenv: []string{"TMUX_TMPDIR=@outdir"}, refused: "tmux socket outside the root"},
 	{name: "-L, TMUX_TMPDIR under the root", mode: "wrapper", args: []string{"-L", "human", "list-panes"}},
 	{name: "TMUX names a socket outside the root", mode: "wrapper", args: []string{"send-keys", "x"}, wenv: []string{"TMUX=@out,1,0"}, refused: "tmux socket outside the root"},
@@ -190,6 +199,19 @@ func symlink(t *testing.T, target, link string) {
 	}
 }
 
+// locked makes dir unreadable until the test ends.
+func locked(t *testing.T, dir string) string {
+	t.Helper()
+	if os.Geteuid() == 0 {
+		t.Fatalf("chmod 000 is no barrier for root; run the tests as a non-root user")
+	}
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(dir, 0o755) })
+	return dir
+}
+
 func tempHome(t *testing.T) string {
 	t.Helper()
 	h := mkdir(t, filepath.Join(t.TempDir(), "fixture"))
@@ -224,6 +246,8 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		h := tempHome(t)
 		write(t, filepath.Join(h, "config.yaml"), "path: "+h+"/repo\n", 0o644)
 		return h
+	case "unreadable":
+		return locked(t, mkdir(t, filepath.Join(t.TempDir(), "locked")))
 	case "file":
 		return write(t, filepath.Join(t.TempDir(), "file"), "x", 0o644)
 	case "link-to-real":
@@ -276,13 +300,13 @@ func envWithout(prefixes ...string) []string {
 
 // decoy starts a tmux server outside any root, as a fixture copied from a real ~/.munsu would
 // point at, and returns its socket.
-func decoy(t *testing.T) string {
+func decoy(t *testing.T, parent string) string {
 	t.Helper()
 	tmux, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatalf("tmux is required: %v", err)
 	}
-	dir, err := os.MkdirTemp("", "d")
+	dir, err := os.MkdirTemp(parent, "d")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -360,8 +384,11 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		bin = write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o644)
 	}
 	out := mkdir(t, filepath.Join(t.TempDir(), "out"))
-	if r.outdir == "missing" {
+	switch r.outdir {
+	case "missing":
 		out = filepath.Join(t.TempDir(), "absent")
+	case "unreadable":
+		locked(t, out)
 	}
 	sock, detach := "-", "0"
 	switch r.sock {
@@ -370,9 +397,14 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	case "root-env":
 		sock = "env:@root"
 	case "decoy":
-		sock = decoy(t)
+		sock = decoy(t, "")
 	case "decoy-env":
-		sock = "env:" + decoy(t)
+		sock = "env:" + decoy(t, "")
+	case "decoy-label":
+		// From /tmp/pty-capture.X/tmux/tmux-UID, four levels up is /.
+		sock = "label:../../../../" + strings.TrimPrefix(decoy(t, "/tmp"), "/")
+	case "label-munsu":
+		sock = "label:munsu"
 	}
 	text := "TRUECOLOR-OK"
 	if r.hup {
@@ -387,6 +419,8 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY=", "TMPDIR="),
 		"HERDR_ENV=1", "HERDR_PANE_ID=1", "HOME="+real, "PTY_CANARY=leak")
 	switch {
+	case r.tmpdir == "tmp":
+		cmd.Env = append(cmd.Env, "TMPDIR=/tmp")
 	case r.tmpdir == "real":
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Dir(real))
 	case r.refused != "" && !r.ranFake:

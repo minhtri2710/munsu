@@ -91,7 +91,6 @@ cleanup() {
 	case $ROOT in
 	"$TMP"/pty-capture.??????)
 		if [ -d "$ROOT" ] && [ ! -L "$ROOT" ] && [ "$(cat "$ROOT/.owner" 2>/dev/null)" = "$$" ]; then
-			[ -n "$SOCK" ] && tm kill-server >/dev/null 2>&1
 			reap
 			rm -rf "$ROOT"
 		fi
