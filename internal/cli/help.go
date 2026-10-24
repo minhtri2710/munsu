@@ -28,7 +28,10 @@ munsu start fix.login --project app --brief brief.md --layout council-review
 # run the roles that set no harness on pi
 munsu start fix.login --project app -m "fix it" --harness pi
 # validate only
-munsu start fix.login --project app -m "fix it" --dry-run`},
+munsu start fix.login --project app -m "fix it" --dry-run
+# start a council without waiting, then wait on every task's inbox
+munsu start sc1 --project app --layout scout -m "which way?" --wait=false
+munsu inbox --wait`},
 	"munsu spawn": {"task", `munsu spawn fix.login soldier
 munsu spawn fix.login soldier -m "take the API half"`},
 	"munsu stop": {"task", `munsu stop fix.login

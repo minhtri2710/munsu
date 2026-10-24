@@ -7,6 +7,8 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +16,7 @@ import (
 	"charm.land/bubbles/v2/spinner"
 	"charm.land/huh/v2"
 	"charm.land/lipgloss/v2"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -24,13 +27,47 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
+// startWait is how long a lead start that waits blocks for its task's first message.
+const startWait = 5 * time.Minute
+
+// startWaits reports whether a lead start waits: --wait decides when given, else a council
+// layout does.
+func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
+	if c.Flags().Changed("wait") {
+		return wait
+	}
+	return l.Council != nil
+}
+
 func (a *app) startCmd() *cobra.Command {
 	var o task.StartOpts
 	var file string
+	var wait bool
+	var timeout time.Duration
 	c := &cobra.Command{Use: "start <id>",
 		Short: "Create or resume a task", Args: args(1, 1),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
 			o.ID = as[0]
+			waitSet, timeoutSet := c.Flags().Changed("wait"), c.Flags().Changed("timeout")
+			seatWait := "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"
+			switch {
+			case a.e.Seat != "" && waitSet && wait:
+				return errors.New(seatWait)
+			case o.DryRun && waitSet && wait:
+				return errors.New("--wait cannot run with --dry-run: a dry run starts nothing to wait on; drop --wait")
+			case a.e.Seat != "" && timeoutSet:
+				return errors.New(seatWait + " --timeout " + dur(timeout))
+			case o.DryRun && timeoutSet:
+				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
+			case waitSet && !wait && timeoutSet:
+				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
+			}
+			o.Gate = func(l *layout.Layout) error {
+				if timeoutSet && !startWaits(c, wait, l) {
+					return fmt.Errorf("layout %s does not wait by default; run munsu start %s --wait --timeout %s", l.Name, o.ID, dur(timeout))
+				}
+				return nil
+			}
 			if file != "" {
 				b, err := os.ReadFile(file)
 				if err != nil {
@@ -74,17 +111,56 @@ func (a *app) startCmd() *cobra.Command {
 				seats = []string{}
 			}
 			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
-			next := ""
-			if !o.DryRun {
-				next = "munsu inbox " + t.ID + " --wait --timeout 5m"
+			line := func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
+			}
+			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
+			nextLine := func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
+			}
+			if o.DryRun || !startWaits(c, wait, t.Layout) {
+				if !o.DryRun {
+					res["next"] = next
+				}
+				a.emit(res, func(w io.Writer) {
+					line(w)
+					if !o.DryRun {
+						nextLine(w)
+					}
+				})
+				return nil
+			}
+			if a.tty {
+				a.emit(res, line)
+			}
+			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll)
+			timedOut := errors.Is(err, task.ErrNoMessage)
+			if err != nil && !timedOut {
+				return err
+			}
+			if msgs == nil {
+				msgs = []task.Message{}
+			}
+			notice, _, _, ok := t.CouncilNotice(a.e)
+			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice })
+			res["messages"] = msgs
+			if !concluded {
 				res["next"] = next
 			}
 			a.emit(res, func(w io.Writer) {
-				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
-				if next != "" {
-					fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
+				switch {
+				case timedOut:
+				case concluded:
+					a.inboxView(w, msgs)
+					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
+				default:
+					a.inboxView(w, msgs)
+					nextLine(w)
 				}
 			})
+			if timedOut {
+				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", dur(timeout), t.ID), exitTimeout}
+			}
 			return nil
 		}}
 	c.Flags().StringVarP(&o.Brief, "message", "m", "", "the task text")
@@ -93,6 +169,8 @@ func (a *app) startCmd() *cobra.Command {
 	c.Flags().StringVar(&o.Project, "project", "", "project name from config.yaml")
 	c.Flags().StringVar(&o.Harness, "harness", "", "harness for roles that set none; default: the agent running munsu")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "validate only")
+	c.Flags().BoolVar(&wait, "wait", false, "wait for the task's first message, then print and ack it; default: on for a council layout, --wait=false opts out")
+	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
 }
@@ -259,25 +337,28 @@ func (a *app) inboxCmd() *cobra.Command {
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
-			a.emit(msgs, func(w io.Writer) {
-				r := a.r()
-				out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
-				for _, m := range msgs {
-					lines := strings.Split(m.Text, "\n")
-					lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(ui.Tilde(lines[len(lines)-1]))
-					out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0))
-				}
-				if len(msgs) == 0 {
-					out = append(out, " "+ui.Mark(ui.Unset, "no messages"))
-				}
-				fmt.Fprintln(w, strings.Join(out, "\n"))
-			})
+			a.emit(msgs, func(w io.Writer) { a.inboxView(w, msgs) })
 			return err
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
 	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
 	c.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "with --wait, give up after this long and exit 3")
 	return c
+}
+
+// inboxView prints msgs as inbox does, under a header counting them.
+func (a *app) inboxView(w io.Writer, msgs []task.Message) {
+	r := a.r()
+	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
+	for _, m := range msgs {
+		lines := strings.Split(m.Text, "\n")
+		lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(ui.Tilde(lines[len(lines)-1]))
+		out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0))
+	}
+	if len(msgs) == 0 {
+		out = append(out, " "+ui.Mark(ui.Unset, "no messages"))
+	}
+	fmt.Fprintln(w, strings.Join(out, "\n"))
 }
 
 func (a *app) doneCmd() *cobra.Command {

@@ -354,7 +354,7 @@ func (t *Task) replied(name string) bool {
 	ents, _ := os.ReadDir(t.seatDir(name, "rw", "outbox"))
 	for _, d := range ents {
 		m := Message{Path: t.seatDir(name, "rw", "outbox", d.Name())}
-		if m.read() == nil && m.From == t.tag(name) {
+		if m.read(t.ID, filepath.Join("seats", name, "rw", "outbox")) == nil && m.From == t.tag(name) {
 			return true
 		}
 	}

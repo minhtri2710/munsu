@@ -35,6 +35,7 @@ type fakeHost struct {
 
 func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.alive[tag] }
 func (f fakeHost) Read(string, int) ([]string, error)        { return f.screen, nil }
+func (fakeHost) Adopt() (string, error)                      { return "", pane.ErrNoPane }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }

@@ -1,0 +1,209 @@
+package cli
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+// waiters adds sc1, a scout whose round passed, and so1, a solo task whose only seat is retired,
+// so that a resume spawns nothing. Each lead inbox holds one message: sc1 the council notice,
+// so1 a plain one.
+func (r *rig) waiters(t *testing.T) {
+	t.Helper()
+	r.fixture(t)
+	sha := strings.Repeat("a", 40)
+	for _, c := range []struct{ id, layout, msg string }{{"sc1", "scout", "council_sc1_1"}, {"so1", "solo", "m1"}} {
+		l, err := layout.Load(c.layout, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := filepath.Join(r.home, ".munsu", "tasks", c.id)
+		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: c.id, UUID: "u-" + c.id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+		write(t, filepath.Join(d, "layout.yaml"), l)
+		write(t, filepath.Join(d, "seats", "lead", "inbox", c.msg), []byte("from: munsu\n\nhello from "+c.id+"\n"))
+		if c.id == "sc1" {
+			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+		} else {
+			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: true, Wrap: plugin.Wrap{Level: "off"}})
+		}
+	}
+}
+
+func (r *rig) acked(id, name string) bool {
+	_, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", id, "seats", "lead", "ack", name))
+	return err == nil
+}
+
+// TestStartWait: a lead start of a council layout waits on that task's lead box and prints
+// and acks what ends the wait; another layout does not wait unless --wait; --wait=false opts
+// out; a timeout exits 3 with the start result still on stdout.
+func TestStartWait(t *testing.T) {
+	inboxPoll = 5 * time.Millisecond
+	t.Cleanup(func() { inboxPoll = time.Second })
+	for _, tc := range []struct {
+		name, id string
+		args     []string
+		plain    bool // the council notice is replaced by a plain message
+		empty    bool // no message waits
+		vanish   bool
+		code     int
+		msgs     int
+		next     bool
+		ackName  string
+		err      string
+	}{
+		{name: "council waits by default and finds its notice", id: "sc1", msgs: 1, ackName: "council_sc1_1"},
+		{name: "council opts out", id: "sc1", args: []string{"--wait=false"}, next: true},
+		{name: "solo does not wait", id: "so1", next: true},
+		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
+		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
+		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
+			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
+		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.waiters(t)
+			lead := filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead")
+			if tc.plain || tc.empty {
+				os.Remove(filepath.Join(lead, "inbox", "council_sc1_1"))
+			}
+			if tc.plain {
+				write(t, filepath.Join(lead, "inbox", "q1"), []byte("from: sc1/advisor-1.r1\n\nquestion\n"))
+			}
+			if tc.vanish {
+				time.AfterFunc(40*time.Millisecond, func() { os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", tc.id)) })
+			}
+			if code := r.run(append([]string{"start", tc.id, "--json"}, tc.args...)...); code != tc.code {
+				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())
+			}
+			if tc.err != "" && !strings.Contains(r.err.String(), tc.err) {
+				t.Fatalf("stderr %q lacks %q", r.err.String(), tc.err)
+			}
+			if tc.vanish {
+				return
+			}
+			var res struct {
+				Task, Layout, State, Next string
+				Seats                     []string
+				Messages                  *[]task.Message
+			}
+			if err := json.Unmarshal(r.out.Bytes(), &res); err != nil {
+				t.Fatalf("stdout %q: %v", r.out.String(), err)
+			}
+			waited := tc.msgs > 0 || tc.empty
+			if res.Task != tc.id || res.State != "resumed" || res.Seats == nil || (res.Next != "") != tc.next || (res.Messages != nil) != waited || (waited && len(*res.Messages) != tc.msgs) {
+				t.Fatalf("result %s", r.out.String())
+			}
+			if tc.ackName != "" && !r.acked(tc.id, tc.ackName) {
+				t.Fatalf("%s not acked", tc.ackName)
+			}
+			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1")) {
+				t.Fatal("start acked a message it was not meant to read")
+			}
+		})
+	}
+}
+
+// TestStartWaitText: text mode prints the start line before the panels, then says the council
+// concluded when the notice was read, else keeps the next step.
+func TestStartWaitText(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		wants    []string
+		nots     []string
+	}{
+		{"council notice read", "sc1", []string{"sc1 resumed", "from munsu", "council_sc1_1", "the council concluded; munsu stops sc1 now"}, []string{"munsu inbox sc1 --wait"}},
+		{"another message keeps next", "so1", []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, []string{"concluded"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.waiters(t)
+			args := []string{"start", tc.id}
+			if tc.id == "so1" {
+				args = append(args, "--wait")
+			}
+			if code := r.run(args...); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			out, last := r.out.String(), -1
+			for _, w := range tc.wants {
+				i := strings.Index(out, w)
+				if i < last || i < 0 {
+					t.Fatalf("%q at %d after %d in\n%s", w, i, last, out)
+				}
+				last = max(last, i)
+			}
+			for _, w := range tc.nots {
+				if strings.Contains(out, w) {
+					t.Fatalf("output has %q:\n%s", w, out)
+				}
+			}
+		})
+	}
+}
+
+// TestStartWaitRefusals: each refusal comes before anything is written or resumed, and its
+// nearest valid case goes through.
+func TestStartWaitRefusals(t *testing.T) {
+	inboxPoll = 5 * time.Millisecond
+	t.Cleanup(func() { inboxPoll = time.Second })
+	for _, tc := range []struct {
+		name string
+		seat bool
+		args []string
+		err  string // empty: the nearest valid case
+	}{
+		{"wait in a seat", true, []string{"start", "sc1", "--wait"}, "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait"},
+		{"a seat without wait", true, []string{"start", "sc1"}, ""},
+		{"wait with dry-run", false, []string{"start", "sc1", "--wait", "--dry-run"}, "--wait cannot run with --dry-run"},
+		{"dry-run without wait", false, []string{"start", "sc1", "--dry-run"}, ""},
+		{"timeout with wait=false", false, []string{"start", "sc1", "--wait=false", "--timeout", "5s"}, "--timeout has nothing to bound with --wait=false"},
+		{"timeout on a council", false, []string{"start", "sc1", "--timeout", "5s"}, ""},
+		{"timeout with dry-run", false, []string{"start", "sc1", "--dry-run", "--timeout", "5s"}, "--timeout has nothing to bound with --dry-run"},
+		{"timeout on solo without wait", false, []string{"start", "so1", "--timeout", "5s"}, "layout solo does not wait by default; run munsu start so1 --wait --timeout 5s"},
+		{"timeout on solo with wait", false, []string{"start", "so1", "--wait", "--timeout", "5s"}, ""},
+		{"timeout in a seat", true, []string{"start", "sc1", "--timeout", "5s"}, "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait --timeout 5s"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.waiters(t)
+			if tc.seat {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", "soldier-1")
+			}
+			before := map[string][]byte{}
+			for _, id := range []string{"sc1", "so1"} {
+				before[id], _ = os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"))
+			}
+			reqs := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
+			code := r.run(append(tc.args, "--json")...)
+			if tc.err == "" {
+				if code != 0 {
+					t.Fatalf("valid case exit %d: %s%s", code, r.out.String(), r.err.String())
+				}
+				return
+			}
+			if code != 1 || !strings.Contains(r.err.String(), tc.err) || r.out.Len() != 0 {
+				t.Fatalf("exit %d, stdout %q, stderr %q; want %q", code, r.out.String(), r.err.String(), tc.err)
+			}
+			for id, b := range before {
+				if now, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml")); !slices.Equal(now, b) {
+					t.Errorf("refusal rewrote %s/task.yaml", id)
+				}
+			}
+			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_1") {
+				t.Errorf("refusal left %d requests, %d watcher starts, notice acked %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_1"))
+			}
+		})
+	}
+}

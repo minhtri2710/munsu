@@ -135,7 +135,7 @@ Accepted exposures:
 Seats are addressed as `<id>/<seat>`. Inside a seat, a bare `<seat>` means its own task. From
 the lead, a bare name must be unique among live tasks, or it is refused with the candidates.
 
-**Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--harness H] [--dry-run]`.
+**Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--harness H] [--dry-run] [--wait] [--timeout D]`.
 - The id matches `^[a-z0-9][a-z0-9.-]{0,39}$`, with no `..`, `.-`, `-.` or `--`, no trailing
   `.` or `-`, and no `.lock`. It has no `_` (key separator). The refusal suggests a valid id.
   An id of the form `verify-<8 hex>` is reserved for `munsu harness verify` and refused; other
@@ -203,6 +203,24 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
 - Running `start` on an existing task resumes it (§5). `start` hooks do not run on resume.
   They are pure checks plus `plugin_data`, with no side effects. A pane-led task rebinds its
   lead to the caller's pane. A task with `parent:` keeps its parent.
+- **Wait.** A lead `start` of a layout with `council:` waits, on create and on resume, once the
+  task runs. It polls this task's lead inbox as `munsu inbox <id> --wait` does (§6 Doorbell and
+  ack), holds no flock, and ends at the first unacked message, which it prints and acks.
+  `--wait` makes any other layout wait the same way, `--wait=false` opts out, and `--timeout D`
+  (default 5m) bounds the wait. `--dry-run` never waits.
+  - Text mode prints the start line before it blocks. If the messages hold the council notice,
+    it says the council concluded and munsu stops the task now (§4 council); otherwise it keeps
+    the `next` step. `--json` prints one object at the end: the start result, `messages`, and
+    `next` unless the council notice was read.
+  - Exit 0 once a message printed. After `--timeout` it exits 3 with the start result still on
+    stdout and `no message arrived` with `munsu inbox <id> --wait` on stderr. A refused start,
+    or a task that stops or goes mid-wait, exits 1. Ctrl-C acks nothing.
+  - Resuming a concluded council whose notice is unacked returns that notice at once and acks
+    it.
+  - Refused before anything is written or resumed: `--wait` in a seat, where `start` is a
+    request and the doorbell and `munsu inbox` carry the result; `--wait` with `--dry-run`;
+    and `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout
+    without `council:` and no `--wait`, or a seat (words: §12, the start wait record).
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
 - on `: munsu message waiting`, run `munsu inbox` and read any file it names;
@@ -453,7 +471,13 @@ gives every built-in's reviewers a mix of families (words: §12, the inherit rec
   *Borrowed from piggery `manifests/prompts/council/chair.md`.*
 
   The watcher runs the `stop` once the lead acks the `council` notice, so the result is read
-  before the task moves to `tasks/.done`. A refused stop is logged and tried again.
+  before the task moves to `tasks/.done`. A refused stop is logged and tried again. `munsu start`
+  acks the notice by default (§3 Start). Every message and preview of a seat's text ends with
+  `[whole text: <path>; once <id> stops: <rel> under the record path munsu ls <id> prints]`,
+  where `<rel>` is `seats/<seat>/files/<req>.md` for a preview and `seats/<seat>/inbox/<name>`
+  for an inbox message: the path is live until the task stops, and after a stop the same file
+  sits at `<rel>` under the `tasks/.done/<id>.<UTC seconds>` record that `munsu ls <id>`
+  prints, so a report over 2 KiB stays reachable once the council is stopped.
 - `scout`: `council` in `vote` mode with one `scout` reader and no writer, so no hand-in and
   no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
@@ -628,11 +652,12 @@ body.
 - `munsu inbox --wait` polls the same inbox dirs once a second, reading only them and the task
   records that say whether the task still runs; it types into no pane and rings nothing. It
   returns at once if an unacked message waits, else when one lands, then prints and acks as
-  above. With `--all` only an unacked message ends the
-  wait. It ends with an error if the task is stopped or gone, and after `--timeout` (default
-  10m) it exits 3, printing nothing on stdout and `no message arrived` with its next step on
-  stderr (words: §12, the inbox wait record). `--timeout` without `--wait` is refused before
-  anything is read; `--wait --timeout 0` reads once (words: §12, the inbox timeout record).
+  above. `munsu start` reuses this wait for one task's lead box (§3 Start). With `--all` only
+  an unacked message ends the wait. It ends with an error if the task is stopped or gone, and
+  after `--timeout` (default 10m) it exits 3, printing nothing on stdout and `no message
+  arrived` with its next step on stderr (words: §12, the inbox wait record). `--timeout`
+  without `--wait` is refused before anything is read; `--wait --timeout 0` reads once (words:
+  §12, the inbox timeout record).
 - Each body is framed as seat-authored data, stripped of control bytes, and capped at 2 KiB
   plus the file path.
 - A message is delivered only once its ack exists.
@@ -1209,7 +1234,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included, and, unless `--dry-run`, the next step `munsu inbox <id> --wait --timeout 5m` (words: §12, the start next-step record); in a seat, request a child |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` whenever the council notice was not read (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
@@ -1453,6 +1478,14 @@ Core:
   (the start next-step record): `start` prints the task's seats, a council's first readers
   included, and, once it starts or resumes a task, the next step `munsu inbox <id> --wait
   --timeout 5m`, since the lead pane is never rung (§6, §10 `start`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "duyệt cả"`
+  (the start wait record, which amends the start next-step record): a lead `start` of a layout
+  with `council:` waits on that task's lead box by default, on create and on resume; `--wait`
+  makes another layout wait and `--wait=false` opts out; `--timeout D` defaults to 5m and
+  `start` exits 3 when it passes with the start result on stdout; the next step prints only
+  while the council notice has not been read. Refusals, each before anything is written or
+  resumed: `--wait` in a seat; `--wait` with `--dry-run`; `--timeout` when `start` will not
+  wait (§3 Start, §6 Doorbell and ack, §10 `start`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
   (the done line record): the dashboard folds a task whose seats are all dead and whose
   latest round has an outcome into one dim line with the stop key on it; nothing is stopped

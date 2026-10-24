@@ -28,6 +28,8 @@ type StartOpts struct {
 	// Pick asks the Human to choose one of choices; nil when there is no terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
+	// Gate refuses on the task's layout, once it is resolved and before anything is written.
+	Gate func(*layout.Layout) error
 	// set by Child: the requesting seat, its fence level and its harness.
 	parent, floor, seatHarness string
 }
@@ -56,8 +58,15 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		if o.Harness != "" || o.Layout != "" {
 			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
 		}
+		t, err := Load(e, o.ID)
+		if err == nil && o.Gate != nil {
+			err = o.Gate(t.Layout)
+		}
+		if err != nil {
+			return nil, err
+		}
 		if o.DryRun {
-			return Load(e, o.ID)
+			return t, nil
 		}
 		return resume(e, o.ID)
 	}
@@ -82,6 +91,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
 		return nil, err
+	}
+	if o.Gate != nil {
+		if err := o.Gate(t.Layout); err != nil {
+			return nil, err
+		}
 	}
 	if o.Harness != "" {
 		if _, err := harness.Load(o.Harness, e.Home.Path("harnesses")); err != nil {
