@@ -71,7 +71,6 @@ func TestStartWait(t *testing.T) {
 		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
-		{name: "a parented council does not wait when asked", id: "pc1", args: []string{"--wait"}, resultTo: "boss/captain"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
@@ -208,6 +207,31 @@ func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	}
 }
 
+// TestInboxShowsWhatItAcked: a message that cannot be read ends the batch with an error, but the
+// council notice read before it was acked, so the command still prints it and exits 1.
+func TestInboxShowsWhatItAcked(t *testing.T) {
+	for _, args := range [][]string{{"start", "sc1"}, {"inbox", "sc1"}} {
+		t.Run(args[0], func(t *testing.T) {
+			r := newRig(t, false)
+			r.waiters(t)
+			inbox := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
+			now := time.Now()
+			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(filepath.Join(inbox, "unreadable"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if code := r.run(append(args, "--json")...); code != 1 {
+				t.Fatalf("exit %d, want 1: %s%s", code, r.out.String(), r.err.String())
+			}
+			if !r.acked("sc1", "council_sc1_1") || !strings.Contains(r.out.String(), "council_sc1_1") {
+				t.Fatalf("notice acked %v, stdout %q", r.acked("sc1", "council_sc1_1"), r.out.String())
+			}
+		})
+	}
+}
+
 // TestStartWaitRefusals: each refusal comes before anything is written or resumed, and its
 // nearest valid case goes through.
 func TestStartWaitRefusals(t *testing.T) {
@@ -228,6 +252,10 @@ func TestStartWaitRefusals(t *testing.T) {
 		{"timeout with dry-run", false, []string{"start", "sc1", "--dry-run", "--timeout", "5s"}, "--timeout has nothing to bound with --dry-run"},
 		{"timeout on solo without wait", false, []string{"start", "so1", "--timeout", "5s"}, "layout solo does not wait by default; run munsu start so1 --wait --timeout 5s"},
 		{"timeout on solo with wait", false, []string{"start", "so1", "--wait", "--timeout", "5s"}, ""},
+		{"wait on a parented task", false, []string{"start", "pc1", "--wait"}, "task pc1 has a parent; its results land in the inbox of boss/captain, not a box start can wait on; drop --wait"},
+		{"wait=false on a parented task", false, []string{"start", "pc1", "--wait=false"}, ""},
+		{"timeout on a parented task", false, []string{"start", "pc1", "--timeout", "1m"}, "task pc1 has a parent; its results land in the inbox of boss/captain, not a box start can wait on; drop --timeout"},
+		{"a parented task without flags", false, []string{"start", "pc1"}, ""},
 		{"timeout in a seat", true, []string{"start", "sc1", "--timeout", "5s"}, "start in a seat is a request and never waits; the doorbell rings when its result lands, or read it with munsu inbox --wait --timeout 5s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -238,7 +266,7 @@ func TestStartWaitRefusals(t *testing.T) {
 				t.Setenv("MUNSU_SEAT", "soldier-1")
 			}
 			before := map[string][]byte{}
-			for _, id := range []string{"sc1", "so1"} {
+			for _, id := range []string{"sc1", "so1", "pc1"} {
 				before[id], _ = os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"))
 			}
 			reqs := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
@@ -257,8 +285,8 @@ func TestStartWaitRefusals(t *testing.T) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}
-			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_1") {
-				t.Errorf("refusal left %d requests, %d watcher starts, notice acked %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_1"))
+			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_1") || r.acked("pc1", "council_pc1_1") {
+				t.Errorf("refusal left %d requests, %d watcher starts, notices acked %v %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_1"), r.acked("pc1", "council_pc1_1"))
 			}
 		})
 	}

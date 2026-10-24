@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -1437,12 +1436,12 @@ func TestStartGate(t *testing.T) {
 			spawned := len(f.host.spawned)
 			var saw string
 			locked := false
-			o := StartOpts{ID: "t1", Project: f.project, Gate: func(l *layout.Layout) error {
+			o := StartOpts{ID: "t1", Project: f.project, Gate: func(gt *Task) error {
 				if fd, err := syscall.Open(f.e.Home.Path("tasks", "t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
 					locked = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
 					syscall.Close(fd)
 				}
-				if saw = l.Name; tc.refuse {
+				if saw = gt.Layout.Name; tc.refuse {
 					return errors.New("gate says no")
 				}
 				return nil

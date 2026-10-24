@@ -62,9 +62,17 @@ func (a *app) startCmd() *cobra.Command {
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
 			}
-			o.Gate = func(l *layout.Layout) error {
-				if timeoutSet && !startWaits(c, wait, l) {
-					return fmt.Errorf("layout %s does not wait by default; run munsu start %s --wait --timeout %s", l.Name, o.ID, dur(timeout))
+			o.Gate = func(t *task.Task) error {
+				if t.Parent != "" {
+					parented := fmt.Sprintf("task %s has a parent; its results land in the inbox of %s, not a box start can wait on; drop ", t.ID, plugin.Strip(t.Parent))
+					switch {
+					case waitSet && wait:
+						return errors.New(parented + "--wait")
+					case timeoutSet:
+						return errors.New(parented + "--timeout")
+					}
+				} else if timeoutSet && !startWaits(c, wait, t.Layout) {
+					return fmt.Errorf("layout %s does not wait by default; run munsu start %s --wait --timeout %s", t.Layout.Name, o.ID, dur(timeout))
 				}
 				return nil
 			}
@@ -144,7 +152,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll)
 			timedOut := errors.Is(err, task.ErrNoMessage)
-			if err != nil && !timedOut {
+			if err != nil && !timedOut && len(msgs) == 0 {
 				return err
 			}
 			if msgs == nil {
@@ -170,7 +178,7 @@ func (a *app) startCmd() *cobra.Command {
 			if timedOut {
 				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", dur(timeout), t.ID), exitTimeout}
 			}
-			return nil
+			return err
 		}}
 	c.Flags().StringVarP(&o.Brief, "message", "m", "", "the task text")
 	c.Flags().StringVar(&file, "brief", "", "read the task text from a file")

@@ -28,8 +28,8 @@ type StartOpts struct {
 	// Pick asks the Human to choose one of choices; nil when there is no terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
-	// Gate refuses on the task's layout, once it is resolved and before anything is written.
-	Gate func(*layout.Layout) error
+	// Gate refuses on the task, once it is resolved and before anything is written or resumed.
+	Gate func(*Task) error
 	// set by Child: the requesting seat, its fence level and its harness.
 	parent, floor, seatHarness string
 }
@@ -63,7 +63,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
-			err = o.Gate(t.Layout)
+			err = o.Gate(t)
 		}
 		return t, err
 	}
@@ -90,7 +90,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	if o.Gate != nil {
-		if err := o.Gate(t.Layout); err != nil {
+		if err := o.Gate(t); err != nil {
 			return nil, err
 		}
 	}
@@ -263,9 +263,9 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock, after gate, if any, accepts its layout; a
+// resume is §5 Recovery 1-5 under the task flock, after gate, if any, accepts the loaded task; a
 // standing task then resumes its children depth-first, taking their flocks after its own.
-func resume(e Env, id string, gate func(*layout.Layout) error) (*Task, error) {
+func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {
 		return nil, err
@@ -273,7 +273,7 @@ func resume(e Env, id string, gate func(*layout.Layout) error) (*Task, error) {
 	defer lk.Unlock()
 	t, err := Load(e, id)
 	if err == nil && gate != nil {
-		err = gate(t.Layout)
+		err = gate(t)
 	}
 	if err != nil {
 		return nil, err

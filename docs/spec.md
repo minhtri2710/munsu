@@ -208,10 +208,10 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   ack), holds no flock, and ends at the first unacked message, which it prints and acks.
   `--wait` makes any other layout wait the same way, `--wait=false` opts out, and `--timeout D`
   (default 5m) bounds the wait. `--dry-run` never waits.
-  - A task with a `parent:` never waits, with or without `--wait`: its notices go to the parent
-    seat's inbox (§4 Starting a child), not to a box the lead reads, so a wait there would run
-    to the timeout. `start` prints the parent seat as `result_to` (a line naming its inbox in
-    text mode) in place of `next`, and `--wait` and `--timeout` on it bound nothing.
+  - A task with a `parent:` never waits: its notices go to the parent seat's inbox (§4 Starting
+    a child), not to a box the lead reads, so a wait there would run to the timeout. `start`
+    prints the parent seat as `result_to` (a line naming its inbox in text mode) in place of
+    `next`. Resuming it with `--wait` or `--timeout` is refused, naming that seat.
   - Text mode prints the start line before it blocks. If the messages hold the council notice,
     it says the council concluded and munsu stops the task now (§4 council); otherwise, and
     after a timeout, it prints the `next` step. `--json` prints one object at the end: the start
@@ -224,7 +224,8 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - Refused before anything is written or resumed: `--wait` in a seat, where `start` is a
     request and the doorbell and `munsu inbox` carry the result; `--wait` with `--dry-run`;
     and `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout
-    without `council:` and no `--wait`, or a seat (words: §12, the start wait record).
+    without `council:` and no `--wait`, or a seat (words: §12, the start wait record); and
+    `--wait` or `--timeout` on a task with a parent (words: §12, the parented start record).
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
 - on `: munsu message waiting`, run `munsu inbox` and read any file it names;
@@ -1238,7 +1239,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits; unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` whenever the council notice was not read, in every mode and after a timeout, and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` whenever the council notice was not read, in every mode and after a timeout, and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
@@ -1484,13 +1485,17 @@ Core:
   --timeout 5m`, since the lead pane is never rung (§6, §10 `start`).
 - `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "duyệt cả"`
   (the start wait record, which amends the start next-step record): a lead `start` of a layout
-  with `council:` waits on that task's lead box by default, on create and on resume, unless the
-  task has a parent, whose results go to the parent seat's inbox (§3 Start); `--wait`
+  with `council:` waits on that task's lead box by default, on create and on resume; `--wait`
   makes another layout wait and `--wait=false` opts out; `--timeout D` defaults to 5m and
   `start` exits 3 when it passes with the start result on stdout; the next step prints only
   while the council notice has not been read. Refusals, each before anything is written or
   resumed: `--wait` in a seat; `--wait` with `--dry-run`; `--timeout` when `start` will not
   wait (§3 Start, §6 Doorbell and ack, §10 `start`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "oki làm A đi"`
+  (the parented start record, which amends the start wait record): a task with a parent never
+  waits, since its results go to the parent seat's inbox (§4 Starting a child); `start` prints
+  that seat as `result_to`, and resuming it with `--wait` or `--timeout` is refused (§3 Start,
+  §10 `start`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
   (the done line record): the dashboard folds a task whose seats are all dead and whose
   latest round has an outcome into one dim line with the stop key on it; nothing is stopped
