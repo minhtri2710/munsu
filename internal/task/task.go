@@ -191,6 +191,11 @@ func Load(e Env, id string) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadAt(dir, id)
+}
+
+// loadAt loads the task id from dir: tasks/<id>, or a tasks/.done record of it.
+func loadAt(dir, id string) (*Task, error) {
 	t := &Task{dir: dir}
 	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

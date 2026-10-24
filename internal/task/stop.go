@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -27,6 +26,22 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
+	// Council marks the watcher's stop of a council once its notice is read.
+	Council bool
+}
+
+// whyFile is the file in a tasks/.done record that names what stopped the task; its text is
+// council, discard or stop.
+const whyFile = "stop-reason"
+
+func (o StopOpts) why() string {
+	switch {
+	case o.Council:
+		return "council"
+	case o.Discard:
+		return "discard"
+	}
+	return "stop"
 }
 
 // reparent hands child task id to the root pane lead, keeping its plugin_data and fence_floor.
@@ -212,6 +227,9 @@ func (p *stopping) run(e Env) error {
 		return err
 	}
 	direct := t.direct(e)
+	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
+		return err
+	}
 	if err := os.Rename(t.dir, done); err != nil {
 		return err
 	}
@@ -552,9 +570,9 @@ func retryApply(e Env, id string) error {
 // failed before writing it, and start resumes it.
 func (t *Task) unspawned(name string) error {
 	if _, dyn := t.Dynamic[name]; dyn {
-		return fmt.Errorf("%s/%s never finished spawning; resume it with munsu start %s", t.ID, name, t.ID)
+		return &refusal{t.ID + "/" + name + " never finished spawning", "resume it with munsu start " + t.ID}
 	}
-	return fmt.Errorf("%s/%s is not a spawned seat; list the seats with munsu ls %s", t.ID, name, t.ID)
+	return &refusal{t.ID + "/" + name + " is not a spawned seat", "list the seats with munsu ls " + t.ID}
 }
 
 // Restart kills and respawns one seat (§10 restart). --fresh starts a new harness session,
@@ -582,35 +600,12 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	case harn != "" && r.Access != "write" && !isolates(e, harn):
 		return fmt.Errorf("harness %s cannot isolate, which %s seat %s needs; pick an isolate harness from %v", harn, r.Access, name, []string(r.Harness))
 	}
-	if _, ok := t.readerRound(name); r.Access == "read" && roleName != layout.Chair && !ok {
-		if t.HandinSeat() == "" {
-			return fmt.Errorf("reader %s belongs to an ended round", name)
-		}
-		return fmt.Errorf("reader %s belongs to an ended round; open a new one with munsu review %s", name, id)
-	}
-	// Restart only respawns a recorded seat: never lead, an index past the role's count, or
-	// a seat that never spawned.
-	s, err := t.seat(name)
-	if !slices.Contains(t.seats(), name) || errors.Is(err, fs.ErrNotExist) {
-		return t.unspawned(name)
-	}
-	if err != nil {
+	if err := t.restartable(name); err != nil {
 		return err
 	}
-	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
-	if _, dyn := t.Dynamic[name]; dyn && s.Retired {
-		if err := t.full(); err != nil {
-			return err
-		}
-	}
-	if r.Access == "read" {
-		v, err := store.ReadNoFollow(t.seatDir(name, "verdict"), 1<<10)
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
-		}
-		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
-			return fmt.Errorf("reader %s is absent, and absence is final", name)
-		}
+	s, err := t.seat(name)
+	if err != nil {
+		return err
 	}
 	// A resume refusal comes before the kill.
 	sp := t.harnessSpawn(name, s)

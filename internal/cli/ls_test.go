@@ -1,0 +1,291 @@
+package cli
+
+import (
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/dashboard"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+const sha = "0123456789abcdef0123456789abcdef01234567"
+
+func mustLayout(t *testing.T, name string) *layout.Layout {
+	t.Helper()
+	l, err := layout.Load(name, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// taskDir writes the task id on the named layout into dir, with the rounds file text.
+func taskDir(t *testing.T, dir, id, lay, rounds string) {
+	t.Helper()
+	l, err := layout.Load(lay, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(dir, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{}})
+	write(t, filepath.Join(dir, "layout.yaml"), l)
+	if rounds != "" {
+		write(t, filepath.Join(dir, "round"), []byte(rounds))
+	}
+}
+
+func (r *rig) tasks(elem ...string) string {
+	return filepath.Join(append([]string{r.home, ".munsu", "tasks"}, elem...)...)
+}
+
+func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
+	t.Helper()
+	s.Role, s.Harness, s.Wrap = cmp.Or(s.Role, "soldier"), "claude", plugin.Wrap{Level: "off"}
+	write(t, filepath.Join(dir, "seats", name, "seat.yaml"), s)
+	if ident {
+		write(t, filepath.Join(dir, "seats", name, "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+	}
+}
+
+// TestLsDone: done is a seat, none alive or unknown, and a latest round with an outcome.
+func TestLsDone(t *testing.T) {
+	passed, open := "1 "+sha+" open\n1 "+sha+" PASS\n", "1 "+sha+" open\n"
+	for _, tc := range []struct {
+		name    string
+		rounds  string
+		seats   map[string]task.Seat
+		unknown string // the seat given an ident the fake host does not know
+		child   bool   // a live task t2 is a child of t1's soldier-1
+		done    bool
+	}{
+		{"a dead seat and a passed round", passed, map[string]task.Seat{"soldier-1": {}}, "", false, true},
+		{"a retired seat and a failed round", "1 " + sha + " open\n1 " + sha + " FAIL\n", map[string]task.Seat{"soldier-1": {Retired: true}}, "", false, true},
+		{"an open latest round", open, map[string]task.Seat{"soldier-1": {}}, "", false, false},
+		{"a second round open after a passed one", passed + "2 " + sha + " open\n", map[string]task.Seat{"soldier-1": {}}, "", false, false},
+		{"no round", "", map[string]task.Seat{"soldier-1": {}}, "", false, false},
+		{"no seat", passed, nil, "", false, false},
+		{"an unknown seat", passed, map[string]task.Seat{"soldier-1": {}}, "soldier-1", false, false},
+		{"one dead seat and one unknown", passed, map[string]task.Seat{"soldier-1": {}, "soldier-2": {}}, "soldier-2", false, false},
+		{"a live child task", passed, map[string]task.Seat{"soldier-1": {}}, "", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.watcher(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			dir := r.tasks("t1")
+			taskDir(t, dir, "t1", "solo", tc.rounds)
+			if err := os.MkdirAll(filepath.Join(dir, "seats", "lead"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			for name, s := range tc.seats {
+				seatYAML(t, dir, name, s, name == tc.unknown)
+			}
+			if tc.child {
+				write(t, r.tasks("t2", "task.yaml"), task.Task{ID: "t2", UUID: "u-t2", Project: "app", Host: "tmux", BaseBranch: "main", Parent: "t1/soldier-1", Plugins: []string{}})
+				write(t, r.tasks("t2", "layout.yaml"), mustLayout(t, "solo"))
+			}
+			if code := r.run("ls", "t1"); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			var s dashboard.Snapshot
+			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
+				t.Fatalf("%v: %s", err, r.out.String())
+			}
+			if got := s.Tasks[0]; got.Done != tc.done || got.State != "live" {
+				t.Errorf("done %v state %q, want done %v", got.Done, got.State, tc.done)
+			}
+		})
+	}
+}
+
+// TestLsDeadStep: a dead seat carries the next step and whether it revives the seat; a seat the
+// host cannot place (unknown) may still run, so it carries none.
+func TestLsDeadStep(t *testing.T) {
+	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	for _, tc := range []struct {
+		name, seat, role string
+		unknown          bool
+		step             string
+		revives          bool
+	}{
+		{"a dead writer", "soldier-1", "soldier", false, "revive it with munsu restart t1/soldier-1", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", false, "open a new round with munsu review t1", false},
+		{"an unknown writer", "soldier-1", "soldier", true, "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", true, "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.watcher(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			taskDir(t, r.tasks("t1"), "t1", "solo", passed)
+			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown)
+			if code := r.run("ls"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			s, err := r.a.snapshot("t1", "")
+			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
+				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
+			}
+			if got := s.Tasks[0].Seats[0]; got.DeadStep != tc.step || got.Revives != tc.revives {
+				t.Errorf("state %q step %q revives %v, want %q %v", got.State, got.DeadStep, got.Revives, tc.step, tc.revives)
+			}
+		})
+	}
+}
+
+// TestLsNotice: a council task's notice is unacked while it sits in its lead's inbox, in the
+// parent seat's for a child task, with no ack; reading it is what makes the watcher stop the task.
+func TestLsNotice(t *testing.T) {
+	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	for _, tc := range []struct {
+		name, lay    string
+		parent       string
+		posted, acks bool
+		unacked      bool
+	}{
+		{"posted and unread", "scout", "", true, false, true},
+		{"posted and read", "scout", "", true, true, false},
+		{"not posted yet", "scout", "", false, false, false},
+		{"not a council", "solo", "", true, false, false},
+		{"a child's notice unread in the parent seat", "scout", "boss/captain-1", true, false, true},
+		{"a child's notice read in the parent seat", "scout", "boss/captain-1", true, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.watcher(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			taskDir(t, r.tasks("t1"), "t1", tc.lay, passed)
+			inbox, ack := r.tasks("t1", "seats", "lead", "inbox"), r.tasks("t1", "seats", "lead", "ack")
+			if tc.parent != "" {
+				write(t, r.tasks("t1", "task.yaml"), task.Task{ID: "t1", UUID: "u-t1", Project: "app", Host: "tmux", BaseBranch: "main", Parent: tc.parent, Plugins: []string{}})
+				taskDir(t, r.tasks("boss"), "boss", "solo", "")
+				inbox, ack = r.tasks("boss", "seats", "captain-1", "inbox"), r.tasks("boss", "seats", "captain-1", "rw", "ack")
+			}
+			if tc.posted {
+				write(t, filepath.Join(inbox, "council_t1_1"), []byte("notice\n"))
+			}
+			if tc.acks {
+				write(t, filepath.Join(ack, "council_t1_1"), []byte{})
+			}
+			if code := r.run("ls"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			s, err := r.a.snapshot("t1", "")
+			if err != nil || len(s.Tasks) != 1 || s.Tasks[0].NoticeUnacked != tc.unacked {
+				t.Fatalf("snapshot %+v: %v, want unacked %v", s.Tasks, err, tc.unacked)
+			}
+		})
+	}
+}
+
+// TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id.
+func TestLsStopped(t *testing.T) {
+	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
+	type rec struct {
+		name, lay, rounds, reason string
+	}
+	solo := func(name string) rec { return rec{name, "solo", passed, ""} }
+	because := func(name, reason string) rec { return rec{name, "scout", passed, reason} }
+	for _, tc := range []struct {
+		name       string
+		live       bool
+		records    []rec
+		doneIsFile bool
+		args       []string
+		code       int
+		err        string
+		older      int
+		at         time.Time
+		why        string
+		outcome    string
+	}{
+		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
+		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
+		{name: "an id that is a prefix of a recorded id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
+		{name: "an id that is a prefix up to a dash", records: []rec{solo("gone-x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
+		{name: "a seat of a stopped task", records: []rec{solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, code: 1, err: "task gone has no seat soldier-1;"},
+		{name: "one record", records: []rec{solo("gone.100")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a dotted id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone.x"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a record of a longer id beside it", records: []rec{solo("gone.100"), solo("gone.x.900")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "several records", records: []rec{solo("gone.100"), solo("gone.300"), solo("gone.200")}, args: []string{"ls", "gone"}, older: 2, at: time.Unix(300, 0), outcome: "PASS"},
+		{name: "stopped with stop", records: []rec{because("gone.100", "stop")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop", outcome: "PASS"},
+		{name: "stopped with stop --discard", records: []rec{because("gone.100", "discard")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop --discard", outcome: "PASS"},
+		{name: "stopped by the council's watcher", records: []rec{because("gone.100", "council")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "council concluded; its notice was read", outcome: "PASS"},
+		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100")}, args: []string{"ls", "fix.login"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if tc.doneIsFile {
+				write(t, r.tasks(".done"), []byte{})
+			}
+			for _, rc := range tc.records {
+				dir := r.tasks(".done", rc.name)
+				id := rc.name[:strings.LastIndex(rc.name, ".")]
+				taskDir(t, dir, id, rc.lay, rc.rounds)
+				if rc.reason != "" {
+					write(t, filepath.Join(dir, "stop-reason"), []byte(rc.reason+"\n"))
+				}
+			}
+			code := r.run(tc.args...)
+			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
+				t.Fatalf("exit %d, want %d; stderr %q", code, tc.code, r.err.String())
+			}
+			if tc.code != 0 {
+				return
+			}
+			var s dashboard.Snapshot
+			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
+				t.Fatalf("%v: %s", err, r.out.String())
+			}
+			got := s.Tasks[0]
+			if tc.live {
+				if got.State != "live" || got.Stopped != nil {
+					t.Errorf("a live task reads as %q with a record %+v", got.State, got.Stopped)
+				}
+				return
+			}
+			id := tc.args[1]
+			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Older: tc.older, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || len(got.Seats) != 0 || len(got.Rounds) != 1 {
+				t.Errorf("got %+v %+v, want %+v", got, got.Stopped, want)
+			}
+		})
+	}
+}
+
+// TestLsStoppedGolden: ls <id> of a stopped council task, on a TTY and as JSON.
+func TestLsStoppedGolden(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		tty  bool
+		args []string
+	}{
+		{"ls-stopped.tty.golden", true, []string{"ls", "scout.q"}},
+		{"ls-stopped.json.golden", false, []string{"ls", "scout.q"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, tc.tty)
+			r.a.width = 80
+			r.fixture(t)
+			for _, n := range []string{"scout.q.100", "scout.q.200"} {
+				taskDir(t, r.tasks(".done", n), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+			}
+			write(t, r.tasks(".done", "scout.q.200", "stop-reason"), []byte("council\n"))
+			if code := r.run(tc.args...); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			golden(t, tc.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
+		})
+	}
+}

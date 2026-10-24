@@ -2158,6 +2158,9 @@ func TestCouncilRetire(t *testing.T) {
 					t.Fatal("the council was not stopped once its stop could run")
 				}
 			}
+			if r, err := task.Stopped(f.e, "t1"); !tc.live && (err != nil || r == nil || r.Why != "council concluded; its notice was read") {
+				t.Fatalf("stopped record %+v: %v", r, err)
+			}
 		})
 	}
 }

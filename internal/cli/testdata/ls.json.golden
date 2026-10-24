@@ -5,6 +5,8 @@
       "project": "app",
       "layout": "solo",
       "lead": "lead:%1",
+      "state": "live",
+      "done": false,
       "unacked": 1,
       "seats": [
         {
@@ -17,7 +19,8 @@
           "fenced": false,
           "dynamic": false,
           "hold": false,
-          "held": 0
+          "held": 0,
+          "dead_step": "open a new round with munsu review fix.login"
         },
         {
           "name": "soldier-1",
@@ -48,6 +51,7 @@
           "dynamic": true,
           "hold": true,
           "held": 0,
+          "dead_step": "revive it with munsu restart fix.login/soldier-2",
           "status": "waiting"
         }
       ],

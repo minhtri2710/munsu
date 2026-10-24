@@ -1,0 +1,75 @@
+package task
+
+import (
+	"os"
+	"testing"
+
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+// TestDeadStep: for a seat with no live pane the helper names the command that is runnable, the
+// same state rules Restart applies; a restartable seat is the nearest valid row.
+func TestDeadStep(t *testing.T) {
+	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+	council := map[string]string{"advisor": "off", "chair": "off"}
+	reviewed := func(f *fixture, tk *Task) { Review(f.e, "t1", false) }
+	verdict := func(seat, text string) func(*fixture, *Task) {
+		return func(f *fixture, tk *Task) {
+			reviewed(f, tk)
+			os.WriteFile(tk.seatDir(seat, "verdict"), []byte(text), 0o600)
+		}
+	}
+	for _, tc := range []struct {
+		name, layout, seat string
+		roles              map[string]string
+		setup              func(f *fixture, tk *Task)
+		want               string
+		revives            bool
+	}{
+		{"a writer", "", "soldier-1", nil, nil, "revive it with munsu restart t1/soldier-1", true},
+		{"a reader of the open round", "", "reviewer-1.r2", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
+		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
+		{"a reader of an ended round, readers only", scout, "scout-1.r1", map[string]string{"scout": "off"}, func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
+		{"an absent reader, with a hand-in seat", "", "reviewer-1.r1", nil, verdict("reviewer-1.r1", "ABSENT timeout\n"), "open a new round with munsu review t1", false},
+		{"an absent council advisor", board, "advisor-1.r1", council, func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
+		}, "a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1", false},
+		{"a reader at attention", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) {
+			reviewed(f, tk)
+			s, _ := tk.seat("reviewer-1.r1")
+			s.Attention = "trust_gate"
+			store.WriteYAML(tk.seatDir("reviewer-1.r1", "seat.yaml"), s)
+		}, "open a new round with munsu review t1", false},
+		{"a reader of an open round that never spawned", "", "reviewer-2.r1", nil, func(f *fixture, tk *Task) {
+			reviewed(f, tk)
+			os.Remove(tk.seatDir("reviewer-2.r1", "seat.yaml"))
+		}, "list the seats with munsu ls t1", false},
+		{"a seat the layout lacks", "", "soldier-99", nil, nil, "list the seats with munsu ls t1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			if tc.layout != "" {
+				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
+				p := f.e.Config.Projects["p"]
+				p.FenceRoles = tc.roles
+				f.e.Config.Projects["p"] = p
+			}
+			var tk *Task
+			if tc.layout == "" {
+				tk = f.mustStart("t1")
+			} else {
+				var err error
+				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.setup != nil {
+				tc.setup(f, tk)
+			}
+			tk, _ = Load(f.e, "t1")
+			if got, revives := tk.DeadStep(tc.seat); got != tc.want || revives != tc.revives {
+				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, tc.want, tc.revives)
+			}
+		})
+	}
+}

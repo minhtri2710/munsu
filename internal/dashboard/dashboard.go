@@ -34,16 +34,33 @@ type Snapshot struct {
 }
 
 type Task struct {
-	ID         string   `json:"id"`
-	Project    string   `json:"project"`
-	Layout     string   `json:"layout"`
-	Lead       string   `json:"lead"`
-	Parent     string   `json:"parent,omitempty"`
-	FenceFloor string   `json:"fence_floor,omitempty"`
-	Unacked    int      `json:"unacked"`
-	Seats      []Seat   `json:"seats"`
-	Rounds     []Round  `json:"rounds"`
-	Plugins    []Plugin `json:"plugins"`
+	ID         string `json:"id"`
+	Project    string `json:"project"`
+	Layout     string `json:"layout"`
+	Lead       string `json:"lead"`
+	Parent     string `json:"parent,omitempty"`
+	FenceFloor string `json:"fence_floor,omitempty"`
+	State      string `json:"state"` // live, or stopped for a tasks/.done record
+	// Done: the task has a seat, none alive or unknown, no live child task, and its latest round
+	// has an outcome.
+	Done    bool     `json:"done"`
+	Unacked int      `json:"unacked"`
+	Seats   []Seat   `json:"seats"`
+	Rounds  []Round  `json:"rounds"`
+	Plugins []Plugin `json:"plugins"`
+	Stopped *Stopped `json:"stopped,omitempty"`
+	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
+	// watcher stop the task.
+	NoticeUnacked bool `json:"-"`
+}
+
+// Stopped is the tasks/.done record that ls <id> shows for a task that is no longer live.
+type Stopped struct {
+	At      string `json:"at"`
+	Why     string `json:"why,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Path    string `json:"path"`
+	Older   int    `json:"older"` // records of the same id stopped earlier
 }
 
 type Seat struct {
@@ -58,6 +75,8 @@ type Seat struct {
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
 	Held      int    `json:"held"` // its messages the mail cap holds
+	// DeadStep is the runnable next step for a dead or retired seat.
+	DeadStep string `json:"dead_step,omitempty"`
 	// The seat's own munsu status, and the `## Next` lines of its latest body.
 	Status  string   `json:"status,omitempty"`
 	Percent *int     `json:"percent,omitempty"`
@@ -65,6 +84,7 @@ type Seat struct {
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
 	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
 	Busy        bool          `json:"-"`
+	Revives     bool          `json:"-"` // DeadStep brings the seat back, so a message to it is read
 	Quiet       time.Duration `json:"-"`
 	SilentAfter time.Duration `json:"-"`
 }
@@ -109,7 +129,8 @@ type model struct {
 	snap            Snapshot
 	screen          []string // the selected seat's screen
 	events, notices []string
-	sel             string // the selected seat, <id>/<seat>
+	sel             string // the selected row: a seat as <id>/<seat>, a done task as <id>
+	to              string // the send form's target, fixed when it opens
 	showEv, showNo  bool
 	ta              textarea.Model
 	find            textinput.Model // the / filter over tasks and seats
@@ -182,12 +203,7 @@ func (m *model) fetch() tea.Cmd {
 		if err != nil {
 			return fetched{err: err}
 		}
-		if seats := seatsOf(s); !slices.Contains(seats, sel) {
-			sel = ""
-			if len(seats) > 0 {
-				sel = seats[0]
-			}
-		}
+		sel = survivor(seatsOf(s), sel)
 		return fetched{snap: s, sel: sel, screen: m.read(sel), events: tail(m.d.Home.Path("watch.log"), 8<<10), notices: notices(m.d.Home, s)}
 	}
 }
@@ -195,6 +211,9 @@ func (m *model) fetch() tea.Cmd {
 // read is a seat's screen, through the ls snapshot of that seat.
 func (m *model) read(sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
+	if seat == "" {
+		return nil
+	}
 	one, err := m.d.Snapshot(id, seat)
 	if err != nil {
 		return []string{err.Error()}
@@ -347,7 +366,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.ta.Focused() {
 		switch {
 		case key.Matches(k, keys.Submit):
-			text, to := m.ta.Value(), m.sel
+			text, to := m.ta.Value(), m.to
 			m.ta.Blur()
 			m.ta.Reset()
 			return m.do("sent to "+to, "send", to, text)
@@ -400,6 +419,15 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if m.sel == "" {
 		return nil
 	}
+	if seat == "" {
+		switch {
+		case key.Matches(k, keys.Stop):
+			return m.ask("stop "+id+"?", m.do(id+" stopped", "stop", id))
+		case key.Matches(k, keys.Attach, keys.Send, keys.Next, keys.Review, keys.Restart):
+			m.note = id + " is done; x stops it"
+		}
+		return nil
+	}
 	switch {
 	case key.Matches(k, keys.Attach):
 		sel := m.sel
@@ -410,16 +438,18 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			return ran{}
 		})
 	case key.Matches(k, keys.Send):
-		m.ta.Placeholder = "message to " + m.sel
+		m.to = m.sel
+		m.ta.Placeholder = "message to " + m.to + ", then ctrl+s sends or esc cancels"
 		return m.ta.Focus()
 	case key.Matches(k, keys.Next):
-		st := m.selected()
+		st := m.seat(m.sel)
 		i := int(k.String()[0] - '1')
 		if i >= len(st.Next) {
 			m.note = fmt.Sprintf("%s has no Next line %d", m.sel, i+1)
 			return nil
 		}
-		m.ta.Placeholder = "message to " + m.sel
+		m.to = m.sel
+		m.ta.Placeholder = "message to " + m.to + ", then ctrl+s sends or esc cancels"
 		m.ta.SetValue(st.Next[i])
 		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
@@ -427,7 +457,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	case key.Matches(k, keys.Restart):
 		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
-		if !m.selected().Dynamic {
+		if !m.seat(m.sel).Dynamic {
 			m.note = "only a spawned seat can be stopped; stop the whole task with munsu stop " + id
 			return nil
 		}
@@ -436,9 +466,9 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-// selected is the selected seat in the snapshot.
-func (m *model) selected() Seat {
-	id, seat, _ := strings.Cut(m.sel, "/")
+// seat is the seat sel names in the snapshot.
+func (m *model) seat(sel string) Seat {
+	id, seat, _ := strings.Cut(sel, "/")
 	for _, t := range m.snap.Tasks {
 		if i := slices.IndexFunc(t.Seats, func(s Seat) bool { return s.Name == seat }); t.ID == id && i >= 0 {
 			return t.Seats[i]
@@ -448,8 +478,8 @@ func (m *model) selected() Seat {
 }
 
 // shown is the snapshot the / filter leaves: a task whose id matches keeps every seat,
-// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. Ids and
-// seat names are lowercase.
+// otherwise only the seats whose <id>/<seat> matches, and a task with none left goes. A done task
+// draws no seats, so only its id is matched. Ids and seat names are lowercase.
 func (m *model) shown() Snapshot {
 	q := strings.ToLower(m.find.Value())
 	if q == "" {
@@ -459,6 +489,9 @@ func (m *model) shown() Snapshot {
 	s.Tasks = nil
 	for _, t := range m.snap.Tasks {
 		if !strings.Contains(t.ID, q) {
+			if t.Done {
+				continue
+			}
 			t.Seats = slices.DeleteFunc(slices.Clone(t.Seats), func(st Seat) bool { return !strings.Contains(t.ID+"/"+st.Name, q) })
 			if len(t.Seats) == 0 {
 				continue
@@ -469,9 +502,30 @@ func (m *model) shown() Snapshot {
 	return s
 }
 
-// seatsOf lists every seat as <id>/<seat>, in the order the list draws them.
+// seatsOf lists every selectable row, a seat as <id>/<seat> and a done task as <id>, in the
+// order the list draws them.
 func seatsOf(s Snapshot) []string {
-	return grow(func(r string) string { return r }, nil, s, 0).seats
+	return grow(func(r string) string { return r }, nil, s, 0, true).seats
+}
+
+// survivor is the row the selection moves to when sel leaves the list: a seat whose task folded
+// into its done row selects that row, a done row that unfolds selects the task's first seat,
+// anything else the first row.
+func survivor(rows []string, sel string) string {
+	id, _, isSeat := strings.Cut(sel, "/")
+	switch {
+	case slices.Contains(rows, sel):
+		return sel
+	case isSeat && slices.Contains(rows, id):
+		return id
+	}
+	if i := slices.IndexFunc(rows, func(r string) bool { return !isSeat && strings.HasPrefix(r, id+"/") }); i >= 0 {
+		return rows[i]
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	return rows[0]
 }
 
 // move changes the selection among the shown seats.
@@ -513,7 +567,7 @@ func (m *model) click(x, y int) tea.Cmd {
 	if x <= bx || x >= bx+bw-1 || y <= by || y >= by+bh-1 {
 		return nil
 	}
-	g, row := grow(m.label, m, m.shown(), bw-6), m.list.YOffset()+y-by-1
+	g, row := grow(m.label, m, m.shown(), bw-6, true), m.list.YOffset()+y-by-1
 	if i := slices.IndexFunc(g.at, func(a [2]int) bool { return row >= a[0] && row < a[1] }); i >= 0 {
 		return m.pick(g.seats[i])
 	}

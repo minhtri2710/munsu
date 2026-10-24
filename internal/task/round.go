@@ -31,7 +31,7 @@ func Review(e Env, id string, managed bool) (int, error) {
 	}
 	s := t.HandinSeat()
 	if s == "" {
-		return 0, fmt.Errorf("task %s has no hand-in seat to review", id)
+		return 0, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep())
 	}
 	sha, err := t.Tip(e, s)
 	if err != nil {

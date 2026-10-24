@@ -152,7 +152,7 @@ func (w *watcher) retire(t *task.Task) {
 	if _, err := os.Lstat(filepath.Join(w.acks(lb), key("council", t.ID, rs[0].N))); err != nil {
 		return
 	}
-	if err := task.Stop(w.e, t.ID, task.StopOpts{}); err != nil {
+	if err := task.Stop(w.e, t.ID, task.StopOpts{Council: true}); err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
 }

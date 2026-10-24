@@ -18,6 +18,85 @@ type attachHost struct {
 
 func (h attachHost) Attach(tag string) error { *h.got = tag; return nil }
 
+// goneHost attaches only to the tags in live; any other tag has no pane.
+type goneHost struct {
+	fakeHost
+	live map[string]bool
+	got  *string
+}
+
+func (h goneHost) Attach(tag string) error {
+	if !h.live[tag] {
+		return pane.ErrGone
+	}
+	*h.got = tag
+	return nil
+}
+
+// TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
+// gets what it is and the next command, the one Restart's own rules allow. fix.login has
+// soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the tags with a pane.
+func TestAttach(t *testing.T) {
+	const dead = " is dead: its process exited or its pane was closed; "
+	sha := strings.Repeat("a", 40)
+	for _, c := range []struct {
+		name, target string
+		live         []string
+		setup        func(t *testing.T, dir string)
+		want         string
+	}{
+		{"the lead by its recorded tag", "fix.login/lead", []string{"lead:%1"}, nil, "attached lead:%1"},
+		{"a seat with a pane", "fix.login/soldier-1", []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
+		{"a lead with no pane", "fix.login/lead", nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
+		{"a task with no lead recorded", "fix.login/lead", nil, func(t *testing.T, dir string) {
+			p := filepath.Join(dir, "task.yaml")
+			b, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
+		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
+		{"a dead seat", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: {mode: synthesis}\n"))
+			write(t, filepath.Join(dir, "seats", "advisor-1.r1", "seat.yaml"), task.Seat{Role: "advisor", Harness: "fake"})
+		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login; or read its last screen with munsu ls fix.login/advisor-1.r1"},
+		{"a dead reader that is absent in the open round", "fix.login/reviewer-1.r1", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "round"), []byte("1 "+sha+" open\n"))
+			write(t, filepath.Join(dir, "seats", "reviewer-1.r1", "verdict"), []byte("BLOCKED\n"))
+		}, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"a seat the task does not have", "fix.login/bogus", nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
+		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
+				t.Fatal(err)
+			}
+		}, "fix.login/soldier-2 never finished spawning; resume it with munsu start fix.login"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if c.setup != nil {
+				c.setup(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
+			}
+			var attached string
+			live := map[string]bool{}
+			for _, tag := range c.live {
+				live[tag] = true
+			}
+			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost{}, live, &attached}, nil }
+			r.run("attach", c.target)
+			got := r.out.String() + r.err.String()
+			if attached != "" {
+				got += "attached " + attached
+			}
+			if !strings.Contains(got, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+		})
+	}
+}
+
 // TestPickers: on a TTY the lead may leave out a command's target and pick it; a seat, --json
 // or no TTY keeps the usage refusal. Accessible huh reads the pick as an option number: tasks
 // list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2. A lone send argument

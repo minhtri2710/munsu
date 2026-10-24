@@ -3,16 +3,20 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"encoding/json"
 	"flag"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"testing/iotest"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -317,18 +321,27 @@ func TestStatus(t *testing.T) {
 	t.Setenv("MUNSU_TASK", "fix.login")
 	t.Setenv("MUNSU_SEAT", "soldier-2")
 	for _, c := range []struct {
-		args []string
-		want string
+		args    []string
+		status  string
+		percent *int
 	}{
-		{[]string{"status", "-m", "writing tests", "--percent", "40"}, `"held": 0, "status": "writing tests", "percent": 40 }`},
-		{[]string{"status"}, `"held": 0 }`},
+		{[]string{"status", "-m", "writing tests", "--percent", "40"}, "writing tests", new(40)},
+		{[]string{"status"}, "", nil},
 	} {
 		if code := r.run(c.args...); code != 0 {
 			t.Fatalf("%v: exit %d %s", c.args, code, r.err.String())
 		}
 		r.run("ls", "fix.login")
-		if _, after, _ := strings.Cut(strings.Join(strings.Fields(r.out.String()), " "), `"name": "soldier-2"`); !strings.Contains(after, c.want) {
-			t.Errorf("%v: ls %s", c.args, after)
+		var s dashboard.Snapshot
+		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 {
+			t.Fatalf("%v: ls %v: %s", c.args, err, r.out.String())
+		}
+		i := slices.IndexFunc(s.Tasks[0].Seats, func(sv dashboard.Seat) bool { return sv.Name == "soldier-2" })
+		if i < 0 {
+			t.Fatalf("%v: no soldier-2 in %s", c.args, r.out.String())
+		}
+		if got := s.Tasks[0].Seats[i]; got.Status != c.status || !reflect.DeepEqual(got.Percent, c.percent) {
+			t.Errorf("%v: status %q percent %v", c.args, got.Status, got.Percent)
 		}
 	}
 }
