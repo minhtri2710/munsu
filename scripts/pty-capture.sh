@@ -36,13 +36,66 @@ tm() {
 		TMUX_TMPDIR="$ROOT/tmux" "$TMUX_BIN" -S "$SOCK" -f /dev/null "$@" </dev/null
 }
 
+# near_real_home DIR: DIR is the real home, holds it, or is inside it.
+near_real_home() {
+	d=${1%/}
+	case $REAL_HOME/ in "$d"/*) return 0 ;; esac
+	case $d/ in "$REAL_HOME"/*) return 0 ;; esac
+	return 1
+}
+
+# The ownership proof for a stray process is this run's unique root in its environment.
+# macOS hides the environment of Apple binaries (SIP), so there it finds the others, such as
+# munsu and tmux; /proc shows every process on Linux.
+if [ -r /proc/self/environ ]; then
+	env_pids() {
+		grep -lFxz -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux" /proc/[0-9]*/environ 2>/dev/null |
+			sed 's|^/proc/\([0-9]*\)/environ$|\1|'
+	}
+	env_match() {
+		tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null |
+			grep -Fxq -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux"
+	}
+else
+	env_pids() {
+		ps -E -ww -A -o pid=,command= | while read -r pid rest; do
+			case " $rest " in
+			*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) echo "$pid" ;;
+			esac
+		done
+	}
+	env_match() {
+		case " $(ps -E -ww -p "$1" -o command= 2>/dev/null) " in
+		*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) return 0 ;;
+		esac
+		return 1
+	}
+fi
+
+reap() {
+	i=0
+	while [ "$i" -lt 5 ]; do
+		pids=$(env_pids | grep -vx "$$")
+		[ -n "$pids" ] || return 0
+		for p in $pids; do
+			env_match "$p" && kill -KILL "$p" 2>/dev/null
+		done
+		sleep 0.2
+		i=$((i + 1))
+	done
+}
+
 cleanup() {
 	rc=$?
-	trap '' INT TERM
-	[ -n "$SOCK" ] && tm kill-server >/dev/null 2>&1
+	trap '' INT TERM HUP
 	case $ROOT in
 	"$TMP"/pty-capture.??????)
 		if [ -d "$ROOT" ] && [ ! -L "$ROOT" ] && [ "$(cat "$ROOT/.owner" 2>/dev/null)" = "$$" ]; then
+			find "$ROOT/tmux" -type s > "$ROOT/socks" 2>/dev/null
+			while IFS= read -r SOCK; do
+				tm kill-server >/dev/null 2>&1
+			done < "$ROOT/socks"
+			reap
 			rm -rf "$ROOT"
 		fi
 		;;
@@ -142,13 +195,7 @@ REAL_HOME=$(eval echo ~"$(id -un)")
 case $REAL_HOME in /*) ;; *) refuse "cannot determine the real home" ;; esac
 REAL_HOME=$(cd "$REAL_HOME" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
 FIX=$(cd "$FIXTURE" && pwd -P) || refuse "fixture home is not readable: $FIXTURE"
-FIXN=${FIX%/}
-case $REAL_HOME/ in
-"$FIXN"/*) refuse "fixture home is, contains, or is inside the real home: $FIX" ;;
-esac
-case $FIXN/ in
-"$REAL_HOME"/*) refuse "fixture home is, contains, or is inside the real home: $FIX" ;;
-esac
+near_real_home "$FIX" && refuse "fixture home is, contains, or is inside the real home: $FIX"
 link=$(find "$FIX" -type l -print | sed -n 1p)
 [ -z "$link" ] || refuse "fixture home holds a symlink: $link"
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
@@ -158,14 +205,19 @@ case $TMUX_BIN in /*) ;; *) die "tmux is not an absolute path: $TMUX_BIN" ;; esa
 
 TMP=${TMPDIR:-/tmp}
 TMP=${TMP%/}
+TMPP=$(cd "$TMP" 2>/dev/null && pwd -P) && near_real_home "$TMPP" &&
+	refuse "TMPDIR is, contains, or is inside the real home: $TMPP"
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+trap 'exit 129' HUP
 ROOT=$(mktemp -d "$TMP/pty-capture.XXXXXX") || die "mktemp failed"
 printf '%s\n' "$$" > "$ROOT/.owner"
 printf 'pty-capture: root %s\n' "$ROOT"
-mkdir "$ROOT/home" "$ROOT/tmux" "$ROOT/bin" || die "cannot create $ROOT/home"
-ln -s "$TMUX_BIN" "$ROOT/bin/tmux" || die "cannot link tmux"
+mkdir "$ROOT/home" "$ROOT/tmux" "$ROOT/bin" "$ROOT/libexec" || die "cannot create $ROOT/home"
+ln -s "$TMUX_BIN" "$ROOT/libexec/tmux" || die "cannot link tmux"
+cp "$(dirname "$0")/pty-tmux.sh" "$ROOT/bin/tmux" || die "cannot copy pty-tmux.sh"
+chmod 755 "$ROOT/bin/tmux"
 TPATH=$ROOT/bin:/bin:/usr/bin
 cp -R "$FIX/." "$ROOT/home/" || die "cannot copy the fixture home"
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"

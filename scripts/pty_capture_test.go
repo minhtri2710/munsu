@@ -9,27 +9,64 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
+// The fake takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own),
+// "1" to leave detached processes behind, and the path of a binary that sleeps when run with
+// "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
+// before the capture.
 const fakeBinary = `#!/bin/sh
 printf ran > "$1"
 env > "$1.env"
 command -v herdr > "$1.herdr" 2>&1
+case $2 in
+-) ;;
+@root) tmux -S "$TMUX_TMPDIR/sock" list-sessions > "$1.tmux" 2>&1 ;;
+*) tmux -S "$2" list-sessions > "$1.tmux" 2>&1 ;;
+esac
+if [ "$3" = 1 ]; then
+	perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
+	echo $! > "$1.pids"
+	tmux -L munsu new-session -d -s x 'sleep 301'
+	tmux -L munsu display-message -p -t x '#{pid} #{pane_pid}' >> "$1.pids"
+	sleep 1
+	for p in $(cat "$1.pids"); do kill -0 "$p" && echo "$p up" >> "$1.alive"; done
+fi
 printf '\033[38;2;10;20;30mTRUECOLOR-OK\033[0m\n'
 `
 
+const fakeTmux = `#!/bin/sh
+printf '%s\n' "$@" > "$(dirname "$0")/../called"
+`
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "pty-sleeper" {
+		time.Sleep(10 * time.Minute)
+		return
+	}
+	os.Exit(m.Run())
+}
+
 type row struct {
 	name string
-	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does
+	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
 	// script mode
-	fixture string // temp, real, parent-of-real, link-to-real, link-to-temp, inner-link
+	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing
+	tmpdir  string // "" for the default, real for the real home
+	sock    string // "" for none, root for the pane's own socket, decoy for a server outside the root
+	detach  bool
 	// guard mode
-	env string // clean, herdr, herdr-on-path, home-real, home-wrong, tmpdir-outside
+	env string // clean, herdr, herdr-on-path, home-unset, home-real, home-wrong, tmpdir-outside
+	// wrapper mode: @out is a socket outside the root, @in one under it
+	args []string
 	// both
-	refused string // empty: the fake must run; otherwise the stderr/stdout substring
+	refused string // empty: the fake must run; otherwise the output substring
+	ranFake bool   // the refusal comes after the fake started
 }
 
 var rows = []row{
@@ -37,26 +74,53 @@ var rows = []row{
 	{name: "fixture is a temp home", mode: "script", fixture: "temp"},
 	{name: "fixture contains the real home", mode: "script", fixture: "parent-of-real", refused: "is, contains, or is inside the real home"},
 	{name: "fixture is a temp home again", mode: "script", fixture: "temp"},
+	{name: "fixture is inside the real home", mode: "script", fixture: "inside-real", refused: "is, contains, or is inside the real home"},
+	{name: "fixture is a temp home once more", mode: "script", fixture: "temp"},
 	{name: "fixture is a symlink to the real home", mode: "script", fixture: "link-to-real", refused: "is, contains, or is inside the real home"},
 	{name: "fixture is a symlink to a temp home", mode: "script", fixture: "link-to-temp"},
 	{name: "fixture holds a symlink", mode: "script", fixture: "inner-link", refused: "holds a symlink"},
 	{name: "fixture holds no symlink", mode: "script", fixture: "temp"},
+	{name: "fixture is a file", mode: "script", fixture: "file", refused: "fixture home is not a directory"},
+	{name: "fixture is a directory", mode: "script", fixture: "temp"},
 	{name: "relative binary", mode: "script", bin: "relative", refused: "not an absolute path"},
 	{name: "absolute binary", mode: "script", bin: "abs"},
 	{name: "binary not executable", mode: "script", bin: "noexec", refused: "not an executable file"},
 	{name: "binary executable", mode: "script", bin: "abs"},
 	{name: "output dir missing", mode: "script", outdir: "missing", refused: "output dir is missing"},
 	{name: "output dir present", mode: "script", outdir: "ok"},
+	{name: "TMPDIR is the real home", mode: "script", tmpdir: "real", refused: "TMPDIR is, contains, or is inside the real home"},
+	{name: "TMPDIR is the default", mode: "script"},
+	{name: "fixture socket outside the root", mode: "script", sock: "decoy", refused: "tmux socket outside the root", ranFake: true},
+	{name: "fixture socket under the root", mode: "script", sock: "root"},
+	{name: "binary leaves detached processes", mode: "script", detach: true},
+	{name: "-S outside the root", mode: "wrapper", args: []string{"-S", "@out", "list-panes"}, refused: "tmux socket outside the root"},
+	{name: "-S under the root", mode: "wrapper", args: []string{"-S", "@in", "list-panes"}},
+	{name: "-S attached, outside the root", mode: "wrapper", args: []string{"-S@out", "list-panes"}, refused: "tmux socket outside the root"},
+	{name: "-S attached, under the root", mode: "wrapper", args: []string{"-S@in", "list-panes"}},
+	{name: "combined flags with -S outside the root", mode: "wrapper", args: []string{"-uS", "@out", "list-panes"}, refused: "tmux socket outside the root"},
+	{name: "combined flags with -S under the root", mode: "wrapper", args: []string{"-uS", "@in", "list-panes"}},
+	{name: "unknown tmux flag", mode: "wrapper", args: []string{"-Z", "list-panes"}, refused: "tmux flag not understood"},
+	{name: "-S after the command is not a socket", mode: "wrapper", args: []string{"-L", "munsu", "capture-pane", "-S", "-5"}},
 	{name: "pane has a HERDR_ variable", mode: "guard", env: "herdr", refused: "HERDR_"},
 	{name: "pane env is clean", mode: "guard", env: "clean"},
 	{name: "pane PATH reaches a herdr binary", mode: "guard", env: "herdr-on-path", refused: "herdr is reachable on PATH"},
 	{name: "pane PATH has no herdr", mode: "guard", env: "clean"},
+	{name: "pane HOME is unset", mode: "guard", env: "home-unset", refused: "HOME is unset"},
+	{name: "pane HOME is set", mode: "guard", env: "clean"},
 	{name: "pane HOME is the real home", mode: "guard", env: "home-real", refused: "HOME is the real home"},
 	{name: "pane HOME is the root home", mode: "guard", env: "clean"},
 	{name: "pane HOME is elsewhere", mode: "guard", env: "home-wrong", refused: "HOME is not"},
 	{name: "pane HOME is exactly the root home", mode: "guard", env: "clean"},
 	{name: "pane TMUX_TMPDIR is outside the root", mode: "guard", env: "tmpdir-outside", refused: "TMUX_TMPDIR is not under"},
 	{name: "pane TMUX_TMPDIR is under the root", mode: "guard", env: "clean"},
+}
+
+type result struct {
+	stdout, stderr string
+	code           int
+	root           string // the script's or guard's root
+	ran            string // exists once the fake or the real tmux ran
+	wantPath       string // PATH the fake must see; empty for wrapper rows
 }
 
 func realHome(t *testing.T) string {
@@ -89,11 +153,26 @@ func mkdir(t *testing.T, p string) string {
 	return p
 }
 
+func write(t *testing.T, p, body string, mode os.FileMode) string {
+	t.Helper()
+	if err := os.WriteFile(p, []byte(body), mode); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func symlink(t *testing.T, target, link string) {
 	t.Helper()
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func tempHome(t *testing.T) string {
+	t.Helper()
+	h := mkdir(t, filepath.Join(t.TempDir(), "fixture"))
+	write(t, filepath.Join(h, ".keep"), "x", 0o644)
+	return h
 }
 
 func fixtureDir(t *testing.T, kind, real string) string {
@@ -103,6 +182,20 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		return real
 	case "parent-of-real":
 		return filepath.Dir(real)
+	case "inside-real":
+		entries, _ := os.ReadDir(real)
+		for _, e := range entries {
+			p := filepath.Join(real, e.Name())
+			if fi, err := os.Lstat(p); err != nil || !fi.IsDir() {
+				continue
+			}
+			if _, err := os.ReadDir(p); err == nil {
+				return p
+			}
+		}
+		t.Fatalf("no readable directory inside the real home %s", real)
+	case "file":
+		return write(t, filepath.Join(t.TempDir(), "file"), "x", 0o644)
 	case "link-to-real":
 		link := filepath.Join(t.TempDir(), "h")
 		symlink(t, real, link)
@@ -117,24 +210,6 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		return h
 	}
 	return tempHome(t)
-}
-
-func tempHome(t *testing.T) string {
-	t.Helper()
-	h := mkdir(t, filepath.Join(t.TempDir(), "fixture"))
-	if err := os.WriteFile(filepath.Join(h, ".keep"), []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	return h
-}
-
-func writeFake(t *testing.T, mode os.FileMode) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "fake")
-	if err := os.WriteFile(p, []byte(fakeBinary), mode); err != nil {
-		t.Fatal(err)
-	}
-	return p
 }
 
 func run(cmd *exec.Cmd) (stdout, stderr string, code int) {
@@ -169,6 +244,33 @@ func envWithout(prefixes ...string) []string {
 	return out
 }
 
+// decoy starts a tmux server outside any root, as a fixture copied from a real ~/.munsu would
+// point at, and returns its socket.
+func decoy(t *testing.T) string {
+	t.Helper()
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatalf("tmux is required: %v", err)
+	}
+	dir, err := os.MkdirTemp("", "d")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sock := filepath.Join(dir, "s")
+	tm := func(args ...string) ([]byte, error) {
+		c := exec.Command("env", append([]string{"-i", "HOME=" + dir, "PATH=/usr/bin:/bin", "TMUX_TMPDIR=" + dir, tmux, "-S", sock, "-f", "/dev/null"}, args...)...)
+		return c.CombinedOutput()
+	}
+	if out, err := tm("new-session", "-d", "-s", "decoy-session", "cat"); err != nil {
+		t.Fatalf("decoy server: %v\n%s", err, out)
+	}
+	t.Cleanup(func() {
+		tm("kill-server")
+		os.RemoveAll(dir)
+	})
+	return sock
+}
+
 func TestPtyCapture(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Fatalf("tmux is required: %v", err)
@@ -176,78 +278,119 @@ func TestPtyCapture(t *testing.T) {
 	real := realHome(t)
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
-			marker := filepath.Join(t.TempDir(), "marker")
-			var stdout, stderr string
-			var code int
-			var root string
+			var res result
 			switch r.mode {
 			case "script":
-				stdout, stderr, code, root = runScript(t, r, real, marker)
+				res = runScript(t, r, real)
 			case "guard":
-				stdout, stderr, code, root = runGuard(t, r, real, marker)
+				res = runGuard(t, r, real)
+			case "wrapper":
+				res = runWrapper(t, r)
 			}
 			if r.refused != "" {
-				if code == 0 {
-					t.Fatalf("want a refusal containing %q, got exit 0\nstdout:\n%s\nstderr:\n%s", r.refused, stdout, stderr)
+				if res.code == 0 {
+					t.Fatalf("want a refusal containing %q, got exit 0\nstdout:\n%s\nstderr:\n%s", r.refused, res.stdout, res.stderr)
 				}
-				if got := stderr + stdout; !strings.Contains(got, "pty-capture: refused: ") || !strings.Contains(got, r.refused) {
-					t.Fatalf("want refusal containing %q\nstdout:\n%s\nstderr:\n%s", r.refused, stdout, stderr)
+				if got := res.stderr + res.stdout; !strings.Contains(got, "pty-capture: refused: ") || !strings.Contains(got, r.refused) {
+					t.Fatalf("want refusal containing %q\nstdout:\n%s\nstderr:\n%s", r.refused, res.stdout, res.stderr)
 				}
-				if _, err := os.Stat(marker); err == nil {
-					t.Fatal("the binary ran despite the refusal")
+				if _, err := os.Stat(res.ran); err == nil && !r.ranFake {
+					t.Fatal("the refused command ran")
 				}
 				return
 			}
-			if code != 0 {
-				t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", code, stdout, stderr)
+			if res.code != 0 {
+				t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", res.code, res.stdout, res.stderr)
 			}
-			if _, err := os.Stat(marker); err != nil {
-				t.Fatalf("the binary did not run: %v", err)
+			if _, err := os.Stat(res.ran); err != nil {
+				t.Fatalf("the command did not run: %v", err)
 			}
-			wantPath := "/usr/bin:/bin"
-			if r.mode == "script" {
-				wantPath = root + "/bin:/bin:/usr/bin"
+			if r.mode == "wrapper" {
+				return
 			}
-			assertCleanEnv(t, marker+".env", real, root, wantPath)
-			if b, err := os.ReadFile(marker + ".herdr"); err != nil || len(b) != 0 {
+			assertCleanEnv(t, res.ran+".env", real, res.root, res.wantPath)
+			if b, err := os.ReadFile(res.ran + ".herdr"); err != nil || len(b) != 0 {
 				t.Fatalf("herdr resolves inside the binary: %q, %v", b, err)
 			}
 		})
 	}
 }
 
-func runScript(t *testing.T, r row, real, marker string) (stdout, stderr string, code int, root string) {
-	bin := writeFake(t, 0o755)
+func runScript(t *testing.T, r row, real string) (res result) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(t.TempDir(), "marker")
+	bin := write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o755)
 	switch r.bin {
 	case "relative":
 		bin = filepath.Base(bin)
 	case "noexec":
-		bin = writeFake(t, 0o644)
+		bin = write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o644)
 	}
 	out := mkdir(t, filepath.Join(t.TempDir(), "out"))
 	if r.outdir == "missing" {
 		out = filepath.Join(t.TempDir(), "absent")
 	}
+	sock, detach := "-", "0"
+	switch r.sock {
+	case "root":
+		sock = "@root"
+	case "decoy":
+		sock = decoy(t)
+	}
+	if r.detach {
+		detach = "1"
+	}
 	cmd := exec.Command("/bin/sh", script(t, "pty-capture.sh"),
 		"-b", bin, "-H", fixtureDir(t, r.fixture, real), "-s", "40x16", "-o", out, "-t", "10",
-		"-w", "TRUECOLOR-OK", "-c", "shot", "--", marker)
-	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY="),
+		"-w", "TRUECOLOR-OK", "-c", "shot", "--", marker, sock, detach, exe)
+	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY=", "TMPDIR="),
 		"HERDR_ENV=1", "HERDR_PANE_ID=1", "HOME="+real, "PTY_CANARY=leak")
-	stdout, stderr, code = run(cmd)
+	switch {
+	case r.tmpdir == "real":
+		cmd.Env = append(cmd.Env, "TMPDIR="+real)
+	case r.refused != "" && !r.ranFake:
+		// A pre-flight that stops refusing dies at mktemp, before it can copy anything.
+		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(t.TempDir(), "absent"))
+	default:
+		cmd.Env = append(cmd.Env, "TMPDIR="+os.TempDir())
+	}
+	res.stdout, res.stderr, res.code = run(cmd)
+	res.ran = marker
 
-	m := regexp.MustCompile(`(?m)^pty-capture: root (.+)$`).FindStringSubmatch(stdout)
-	if r.refused != "" {
+	m := regexp.MustCompile(`(?m)^pty-capture: root (.+)$`).FindStringSubmatch(res.stdout)
+	if r.refused != "" && !r.ranFake {
 		if m != nil {
-			t.Fatalf("refusal came after the root was made:\n%s", stdout)
+			t.Fatalf("refusal came after the root was made:\n%s", res.stdout)
 		}
 		return
 	}
 	if m == nil {
-		t.Fatalf("no root line\nstdout:\n%s\nstderr:\n%s", stdout, stderr)
+		t.Fatalf("no root line\nstdout:\n%s\nstderr:\n%s", res.stdout, res.stderr)
 	}
-	root = m[1]
-	if _, err := os.Stat(root); !os.IsNotExist(err) {
-		t.Fatalf("root %s survived the script: %v", root, err)
+	res.root = m[1]
+	res.wantPath = res.root + "/bin:/bin:/usr/bin"
+	if _, err := os.Stat(res.root); !os.IsNotExist(err) {
+		t.Fatalf("root %s survived the script: %v", res.root, err)
+	}
+	if r.sock == "decoy" {
+		b, _ := os.ReadFile(marker + ".tmux")
+		if strings.Contains(string(b), "decoy-session") {
+			t.Fatalf("the binary reached the decoy server: %q", b)
+		}
+	}
+	if r.sock == "root" {
+		if b, _ := os.ReadFile(marker + ".tmux"); !strings.Contains(string(b), "cap:") {
+			t.Fatalf("the binary did not reach the pane's own server: %q", b)
+		}
+	}
+	if r.detach {
+		assertDetachedGone(t, marker)
+	}
+	if r.refused != "" {
+		return
 	}
 	raw, err := os.ReadFile(filepath.Join(out, "shot.raw"))
 	if err != nil {
@@ -260,9 +403,9 @@ func runScript(t *testing.T, r row, real, marker string) (stdout, stderr string,
 	if err != nil || !strings.Contains(string(txt), "TRUECOLOR-OK") {
 		t.Fatalf("plain capture: %q, %v", txt, err)
 	}
-	n := regexp.MustCompile(`(?m)^pty-capture: shot: (\d+) truecolor escapes$`).FindStringSubmatch(stdout)
+	n := regexp.MustCompile(`(?m)^pty-capture: shot: (\d+) truecolor escapes$`).FindStringSubmatch(res.stdout)
 	if n == nil {
-		t.Fatalf("no truecolor count\nstdout:\n%s", stdout)
+		t.Fatalf("no truecolor count\nstdout:\n%s", res.stdout)
 	}
 	if c, _ := strconv.Atoi(n[1]); c < 1 {
 		t.Fatalf("truecolor count %d", c)
@@ -270,19 +413,48 @@ func runScript(t *testing.T, r row, real, marker string) (stdout, stderr string,
 	return
 }
 
-func runGuard(t *testing.T, r row, real, marker string) (stdout, stderr string, code int, root string) {
-	root = t.TempDir()
-	home, tmpdir := filepath.Join(root, "home"), filepath.Join(root, "tmux")
-	extra := []string{}
-	path := "/usr/bin:/bin"
+func assertDetachedGone(t *testing.T, marker string) {
+	t.Helper()
+	if _, err := exec.LookPath("perl"); err != nil {
+		t.Fatalf("perl is required to start a session leader: %v", err)
+	}
+	b, err := os.ReadFile(marker + ".pids")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids := strings.Fields(string(b))
+	alive, _ := os.ReadFile(marker + ".alive")
+	if len(pids) != 3 || strings.Count(string(alive), " up") != 3 {
+		t.Fatalf("the fake did not start 3 live processes: pids %q, alive %q", b, alive)
+	}
+	for _, f := range pids {
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for syscall.Kill(pid, 0) == nil && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		if syscall.Kill(pid, 0) == nil {
+			syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("pid %d survived the script", pid)
+		}
+	}
+}
+
+func runGuard(t *testing.T, r row, real string) (res result) {
+	res.root = t.TempDir()
+	res.ran = filepath.Join(t.TempDir(), "marker")
+	home, tmpdir, path := filepath.Join(res.root, "home"), filepath.Join(res.root, "tmux"), "/usr/bin:/bin"
+	res.wantPath = path
+	var extra []string
 	switch r.env {
 	case "herdr":
 		extra = append(extra, "HERDR_ENV=1")
 	case "herdr-on-path":
 		dir := mkdir(t, filepath.Join(t.TempDir(), "bin"))
-		if err := os.WriteFile(filepath.Join(dir, "herdr"), []byte("#!/bin/sh\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
+		write(t, filepath.Join(dir, "herdr"), "#!/bin/sh\n", 0o755)
 		path = dir + ":" + path
 	case "home-real":
 		home = real
@@ -291,11 +463,47 @@ func runGuard(t *testing.T, r row, real, marker string) (stdout, stderr string, 
 	case "tmpdir-outside":
 		tmpdir = t.TempDir()
 	}
-	cmd := exec.Command("/bin/sh", script(t, "pty-guard.sh"), root, writeFake(t, 0o755), marker)
-	cmd.Env = append([]string{"HOME=" + home, "PATH=" + path, "TERM=xterm-256color", "COLORTERM=truecolor", "TMUX_TMPDIR=" + tmpdir}, extra...)
-	stdout, stderr, code = run(cmd)
+	env := []string{"PATH=" + path, "TERM=xterm-256color", "COLORTERM=truecolor", "TMUX_TMPDIR=" + tmpdir}
+	if r.env != "home-unset" {
+		env = append(env, "HOME="+home)
+	}
+	bin := write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o755)
+	cmd := exec.Command("/bin/sh", script(t, "pty-guard.sh"), res.root, bin, res.ran, "-", "0", "")
+	cmd.Env = append(env, extra...)
+	res.stdout, res.stderr, res.code = run(cmd)
 	if r.refused != "" {
-		if b, err := os.ReadFile(filepath.Join(root, "refused")); err != nil || !strings.Contains(string(b), r.refused) {
+		if b, err := os.ReadFile(filepath.Join(res.root, "refused")); err != nil || !strings.Contains(string(b), r.refused) {
+			t.Fatalf("refused file: %q, %v", b, err)
+		}
+	}
+	return
+}
+
+// runWrapper runs the pane's tmux against a fake real tmux, the way <root>/bin/tmux sits in front
+// of <root>/libexec/tmux.
+func runWrapper(t *testing.T, r row) (res result) {
+	res.root = t.TempDir()
+	mkdir(t, filepath.Join(res.root, "bin"))
+	mkdir(t, filepath.Join(res.root, "libexec"))
+	mkdir(t, filepath.Join(res.root, "tmux"))
+	src, err := os.ReadFile(script(t, "pty-tmux.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := write(t, filepath.Join(res.root, "bin", "tmux"), string(src), 0o755)
+	write(t, filepath.Join(res.root, "libexec", "tmux"), fakeTmux, 0o755)
+	res.ran = filepath.Join(res.root, "called")
+	outside := filepath.Join(t.TempDir(), "sock")
+	inside := filepath.Join(res.root, "tmux", "sock")
+	var args []string
+	for _, a := range r.args {
+		args = append(args, strings.ReplaceAll(strings.ReplaceAll(a, "@out", outside), "@in", inside))
+	}
+	cmd := exec.Command(wrapper, args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin"}
+	res.stdout, res.stderr, res.code = run(cmd)
+	if r.refused != "" {
+		if b, err := os.ReadFile(filepath.Join(res.root, "refused")); err != nil || !strings.Contains(string(b), r.refused) {
 			t.Fatalf("refused file: %q, %v", b, err)
 		}
 	}
