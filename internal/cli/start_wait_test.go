@@ -52,6 +52,18 @@ func (r *rig) waiters(t *testing.T) {
 	}
 }
 
+// outcomeNotice ends round 1 of so1 with outcome and swaps its plain message for that round's
+// notice in the lead's inbox.
+func (r *rig) outcomeNotice(t *testing.T, outcome string) {
+	t.Helper()
+	d := filepath.Join(r.home, ".munsu", "tasks", "so1")
+	sha := strings.Repeat("a", 40)
+	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" "+outcome+"\n"))
+	os.Remove(filepath.Join(d, "seats", "lead", "inbox", "m1"))
+	name := map[string]string{"PASS": "decide_so1_1", "FAIL": "decide_so1_1", "STALLED": "stalled_so1_1"}[outcome]
+	write(t, filepath.Join(d, "seats", "lead", "inbox", name), []byte("from: munsu\n\ntask so1 round 1: "+outcome+".\n"))
+}
+
 func (r *rig) acked(id, name string) bool {
 	_, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", id, "seats", "lead", "ack", name))
 	return err == nil
@@ -59,15 +71,17 @@ func (r *rig) acked(id, name string) bool {
 
 // TestStartWait: a lead start of a council layout waits on that task's lead box and prints
 // and acks what ends the wait; another layout does not wait unless --wait; --wait=false opts
-// out; a timeout exits 3 with the start result still on stdout.
+// out; a timeout exits 3 with the start result still on stdout; the notice of a PASS or STALLED
+// round drops next, a FAIL's keeps it.
 func TestStartWait(t *testing.T) {
 	inboxPoll = 5 * time.Millisecond
 	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name, id string
 		args     []string
-		plain    bool // the council notice is replaced by a plain message
-		empty    bool // no message waits
+		plain    bool   // the council notice is replaced by a plain message
+		outcome  string // so1's m1 is replaced by this round 1 outcome and its notice
+		empty    bool   // no message waits
 		vanish   bool
 		code     int
 		msgs     int
@@ -81,6 +95,9 @@ func TestStartWait(t *testing.T) {
 		{name: "solo does not wait", id: "so1", next: true},
 		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
+		{name: "a passed round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "PASS", msgs: 1, ackName: "decide_so1_1"},
+		{name: "a stalled round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "STALLED", msgs: 1, ackName: "stalled_so1_1"},
+		{name: "a failed round's notice keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL", msgs: 1, next: true, ackName: "decide_so1_1"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
@@ -95,6 +112,9 @@ func TestStartWait(t *testing.T) {
 			}
 			if tc.plain {
 				write(t, filepath.Join(lead, "inbox", "q1"), []byte("from: sc1/advisor-1.r1\n\nquestion\n"))
+			}
+			if tc.outcome != "" {
+				r.outcomeNotice(t, tc.outcome)
 			}
 			if tc.vanish {
 				time.AfterFunc(40*time.Millisecond, func() { os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", tc.id)) })
@@ -132,7 +152,8 @@ func TestStartWait(t *testing.T) {
 }
 
 // TestStartWaitText: text mode prints the start line before the panels, then says the council
-// concluded when the notice was read, else keeps the next step, a timeout included. A parented
+// concluded when the notice was read, names the step after a PASS or STALLED round notice, else
+// keeps the next step, a timeout included. A parented
 // task names where its result goes and waits on nothing.
 func TestStartWaitText(t *testing.T) {
 	inboxPoll = 5 * time.Millisecond
@@ -140,7 +161,8 @@ func TestStartWaitText(t *testing.T) {
 	for _, tc := range []struct {
 		name, id string
 		args     []string
-		empty    bool // the council notice is removed, so nothing waits
+		empty    bool   // the council notice is removed, so nothing waits
+		outcome  string // so1's m1 is replaced by this round 1 outcome and its notice
 		code     int
 		wants    []string
 		nots     []string
@@ -148,6 +170,12 @@ func TestStartWaitText(t *testing.T) {
 	}{
 		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "council_sc1_1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
+		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
+			wants: []string{"so1 resumed", "decide_so1_1", "round 1 passed; integrate the branch as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
+		{name: "a stalled round names the review step", id: "so1", args: []string{"--wait"}, outcome: "STALLED",
+			wants: []string{"so1 resumed", "stalled_so1_1", "round 1 stalled; open a new round with munsu review so1, or munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
+		{name: "a failed round keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL",
+			wants: []string{"so1 resumed", "decide_so1_1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
 		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
 			wants: []string{"sc1 resumed", "munsu inbox sc1 --wait --timeout 5m"}, nots: []string{"concluded"}, err: "no message arrived within 60ms"},
 		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_1"}},
@@ -157,6 +185,9 @@ func TestStartWaitText(t *testing.T) {
 			r.waiters(t)
 			if tc.empty {
 				os.Remove(filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_1"))
+			}
+			if tc.outcome != "" {
+				r.outcomeNotice(t, tc.outcome)
 			}
 			if code := r.run(append([]string{"start", tc.id}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())

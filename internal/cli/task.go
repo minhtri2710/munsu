@@ -160,7 +160,8 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice })
 			res["messages"] = msgs
-			if !concluded {
+			step, held := outcomeStep(t, msgs)
+			if !concluded && !held {
 				res["next"] = next
 			}
 			a.emit(res, func(w io.Writer) {
@@ -170,6 +171,9 @@ func (a *app) startCmd() *cobra.Command {
 				case concluded:
 					a.inboxView(w, msgs)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
+				case held:
+					a.inboxView(w, msgs)
+					fmt.Fprintf(w, "%s\n", ui.Dim(step))
 				default:
 					a.inboxView(w, msgs)
 					nextLine(w)
@@ -190,6 +194,29 @@ func (a *app) startCmd() *cobra.Command {
 	c.Flags().DurationVar(&timeout, "timeout", startWait, "with a wait, give up after this long and exit 3")
 	c.MarkFlagsMutuallyExclusive("message", "brief")
 	return c
+}
+
+// outcomeStep reports whether msgs hold the outcome notice of t's latest such round and that
+// round passed or stalled, so that waiting on the inbox helps no more; step names what the lead
+// does instead. A FAIL goes back to the hand-in seat, which hands in again, so it does not count.
+func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
+	rs, _ := t.Rounds()
+	var held task.Round
+	for _, r := range rs {
+		if slices.ContainsFunc(msgs, func(m task.Message) bool {
+			b := filepath.Base(m.Path)
+			return b == fmt.Sprintf("decide_%s_%d", t.ID, r.N) || b == fmt.Sprintf("stalled_%s_%d", t.ID, r.N)
+		}) {
+			held = r
+		}
+	}
+	switch held.Outcome {
+	case string(watch.Pass):
+		return fmt.Sprintf("round %d passed; integrate the branch as the notice says, then munsu stop %s", held.N, t.ID), true
+	case string(watch.Stalled):
+		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
+	}
+	return "", false
 }
 
 // pick asks the Human for the harness of the roles that set none, pausing the spinner it runs under.
