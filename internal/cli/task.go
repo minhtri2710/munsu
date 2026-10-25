@@ -594,13 +594,31 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
-			if ta, ok := h.(pane.TerminalAttacher); ok && ta.AttachNeedsTerminal() && !a.terminal {
-				// A pane that is gone keeps the dead-seat step below.
-				switch _, err := h.AttachCmd(tag); {
-				case err == nil:
-					return fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT", t.Host, id, seat)
-				case !errors.Is(err, pane.ErrGone):
-					return err
+			dead := func() error {
+				step, _ := t.DeadStep(seat)
+				ls := "munsu ls " + tag
+				if !strings.Contains(step, ls) {
+					step += "; or read its last screen with " + ls
+				}
+				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
+			}
+			if _, ok := h.(pane.TerminalAttacher); ok && !a.terminal {
+				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT", t.Host, id, seat)
+				if seat == "lead" {
+					// A lead pane that is gone keeps its message below.
+					switch _, err := h.AttachCmd(tag); {
+					case err == nil:
+						return noTerminal
+					case !errors.Is(err, pane.ErrGone):
+						return err
+					}
+				} else {
+					// Alive, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
+					var ident pane.Ident
+					if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil || h.Alive(tag, ident) == pane.Dead {
+						return dead()
+					}
+					return noTerminal
 				}
 			}
 			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
@@ -609,12 +627,7 @@ func (a *app) attachCmd() *cobra.Command {
 			if seat == "lead" {
 				return fmt.Errorf("the lead pane of task %s is gone: its process exited or its pane was closed; see the task with munsu ls %s", id, id)
 			}
-			step, _ := t.DeadStep(seat)
-			ls := "munsu ls " + tag
-			if !strings.Contains(step, ls) {
-				step += "; or read its last screen with " + ls
-			}
-			return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
+			return dead()
 		}}
 }
 

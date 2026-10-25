@@ -663,8 +663,7 @@ func TestAttachNeedsTerminal(t *testing.T) {
 		{"tmux", &tmux{}, true},
 		{"herdr", &herdr{}, false},
 	} {
-		ta, ok := tc.host.(TerminalAttacher)
-		if got := ok && ta.AttachNeedsTerminal(); got != tc.want {
+		if _, got := tc.host.(TerminalAttacher); got != tc.want {
 			t.Errorf("%s: needs a terminal %v, want %v", tc.name, got, tc.want)
 		}
 	}

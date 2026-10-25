@@ -103,44 +103,56 @@ func TestAttach(t *testing.T) {
 	}
 }
 
-// termHost is goneHost with a pane lookup, and says whether its attach needs a terminal.
-type termHost struct {
-	goneHost
-	needs bool
-}
+// paneHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
+type paneHost struct{ goneHost }
 
-func (h termHost) AttachNeedsTerminal() bool { return h.needs }
-
-func (h termHost) AttachCmd(tag string) (string, error) {
+func (h paneHost) AttachCmd(tag string) (string, error) {
 	if !h.live[tag] {
 		return "", pane.ErrGone
 	}
 	return "attach " + tag, nil
 }
 
-// TestAttachTerminal: a host whose attach hands the terminal over refuses a live pane when stdin
-// or stdout is no terminal, naming ls and send; a host whose attach does not still attaches, and
-// a seat with no pane keeps its own dead-seat step.
+type tmuxHost struct{ paneHost }
+
+func (tmuxHost) AttachHandsOverTerminal() {}
+
+// attachHosts builds the host of an attach test: soldier-1 has a pane, alive or, with kept, dead
+// with its pane kept as tmux does with remain-on-exit.
+func attachHosts(attached *string, tmux, kept bool) func(string, string) (pane.Host, error) {
+	return func(string, string) (pane.Host, error) {
+		state := map[bool]pane.State{false: pane.Alive, true: pane.Dead}[kept]
+		h := paneHost{goneHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": state}}, map[string]bool{"fix.login/soldier-1": true}, attached}}
+		if tmux {
+			return tmuxHost{h}, nil
+		}
+		return h, nil
+	}
+}
+
+// TestAttachTerminal: a host whose attach hands the terminal over refuses an alive seat when
+// stdin or stdout is no terminal, naming ls and send; a host whose attach does not still
+// attaches, and a dead seat, with its pane kept or gone, keeps its own step.
 func TestAttachTerminal(t *testing.T) {
+	const revive = " is dead: its process exited or its pane was closed; revive it with munsu restart "
 	for _, c := range []struct {
-		name, target    string
-		needs, terminal bool
-		want            string
+		name, target         string
+		tmux, terminal, kept bool
+		want                 string
 	}{
-		{"tmux without a terminal", "fix.login/soldier-1", true, false,
+		{"tmux without a terminal", "fix.login/soldier-1", true, false, false,
 			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
-		{"tmux with a terminal", "fix.login/soldier-1", true, true, "attached fix.login/soldier-1"},
-		{"herdr without a terminal", "fix.login/soldier-1", false, false, "attached fix.login/soldier-1"},
-		{"tmux without a terminal, dead seat", "fix.login/soldier-2", true, false, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; revive it with munsu restart fix.login/soldier-2"},
-		{"tmux with a terminal, dead seat", "fix.login/soldier-2", true, true, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; revive it with munsu restart fix.login/soldier-2"},
+		{"tmux with a terminal", "fix.login/soldier-1", true, true, false, "attached fix.login/soldier-1"},
+		{"herdr without a terminal", "fix.login/soldier-1", false, false, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, false, true, "seat fix.login/soldier-1" + revive + "fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat with no pane", "fix.login/soldier-2", true, false, false, "seat fix.login/soldier-2" + revive + "fix.login/soldier-2"},
+		{"tmux with a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, true, true, "attached fix.login/soldier-1"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			var attached string
-			r.a.host = func(string, string) (pane.Host, error) {
-				return termHost{goneHost{fakeHost{}, map[string]bool{"fix.login/soldier-1": true}, &attached}, c.needs}, nil
-			}
+			r.a.host = attachHosts(&attached, c.tmux, c.kept)
 			r.a.terminal = c.terminal
 			r.run("attach", c.target)
 			got := r.out.String() + r.err.String()
@@ -160,9 +172,7 @@ func TestQuietKeepsTerminal(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
 	var attached string
-	r.a.host = func(string, string) (pane.Host, error) {
-		return termHost{goneHost{fakeHost{}, map[string]bool{"fix.login/soldier-1": true}, &attached}, true}, nil
-	}
+	r.a.host = attachHosts(&attached, true, false)
 	r.a.terminal = true
 	if err := r.a.quiet("attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
 		t.Fatalf("quiet attach: %v, attached %q", err, attached)
