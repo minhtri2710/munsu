@@ -124,10 +124,17 @@ func TestBrokenConfigViews(t *testing.T) {
 	if code := r.run("doctor", "--json"); code != 1 || json.Unmarshal(r.out.Bytes(), &d) != nil {
 		t.Fatalf("doctor exit %d: %q", code, r.out.String())
 	}
+	seen := false
 	for _, ch := range d.Checks {
-		if ch.Name == "config" && (!strings.Contains(ch.Detail, "cannot unmarshal") || strings.ContainsAny(ch.Detail, "\x1b\x07")) {
-			t.Errorf("doctor config detail %q", ch.Detail)
+		if ch.Name == "config" {
+			seen = true
+			if !strings.Contains(ch.Detail, "cannot unmarshal") || strings.ContainsAny(ch.Detail, "\x1b\x07") {
+				t.Errorf("doctor config detail %q", ch.Detail)
+			}
 		}
+	}
+	if !seen {
+		t.Errorf("doctor has no config check: %+v", d.Checks)
 	}
 	if p := s.Tasks[0].Plugins; len(p) != 1 || p[0].State != "unknown" || p[0].Cause != "config.yaml does not load" {
 		t.Errorf("plugin rows %+v", p)
