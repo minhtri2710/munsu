@@ -20,8 +20,15 @@ nothing reaches the remote or your session unless you act.
    (reviewer, advisor, scout, and a synthesis council's chair) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
    YAML by hand.
+   Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
+   there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
+   starts it until `munsu harness verify <name> --project P` passes, which needs the
+   project's fence opt-in first. Plugin keys, such as notify's under
+   `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
+   `munsu check` before it writes.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -30,8 +37,9 @@ nothing reaches the remote or your session unless you act.
    and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
-   harness runs yours, the agent running munsu, unless `config.yaml` sets the role's
-   (`munsu config edit`); `--harness` names another.
+   harness runs yours, the agent running munsu, or the one `--harness` names, and every
+   built-in layout sets none. To pin a role, set `harness:` on it in a copy of the layout, or
+   set the role's in `config.yaml` with `munsu config edit`.
    Run with `--dry-run` first when unsure; it validates and starts nothing.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
    wait by default: it blocks until the task's first message lands, then prints and acks it,
@@ -59,9 +67,10 @@ nothing reaches the remote or your session unless you act.
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
-   respawns a stuck seat. To type in a seat's pane yourself, hold it first, because the
-   watcher rings unheld seats by typing a line into their pane and would land in the middle of
-   your text.
+   respawns a stuck seat. `munsu attach <id>/<seat>` needs a terminal; from a shell tool read
+   the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. To type in a seat's
+   pane yourself, hold it first, because the watcher rings unheld seats by typing a line into
+   their pane and would land in the middle of your text.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}

@@ -82,7 +82,8 @@ for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
 the isolation plugin declares every other level (§9 Isolation contract). Whenever no
 isolation plugin is active for a project, because none exists for the platform or the Human
 disabled it, `init` prints the reader opt-in line for its project and `doctor` prints it once,
-naming every such project; neither changes `doctor`'s exit code. When an isolation plugin is
+naming every such project; neither changes `doctor`'s exit code. The line names the writers'
+`--fence off` step only while one of the projects it names has not set `fence: off`. When an isolation plugin is
 active and the project records `fence: off` or a `fence_roles` entry `off`, `init` prints the
 unfenced opt-in line instead.
 `fence` and each `fence_roles` value are `off` or a level of the project's active isolation
@@ -336,6 +337,8 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
   ref resolved at stop time. A squash or rebase merge done by hand still needs `--discard`.
   Council and standing tasks need no `--discard`. A direct writer's work is on the task's base
   branch, so it is always merged and never needs `--discard`.
+- The unmerged refusal names each branch. A worker with no commit of its own, whose branch
+  forks from an unmerged hand-in tip, also says so and names the hand-in seat's branch.
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
@@ -890,7 +893,9 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   4. no planted file runs.
 - A failed idle or ring check carries the bottom 12 lines of the seat's screen, and the refusal
   says that a failure the harness prints there, such as a login, API key, model or quota error,
-  is the user's to fix in that harness's own config, which munsu never changes. Every screen
+  is the user's to fix in that harness's own config, which munsu never changes. When only
+  `seat_probe` failed, no seat ran and there is no screen, so the refusal says to fix the failed
+  check above instead. Every screen
   munsu passes on, in a check or a notice, has key-like strings redacted: a value after a key
   label that is quoted, mixes letters and digits in 6 or more characters, or runs 16 or more;
   the value after a key flag, Bearer or Basic; a known key prefix with a digit in its body;
@@ -1290,7 +1295,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
 | `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
-| `munsu attach <id>/<seat>` | take over a seat |
+| `munsu attach <id>/<seat>` | take over a seat; without a terminal on stdin and stdout it refuses, naming `munsu ls <id>/<seat>` to read the screen and `munsu send <id>/<seat>` to talk to it (words: §12, the trial 4 record) |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat. A done task is one dim line in place of its seats (`done, awaiting stop`, or for a council `done, reading its inbox stops it`) with its latest round's outcome; `x` on it asks the same yes, then runs `munsu stop <id>`, and the other action keys note `x`. `s` and `1`-`9` on a dead seat name its `dead_step`, and say the message waits in its inbox only when that step revives the seat; on an `ended` seat they say it belongs to an ended round and will not run again, and name the step `attach` names for it; the send form shows that `ctrl+s` sends and `esc` cancels. `attach` (enter) on a seat with no pane says the seat is dead and names the step `restart` would accept: `munsu restart`, or for a reader of an ended round `munsu review <id>`, or for a council `munsu inbox <id>` or `munsu stop <id>`. Nothing is stopped for the Human (words: §12, the done line record) |
@@ -1320,7 +1325,8 @@ that exited and was never reported, a pane tagged as a seat of a stopped task or
 seat, a pending-apply record, and, while no watcher runs, every live task, each consumed
 request with no result and each round open past `review_timeout`. It judges the watcher by
 the `watch.beat` ident under the §5 identity rule and takes no lock; an unknown watcher is not
-a missing one. Each failed check and each finding prints its next command, and `doctor` exits
+a missing one. With no host set, which is the case before `munsu init`, it reports one failed
+`host` check with the next step `munsu init`. Each failed check and each finding prints its next command, and `doctor` exits
 non-zero when any check fails or it finds any; the reader opt-in and unconfined-seat lines never
 change the exit (words: §12, "Duyệt (Recommended)", the doctor exit record).
 
@@ -1342,7 +1348,8 @@ its name (words: §12, the layout commands record).
 
 **`check`** validates `config.yaml` with its `prompts` and `roles` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
-runs no harness, host or plugin. A file that does not parse or validate is an error, and so is
+runs no harness, host or plugin. A role whose harness is no adapter is reported at its layout
+file and role. A file that does not parse or validate is an error, and so is
 a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token, and so
 is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
 isolation plugin, unless it is a level of a named isolation plugin that is not active for the
@@ -1387,14 +1394,20 @@ version, or `not installed`; `min_version`; for each provider, the levels it pas
 installed version; and the count of passes at other versions. For each provider, level and args fingerprint a
 configured project's layout needs, what the §7 start gate would refuse or warn is printed once,
 below the table, with its next step, and a not-installed adapter that a project needs names the
-binary to install. With `--json` it prints the adapter names. **`layout list`** prints a table on
+binary to install. A user adapter file is marked `(user)`, or `(user, shadows built-in)`, beside
+its name. With `--json` it prints an array of `{name, source}`, the source being `built-in`,
+`user` or `user, shadows built-in`. **`layout list`** prints a table on
 a TTY: each layout's source (built-in, user, or a user file shadowing a built-in), writer
-seats, harnesses and roles; with `--json`, the names. **`harness show`** and **`layout show`**
+seats, harnesses and roles; with `--json`, an array of `{name, source}` the same way. **`harness show`** and **`layout show`**
 print the keys that have values on a TTY (`layout show`: the roles in a table without the
 columns no role sets, then limits, watch and children, each marked `[set]` or `[default]`).
 With `--yaml` they print the YAML on a TTY or not, and otherwise one JSON object with the
 YAML's keys; either holds only the keys the file sets, no zero values, except that a layout
-always holds its effective `watch.review_timeout`; `--yaml` wins over `--json`.
+always holds its effective `watch.review_timeout`; `--yaml` wins over `--json`. A user layout
+that `check` would refuse still shows, exit 0, with the errors `check` reports for it, minus the
+file path: an `errors` list in the JSON (absent when there are none, and never in `--yaml`) and
+an Errors panel on a TTY. A built-in layout shows none. `harness show` and `harness verify` of
+a name that is no adapter say to put one at `~/.munsu/harnesses/<name>.yaml`.
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
 `doctor` hook. It exits non-zero on the same rule as `doctor`, over its plugin rows: a plugin's
@@ -1564,6 +1577,18 @@ Core:
   <id>/<seat>`, the watcher's 1s file pass and 30s pane poll, the mail cap and `release`, a new
   round after STALLED, `check` against `doctor`, `gc`'s default and pinning the `fleet`
   captain's harness (§3 Review round, §4 Routing, §10 `start`, `spawn`, `inbox`, `gc`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
+  (the trial 4 record): from the fourth self-test trial the Lead decided that `check` names the
+  layout file and role of an unknown harness; that the `stop --seat` refusal says when a worker's
+  branch forks from an unmerged hand-in tip; that `doctor` before `init` says to run `init`;
+  that `harness show` and `verify` of an unknown name say where an adapter file goes, and
+  `verify` ends without the own-config line when only `seat_probe` failed; that `init` names the
+  `--fence off` step only while it applies; that `attach` without a terminal names `ls` and
+  `send`; that `layout show` carries its validation errors and `layout list` and `harness list`
+  mark each entry's source; and that `munsu skill` teaches user adapters and their verify,
+  `init` before `doctor`, `attach` off a TTY, `config edit --editor` for plugin keys and the
+  harness a built-in layout's roles take (§3 Stop, §7 Verification, §10 `attach`, `check`,
+  `doctor`, `init`, `harness`, `layout`).
 - `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
   (the superseded round record, after the council in `studies/council-send-review-2026-10-25.md`,
   item B, option B2, 2 votes of 3): `munsu review` over an open round is not refused; the open

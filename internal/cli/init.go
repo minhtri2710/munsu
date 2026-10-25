@@ -35,22 +35,26 @@ func (a *app) repoProject() (name, top string, err error) {
 }
 
 // optInLine is the reader opt-in note for projects, which have no active isolation plugin.
-func optInLine(projects []string) string {
+func optInLine(projects []string, known map[string]store.Project) string {
 	subject, verb, its := "project "+projects[0], "has", "its"
 	if len(projects) > 1 {
 		subject, verb, its = "projects "+strings.Join(projects, ", "), "have", "their"
 	}
-	return fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials; %s", subject, verb, its, optInSteps(projects))
+	return fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials; %s", subject, verb, its, optInSteps(projects, known))
 }
 
-// optInSteps names the init flags that opt in writers and reader roles: the project's name when
-// there is one, else the <project> placeholder.
-func optInSteps(projects []string) string {
+// optInSteps names the init flags that opt in writers, while one of the projects has not set
+// fence off, and reader roles: the project's name when there is one, else the <project> placeholder.
+func optInSteps(projects []string, known map[string]store.Project) string {
 	p := "<project>"
 	if len(projects) == 1 {
 		p = projects[0]
 	}
-	return fmt.Sprintf("writers start only with munsu init --project %s --fence off, and each reader role only with munsu init --project %[1]s --fence-role <role>=off", p)
+	readers := fmt.Sprintf("munsu init --project %s --fence-role <role>=off", p)
+	if !slices.ContainsFunc(projects, func(n string) bool { return known[n].Fence != "off" }) {
+		return "each reader role starts only with " + readers
+	}
+	return fmt.Sprintf("writers start only with munsu init --project %s --fence off, and each reader role only with %s", p, readers)
 }
 
 // unfencedLine is the note for a project whose recorded opt-ins run seats unfenced under an
@@ -221,7 +225,7 @@ func (a *app) initCmd() *cobra.Command {
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
-				notes = append(notes, optInLine([]string{name}))
+				notes = append(notes, optInLine([]string{name}, now.Projects))
 			} else if line := unfencedLine(name, pc); line != "" {
 				notes = append(notes, line)
 			}
@@ -322,14 +326,19 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			host, wt := cmp.Or(pc.Host, c.Defaults.Host), cmp.Or(pc.Worktree, c.Defaults.Worktree, "direct")
 			if !seen["host "+host] {
 				seen["host "+host] = true
-				_, err := a.e.Host(host)
-				if errors.Is(err, pane.ErrNotInstalled) {
-					refusal = fmt.Errorf("%w, or set host with munsu config edit, then run munsu doctor", err)
-				} else if err != nil {
-					refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
+				if host == "" {
+					refusal = errors.New("no pane host is set; run munsu init, then run munsu doctor")
+					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: "Hosts", label: "not set"})
+				} else {
+					_, err := a.e.Host(host)
+					if errors.Is(err, pane.ErrNotInstalled) {
+						refusal = fmt.Errorf("%w, or set host with munsu config edit, then run munsu doctor", err)
+					} else if err != nil {
+						refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
+					}
+					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err),
+						Fix: "install " + host + ", or set host with munsu config edit", group: "Hosts", label: host})
 				}
-				cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err),
-					Fix: "install " + host + ", or set host with munsu config edit", group: "Hosts", label: host})
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
 			if !ok {
@@ -365,7 +374,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		}
 	}
 	if len(unfenced) > 0 {
-		notes = append(notes, optInLine(unfenced))
+		notes = append(notes, optInLine(unfenced, c.Projects))
 	}
 	unconfined := false
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
@@ -401,7 +410,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		if len(unfenced) > 0 {
 			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
 			tty = append(tty, plugin.Strip(strings.Join(unfenced, ", "))+": no active isolation plugin, so "+its+" seats run unfenced with full credentials; "+
-				plugin.Strip(optInSteps(unfenced))+".")
+				plugin.Strip(optInSteps(unfenced, c.Projects))+".")
 		}
 		if unconfined {
 			tty = append(tty, unconfinedLine)

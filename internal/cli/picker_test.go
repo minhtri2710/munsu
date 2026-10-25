@@ -88,6 +88,7 @@ func TestAttach(t *testing.T) {
 				live[tag] = true
 			}
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost{}, live, &attached}, nil }
+			r.a.terminal = true
 			r.run("attach", c.target)
 			got := r.out.String() + r.err.String()
 			if attached != "" {
@@ -119,6 +120,8 @@ func TestPickers(t *testing.T) {
 	}{
 		{"attach picks a seat", true, false, false, []string{"attach"}, "2\n", "attached fix.login/soldier-1"},
 		{"attach without a TTY", false, false, false, []string{"attach"}, "", "usage: munsu attach"},
+		{"attach a named seat without a TTY", false, false, false, []string{"attach", "fix.login/soldier-1"}, "", "munsu attach needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+		{"attach a named seat on a TTY", true, false, false, []string{"attach", "fix.login/soldier-1"}, "", "attached fix.login/soldier-1"},
 		{"send picks the recipient of the text", true, false, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
 		{"send asks the body for a lone address", true, false, false, []string{"send", "fix.login/soldier-1"}, "hello\n", "to: fix.login/soldier-1\n\nhello"},
 		{"send asks again for an empty body", true, false, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
@@ -161,7 +164,7 @@ func TestPickers(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) {
 				return attachHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}}, &attached}, nil
 			}
-			r.a.prompt, r.a.accessible = c.tty, true
+			r.a.prompt, r.a.terminal, r.a.accessible = c.tty, c.tty, true
 			if c.in != "" {
 				r.a.in = iotest.OneByteReader(strings.NewReader(c.in))
 			}

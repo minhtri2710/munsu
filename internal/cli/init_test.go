@@ -283,6 +283,36 @@ func TestInitFenceOutput(t *testing.T) {
 	}
 }
 
+// TestInitOptInNote: with no isolation plugin the reader opt-in note names the --fence off step
+// for writers until the project has set it, then only the reader role step.
+func TestInitOptInNote(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"writers not opted in", nil, "writers start only with munsu init --project web --fence off, and each reader role only with munsu init --project web --fence-role <role>=off"},
+		{"fence off set", []string{"--fence", "off"}, "each reader role starts only with munsu init --project web --fence-role <role>=off"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			repo := cwd(t, true)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Projects: map[string]store.Project{"web": {Path: repo}}})
+			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
+				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			var out struct{ Notes []string }
+			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			want := "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; " + c.want
+			if !slices.Equal(out.Notes, []string{want}) {
+				t.Errorf("notes %q, want %q", out.Notes, want)
+			}
+		})
+	}
+}
+
 // TestInitProjectNeverAsks: with --project the form asks neither the name nor the defaults.
 func TestInitProjectNeverAsks(t *testing.T) {
 	r := newRig(t, true)

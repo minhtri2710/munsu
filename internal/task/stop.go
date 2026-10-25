@@ -278,7 +278,7 @@ func (t *Task) leave(e Env, discard bool) {
 func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var open []string
+	var open, forks []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		if s.Branch == "" || s.Provider == "direct" {
@@ -300,12 +300,24 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		}
 		if err != nil {
 			open = append(open, s.Branch)
+			if hs := t.HandinSeat(); hs != "" && hs != name && tip != "" {
+				if hb, herr := t.Tip(e, hs); herr == nil {
+					own, oerr := g.Run(ctx, "rev-list", "--count", tip, "^"+hb, "^refs/heads/"+t.BaseBranch)
+					if oerr == nil && own == "0" {
+						forks = append(forks, fmt.Sprintf("%s has no commit of its own: it forks from the hand-in seat's branch %s, which is not merged", s.Branch, t.Branch(hs)))
+					}
+				}
+			}
 		}
 	}
 	if len(open) == 0 {
 		return nil
 	}
-	return fmt.Errorf("%s not merged into %s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, t.ID)
+	notes := ""
+	if len(forks) > 0 {
+		notes = "; " + strings.Join(forks, "; ")
+	}
+	return fmt.Errorf("%s not merged into %s%s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, notes, t.ID)
 }
 
 // teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,

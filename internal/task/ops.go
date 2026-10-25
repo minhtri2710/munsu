@@ -210,15 +210,15 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			continue
 		}
 		l.AddChair()
-		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		for rn := range l.Roles {
 			roles[rn] = true
-			if uerr != nil {
-				continue
+		}
+		if uerr == nil {
+			perrs, hs := roleProblems(e, l)
+			for _, err := range perrs {
+				bad(path, err)
 			}
-			if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
-				bad(path, fmt.Errorf("role %s prompt: %w", rn, err))
-			}
-			for _, hn := range l.Roles[rn].Harness {
+			for _, hn := range hs {
 				harnesses[hn] = true
 			}
 		}
@@ -315,6 +315,42 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		}
 	}
 	return errs, warns
+}
+
+// roleProblems are the errors in the prompt file and the harness names of each role of l, which
+// has its chair, and the harnesses to look at further.
+func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
+	ldir, hdir := e.Home.Path("layouts"), e.Home.Path("harnesses")
+	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
+			errs = append(errs, fmt.Errorf("role %s prompt: %w", rn, err))
+		}
+		for _, hn := range l.Roles[rn].Harness {
+			if _, err := harness.Load(hn, hdir); errors.Is(err, harness.ErrNoHarness) {
+				errs = append(errs, fmt.Errorf("role %s: %w", rn, err))
+			} else {
+				harnesses = append(harnesses, hn)
+			}
+		}
+	}
+	return errs, harnesses
+}
+
+// LayoutErrors are the errors munsu check reports for the user layout l, one per line and
+// without the layout's path.
+func LayoutErrors(e Env, l *layout.Layout) []string {
+	errs := []error{l.Validate(facts{e})}
+	withChair := *l
+	withChair.Roles = maps.Clone(l.Roles)
+	withChair.AddChair()
+	perrs, _ := roleProblems(e, &withChair)
+	var out []string
+	for _, err := range append(errs, perrs...) {
+		if err != nil {
+			out = append(out, strings.Split(err.Error(), "\n")...)
+		}
+	}
+	return out
 }
 
 // Finding is one stuck state munsu doctor reports, with the command to run next.

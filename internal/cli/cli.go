@@ -31,6 +31,9 @@ type app struct {
 	tty bool
 	// prompt lets init ask on a TTY; accessible runs huh line by line (tests).
 	prompt, accessible bool
+	// terminal is whether stdin and stdout are terminals; attach needs both, and the dashboard
+	// runs it with tty and prompt off.
+	terminal bool
 	// width wraps help; 0 when the terminal reports none.
 	width  int
 	host   func(name, home string) (pane.Host, error)
@@ -44,7 +47,8 @@ type app struct {
 func Execute() int {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
-	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && term.IsTerminal(int(os.Stdin.Fd())),
+	both := tty && term.IsTerminal(int(os.Stdin.Fd()))
+	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: both, terminal: both,
 		width: w, host: pane.New, ensure: watch.Ensure}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)

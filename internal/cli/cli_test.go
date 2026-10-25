@@ -298,11 +298,12 @@ func TestRefusals(t *testing.T) {
 		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
 		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
 		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit, then run munsu doctor"},
+		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor"},
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
-		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list`},
+		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
 	} {
 		t.Run(c.name, func(t *testing.T) {

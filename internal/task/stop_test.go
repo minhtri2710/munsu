@@ -113,6 +113,22 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
+		{"--seat on a dynamic seat that forks from an unmerged hand-in tip", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+			return StopOpts{Seat: "worker-2"}
+		}, "munsu/t1-worker-2 not merged into main; munsu/t1-worker-2 has no commit of its own: it forks from the hand-in seat's branch munsu/t1-soldier-1, which is not merged; merge it, or drop the work with munsu stop t1 --discard"},
+		{"--seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+			tk, _ := Load(f.e, "t1")
+			k, _ := tk.seat("worker-2")
+			f.commit(k.Tree.Path, "c.txt")
+			return StopOpts{Seat: "worker-2"}
+		}, "munsu/t1-worker-2 not merged into main; merge it, or drop the work with munsu stop t1 --discard"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

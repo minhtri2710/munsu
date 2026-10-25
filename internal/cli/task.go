@@ -594,6 +594,9 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
+			if !a.terminal {
+				return fmt.Errorf("munsu attach needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[1]s/%[2]s TEXT", id, seat)
+			}
 			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
 				return err
 			}

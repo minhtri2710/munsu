@@ -11,6 +11,14 @@
 │ max seats  4  [set]                                     │ │ silent after    5m   [set]                               │
 │                                                         │ │ review timeout  45m  [default]                           │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ Errors ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ ! a layout with a write role needs exactly one hand_in role and at least one read role                               │
+│ ! role r prompt: no prompt "" in ~/.munsu/layouts/ or the built-in prompts; add it there, or set the role's prompt   │
+│   to one that exists                                                                                                 │
+│ ! role w prompt: no prompt "" in ~/.munsu/layouts/ or the built-in prompts; add it there, or set the role's prompt   │
+│   to one that exists                                                                                                 │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ → fix them, then run munsu check                                                                                     │
 │ → munsu layout show mine --yaml                                                                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

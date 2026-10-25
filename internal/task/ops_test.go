@@ -445,3 +445,26 @@ func TestCheckConfigFence(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
+// file and the role.
+func TestCheckLayoutHarness(t *testing.T) {
+	for _, tc := range []struct{ name, harness, err string }{
+		{"role names no adapter", "nope", `role soldier: unknown harness "nope"; list adapters with munsu harness list`},
+		{"role names an adapter", "fake", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.e.Home.Path("layouts", "board.yaml")
+			os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600)
+			errs, _ := CheckFiles(f.e.Home)
+			var want []string
+			if tc.err != "" {
+				want = []string{path + ": " + tc.err}
+			}
+			if !slices.Equal(errs, want) {
+				t.Fatalf("errors %q, want %q", errs, want)
+			}
+		})
+	}
+}
