@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -121,10 +122,11 @@ func TestHerdrLive(t *testing.T) {
 	}
 }
 
-// TestSeatHerdrIsolated: a seat's own herdr call goes to <seat tmp>/herdr.sock and never to the
-// lead's server, which sits at the seat HOME's default socket. The seat's workspace list names
-// none of the private server's workspaces, and a server the call left under the seat's tmp is
-// reported and killed.
+// TestSeatHerdrIsolated: a seat's own herdr call goes to <seat tmp>/herdr.sock, where no server
+// runs, so it fails with server_not_running naming that path: it neither falls back to
+// another socket nor starts a server. The private server's workspaces stay as they were. A
+// process the call left naming the seat's tmp is reported, and killed only when its command
+// is herdr.
 func TestSeatHerdrIsolated(t *testing.T) {
 	present(t, "herdr")
 	r := newRig(t, "herdr")
@@ -141,15 +143,6 @@ func TestSeatHerdrIsolated(t *testing.T) {
 	if len(before.Workspaces) == 0 || !slices.Equal(before.Workspaces, after.Workspaces) {
 		t.Fatalf("the private server's workspaces were %+v and are now %+v", before.Workspaces, after.Workspaces)
 	}
-	var res struct{ Result workspaces }
-	out := read(r.fake("sock1", "soldier-1", "herdr.out"))
-	if json.Unmarshal([]byte(out), &res) == nil {
-		for _, w := range res.Result.Workspaces {
-			if slices.Contains(before.Workspaces, w) {
-				t.Errorf("the seat's herdr reached the private server (%s): %s", strings.TrimSpace(read(rc)), out)
-			}
-		}
-	}
 	var seat struct {
 		Tmp string `yaml:"tmp"`
 	}
@@ -157,13 +150,47 @@ func TestSeatHerdrIsolated(t *testing.T) {
 		t.Fatalf("seat.yaml tmp %q: %v", seat.Tmp, err)
 	}
 	sock := filepath.Join(seat.Tmp, "herdr.sock")
-	if _, err := os.Lstat(sock); err == nil {
-		pids, _ := exec.Command("lsof", "-t", "--", sock).Output()
-		for _, f := range strings.Fields(string(pids)) {
-			if pid, err := strconv.Atoi(f); err == nil {
-				syscall.Kill(pid, syscall.SIGKILL)
-			}
+	out := read(r.fake("sock1", "soldier-1", "herdr.out"))
+	var res struct {
+		Result json.RawMessage
+		Error  struct{ Code, Message string }
+	}
+	if err := json.Unmarshal([]byte(out), &res); err != nil || len(res.Result) != 0 || res.Error.Code != "server_not_running" || !strings.Contains(res.Error.Message, sock) ||
+		strings.TrimSpace(read(rc)) == "rc=0" {
+		t.Errorf("the seat's herdr call (%s) should fail with server_not_running at %s, got: %s", strings.TrimSpace(read(rc)), sock, out)
+	}
+	seatLeftovers(t, seat.Tmp, sock)
+}
+
+// seatLeftovers reports each process that holds sock or names tmp in its command line, as pid and
+// command, and kills those whose command is herdr.
+func seatLeftovers(t *testing.T, tmp, sock string) {
+	t.Helper()
+	command := func(pid string) string {
+		out, _ := exec.Command("ps", "-o", "command=", "-p", pid).Output()
+		return strings.TrimSpace(string(out))
+	}
+	pids := map[string]bool{}
+	held, _ := exec.Command("lsof", "-t", "--", sock).Output()
+	for _, f := range strings.Fields(string(held)) {
+		pids[f] = true
+	}
+	listing, _ := exec.Command("ps", "-axo", "pid=,command=").Output()
+	for l := range strings.Lines(string(listing)) {
+		if pid, cmd, _ := strings.Cut(strings.TrimSpace(l), " "); strings.Contains(cmd, tmp) {
+			pids[pid] = true
 		}
-		t.Errorf("the seat's herdr call left a server socket %s (held by pids %q); herdr output %q", sock, strings.Fields(string(pids)), out)
+	}
+	for _, pid := range slices.Sorted(maps.Keys(pids)) {
+		cmd := command(pid)
+		if cmd == "" {
+			continue
+		}
+		n, err := strconv.Atoi(pid)
+		herdr := err == nil && filepath.Base(strings.Fields(cmd)[0]) == "herdr"
+		if herdr {
+			syscall.Kill(n, syscall.SIGKILL)
+		}
+		t.Errorf("the seat's herdr call left pid %s: %s (killed: %v)", pid, cmd, herdr)
 	}
 }
