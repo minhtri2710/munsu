@@ -75,6 +75,9 @@ an explicit opt-in:
 - readers: always the per-role opt-in, a role's `fence: off` or the project's
   `fence_roles: {<role>: off}`, on every platform (W2).
 
+The refusal names the command that records the opt-in: `munsu init --project <p> --fence off`
+for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
+
 `fence`, `fence_roles` and the role `fence:` key are core keys. `off` is the core's value;
 the isolation plugin declares every other level (§9 Isolation contract). Whenever no
 isolation plugin is active for a project, because none exists for the platform or the Human
@@ -436,6 +439,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   isolation plugin (§2, §9).
 - The request is consumed by a move under the flock. The result is written into the consumed
   file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
+- The command prints the request file and `next`, `munsu inbox --wait --timeout 5m`, where that
+  result arrives.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
 - Request text only ever reaches a brief.
 
@@ -1257,16 +1262,16 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
-| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; each message carries `acked`, true only for one acked before this call (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
+| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; on a TTY a message panel wraps at spaces only and widens to a token wider than itself, so a path stays whole; each message carries `acked`, true only for one acked before this call (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |
 | `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis |
 | `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status) |
 | `munsu review <id>` | new round on the head |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read). `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
 | `munsu attach <id>/<seat>` | take over a seat |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
@@ -1524,6 +1529,11 @@ Core:
   exits after a pass with no task under `tasks/`, once its notice hooks finish; it re-reads
   `tasks/` after releasing `watch.lock` and starts a successor if a task appeared; a lead call
   starts it again (§6 Watcher, §10 `watch`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
+  (the trial 2 record): from the second self-test trial the Lead decided that `ls` shows a
+  reader of an ended round as `ended` with no `dead_step`, that a seat's `start` request
+  prints `next`, and that the fence opt-in errors name the `munsu init` command (§3 Start,
+  §10 `ls`, `start`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
   (the done line record): the dashboard folds a task whose seats are all dead and whose
   latest round has an outcome into one dim line with the stop key on it; nothing is stopped

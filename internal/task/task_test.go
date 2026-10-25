@@ -332,7 +332,7 @@ func TestStartRefusals(t *testing.T) {
 			f.fakePlugin("gate", "hooks: [start]", map[string]string{"start": `{"refuse":"no forge repo"}`})
 		}, "t1", "plugin gate refused start: no forge repo"},
 		{"start hook ok", func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) }, "t1", ""},
-		{"writer without fence off", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Fence = ""; f.e.Config.Projects["p"] = p }, "t1", "role soldier would run unfenced with full credentials; opt in with fence: off for project p"},
+		{"writer without fence off", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Fence = ""; f.e.Config.Projects["p"] = p }, "t1", "role soldier would run unfenced with full credentials; opt in with munsu init --project p --fence off"},
 		{"provider plugin without a worktree hook", func(f *fixture) {
 			f.fakePlugin("gate", "hooks: [start]", nil)
 			p := f.e.Config.Projects["p"]
@@ -469,7 +469,7 @@ func TestReaderOptIn(t *testing.T) {
 		isoOff  bool
 		err     string
 	}{
-		{"no per-role opt-in", nil, false, false, "reader role reviewer would run unfenced with full credentials; opt in with fence_roles: {reviewer: off} for project p"},
+		{"no per-role opt-in", nil, false, false, "reader role reviewer would run unfenced with full credentials; opt in with munsu init --project p --fence-role reviewer=off"},
 		{"isolation plugin disabled, no per-role opt-in", nil, false, true, "reader role reviewer would run unfenced"},
 		{"project fence_roles off", map[string]string{"reviewer": "off"}, false, false, ""},
 		{"role fence off", nil, true, false, ""},
@@ -1226,8 +1226,8 @@ func TestCouncilStart(t *testing.T) {
 		layout, verified string
 		err              string
 	}{
-		{"advisor without opt-in", map[string]string{"chair": "off"}, board, "", "reader role advisor would run unfenced with full credentials; opt in with fence_roles: {advisor: off} for project p"},
-		{"chair without opt-in", map[string]string{"advisor": "off"}, board, "", "reader role chair would run unfenced with full credentials; opt in with fence_roles: {chair: off} for project p"},
+		{"advisor without opt-in", map[string]string{"chair": "off"}, board, "", "reader role advisor would run unfenced with full credentials; opt in with munsu init --project p --fence-role advisor=off"},
+		{"chair without opt-in", map[string]string{"advisor": "off"}, board, "", "reader role chair would run unfenced with full credentials; opt in with munsu init --project p --fence-role chair=off"},
 		{"chair without a live pass", both, onWorktree, worktreeOnly, "role chair: fake has no live pass for clone at level off with args e3b0c44298fc; run munsu harness verify fake --layout board --project p"},
 		{"chair with a live pass", both, onWorktree, "", ""},
 		{"advisors and chair opted in", both, board, "", ""},

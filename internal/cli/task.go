@@ -258,8 +258,9 @@ func (a *app) request(req map[string]any) error {
 	if err != nil {
 		return err
 	}
-	a.emit(map[string]string{"request": name}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; munsu inbox shows the result"))
+	next := "munsu inbox --wait --timeout 5m"
+	a.emit(map[string]string{"request": name, "next": next}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; the result lands in your inbox: "+next))
 	})
 	return nil
 }
@@ -400,8 +401,14 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message) {
 	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
 	for _, m := range msgs {
 		lines := strings.Split(m.Text, "\n")
-		lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(ui.Tilde(lines[len(lines)-1]))
-		out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0))
+		lines[len(lines)-1] = ui.Tilde(lines[len(lines)-1])
+		lines = strings.Split(ui.WrapWords(strings.Join(lines, "\n"), r.W-4), "\n")
+		pw := r.W
+		for _, l := range lines {
+			pw = max(pw, lipgloss.Width(l)+4)
+		}
+		lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(lines[len(lines)-1])
+		out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), pw, 0))
 	}
 	if len(msgs) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "no messages"))

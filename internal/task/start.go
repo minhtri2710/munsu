@@ -541,14 +541,14 @@ func (t *Task) optIn(e Env, role string) error {
 		if r.Fence == "off" || p.FenceRoles[role] == "off" {
 			return nil
 		}
-		return fmt.Errorf("reader role %s would run unfenced with full credentials; opt in with fence_roles: {%s: off} for project %s", role, role, t.Project)
+		return fmt.Errorf("reader role %s would run unfenced with full credentials; opt in with munsu init --project %s --fence-role %s=off", role, t.Project, role)
 	}
 	active, _ := t.isolation(e)
 	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, p.DisabledPlugins))
 	if p.Fence == "off" || active == "" && disabled != "" {
 		return nil
 	}
-	return fmt.Errorf("role %s would run unfenced with full credentials; opt in with fence: off for project %s", role, t.Project)
+	return fmt.Errorf("role %s would run unfenced with full credentials; opt in with munsu init --project %s --fence off", role, t.Project)
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass

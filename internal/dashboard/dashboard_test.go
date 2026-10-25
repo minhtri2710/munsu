@@ -919,3 +919,16 @@ func write(t *testing.T, path, s string) {
 		t.Fatal(err)
 	}
 }
+
+// TestPillsEnded: a reader of an ended round is not counted dead; a dead seat still is.
+func TestPillsEnded(t *testing.T) {
+	for _, c := range []struct {
+		state string
+		want  int
+	}{{"ended", 0}, {"dead", 1}} {
+		s := Snapshot{Tasks: []Task{{ID: "t1", Seats: []Seat{{Name: "a", State: c.state}}}}}
+		if got := strings.Count(strings.Join(Pills(s, false), " "), "DEAD"); got != c.want {
+			t.Errorf("state %s: %d DEAD pills, want %d", c.state, got, c.want)
+		}
+	}
+}

@@ -79,3 +79,19 @@ func TestHarnessListTilde(t *testing.T) {
 		t.Errorf("got %s", out)
 	}
 }
+
+// TestInboxKeepsPaths: a TTY inbox never splits a token, so a path longer than the panel
+// is on one line, whole.
+func TestInboxKeepsPaths(t *testing.T) {
+	path := "~/.munsu/tasks/fix.login/seats/reviewer-1.r1/files/" + strings.Repeat("deep-", 20) + "review.md"
+	r := newRig(t, true)
+	r.a.width = 80
+	r.fixture(t)
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"), []byte("from: fix.login/reviewer-1.r1\n\nread "+path+" now\n"))
+	if code := r.run("inbox"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	if !strings.Contains(r.out.String(), path) {
+		t.Errorf("path split:\n%s", r.out.String())
+	}
+}

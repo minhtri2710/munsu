@@ -115,6 +115,27 @@ func Tilde(s string) string {
 	return s
 }
 
+// WrapWords wraps the lines of s to w columns at spaces only. A token wider than w stays whole
+// on a line of its own, so a path in s can be copied.
+func WrapWords(s string, w int) string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		cur := ""
+		for i, tok := range strings.Split(l, " ") {
+			switch {
+			case i == 0:
+				cur = tok
+			case lipgloss.Width(cur)+1+lipgloss.Width(tok) <= w:
+				cur += " " + tok
+			default:
+				out, cur = append(out, cur), tok
+			}
+		}
+		out = append(out, cur)
+	}
+	return strings.Join(out, "\n")
+}
+
 // Src is a dim [source] tag, such as [set], [default] or [built-in].
 func Src(s string) string { return Dim("[" + s + "]") }
 
