@@ -8,46 +8,55 @@ import (
 	"testing"
 	"time"
 
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// TestHandinAtBase holds one blocking row and its nearest valid row for a hand-in at the task's
-// base sha: it is refused through the hand-in refusal path before any done hook runs.
-func TestHandinAtBase(t *testing.T) {
+// TestLateVerdictNotice: a second verdict that reaches the watcher while its round is open, past
+// what munsu done accepts, is recorded late and told to its seat; once the round has ended the
+// seat is not posted to.
+func TestLateVerdictNotice(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
-		commit bool
-		result string
+		again  bool
+		ended  bool
+		absent bool
+		want   string
 	}{
-		{"hand-in at the base sha", false, "refused: hand-in BASE is the task's base sha: soldier-1 has no commit since the task started; commit your work, then run munsu done again"},
-		{"hand-in past the base sha", true, "ok"},
+		{"first verdict", false, false, false, ""},
+		{"second verdict in the open round", true, false, false, "your later verdict FAIL for round 1 was ignored; a reader's first verdict is final"},
+		{"verdict from a reader recorded absent", true, false, true, "your verdict FAIL for round 1 was ignored: you were recorded absent (review_timeout)"},
+		{"second verdict after the round ended", true, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			dir := f.plugin("forge", "done", nil)
-			tk := f.start("t1", "")
-			sha := tk.BaseSha
-			if tc.commit {
-				sha = f.handIn("t1")
-			} else {
-				store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
-			}
+			f.start("t1", "")
+			f.handIn("t1")
 			f.w.files()
-			if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{strings.ReplaceAll(tc.result, "BASE", sha)}) {
-				t.Fatalf("results %v, want %q; logs %v", rs, tc.result, f.logs)
+			if tc.absent {
+				os.WriteFile(f.path("t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
+			} else {
+				f.vote("t1", "reviewer-1.r1", "PASS")
+				f.w.files()
 			}
-			_, rerr := os.Stat(f.path("t1", "round"))
-			_, herr := os.Stat(filepath.Join(dir, "done.all"))
-			refused := tc.result != "ok"
-			if (rerr == nil) == refused || (herr == nil) == refused {
-				t.Fatalf("round file %v, done hook ran %v, refused %v", rerr, herr == nil, refused)
+			if tc.ended {
+				f.vote("t1", "reviewer-2.r1", "PASS")
+				f.w.files()
 			}
-			if got := len(f.inbox("t1", "soldier-1")); got != map[bool]int{true: 1, false: 0}[refused] {
-				t.Fatalf("seat inbox %v", f.inbox("t1", "soldier-1"))
+			if tc.again {
+				f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "FAIL", Body: "later"})
+				f.w.files()
 			}
-			if got := len(f.inbox("t1", "lead")); got != map[bool]int{true: 1, false: 0}[refused] {
-				t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
+			var late []string
+			for _, n := range f.inbox("t1", "reviewer-1.r1") {
+				if strings.HasPrefix(n, "late_t1_reviewer-1.r1_") {
+					late = append(late, n)
+				}
+			}
+			if (tc.want == "") != (len(late) == 0) || len(late) > 1 || tc.want != "" && !strings.Contains(f.read("t1", "seats", "reviewer-1.r1", "inbox", late[0]), tc.want) {
+				t.Fatalf("late notices %v, want %q", late, tc.want)
+			}
+			if rs := f.handins("t1", "reviewer-1.r1"); tc.again != slices.Contains(rs, "late") {
+				t.Fatalf("results %v", rs)
 			}
 		})
 	}

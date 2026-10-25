@@ -418,10 +418,17 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	}
 }
 
+// orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
+type orphanHost struct{ fakeHost }
+
+func (h orphanHost) PanePID(tag string) (int, error)    { h.asked["pane "+tag]++; return 1, nil }
+func (orphanHost) AttachCmd(tag string) (string, error) { return "attach " + tag, nil }
+
 // TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, because a seat's
 // TMUX_TMPDIR points tmux at a socket that does not exist. A seat with a pane reads unknown
 // with no dead_step, a reader of an ended round still reads ended, and doctor says it skipped
-// its pane checks. The lead sees the pane's real state.
+// its pane checks, the orphan check of a stopped task's panes included. The lead sees the
+// pane's real state and the orphan.
 func TestSeatAsksNoPaneHost(t *testing.T) {
 	for _, tc := range []struct {
 		row, seat string
@@ -430,7 +437,9 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
 			asked, built := map[string]int{}, 0
-			host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Dead}, asked: asked}
+			host := orphanHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Dead}, asked: asked}}
+			write(t, r.tasks(".done", "gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
+			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
 			r.a.host = func(string, string) (pane.Host, error) { built++; return host, nil }
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
@@ -474,8 +483,9 @@ func TestSeatAsksNoPaneHost(t *testing.T) {
 				t.Fatal(err)
 			}
 			dead := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "dead_seat" })
+			orphan := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "orphan_pane" })
 			skipped := slices.Contains(d.Notes, "pane checks skipped: a seat cannot reach munsu's pane server")
-			if dead == (tc.seat != "") || skipped != (tc.seat != "") {
+			if dead == (tc.seat != "") || orphan == (tc.seat != "") || skipped != (tc.seat != "") {
 				t.Fatalf("findings %+v notes %q", d.Findings, d.Notes)
 			}
 			if tc.seat != "" && (len(asked) != 0) {

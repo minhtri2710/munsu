@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,24 +11,40 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// TestSendStdin holds one blocking row and its nearest valid row per text refusal on stdin:
-// stdin is read to the cap and one byte past it, so a longer stream is refused without being
-// read whole.
+// capStream is an endless stream of text that fails the test once it is read past the send cap
+// and one byte.
+type capStream struct {
+	t *testing.T
+	n int
+}
+
+func (c *capStream) Read(p []byte) (int, error) {
+	if c.n > task.MaxBody {
+		c.t.Error("send read stdin past the cap and one byte")
+		return 0, io.EOF
+	}
+	for i := range p {
+		p[i] = 'x'
+	}
+	c.n += len(p)
+	return len(p), nil
+}
+
+// TestSendStdin holds one blocking row and its nearest valid row for the cap on stdin: an
+// endless stream is refused after the cap and one byte, never read whole.
 func TestSendStdin(t *testing.T) {
 	for _, tc := range []struct {
-		name, in string
-		refusal  string
+		name    string
+		in      func(t *testing.T) io.Reader
+		refusal string
 	}{
-		{"empty stdin", "", "the message to fix.login/soldier-1 is empty; give a text, or pipe one with munsu send fix.login/soldier-1 -"},
-		{"blank stdin", " \n", "the message to fix.login/soldier-1 is empty"},
-		{"stdin text", "hello\n", ""},
-		{"stdin over the cap", strings.Repeat("x", 2*task.MaxBody), "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
-		{"stdin at the cap", strings.Repeat("x", task.MaxBody), ""},
+		{"stdin over the cap", func(t *testing.T) io.Reader { return &capStream{t: t} }, "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
+		{"stdin at the cap", func(*testing.T) io.Reader { return strings.NewReader(strings.Repeat("x", task.MaxBody)) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			r.a.in = strings.NewReader(tc.in)
+			r.a.in = tc.in(t)
 			code := r.run("send", "fix.login/soldier-1", "-")
 			if tc.refusal == "" && code != 0 || tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, tc.refusal, r.err.String())
@@ -78,31 +95,6 @@ func TestWatchInSeat(t *testing.T) {
 			}
 			if _, err := os.Stat(filepath.Join(root, "watch.pid")); err == nil {
 				t.Errorf("%s wrote watch.pid", tc.name)
-			}
-		})
-	}
-}
-
-// TestSeatStartBrief holds one blocking row and its nearest valid row for a child start from a
-// seat with a brief that is empty after TrimSpace: it is refused before a request is written.
-func TestSeatStartBrief(t *testing.T) {
-	for _, tc := range []struct {
-		name, brief string
-		refusal     string
-	}{
-		{"empty brief", "", "the brief for task child is empty; give it text with munsu start child -m TEXT"},
-		{"blank brief", " \n", "the brief for task child is empty; give it text with munsu start child -m TEXT"},
-		{"one character", "x", ""},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, false)
-			r.fixture(t)
-			t.Setenv("MUNSU_TASK", "fix.login")
-			t.Setenv("MUNSU_SEAT", "soldier-1")
-			code := r.run("start", "child", "--layout", "solo", "-m", tc.brief)
-			ents, _ := os.ReadDir(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req"))
-			if tc.refusal == "" && (code != 0 || len(ents) != 1) || tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal) || len(ents) != 0) {
-				t.Errorf("exit %d, %d requests, want refusal %q, got %s", code, len(ents), tc.refusal, r.err.String())
 			}
 		})
 	}

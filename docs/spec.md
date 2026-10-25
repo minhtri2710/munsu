@@ -180,7 +180,8 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     `--harness`; the refusal names `--harness H`;
   - `--harness` names no adapter;
   - a `-m` or `--brief` that is given but empty after trimming whitespace, for an id with no
-    task; in a seat the same brief is refused before the request is written (words: §12, the trial 5 council record);
+    task, which a seat's `start` request carries as `brief_given`; an existing task resumes, and the
+    refusal reaches a seat as a refused request (words: §12, the trial 5 council record);
   - on a TTY, no installed adapter has a live pass to pick; the refusal names
     `munsu harness verify` (words: §12, the inherit records);
   - for a direct task, one with a `direct` writer (§8): the primary has a detached HEAD, so
@@ -321,7 +322,14 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
 - A read seat's first `munsu done` is final, the chair's included. It is written by `link(2)`
   of a synced temp file onto `rw/done`, so a second one is refused, with the step
   `munsu send lead`, while the first waits for the watcher or once the seat's `verdict` is
-  recorded. A writer's `done` still replaces one the watcher has not consumed (words: §12, the trial 5 council record).
+  recorded; a seat recorded absent is told so instead. A writer's `done` still replaces one the
+  watcher has not consumed (words: §12, the trial 5 council record).
+- A second verdict that still reaches the watcher while the round is open, because it came
+  between the watcher's consume and its record, is recorded `late` and tells its seat "your later
+  verdict <V> for round N was ignored; a reader's first verdict is final", or, for a seat
+  recorded absent, "your verdict <V> for round N was ignored: you were recorded absent
+  (<reason>)". Once the round has ended the seat is not posted to (words: §12, the trial 5
+  council record).
 - N is the number of readers, P the PASS count and F the FAIL count.
 - A reader is absent if it said BLOCKED, exited without a verdict, hit `attention_required`,
   or passed `review_timeout` (default 45m). Absence is final.
@@ -655,7 +663,8 @@ seats first, then its live descendants depth-first.
 4. Lock files older than boot are removed.
 5. Dead seats respawn. A captain's restart line tells it to run `munsu ls` first.
 6. The watcher handles leftover files, and re-delivers `done` and `stop` apply events with no
-   terminal result (§9).
+   terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
+   not, before that pass's file pass.
 
 ## 6. Spawning, messaging and wakes
 
@@ -1321,6 +1330,9 @@ enabled list. A plugin on both lists runs once, at its global position.
   fail-closed hook of a quarantined plugin refuses, so a quarantined isolation plugin blocks
   spawns (words: pending Human approval of this spec). `ls` and `doctor` name the cause, and
   the Human clears it with `plugin enable`.
+- A view whose pin carries a quarantine reads `config.yaml` once before it refuses, and judges
+  the pin there: a `plugin enable` that cleared it after the view was read lets the call run.
+  A file that does not load keeps the view's pin.
 - A quarantine is written only while the pin in `config.yaml` is still the one the check
   judged, so a view older than the file never quarantines a plugin the Human has since
   enabled. A lost compare writes nothing and fails that call alone: `done` retries, a
@@ -1340,7 +1352,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); a role that took its harness from `--harness`, the parent seat, process ancestry or the pick, and whose version command fails (its program is missing), is refused naming the role, the harness, where it came from and the fix: `harness:` on the role in the layout, or `--harness` (words: §12, the trial 3 record); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused; a lead's `-m` or `--brief` that is given but empty or only whitespace, for an id with no task, is refused saying the brief is empty, and in a seat before the request is written (words: §12, the trial 5 record and the trial 5 council record) |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); a role that took its harness from `--harness`, the parent seat, process ancestry or the pick, and whose version command fails (its program is missing), is refused naming the role, the harness, where it came from and the fix: `harness:` on the role in the layout, or `--harness` (words: §12, the trial 3 record); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused; a lead's `-m` or `--brief` that is given but empty or only whitespace, for an id with no task, is refused saying the brief is empty, and in a seat the watcher refuses the request the same way; an existing task resumes (words: §12, the trial 5 record and the trial 5 council record) |
 | `munsu spawn <id> <role> [-m T]` | add a seat of a worker role, never a reader or the hand-in role; a role the layout lacks, in a layout with no worker role, is refused saying none can be spawned (words: §12, the trial 5 record) |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; words: §12, the unspawned seat record); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; words: §12, the trial 5 council record) |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (words: §12, the watcher liveness record); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true only for one acked before this call (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives; an error prints on stdout only the messages it acked before failing, else nothing, words: §12, the trial 3 record) |

@@ -487,6 +487,19 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of munsu/t1-soldier-1"},
 		{"sha is the tip", func(f *fixture) string { f.handIn("t1"); return "soldier-1" }, "ok"},
+		{"sha is the task's base sha", func(f *fixture) string {
+			tk, err := task.Load(f.e, "t1")
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			done(f, "soldier-1", task.Handin{Sha: tk.BaseSha, Body: "x"})
+			return "soldier-1"
+		}, "refused: hand-in *is the task's base sha: soldier-1 has no commit since the task started; commit your work, then run munsu done again"},
+		{"worker sha is the task's base sha", func(f *fixture) string {
+			tk := f.start("tr", "trio")
+			store.WriteYAML(f.path("tr", "seats", "helper-1", "rw", "done"), task.Handin{Sha: tk.BaseSha, Body: "x"})
+			return "helper-1"
+		}, "ok"},
 		{"worker sha is not the tip", func(f *fixture) string {
 			f.start("tr", "trio")
 			f.handInAs("tr", "helper-1")
@@ -594,6 +607,7 @@ func TestHandinRefusals(t *testing.T) {
 			if strings.HasPrefix(tc.name, "direct") {
 				f.e.Config.Defaults.Worktree = ""
 			}
+			hooks := f.plugin("forge", "done", nil)
 			f.start("t1", "")
 			s := tc.setup(f)
 			id := map[string]string{"captain-1": "boss", "helper-1": "tr"}[s]
@@ -610,6 +624,9 @@ func TestHandinRefusals(t *testing.T) {
 			if s == "soldier-1" {
 				if _, err := os.Stat(f.path("t1", "round")); (tc.result == "ok" || tc.result == "duplicate") != (err == nil) {
 					t.Fatalf("round file %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(hooks, "done.all")); strings.HasPrefix(tc.result, "refused") && err == nil {
+					t.Fatal("a refused hand-in ran a done hook")
 				}
 			}
 			if tc.result == "ok" && id == "tr" && !slices.ContainsFunc(f.inbox(id, "lead"), func(n string) bool { return strings.HasPrefix(n, "handin_tr_"+s+"_") }) &&
@@ -825,6 +842,15 @@ func TestRequestRefusals(t *testing.T) {
 		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
+		{"start of a new child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "the brief for task c2 is empty; give it text with munsu start c2 -m TEXT", false, nil, ""},
+		{"start of an existing child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "", false, func(f *fixture) {
+			f.start("c2", "")
+			var tk task.Task
+			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
+			tk.Lead, tk.Parent = "", "boss/captain-1"
+			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
+			f.host.state["c2/soldier-1"] = pane.Dead
+		}, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
@@ -2232,6 +2258,35 @@ func TestNoticeHook(t *testing.T) {
 	}
 }
 
+// TestNoticeHookHost: a notice hook in flight runs on the plugin host the notice was raised
+// under, so the next pass's reload swapping in a changed config.yaml shares no field with it.
+// The hook's quarantine write waits on the config lock the test holds, so the reload lands
+// while the hook is in flight; -race flags a hook that reads w.e.Plugins itself.
+func TestNoticeHookHost(t *testing.T) {
+	f := newFixture(t)
+	dir := f.plugin("pager", "notice", nil)
+	tk := f.start("t1", "")
+	if !f.w.reload() {
+		t.Fatal("config did not load")
+	}
+	os.WriteFile(filepath.Join(dir, "run"), []byte(fakeScript+"# edited\n"), 0o700)
+	if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error { c.MaxTasks++; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	l, err := store.LockConfig(f.e.Home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.w.notice(box{tk, "lead"}, key("exit", "t1", "soldier-1", 1), "seat exited")
+	loaded, max := f.w.reload(), f.w.e.Config.MaxTasks
+	l.Unlock()
+	f.w.hooks.Wait()
+	disk, _ := store.LoadConfig(f.e.Home)
+	if !loaded || max != 17 || disk.Plugins.Pins["pager"].Quarantine != "exec does not match its pin" {
+		t.Fatalf("reloaded %v, max_tasks %d, disk pin %+v", loaded, max, disk.Plugins.Pins["pager"])
+	}
+}
+
 // TestRunWritesPIDFirst: watch.pid and watch.beat exist before recovery and the first pass
 // run, so hooks and spawns in that pass see the watcher's pid.
 func TestRunWritesPIDFirst(t *testing.T) {
@@ -3031,9 +3086,46 @@ func TestRunBadConfig(t *testing.T) {
 	}
 }
 
+// TestRunRecoversFirst: recovery runs before the file pass on the first pass whose config.yaml
+// loads, whether or not that pass is a beat pass. The beat pass found the config bad, and the
+// pass after it is not a beat pass.
+func TestRunRecoversFirst(t *testing.T) {
+	f := newFixture(t)
+	dir := f.plugin("forge", "stop, done", map[string]string{"stop": `{"refuse":"remote down"}`})
+	f.start("t1", "")
+	f.start("t2", "")
+	if err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+		t.Fatal("apply should fail")
+	}
+	os.Remove(filepath.Join(dir, "stop.out"))
+	for _, hook := range []string{"stop", "done"} {
+		os.WriteFile(filepath.Join(dir, hook+".sh"), []byte(`echo `+hook+` >> "$d/order"`+"\n"), 0o600)
+	}
+	f.handIn("t2")
+	good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
+	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+	sleeps := 0
+	sleep = func(time.Duration) {
+		switch sleeps++; sleeps {
+		case 1:
+			os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+		case 2:
+			os.RemoveAll(f.path("t2"))
+		case 5:
+			t.Fatal("the watcher never exited")
+		}
+	}
+	if ran, err := Run(f.e, false); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if order, _ := os.ReadFile(filepath.Join(dir, "order")); string(order) != "stop\ndone\n" {
+		t.Fatalf("hook order %q", order)
+	}
+}
+
 // TestUndeliveredKey: the key of an undelivered notice comes from the seat's generation and its
 // unacked mail, so a restarted watcher links the same key and runs no notice hook again, while
-// new mail gives a new key and a second notice.
+// new mail or a restart of the seat gives a new key and a second notice.
 func TestUndeliveredKey(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("pager", "notice", nil)
@@ -3061,6 +3153,17 @@ func TestUndeliveredKey(t *testing.T) {
 	f.w.files()
 	if n := f.inbox("t1", "lead"); len(n) != 2 || !slices.Contains(n, lead[0]) || hooks() != 2 {
 		t.Fatalf("after m2: lead inbox %v, hook runs %d", n, hooks())
+	}
+	st := f.seat("t1", "soldier-1")
+	st.Gen = 2
+	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
+		t.Fatal(err)
+	}
+	f.w = newWatcher(f.e)
+	f.w.log = func(s string) { f.logs = append(f.logs, s) }
+	f.w.files()
+	if n := f.inbox("t1", "lead"); len(n) != 3 || !slices.ContainsFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_t1_soldier-1_2_") }) || hooks() != 3 {
+		t.Fatalf("after a restart to gen 2: lead inbox %v, hook runs %d", n, hooks())
 	}
 }
 

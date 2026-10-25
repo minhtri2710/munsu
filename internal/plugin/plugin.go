@@ -203,6 +203,13 @@ func (p *Host) check(name string) (*Manifest, string, store.Pin) {
 	p.mu.Lock()
 	pin, pinned := p.c.Plugins.Pins[name]
 	p.mu.Unlock()
+	if pin.Quarantine != "" {
+		// A `plugin enable` after this view was read clears the quarantine, so confirm it on disk
+		// before refusing; a file that does not load keeps the view's pin.
+		if c, err := store.LoadConfig(p.h); err == nil {
+			pin, pinned = c.Plugins.Pins[name]
+		}
+	}
 	// A manifest that does not match its pin is trusted for nothing, hooks included.
 	if m != nil && m.argv == nil && !pinned {
 		m, err = nil, errors.New("no pin")

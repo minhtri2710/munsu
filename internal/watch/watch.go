@@ -113,21 +113,23 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 	for first := true; ; sleep(filePoll) {
 		quiet := idle(h)
 		loaded := w.reload()
-		if t := now(); !t.Before(next) {
+		t := now()
+		beating := !t.Before(next)
+		if beating {
 			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
 				return true, err
 			}
-			if loaded {
-				if first {
-					w.recover()
-					first = false
-				}
-				w.files()
+			next = t.Add(panePoll)
+		}
+		if loaded {
+			if first {
+				w.recover()
+				first = false
+			}
+			w.files()
+			if beating {
 				w.panes()
 			}
-			next = t.Add(panePoll)
-		} else if loaded {
-			w.files()
 		}
 		if once {
 			w.hooks.Wait()

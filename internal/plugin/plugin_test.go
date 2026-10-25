@@ -391,12 +391,12 @@ func TestEnableClearsQuarantine(t *testing.T) {
 		t.Fatalf("malformed output: %+v", rs)
 	}
 	e.out("a", `{"ok":true}`)
-	os.Remove(e.h.Path("config.yaml"))
+	before, _ := os.ReadFile(e.h.Path("config.yaml"))
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK {
 		t.Fatal("quarantine cleared without enable")
 	}
-	if _, err := os.Stat(e.h.Path("config.yaml")); err == nil {
-		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
+	if after, _ := os.ReadFile(e.h.Path("config.yaml")); !bytes.Equal(before, after) {
+		t.Fatalf("a call refused by an existing quarantine rewrote config.yaml: %q -> %q", before, after)
 	}
 	if st := e.p.List(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
 		t.Fatalf("list %+v", st)
@@ -448,6 +448,45 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 			}
 			if !strings.Contains(string(after), "quarantine: no pin") || bytes.Equal(before, after) {
 				t.Fatalf("no quarantine written: %q", after)
+			}
+		})
+	}
+}
+
+// TestQuarantineConfirmed: a view whose pin carries a quarantine confirms it against
+// config.yaml before it refuses. One that is still there refuses; one a `plugin enable` cleared
+// after the view was read runs the call.
+func TestQuarantineConfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cleared bool
+	}{
+		{"still quarantined on disk refuses", false},
+		{"cleared on disk after the view was read runs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.install("a", "hooks: [start]")
+			e.enable("a", "")
+			os.WriteFile(e.file("a", "run"), []byte(fakeScript+"#\n"), 0o700)
+			call := func() []Result {
+				return e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start", Event: "U/start/create"})
+			}
+			if rs := call(); len(rs) != 1 || rs[0].OK || e.c.Plugins.Pins["a"].Quarantine == "" {
+				t.Fatalf("first call %+v, view pin %+v", rs, e.c.Plugins.Pins["a"])
+			}
+			if tc.cleared {
+				disk, err := store.LoadConfig(e.h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := Open(e.h, disk).Enable("a", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rs := call()
+			if len(rs) != 1 || rs[0].OK != tc.cleared || (rs[0].Refuse == "") != tc.cleared || !tc.cleared && !strings.Contains(rs[0].Refuse, "exec does not match its pin") {
+				t.Fatalf("second call %+v", rs)
 			}
 		})
 	}

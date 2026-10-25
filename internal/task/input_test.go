@@ -37,19 +37,26 @@ func TestSendText(t *testing.T) {
 	}
 }
 
-// TestStartBrief holds one blocking row and its nearest valid row for a given brief that is
-// empty after TrimSpace: it is refused with the empty-brief wording and writes no task.
+// TestStartBrief holds one blocking row and its nearest valid rows for a given brief that is
+// empty after TrimSpace: for an id with no task it is refused with the empty-brief wording and
+// writes no task, and for an existing task it resumes.
 func TestStartBrief(t *testing.T) {
+	const empty = "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT"
 	for _, tc := range []struct {
 		name, brief string
+		existing    bool
 		err         string
 	}{
-		{"empty brief", "", "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT"},
-		{"blank brief", " \n\t ", "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT"},
-		{"one character", "x", ""},
+		{"empty brief", "", false, empty},
+		{"blank brief", " \n\t ", false, empty},
+		{"one character", "x", false, ""},
+		{"blank brief for an existing task", " \n", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if tc.existing {
+				f.mustStart("t1")
+			}
 			_, err := Start(f.e, StartOpts{ID: "t1", Brief: tc.brief, BriefGiven: true, Project: "p"})
 			want(t, err, tc.err)
 			if _, serr := os.Lstat(f.e.Home.Path("tasks", "t1")); (serr == nil) != (tc.err == "") {

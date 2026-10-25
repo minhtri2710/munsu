@@ -867,67 +867,131 @@ func TestSeatInboxTaskID(t *testing.T) {
 	}
 }
 
+const trio = `name: trio
+roles:
+  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}
+  helper:   {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md, worktree: clone}
+  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
+`
+
+// TestDone holds one blocking row and its nearest valid row per munsu done refusal: the
+// hand-in seat at the base sha, and a read seat's second verdict, the chair's included.
 func TestDone(t *testing.T) {
+	commit := func(t *testing.T, _ *fixture, tree string) {
+		os.WriteFile(filepath.Join(tree, "b.txt"), nil, 0o644)
+		git(t, tree, "add", "b.txt")
+		git(t, tree, "commit", "-q", "-m", "b")
+	}
+	doneAs := func(seat, verdict, body string) func(*testing.T, *fixture, string) {
+		return func(t *testing.T, f *fixture, _ string) {
+			e := f.e
+			e.Task, e.Seat = "t1", seat
+			if err := Done(e, verdict, []byte(body)); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	recorded := func(seat, line string) func(*testing.T, *fixture, string) {
+		return func(t *testing.T, f *fixture, _ string) {
+			if err := os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", seat, "verdict"), []byte(line), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name, seat, verdict string
 		size                int
-		setup               func(t *testing.T, tree string)
+		setup               func(t *testing.T, f *fixture, tree string)
 		err                 string
 	}{
 		{"access none seat", "captain-1", "", 10, nil, "seat captain-1 has access none, which refuses munsu done"},
 		{"outside a seat", "", "", 10, nil, "munsu done runs inside a seat"},
 		{"body over 256 KiB", "soldier-1", "", MaxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
-		{"body at the cap", "soldier-1", "", MaxBody, func(t *testing.T, tree string) {
-			os.WriteFile(filepath.Join(tree, "b.txt"), nil, 0o644)
-			git(t, tree, "add", "b.txt")
-			git(t, tree, "commit", "-q", "-m", "b")
-		}, ""},
-		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, tree string) { os.Remove(filepath.Join(tree, ".git")) },
+		{"body at the cap", "soldier-1", "", MaxBody, commit, ""},
+		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.Remove(filepath.Join(tree, ".git")) },
 			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead"},
-		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ string) { t.Setenv("PATH", t.TempDir()) },
+		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ *fixture, _ string) { t.Setenv("PATH", t.TempDir()) },
 			"git not found on the filtered PATH, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead"},
-		{"writer tree gone", "soldier-1", "", 10, func(_ *testing.T, tree string) { os.RemoveAll(tree) },
+		{"writer tree gone", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
 			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead"},
-		{"writer tree without a commit", "soldier-1", "", 10, func(_ *testing.T, tree string) {
+		{"writer tree without a commit", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) {
 			exec.Command("git", "-C", tree, "checkout", "-q", "--orphan", "empty").Run()
 		},
 			"/soldier-1 has no commit yet; commit your work there, then run munsu done again"},
+		{"hand-in seat at the base sha", "soldier-1", "", 10, nil, "is the task's base sha, so there is nothing to review; commit your work, then run munsu done again, or tell the lead with munsu send lead"},
+		{"hand-in seat past the base sha", "soldier-1", "", 10, commit, ""},
+		{"hand-in seat at the latest round's sha", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
+			commit(t, f, tree)
+			if _, _, err := Review(f.e, "t1", false); err != nil {
+				t.Fatal(err)
+			}
+		}, ""},
+		{"worker at the base sha", "helper-1", "", 10, nil, ""},
+		{"writer's second hand-in replaces the first", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
+			commit(t, f, tree)
+			doneAs("soldier-1", "", "one")(t, f, tree)
+		}, ""},
 		{"reader without verdict", "reviewer-1.r1", "", 10, nil, "a reader ends with munsu done PASS|FAIL|BLOCKED"},
 		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, nil, ""},
 		{"writer with verdict", "soldier-1", "PASS", 10, nil, "a writer hands in with munsu done -m summary"},
+		{"reader's second verdict while the first waits", "reviewer-1.r1", "FAIL", 10, doneAs("reviewer-1.r1", "PASS", "one"),
+			"your verdict PASS waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", "PASS req1\n"),
+			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", "ABSENT superseded by round 2\n"),
+			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead"},
+		{"chair's first synthesis", "chair-1.r1", "", 10, nil, ""},
+		{"chair's second synthesis while the first waits", "chair-1.r1", "", 10, doneAs("chair-1.r1", "", "one"),
+			"your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+		{"chair's synthesis already recorded", "chair-1.r1", "", 10, recorded("chair-1.r1", "SYNTHESIS req1\n"),
+			"seat chair-1.r1 already gave its verdict for round 1, and a reader's first verdict is final"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: map[bool]string{true: "stand"}[tc.seat == "captain-1"]})
-			if err == nil && tc.seat != "captain-1" {
-				_, _, err = Review(f.e, "t1", false)
+			var tk *Task
+			var err error
+			switch tc.seat {
+			case "chair-1.r1":
+				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+				f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err == nil {
+					conclude(t, f, tk, "")
+				}
+			default:
+				os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
+				layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
+				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && tc.seat != "captain-1" {
+					_, _, err = Review(f.e, "t1", false)
+				}
 			}
 			if err != nil {
 				t.Fatal(err)
 			}
 			if tc.setup != nil {
 				s, _ := tk.seat(tc.seat)
-				tc.setup(t, s.Tree.Path)
+				tc.setup(t, f, s.Tree.Path)
 			}
 			e := f.e
 			e.Task, e.Seat = "t1", tc.seat
+			before, _ := os.ReadFile(tk.seatDir(tc.seat, "rw", "done"))
 			err = Done(e, tc.verdict, []byte(strings.Repeat("x", tc.size)))
 			want(t, err, tc.err)
-			var h Handin
-			rerr := store.ReadYAML(tk.seatDir(tc.seat, "rw", "done"), 1<<20, &h)
+			after, _ := os.ReadFile(tk.seatDir(tc.seat, "rw", "done"))
 			if tc.err != "" {
-				if rerr == nil && tc.seat != "" {
-					t.Fatal("rw/done written on a refusal")
+				if tc.seat != "" && string(after) != string(before) {
+					t.Fatalf("rw/done changed on a refusal: %q, was %q", after, before)
 				}
 				return
 			}
+			var h Handin
+			rerr := store.ReadYAML(tk.seatDir(tc.seat, "rw", "done"), 1<<20, &h)
 			s, _ := tk.seat(tc.seat)
 			wantSha := ""
-			if tc.verdict == "" {
+			if _, r, _ := tk.role(tc.seat); r.Access == "write" {
 				wantSha = git(t, s.Tree.Path, "rev-parse", "HEAD")
 			}
 			if rerr != nil || h.Verdict != tc.verdict || h.Sha != wantSha || len(h.Body) != tc.size {
-				t.Fatalf("rw/done %v %+v", rerr, h.Verdict)
+				t.Fatalf("rw/done %v %+v", rerr, h)
 			}
 		})
 	}
@@ -1073,8 +1137,6 @@ func TestStartWithoutBrief(t *testing.T) {
 	f := newFixture(t)
 	_, err := Start(f.e, StartOpts{ID: "t1", Project: "p"})
 	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
-	_, err = Start(f.e, StartOpts{ID: "t1", Project: "p", BriefGiven: true})
-	want(t, err, "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT")
 	f.mustStart("t1")
 	f.host.spawned, f.host.state["t1/soldier-1"] = nil, pane.Dead
 	if tk, err := Start(f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {

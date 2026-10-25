@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -73,10 +72,13 @@ func Done(e Env, verdict string, body []byte) error {
 	if r.Access != "read" {
 		return store.WriteYAML(t.seatDir(e.Seat, "rw", "done"), h)
 	}
-	if _, err := os.Lstat(t.seatDir(e.Seat, "verdict")); err == nil {
+	if v, err := store.ReadNoFollow(t.seatDir(e.Seat, "verdict"), 1<<10); !errors.Is(err, fs.ErrNotExist) {
 		n := 1
 		if i := strings.LastIndex(e.Seat, ".r"); i >= 0 {
 			n, _ = strconv.Atoi(e.Seat[i+2:])
+		}
+		if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+			return fmt.Errorf("seat %s was recorded absent for round %d (%s), so a verdict now is ignored; tell the lead with munsu send lead", e.Seat, n, strings.TrimSpace(why))
 		}
 		return fmt.Errorf("seat %s already gave its verdict for round %d, and a reader's first verdict is final; tell the lead anything more with munsu send lead", e.Seat, n)
 	}

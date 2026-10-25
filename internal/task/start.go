@@ -46,11 +46,6 @@ func noProject(name string) error {
 	return fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", name)
 }
 
-// EmptyBrief is the refusal for a brief that was given with no text.
-func EmptyBrief(id string) error {
-	return fmt.Errorf("the brief for task %s is empty; give it text with munsu start %s -m TEXT", id, id)
-}
-
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
 // §5). Every refusal runs before the first write, except a direct task's re-check, which
 // removes what it wrote; a seat that fails to spawn after that is retried by resuming.
@@ -78,7 +73,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return t, err
 	}
 	if o.Brief == "" && o.BriefGiven {
-		return nil, EmptyBrief(o.ID)
+		return nil, fmt.Errorf("the brief for task %s is empty; give it text with munsu start %s -m TEXT", o.ID, o.ID)
 	}
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)

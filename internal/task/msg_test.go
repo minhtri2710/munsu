@@ -157,8 +157,6 @@ func TestInbox(t *testing.T) {
 	}
 }
 
-// TestInboxRefusesNonRegular is the §2 pair: an inbox entry that is a link is refused, a
-// regular file is read.
 // TestInboxPreviewTrailingNewlines: the preview drops the newlines that end a body, so no blank
 // line sits before the whole-text line, while the stored message keeps them and an inner blank line stays.
 func TestInboxPreviewTrailingNewlines(t *testing.T) {
@@ -187,6 +185,8 @@ func TestInboxPreviewTrailingNewlines(t *testing.T) {
 	}
 }
 
+// TestInboxRefusesNonRegular is the §2 pair: an inbox entry that is a link is refused, a
+// regular file is read.
 func TestInboxRefusesNonRegular(t *testing.T) {
 	for _, tc := range []struct {
 		name string

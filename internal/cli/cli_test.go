@@ -302,11 +302,6 @@ func TestRefusals(t *testing.T) {
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
-		{"send blank text", "tmux", "", []string{"send", "fix.login/soldier-1", " \n"}, "the message to fix.login/soldier-1 is empty; give a text, or pipe one with munsu send fix.login/soldier-1 -"},
-		{"send one character", "tmux", "", []string{"send", "fix.login/soldier-1", "x"}, ""},
-		{"send blank text on a dry run", "tmux", "", []string{"send", "fix.login/soldier-1", " ", "--dry-run"}, ""},
-		{"send text over the cap", "tmux", "", []string{"send", "fix.login/soldier-1", strings.Repeat("x", task.MaxBody+1)}, "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
-		{"send text at the cap", "tmux", "", []string{"send", "fix.login/soldier-1", strings.Repeat("x", task.MaxBody)}, ""},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
 		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
@@ -371,8 +366,10 @@ func TestSeatRequests(t *testing.T) {
 		args []string
 		want map[string]any
 	}{
-		{[]string{"start", "child", "--layout", "solo", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": "go", "project": ""}},
-		{[]string{"start", "child", "--dry-run", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "go", "project": "", "dry_run": true}},
+		{[]string{"start", "child", "--layout", "solo", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": "go", "project": "", "brief_given": true}},
+		{[]string{"start", "child", "--layout", "solo", "-m", " "}, map[string]any{"kind": "start", "id": "child", "layout": "solo", "text": " ", "project": "", "brief_given": true}},
+		{[]string{"start", "child"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "", "project": "", "brief_given": false}},
+		{[]string{"start", "child", "--dry-run", "-m", "go"}, map[string]any{"kind": "start", "id": "child", "layout": "", "text": "go", "project": "", "brief_given": true, "dry_run": true}},
 		{[]string{"spawn", "fix.login", "soldier", "-m", "parser"}, map[string]any{"kind": "spawn", "id": "fix.login", "role": "soldier", "text": "parser"}},
 		{[]string{"review", "child"}, map[string]any{"kind": "manage", "verb": "review", "target": "child"}},
 		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
@@ -624,17 +621,20 @@ func TestStartEmptyBrief(t *testing.T) {
 		name string
 		args []string
 		want string
+		not  string
 	}{
-		{"empty -m", []string{"-m", ""}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
-		{"blank -m", []string{"-m", " \n\t"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
-		{"empty brief file", []string{"--brief", "/dev/null"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
-		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
+		{"empty -m", []string{"-m", ""}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT", ""},
+		{"empty brief file", []string{"--brief", "/dev/null"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT", ""},
+		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT", ""},
+		{"-m text", []string{"-m", "x"}, "", "the brief for task new1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			if code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...); code != 1 || !strings.Contains(r.err.String(), tc.want) {
-				t.Errorf("exit %d, want 1 with %q: %s%s", code, tc.want, r.out.String(), r.err.String())
+			code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...)
+			got := r.out.String() + r.err.String()
+			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.not != "" && strings.Contains(got, tc.not) {
+				t.Errorf("exit %d, want %q and not %q: %s", code, tc.want, tc.not, got)
 			}
 		})
 	}

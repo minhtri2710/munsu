@@ -368,6 +368,14 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
 		}
+		if v, verr := store.ReadNoFollow(w.seatPath(t, s, "verdict"), 1<<10); h.Result == "late" && !errors.Is(verr, fs.ErrNotExist) {
+			what := strings.TrimSpace("verdict " + h.Verdict)
+			text := fmt.Sprintf("your later %s for round %d was ignored; a reader's first verdict is final", what, roundOf(s))
+			if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+				text = fmt.Sprintf("your %s for round %d was ignored: you were recorded absent (%s)", what, roundOf(s), strings.TrimSpace(why))
+			}
+			w.notice(box{t, s}, key("late", t.ID, s, req), text)
+		}
 		w.record(p, h)
 	}
 }
@@ -588,6 +596,8 @@ type startReq struct {
 	Project string `yaml:"project,omitempty"`
 	Harness string `yaml:"harness,omitempty"`
 	Text    string `yaml:"text,omitempty"`
+	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
+	BriefGiven bool `yaml:"brief_given,omitempty"`
 }
 
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
@@ -663,7 +673,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
+			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
 				return "started", q.ID + ": " + err.Error(), nil

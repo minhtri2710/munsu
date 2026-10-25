@@ -85,10 +85,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			o.BriefGiven = file != "" || c.Flags().Changed("message")
 			if a.e.Seat != "" {
-				if o.BriefGiven && strings.TrimSpace(o.Brief) == "" {
-					return task.EmptyBrief(o.ID)
-				}
-				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project}
+				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project, "brief_given": o.BriefGiven}
 				if o.DryRun {
 					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
 				}
