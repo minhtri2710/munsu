@@ -99,9 +99,9 @@ func TestValidateRefusals(t *testing.T) {
 		{"can_start in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none, can_start: true}\n"), ""},
 		{"children outside standing", roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", "children appears only in a standing layout"},
 		{"children in standing", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n") + "children: {layouts: [solo]}\n", ""},
-		{"model on a harness without the key", roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), "role r: harness bare has no model key; drop model or pick a harness that has one"},
+		{"model on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, bare], count: 2, access: read, model: opus}\n"), `role r: harness bare has no model key, and layout t sets model "opus"; drop model there or pick a harness that has one`},
 		{"model on harnesses with the key", roles(w, "r: {harness: [a, b], count: 2, access: read, model: opus}\n"), ""},
-		{"effort on a harness without the key", roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m, effort: high}\n"), "role r: harness nothink has no effort key; drop effort or pick a harness that has one"},
+		{"effort on a harness without the key", "name: t\n" + roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m, effort: high}\n"), `role r: harness nothink has no effort key, and layout t sets effort "high"; drop effort there or pick a harness that has one`},
 		{"model alone on that harness", roles(w, "r: {harness: [a, nothink], count: 2, access: read, model: m}\n"), ""},
 		{"model with a leading dash", roles(w, `r: {harness: a, count: 1, access: read, model: "--yolo"}`+"\n"), `role r: model "--yolo" must match`},
 		{"model with a provider and a colon", roles(w, "r: {harness: a, count: 1, access: read, model: \"anthropic/claude-opus-5-5:high\"}\n"), ""},
@@ -221,6 +221,45 @@ func TestApply(t *testing.T) {
 		if r := l.Roles[name]; !slices.Equal(r.Harness, want.Harness) || r.Model != want.Model || r.Effort != want.Effort {
 			t.Errorf("role %s: harness %v model %q effort %q, want %v %q %q", name, r.Harness, r.Model, r.Effort, want.Harness, want.Model, want.Effort)
 		}
+	}
+}
+
+// TestValueSource: a model or effort the harness lacks names where it came from: the layout, or
+// the config.yaml key Apply took it from. A config value on a harness that has the key is the
+// nearest valid case.
+func TestValueSource(t *testing.T) {
+	for _, c := range []struct {
+		name, harness string
+		cfg           store.Config
+		want          string
+	}{
+		{"from projects roles", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}},
+			`role r: harness bare has no model key, and model "m2" comes from projects.p.roles.r in config.yaml; drop it there or pick a harness that has one`},
+		{"from defaults roles", "nothink", store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Effort: "high"}}}},
+			`role r: harness nothink has no effort key, and effort "high" comes from defaults.roles.r in config.yaml; drop it there or pick a harness that has one`},
+		{"projects roles win over defaults", "bare", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}},
+			Defaults: store.Defaults{Roles: map[string]store.Role{"r": {Model: "m3"}}}}, `model "m2" comes from projects.p.roles.r`},
+		{"from the layout", "bare", store.Config{}, `role r: harness bare has no model key, and layout t sets model "own"; drop model there or pick a harness that has one`},
+		{"a harness that has the key", "a", store.Config{Projects: map[string]store.Project{"p": {Roles: map[string]store.Role{"r": {Model: "m2"}}}}}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			own := ""
+			if c.name == "from the layout" {
+				own = ", model: own"
+			}
+			l, err := Parse([]byte("name: t\n" + roles(w, "r: {harness: "+c.harness+", count: 1, access: read"+own+"}\n")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.Apply(&c.cfg, "p")
+			err = l.Validate(facts{})
+			switch {
+			case c.want == "" && err != nil:
+				t.Fatalf("refused the valid case: %v", err)
+			case c.want != "" && (err == nil || !strings.Contains(err.Error(), c.want)):
+				t.Fatalf("want refusal %q, got %v", c.want, err)
+			}
+		})
 	}
 }
 

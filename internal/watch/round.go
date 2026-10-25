@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -69,7 +70,8 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		return
 	}
 	hs := t.HandinSeat()
-	msg := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
+	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
+	msg := head
 	if out == task.RoundPass && hs != "" {
 		b := t.Branch(hs)
 		msg += fmt.Sprintf(" Branch %s at %s passed.\n", b, rd.Sha)
@@ -87,14 +89,19 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if out == task.RoundStalled {
 		kind = "stalled"
 	}
-	lead := msg + w.remembers(t, readers)
+	rest := strings.TrimPrefix(msg, head)
+	if r, ok := strings.CutPrefix(rest, " "); ok {
+		rest = "\n" + r
+	}
+	lead := head + "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		lead += w.remember(t, hs, req)
 	}
+	tail := ""
 	if t.Layout.Council != nil {
-		kind, lead = "council", lead+concluded(t)
+		kind, tail = "council", concluded(t)
 	}
-	w.toLead(t, key(kind, t.ID, rd.N), lead)
+	w.toLead(t, key(kind, t.ID, rd.N), capNotice(t, lead, tail))
 	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}
@@ -176,7 +183,7 @@ func (w *watcher) chair(t *task.Task) {
 		return
 	}
 	if k := key("council", t.ID, c); !exists(filepath.Join(w.inbox(box{t, c}), k)) {
-		texts := []string{fmt.Sprintf("task %s council on %s: the advisors' tally is %s. Weigh every text below, then send one synthesis with munsu done -m.", t.ID, rs[0].Sha, rs[0].Outcome)}
+		texts := []string{fmt.Sprintf("task %s council on %s: the advisors' tally is %s. Weigh every text below, then send one synthesis with munsu done -m.\n%s", t.ID, rs[0].Sha, rs[0].Outcome, w.tallyLine(t, t.Readers(rs[0].N)))}
 		for _, r := range t.Readers(rs[0].N) {
 			v, _ := store.ReadNoFollow(w.seatPath(t, r, "verdict"), 1<<10)
 			f := strings.Fields(string(v))
@@ -211,15 +218,79 @@ func (w *watcher) conclude(t *task.Task, s, line string) string {
 		return ""
 	}
 	w.kill(t, s)
-	msg := fmt.Sprintf("task %s council on %s: the advisors' tally is %s.\n\n", t.ID, rs[0].Sha, rs[0].Outcome)
+	readers := t.Readers(rs[0].N)
+	msg := fmt.Sprintf("task %s council on %s: the advisors' tally is %s.\n%s\n\n", t.ID, rs[0].Sha, rs[0].Outcome, w.tallyLine(t, readers))
 	if why, absent := strings.CutPrefix(line, "ABSENT "); absent {
-		_, _, _, reasons := w.count(t, t.Readers(rs[0].N))
-		msg += "chair absent: " + why + "\n\n" + strings.Join(reasons, "\n\n") + w.remembers(t, t.Readers(rs[0].N))
+		_, _, _, reasons := w.count(t, readers)
+		msg += "chair absent: " + why + "\n\n" + strings.Join(reasons, "\n\n") + w.remembers(t, readers)
 	} else {
 		req := strings.TrimPrefix(line, "SYNTHESIS ")
-		msg += "The chair's synthesis:\n" + w.preview(t, s, req) + w.remember(t, s, req)
+		msg += w.verdictLines(t, readers) + "\n\nThe chair's synthesis:\n" + w.preview(t, s, req) + w.remember(t, s, req)
 	}
 	name, _, _, _ := t.CouncilNotice(w.e)
-	w.toLead(t, name, msg+concluded(t))
+	w.toLead(t, name, capNotice(t, msg, concluded(t)))
 	return "ok"
+}
+
+// capNotice joins head and tail, cutting head to keep the notice inside the message cap and
+// saying so, with where the rest is.
+func capNotice(t *task.Task, head, tail string) string {
+	note := fmt.Sprintf("\n\n[cut at the %d KiB message cap; the rest is in munsu ls %s]", task.MaxBody>>10, t.ID)
+	if len(head)+len(tail) <= task.MaxBody {
+		return head + tail
+	}
+	n := task.MaxBody - len(note) - len(tail)
+	for n > 0 && !utf8.RuneStart(head[n]) {
+		n--
+	}
+	return head[:n] + note + tail
+}
+
+// tallyLine is the §3 majority rule applied to readers: the count of each verdict, N, and the
+// PASS and FAIL thresholds.
+func (w *watcher) tallyLine(t *task.Task, readers []string) string {
+	_, _, in, verdicts := t.Votes(readers)
+	n := map[string]int{}
+	for _, f := range verdicts {
+		if len(f) > 0 {
+			n[f[0]]++
+		}
+	}
+	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n["PASS"], n["FAIL"], n["BLOCKED"], n["ABSENT"])
+	if in < len(readers) {
+		line += fmt.Sprintf(", no verdict %d", len(readers)-in)
+	}
+	return line + fmt.Sprintf(" of N=%d; PASS needs %d of %d, FAIL needs %d", len(readers), len(readers)/2+1, len(readers), len(readers)-len(readers)/2)
+}
+
+// verdictLines is one line per reader: its verdict and the first line of its reason, or why it
+// is absent.
+func (w *watcher) verdictLines(t *task.Task, readers []string) string {
+	_, _, _, verdicts := t.Votes(readers)
+	lines := make([]string, len(readers))
+	for i, f := range verdicts {
+		switch {
+		case len(f) == 0:
+			lines[i] = readers[i] + ": no verdict"
+		case f[0] == "ABSENT" || len(f) < 2:
+			lines[i] = readers[i] + ": " + strings.Join(f, " ")
+		default:
+			lines[i] = readers[i] + ": " + f[0] + " - " + w.firstLine(t, readers[i], f[1])
+		}
+	}
+	return strings.Join(lines, "\n")
+}
+
+// firstLine is the first line of a seat's body that is not blank or a heading, cut to 160 bytes.
+func (w *watcher) firstLine(t *task.Task, s, req string) string {
+	for l := range strings.Lines(plugin.Strip(w.body(t, s, req))) {
+		if l = strings.TrimSpace(l); l != "" && !strings.HasPrefix(l, "#") {
+			l = l[:min(len(l), 160)]
+			for !utf8.ValidString(l) {
+				l = l[:len(l)-1]
+			}
+			return l
+		}
+	}
+	return ""
 }

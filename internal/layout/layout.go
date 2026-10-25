@@ -1,7 +1,6 @@
 package layout
 
 import (
-	"cmp"
 	"embed"
 	"errors"
 	"fmt"
@@ -45,6 +44,22 @@ type Role struct {
 	Worktree      string      `yaml:",omitempty"`
 	ProjectConfig bool        `yaml:"project_config,omitempty"`
 	Fence         string      `yaml:",omitempty"`
+	// ModelFrom and EffortFrom name the config.yaml key Apply took Model or Effort from; empty
+	// when the layout set it.
+	ModelFrom, EffortFrom string `yaml:"-" json:"-"`
+}
+
+// KeyMissing is the refusal for r's model or effort (key) on harness h, which has no key for
+// it, naming where the value is set: the config.yaml key Apply took it from, else the layout.
+func (r Role) KeyMissing(layout, role, h, key string) string {
+	val, from := r.Model, r.ModelFrom
+	if key == "effort" {
+		val, from = r.Effort, r.EffortFrom
+	}
+	if from == "" {
+		return fmt.Sprintf("role %s: harness %s has no %s key, and layout %s sets %s %q; drop %s there or pick a harness that has one", role, h, key, layout, key, val, key)
+	}
+	return fmt.Sprintf("role %s: harness %s has no %s key, and %s %q comes from %s in config.yaml; drop it there or pick a harness that has one", role, h, key, key, val, from)
 }
 
 type Limits struct {
@@ -223,9 +238,10 @@ func (l *Layout) Validate(f Facts) error {
 				bad("role %s: %s %q must match %s", name, o[0], o[1], TokenRE)
 			}
 			for _, h := range r.Harness {
-				if o[1] != "" && !f.Takes(h, o[0]) {
-					bad("role %s: harness %s has no %s key; drop %s or pick a harness that has one", name, h, o[0], o[0])
+				if o[1] == "" || f.Takes(h, o[0]) {
+					continue
 				}
+				bad("%s", r.KeyMissing(l.Name, name, h, o[0]))
 			}
 		}
 		if l.cycles(name) {
@@ -350,11 +366,19 @@ func (l *Layout) AddChair() {
 // project's roles in c, then the defaults' roles (§4 Resolution).
 func (l *Layout) Apply(c *store.Config, project string) {
 	for name, r := range l.Roles {
-		for _, o := range []store.Role{c.Projects[project].Roles[name], c.Defaults.Roles[name]} {
+		for _, o := range []struct {
+			role store.Role
+			key  string
+		}{{c.Projects[project].Roles[name], "projects." + project + ".roles." + name}, {c.Defaults.Roles[name], "defaults.roles." + name}} {
 			if len(r.Harness) == 0 {
-				r.Harness = slices.Clone(o.Harness)
+				r.Harness = slices.Clone(o.role.Harness)
 			}
-			r.Model, r.Effort = cmp.Or(r.Model, o.Model), cmp.Or(r.Effort, o.Effort)
+			if r.Model == "" && o.role.Model != "" {
+				r.Model, r.ModelFrom = o.role.Model, o.key
+			}
+			if r.Effort == "" && o.role.Effort != "" {
+				r.Effort, r.EffortFrom = o.role.Effort, o.key
+			}
 		}
 		l.Roles[name] = r
 	}

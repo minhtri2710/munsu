@@ -1,0 +1,3 @@
+✓ enabled plugin p1 for all projects
+! it was quarantined: output field "v" is not allowed; unless the plugin is fixed first, the next tick quarantines it again
+→ check it with munsu plugin doctor p1

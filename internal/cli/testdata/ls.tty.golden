@@ -6,6 +6,7 @@
 │ │   │    ! UNFENCED                                                          │
 │ │   │   ███████░░░░░░░░░░  40%  tests red                                    │
 │ │   │    ‖ HELD 1                                                            │
+│ │   │   ╰── branch munsu/fix.login-soldier-1                                 │
 │ │   ╰── ✕ soldier-2  dead  soldier · claude · fence off                      │
 │ │       waiting                                                              │
 │ │        ‖ ON HOLD                                                           │

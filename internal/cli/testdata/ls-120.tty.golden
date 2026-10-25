@@ -5,6 +5,7 @@
 │ │   ├── ● soldier-1  alive  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                  │
 │ │   │    ! UNFENCED                                                                                                  │
 │ │   │    ‖ HELD 1                                                                                                    │
+│ │   │   ╰── branch munsu/fix.login-soldier-1                                                                         │
 │ │   ╰── ✕ soldier-2  dead  soldier · claude · fence off  waiting                                                     │
 │ │        ‖ ON HOLD                                                                                                   │
 │ ├── review                                                                                                           │

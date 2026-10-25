@@ -42,6 +42,9 @@ type app struct {
 	models map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
 	draw *sync.Mutex
+	// cfgErr is why config.yaml did not load, for a config-optional command, which then runs
+	// with e.Config and e.Plugins nil.
+	cfgErr error
 }
 
 func Execute() int {
@@ -83,7 +86,12 @@ func (a *app) run(args []string) int {
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
 		Version: version(), SilenceErrors: true, SilenceUsage: true,
-		PersistentPreRunE: func(*cobra.Command, []string) error { return a.open() }}
+		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
+			if how, ok := c.Annotations[configOptional]; ok {
+				return a.openOptional(how)
+			}
+			return a.open()
+		}}
 	root.SetHelpFunc(a.helpFunc)
 	root.PersistentFlags().Bool("json", false, "print JSON")
 	root.SetFlagErrorFunc(func(c *cobra.Command, err error) error {
@@ -101,6 +109,14 @@ func (a *app) root() *cobra.Command {
 
 var errSeatHost = errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead")
 
+// configOptional annotates the commands that run when config.yaml does not load: with
+// configWarns they warn once on stderr, with configReports they report it themselves.
+const (
+	configOptional = "config"
+	configWarns    = "warn"
+	configReports  = "report"
+)
+
 // open builds the env and filters PATH before any host, ps or git lookup (§8).
 func (a *app) open() error {
 	h, err := store.Open()
@@ -109,14 +125,65 @@ func (a *app) open() error {
 	}
 	c, err := store.LoadConfig(h)
 	switch {
+	case err != nil && os.Getenv("MUNSU_SEAT") != "":
+		return errors.New("config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead")
 	case errors.Is(err, store.ErrNextStep):
 		return err
-	case errors.Is(err, store.ErrBadConfig):
-		return fmt.Errorf("%w; fix it with munsu config edit --editor, then run munsu check", err)
 	case err != nil:
-		return fmt.Errorf("%w; make it a readable file, then run munsu check", err)
+		return fmt.Errorf("%w; %s", err, configFix(err))
 	}
-	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+	return a.env(h, c)
+}
+
+// openOptional is open for a config-optional command: a config.yaml that does not load is
+// kept in cfgErr and the command runs with no config and no plugin host (§10).
+func (a *app) openOptional(how string) error {
+	h, err := store.Open()
+	if err != nil {
+		return err
+	}
+	c, err := store.LoadConfig(h)
+	if err != nil {
+		a.cfgErr, c = err, nil
+	}
+	if err := a.env(h, c); err != nil {
+		return err
+	}
+	if a.cfgErr != nil && how == configWarns {
+		if a.e.Seat != "" {
+			a.warn("config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then")
+		} else {
+			a.warn("config.yaml does not load: " + plugin.Strip(a.cfgErr.Error()) + "; the watcher acts on nothing until it does" + strings.TrimSuffix("; "+configFix(a.cfgErr), "; "))
+		}
+	}
+	return nil
+}
+
+// configFix is the lead's step for a config.yaml that does not load; an error that names its own
+// step (store.ErrNextStep) gets none.
+func configFix(err error) string {
+	if errors.Is(err, store.ErrNextStep) {
+		return ""
+	}
+	if errors.Is(err, store.ErrBadConfig) {
+		return "fix it with munsu config edit --editor, then run munsu check"
+	}
+	return "make it a readable file, then run munsu check"
+}
+
+// configStep is the step for a config.yaml that does not load, for the caller's seat or lead.
+func (a *app) configStep() string {
+	if a.e.Seat != "" {
+		return "tell the lead with munsu send lead"
+	}
+	return configFix(a.cfgErr)
+}
+
+func (a *app) env(h store.Home, c *store.Config) error {
+	a.e = task.Env{Home: h, Config: c, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+	if c != nil {
+		a.e.Plugins = plugin.Open(h, c)
+	}
 	a.e.Host = func(name string) (pane.Host, error) {
 		if a.e.Seat != "" {
 			return nil, errSeatHost

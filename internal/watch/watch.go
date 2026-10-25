@@ -155,8 +155,8 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 // reload reads config.yaml at the start of a pass and, when its bytes differ from the ones the
 // view came from, replaces the config and the plugin host with ones parsed from them, so a
 // `plugin enable` or `config edit` after the watcher started is acted on (§6 Watcher). A file
-// that does not load is logged once per distinct error, and the pass does nothing else: it
-// never falls back to the old view.
+// that does not load is logged once per distinct error until it loads again, which is logged
+// too, and the pass does nothing else: it never falls back to the old view.
 func (w *watcher) reload() bool {
 	h := w.e.Home
 	data, err := os.ReadFile(h.Path("config.yaml"))
@@ -164,14 +164,24 @@ func (w *watcher) reload() bool {
 		return w.unloaded(err)
 	}
 	if w.viewed && bytes.Equal(data, w.view) {
-		return true
+		return w.loaded()
 	}
 	c, err := store.ParseConfig(h, data)
 	if err != nil {
 		return w.unloaded(err)
 	}
 	w.e.Config, w.e.Plugins, w.view, w.viewed = c, plugin.Open(h, c), data, true
+	return w.loaded()
+}
+
+// loaded logs the first pass whose config.yaml loads after one that did not, and forgets the
+// errors logged, so a later break logs again even with the same error.
+func (w *watcher) loaded() bool {
+	n := len(w.logged)
 	maps.DeleteFunc(w.logged, func(k string, _ bool) bool { return strings.HasPrefix(k, "config ") })
+	if len(w.logged) < n {
+		w.log("config.yaml loads again")
+	}
 	return true
 }
 
@@ -398,7 +408,7 @@ func (w *watcher) notice(b box, k, text string) {
 // once-only (§6 Messages). It reports whether this call linked it.
 func (w *watcher) post(b box, k, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
-		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again", k, b.addr(), round))
+		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
 		return false
 	}
 	in := w.inbox(b)

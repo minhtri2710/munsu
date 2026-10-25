@@ -37,7 +37,7 @@ munsu spawn fix.login soldier -m "take the API half"`},
 	"munsu stop": {"task", `munsu stop fix.login
 # retire one dynamic seat
 munsu stop fix.login --seat soldier-2
-# drop unmerged work and stop live children too
+# drop this task's unmerged work and stop its live children; a child's unmerged work needs munsu stop <child> --discard first
 munsu stop fix.login --discard --children stop`},
 	"munsu ls": {"task", `munsu ls
 munsu ls fix.login

@@ -293,7 +293,7 @@ func (a *app) spawnCmd() *cobra.Command {
 
 func (a *app) sendCmd() *cobra.Command {
 	var dry bool
-	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2),
+	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(_ *cobra.Command, as []string) error {
 			lone := len(as) == 1
 			var amb *task.AmbiguousError
@@ -369,7 +369,7 @@ var inboxPoll = time.Second
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool
 	var timeout time.Duration
-	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1),
+	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
 			if !wait && c.Flags().Changed("timeout") {
 				return fmt.Errorf("--timeout only applies with --wait; run munsu inbox --wait --timeout %s", dur(timeout))
@@ -435,7 +435,7 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message) {
 
 func (a *app) doneCmd() *cobra.Command {
 	var msg string
-	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1),
+	c := &cobra.Command{Use: "done [PASS|FAIL|BLOCKED]", Short: "Hand in, or end with a verdict", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(_ *cobra.Command, as []string) error {
 			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
@@ -450,7 +450,7 @@ func (a *app) doneCmd() *cobra.Command {
 func (a *app) statusCmd() *cobra.Command {
 	var msg string
 	var pct int
-	c := &cobra.Command{Use: "status", Short: "Report your seat's progress in one line", Args: args(0, 0),
+	c := &cobra.Command{Use: "status", Short: "Report your seat's progress in one line", Args: args(0, 0), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, _ []string) error {
 			var p *int
 			if c.Flags().Changed("percent") {
@@ -635,7 +635,7 @@ func (a *app) attachCmd() *cobra.Command {
 
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
-	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0),
+	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
 		RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")

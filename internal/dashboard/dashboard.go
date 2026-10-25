@@ -37,6 +37,10 @@ type Snapshot struct {
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
 	Screen      []string `json:"screen,omitempty"`
+	// ConfigError is why config.yaml did not load (absent when it loads); ConfigStep is the
+	// caller's step, which ls prints and the JSON leaves out.
+	ConfigError string `json:"config_error,omitempty"`
+	ConfigStep  string `json:"-"`
 }
 
 type Task struct {
@@ -55,6 +59,11 @@ type Task struct {
 	Rounds  []Round  `json:"rounds"`
 	Plugins []Plugin `json:"plugins"`
 	Stopped *Stopped `json:"stopped,omitempty"`
+	// AllDead is set when two or more seats were asked and every one reads dead at once, as
+	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
+	// lead's step then.
+	AllDead     bool   `json:"all_dead,omitempty"`
+	AllDeadNext string `json:"all_dead_next,omitempty"`
 	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
 	// watcher stop the task.
 	NoticeUnacked bool `json:"-"`
@@ -80,7 +89,10 @@ type Seat struct {
 	Fenced    bool   `json:"fenced"`
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
-	Held      int    `json:"held"` // its messages the mail cap holds
+	// Tree and Branch are a writer's checkout and branch; direct has no branch.
+	Tree   string `json:"tree,omitempty"`
+	Branch string `json:"branch,omitempty"`
+	Held   int    `json:"held"` // its messages the mail cap holds
 	// DeadStep is the runnable next step for a dead or retired seat.
 	DeadStep string `json:"dead_step,omitempty"`
 	// EndStep is the runnable next step for a reader of an ended round, which never runs again.

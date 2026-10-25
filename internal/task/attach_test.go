@@ -31,7 +31,7 @@ func TestDeadStep(t *testing.T) {
 		revives            bool
 	}{
 		{"a writer", "", "soldier-1", nil, nil, "revive it with munsu restart t1/soldier-1", true},
-		{"a reader of the open round", "", "reviewer-1.r2", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2", true},
+		{"a reader of the open round", "", "reviewer-1.r2", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1", true},
 		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", nil, func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
 		{"a reader of an ended round, readers only", scout, "scout-1.r1", map[string]string{"scout": "off"}, func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
 		{"an absent reader, with a hand-in seat", "", "reviewer-1.r1", nil, verdict("reviewer-1.r1", "ABSENT timeout\n"), "open a new round with munsu review t1", false},

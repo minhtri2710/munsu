@@ -179,6 +179,17 @@ func roundLine(r Round) string {
 	return ui.Bold(fmt.Sprintf("round %d", r.N)) + "  " + ui.Dim(r.Sha[:min(len(r.Sha), 12)]) + "  " + ui.Badge(verdict(r.Outcome), strings.ToUpper(r.Outcome))
 }
 
+func treeLine(s Seat) string {
+	var parts []string
+	if s.Tree != "" {
+		parts = append(parts, "tree "+s.Tree)
+	}
+	if s.Branch != "" {
+		parts = append(parts, "branch "+s.Branch)
+	}
+	return ui.Dim(strings.Join(parts, "  "))
+}
+
 func reasonLine(r Reason) string {
 	return strings.TrimRight(ui.Dim(r.Seat)+"  "+ui.Mark(verdict(r.Verdict), r.Verdict)+"  "+r.Text, " ")
 }
@@ -283,6 +294,9 @@ func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) 
 				start := n
 				sn := node(seatNode(label, s, mk, clock, width(d+2)), d+2)
 				g.seats, g.at = append(g.seats, t.ID+"/"+s.Name), append(g.at, [2]int{start, n})
+				if m == nil && (s.Tree != "" || s.Branch != "") {
+					sn.Child(node(treeLine(s), d+3))
+				}
 				if m != nil && m.sel == t.ID+"/"+s.Name {
 					for i, l := range s.Next {
 						sn.Child(node(ui.Bold(fmt.Sprint(i+1))+" "+l, d+3))
@@ -385,6 +399,9 @@ func Steps(s Snapshot) []string {
 		return fmt.Sprintf("%d messages", n)
 	}
 	var out []string
+	if s.ConfigStep != "" {
+		out = append(out, s.ConfigStep)
+	}
 	if s.WatcherStep != "" {
 		out = append(out, s.WatcherStep)
 	}
@@ -400,6 +417,9 @@ func Steps(s Snapshot) []string {
 			if st.Held > 0 {
 				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, messages(st.Held), at))
 			}
+		}
+		if t.AllDeadNext != "" {
+			out = append(out, t.AllDeadNext)
 		}
 		if t.Unacked > 0 {
 			out = append(out, fmt.Sprintf("%s has %s unacked: munsu inbox %s", t.ID, messages(t.Unacked), t.ID))

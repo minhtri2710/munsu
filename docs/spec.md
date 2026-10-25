@@ -370,6 +370,10 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
   branch, so it is always merged and never needs `--discard`.
 - The unmerged refusal names each branch. A worker with no commit of its own, whose branch
   forks from an unmerged hand-in tip, also says so and names the hand-in seat's branch.
+- `--discard` drops only the stopped task's unmerged work, never a live child's (§4 Stopping
+  with children). A child's refusal under `--children stop` names the child and its step, then
+  ends with "; then run munsu stop <id> <the caller's flags> again", added once by the
+  top-level stop (words: §12, the trial 6 council record).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
@@ -563,7 +567,10 @@ captain, sergeant or soldier.
   - that the layout is in `children.layouts`;
   - that the project is in `children.projects`, which defaults to the parent's project;
   - at most `children.max` live descendants in the root's tree (default 4);
-  - at most `max_tasks` tasks in the home (default 16);
+  - at most `max_tasks` tasks in the home (default 16), counting every task there, finished
+    ones awaiting a stop included. It bounds a seat's child start only: a lead `start` and a
+    resume are never refused by it. Its refusal, like `children.max`'s, ends with "ask the lead
+    to stop one with munsu send lead" (words: §12, the trial 6 council record);
   - a depth of at most the minimum `children.depth` over all ancestors (default 1).
 
   An existing id that descends from the requester is resumed, not refused. Children on one
@@ -583,7 +590,9 @@ captain, sergeant or soldier.
 - **Stopping with children.** A task or `--seat` with live children needs
   `--children stop|reparent`.
   - Every child is prechecked, and any refusal refuses the whole command.
-  - `stop` recurses. `--discard` never propagates.
+  - `stop` recurses. `--discard` never propagates, so a child with unmerged work refuses the
+    whole command: the refusal names the first such child and its own `--discard` step, then
+    the parent command to run again after it (words: §12, the trial 6 council record).
   - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
 - **Labels.** `labels:` in config renames roles for display. `init` writes
   `labels: {lead: general}`, so every home shows one general: the pane lead. The built-in role
@@ -670,7 +679,7 @@ seats first, then its live descendants depth-first.
 5. Dead seats respawn. A captain's restart line tells it to run `munsu ls` first.
 6. The watcher handles leftover files, and re-delivers `done` and `stop` apply events with no
    terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
-   not, before that pass's file pass.
+   not, before that pass's file pass; until one loads it waits (§10 *A config.yaml that does not load*).
 
 ## 6. Spawning, messaging and wakes
 
@@ -765,7 +774,9 @@ body.
 - A busy hold escalates after `silent_after`.
 - A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
   For a reader of an ended round the notice reads "it belongs to ended round N, which never
-  runs again". Only a pane lead gets `Notify`.
+  runs again; its mail stays in that reader's inbox and is not carried to a new round, so send
+  it again to the new round's reader". The notice for a live seat says "Look with munsu ls
+  <id>/<seat>", since a lead is often not on a terminal. Only a pane lead gets `Notify`.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted by `ls`: the refusals and notices munsu wrote into it while its round was open
   are not waiting for it.
@@ -811,6 +822,14 @@ giá vào luôn đi").
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (words: pending Human approval of this spec) |
 
+Every `decide`, `stalled` and `council` notice to the lead states the tally on one line after
+its first sentence: the count of each verdict (PASS, FAIL, BLOCKED, ABSENT, and readers with
+no verdict), N, and the thresholds the §3 majority rule applied. The hand-in seat's `decide`
+does not carry it. A synthesis council's notice that carries the chair's synthesis then lists
+each advisor's verdict with the first line of its reason, or ABSENT with its cause, and the
+chair's message carries the same tally line. A notice that would pass the 256 KiB message cap is cut, says so
+and points to `munsu ls <id>`.
+
 The first time an `exit`, `attention`, `silent`, `decide`, `stalled`, `council`,
 `undelivered` or `held` notice is linked into the pane lead's inbox, the watcher also runs the `notice`
 hook (§9), so a plugin can reach the Human away from the terminal (words: §12, "làm 1-9
@@ -830,7 +849,10 @@ thêm các giá trị đáng giá vào luôn đi").
   file that does not load makes the pass write only the beat and run the idle exit; the
   watcher logs "config.yaml does not load: <error>; the watcher acts on nothing until it
   does; fix it with munsu config edit --editor, then run munsu check" once per distinct error,
-  and never falls back to the old view (words: §12, the trial 5 council record).
+  and the first pass that loads again logs "config.yaml loads again", so a later break logs
+  again even with the same error. It never falls back to the old view (words: §12, the trial 5 council record).
+  `munsu watch` starts on a `config.yaml` that does not load: it holds the lock, writes the beat,
+  logs that line and acts on nothing (§10 *A config.yaml that does not load*).
 - It exits after a pass that began with no name under `tasks/` without a leading dot, so that
   pass sends the sidebar clear, once its `notice` hooks finish and `tasks/` is still idle. The
   names are counted raw, so a task dir still being written or one that fails to load keeps it
@@ -941,7 +963,10 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   identity it cannot read. It refuses an earlier run it cannot read, reach or tear down: a
   `task.yaml` that holds no verify id or does not parse, a task that does not load, a pane host
   that is not installed, since its server may still hold live panes, or a failed kill, tree
-  release or branch delete. That refusal, and a run's own failed teardown, names the earlier
+  release or branch delete. Teardown, a failed pass's included, first ends each seat's process
+  group while its recorded identity proves the pid is still the seat's process, so what a seat
+  that ignored its pane's hangup left running in a tree cannot block the next run; a pid that
+  is gone or that another process holds is never signalled. That refusal, and a run's own failed teardown, names the earlier
   seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and run
   again; munsu keeps the verify dir then. A `seat.yaml` path it cannot prove contained (§8
   Containment) is refused before any kill, naming that `seat.yaml` to correct before running
@@ -1344,7 +1369,9 @@ enabled list. A plugin on both lists runs once, at its global position.
   the manifest bytes and of the exec. Built-ins carry no pin: they are the binary.
 - A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
   plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
-  clears its quarantine. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
+  clears its quarantine; for a plugin quarantined for a cause the new pin does not clear, such as a
+  hook's malformed output, the command also prints the cause and says the next tick quarantines
+  it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
   `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
   giá vào luôn đi").
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
@@ -1377,23 +1404,23 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
 | `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); a role that took its harness from `--harness`, the parent seat, process ancestry or the pick, and whose version command fails (its program is missing), is refused naming the role, the harness, where it came from and the fix: `harness:` on the role in the layout, or `--harness` (words: §12, the trial 3 record); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused; a lead's `-m` or `--brief` that is given but empty or only whitespace, for an id with no task, is refused saying the brief is empty, and in a seat the watcher refuses the request the same way; an existing task resumes (words: §12, the trial 5 record and the trial 5 council record) |
 | `munsu spawn <id> <role> [-m T]` | add a seat of a worker role, never a reader or the hand-in role; a role the layout lacks, in a layout with no worker role, is refused saying none can be spawned (words: §12, the trial 5 record) |
-| `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; words: §12, the unspawned seat record); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; words: §12, the trial 5 council record) |
-| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (words: §12, the watcher liveness record); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true for one this call did not claim: acked before it, or by a concurrent reader (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives; an error prints on stdout only the messages it acked before failing, else nothing, words: §12, the trial 3 record) |
-| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; words: §12, the trial 5 council record) |
-| `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status) |
+| `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; words: §12, the unspawned seat record); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (words: §12, the watcher liveness record); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true for one this call did not claim: acked before it, or by a concurrent reader (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives; an error prints on stdout only the messages it acked before failing, else nothing, words: §12, the trial 3 record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
 | `munsu review <id>` | new round on the head; over a round still open, it ends that round first (§3 Review round) and prints `round n ended OUTCOME, superseded by round n+1`; JSON adds `superseded: n` only then, and both print before an error that follows the recorded round; a seat's review request that ends a round answers `managed round n ended OUTCOME, superseded by round n+1`, and one that errors anywhere after its round is recorded answers `managed` with that detail (`round n opened`, or the ended-round line) and the error, not `refused` (words: §12, the superseded round record) |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (words: §12, the trial 5 council record); `ls` starts nothing (words: §12, the watcher liveness record). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (words: §12, the trial 5 council record); `ls` starts nothing (words: §12, the watcher liveness record). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, the record's path, and how many older records the id has; an id with neither refuses as before. A dead reader of an open round with no verdict reads `revive it with munsu restart <id>/<seat> before the watcher records its exit; after that the reader is absent for good: ` and the round step, because the watcher marks an exited reader absent and `restart` then refuses it. When two or more seats were asked and every one reads dead at once, the task carries `all_dead: true` and `all_dead_next` (`restart the writers with munsu restart <id>/<seat>`, and for the readers the round step) and a note says every seat reads dead at once, as when the pane server is gone: the host cannot tell a lost pane server from seats that all exited, so munsu reports what it sees and does not claim the server is gone. A council's chair whose notice is posted reads `ended`, not `dead`. A writer seat carries `tree` and `branch`, each omitted when empty (`direct` has no branch), and the TTY prints them under the seat; `ls <id>` of a stopped task shows each round's `reasons` read from the record dir, as the live view does. On a `config.yaml` that does not load, `ls` exits 0 (§10 *A config.yaml that does not load*) |
 | `munsu attach <id>/<seat>` | take over a seat; on a host whose attach hands over the terminal (tmux) and without a terminal on stdin and stdout it refuses an alive seat, or one whose state cannot be read, naming `munsu ls <id>/<seat>` to read the screen and `munsu send <id>/<seat>` to talk to it, or for the lead pane telling to run `munsu attach <id>/lead` from a terminal, while a dead or ended seat keeps its dead-seat step even when its pane stays; herdr's attach (workspace focus, pane zoom) needs no terminal (words: §12, the trial 4 record); a bare name that is a live task's id, in `attach`, `send` or any command that takes a bare seat, is refused naming `<id>/<seat>` and `munsu ls <id>` (words: §12, the trial 5 record); in a seat it refuses with the pane-server message of §8, before any host call (words: §12, the herdr seat record) |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat. A done task is one dim line in place of its seats (`done, awaiting stop`, or for a council `done, reading its inbox stops it`) with its latest round's outcome; `x` on it asks the same yes, then runs `munsu stop <id>`, and the other action keys note `x`. `s` and `1`-`9` on a dead seat name its `dead_step`, and say the message waits in its inbox only when that step revives the seat; on an `ended` seat they say it belongs to an ended round and will not run again, and name the step `attach` names for it; the send form shows that `ctrl+s` sends and `esc` cancels. `attach` (enter) on a seat with no pane says the seat is dead and names the step `restart` would accept: `munsu restart`, or for a reader of an ended round `munsu review <id>`, or for a council `munsu inbox <id>` or `munsu stop <id>`. Nothing is stopped for the Human (words: §12, the done line record) |
-| `munsu watch [--once]` | the watcher; it exits once no task is live, and refuses in a seat (§6 Watcher; words: §12, the trial 5 council record) |
+| `munsu watch [--once]` | the watcher; it exits once no task is live, and refuses in a seat (§6 Watcher; words: §12, the trial 5 council record); it starts on a `config.yaml` that does not load (§10 *A config.yaml that does not load*) |
 | `munsu layout list\|show\|new\|edit\|rm [--from L] [--editor] [--yaml]` | layouts; write and remove user layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes; `verify` in a seat refuses with the pane-server message of §8, before it writes `verify.lock` or `verify/` (words: §12, the herdr seat record) |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins; `list` also shows a dir under `~/.munsu/plugins/` with a `plugin.yaml` that `config.yaml` names nowhere, as `installed` with the step `munsu plugin enable <name>`, or as `broken` with the error its manifest or exec gives (words: §12, the trial 5 record) |
-| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`; from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (words: §12, the trial 5 council record) |
+| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; a task with two or more probed seats, every one reading dead, is one finding `all_seats_dead` with the `ls` step, whether or not any of them was reported, and no `dead_seat`; otherwise each dead seat never reported is a `dead_seat` whose step is the one `ls` gives it (`dead_step`); on a `config.yaml` that does not load it runs the tool checks and stuck state and fails the `config` check (§10 *A config.yaml that does not load*); `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`; from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (words: §12, the trial 5 council record) |
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
 | `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop); an error prints on stdout only the tasks removed before it, else nothing (words: §12, the trial 3 record) |
 | `munsu config show\|edit [--project P] [--editor] [--yaml]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
@@ -1420,6 +1447,28 @@ a missing one. With no host set, which is the case before `munsu init`, it repor
 non-zero when any check fails or it finds any; the reader opt-in and unconfined-seat lines never
 change the exit (words: §12, "Duyệt (Recommended)", the doctor exit record).
 
+**A config.yaml that does not load.** A `config.yaml` that is unreadable, does not decode or holds a
+bad value leaves `ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch` working, with
+`Env.Config` and `Env.Plugins` nil: never an empty, default or cached config. Every other command
+refuses before it writes, as `open` does; in a seat the refusal is "config.yaml does not load, so
+munsu takes no request now; tell the lead with munsu send lead", and a seat's `start`, `spawn`,
+`review`, `restart` or `stop` request is not written. `TestConfigOptionalSet` pins the set, so a
+new command is closed by default; `dashboard` refuses, and `check`, `skill`, `help` and `config
+edit --editor` need no config.
+- `send`, `status`, `done` and `inbox` warn once on stderr, the error passed through the control-byte
+  stripper. The lead: "warning: config.yaml does not load: <error>; the watcher acts on nothing
+  until it does; fix it with munsu config edit --editor, then run munsu check". A seat: "warning:
+  config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you
+  wrote waits until then". Their behaviour and exit codes are otherwise unchanged.
+- `ls` exits 0. The JSON gains `config_error` (absent when the config loads). Role names are shown
+  raw, and each plugin row reads state `unknown` with the cause "config.yaml does not load". The TTY
+  prints one Failed line and the step once: the lead's fix above, or in a seat "tell the lead with
+  munsu send lead".
+- `doctor` exits 1 with a failed check `config` carrying that step. It skips the host, provider,
+  plugin and fence checks with the note "host, provider, plugin and fence checks skipped:
+  config.yaml does not load" and runs no plugin `doctor` hook; tool checks and stuck state run.
+- `watch` starts (§6 Watcher).
+
 **`layout`.** `new <name> [--from L]` copies L's bytes, default `solo`, to
 `~/.munsu/layouts/<name>.yaml` with `name:` set and every comment kept. `edit <name>` asks, on a
 TTY, per role: the harnesses among the installed adapters, count, access, hand-in, model (with
@@ -1444,7 +1493,7 @@ a `roles` entry whose harness is no adapter or whose `model` or `effort` is not 
 is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
 isolation plugin, unless it is a level of a named isolation plugin that is not active for the
 project, or a named plugin's manifest cannot be read, which are warnings (words: §12, the fence
-level record); a harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
+level record); a harness with no live pass, a `model` or `effort` that the harness its role resolves to (the layout's, else the config's) has no key for, named by its config key (`start` refuses it, so a write that adds it must not fail), a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
 
@@ -1731,6 +1780,27 @@ Core:
   TrimSpace and one over 256 KiB, a whitespace-only `-m` or `--brief` counts as empty, and
   `watch` refuses in a seat (§3 Hand-in, §6 Watcher, Re-ring ladder, Messages, §9 Snapshot,
   Trust, §10 `ls`, `doctor`, `send`, `start`, `watch`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
+  (the trial 6 council record, after the council in `studies/council-trial6-2026-10-25.md`,
+  three Architects, majority per question; it adds or widens no refusal, only rewords and
+  narrows): K (3 of 3) `--discard` still never propagates to children, so a child's unmerged
+  work refuses the whole `--children stop`; the top-level stop adds "; then run munsu stop <id>
+  <the caller's flags> again" once to the first refusing child's refusal, nested prefixes
+  staying, and collecting every refusing child is not adopted; L (3 of 3) the commands that
+  need no config (`ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch`) run on a
+  `config.yaml` that does not load with no config and no plugin host, never an empty or old
+  one, and keep the load error; every other command, `dashboard` included, refuses as before
+  and before it writes, and a seat's refusal names `munsu send lead`; `send`, `status`, `done`
+  and `inbox` warn once on stderr with the error stripped of control bytes, `ls` exits 0 with
+  `config_error` in its JSON and plugin rows `unknown`, `doctor` exits 1 with a failed `config`
+  check and skips the host, provider, plugin and fence checks, and `watch` starts, beats and
+  acts on nothing; M (3 of 3) `max_tasks` bounds a seat's child start only, never a lead
+  `start` or a resume, its refusal and `children.max`'s end "ask the lead to stop one with
+  munsu send lead", `config show` shows its value as "<n> (child starts)", and a warning on a
+  lead start past it is not adopted; refused by all three: dropping a child's work by a parent
+  flag, an empty, default or cached config, acting on a broken config, and a `max_tasks`
+  refusal or override for a lead (§3 Stop, §4 Starting a child, Stopping with children, §5,
+  §6 Watcher, §10 `ls`, `doctor`, `inbox`, `send`, `status`, `done`, `watch`, `config`).
 - `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
   (the inbox claim record, after the council in `studies/council-backlog-2026-10-25.md`, item G,
   unanimous; it adds no refusal): an inbox ack is a claim made with an exclusive create after

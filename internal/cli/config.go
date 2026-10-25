@@ -246,7 +246,7 @@ func (a *app) configView(d configDoc) string {
 	for _, k := range slices.Sorted(maps.Keys(df.Labels)) {
 		defs = append(defs, set(plugin.Strip(k)+" label", plugin.Strip(df.Labels[k])))
 	}
-	defs = append(defs, [3]string{"max tasks", fmt.Sprint(df.MaxTasks.Value), src(df.MaxTasks.Source == sourceSet)})
+	defs = append(defs, [3]string{"max tasks", fmt.Sprint(df.MaxTasks.Value) + " (child starts)", src(df.MaxTasks.Source == sourceSet)})
 	if df.MaxLoad.Value == 0 {
 		defs = append(defs, [3]string{"max load", "no limit", src(false)})
 	} else {

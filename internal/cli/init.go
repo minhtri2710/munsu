@@ -301,7 +301,7 @@ type check struct {
 const paneChecksSkipped = "pane checks skipped: a seat cannot reach munsu's pane server"
 
 func (a *app) doctorCmd() *cobra.Command {
-	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0),
+	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
 		RunE: func(*cobra.Command, []string) error { return a.doctor(false, "") }}
 }
 
@@ -313,14 +313,23 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	var notes, unfenced []string
 	var refusal error
 	c := a.e.Config
-	projects := slices.Sorted(maps.Keys(c.Projects))
-	if len(projects) == 0 {
-		projects = []string{""}
+	var projects []string
+	if c != nil {
+		projects = slices.Sorted(maps.Keys(c.Projects))
+		if len(projects) == 0 {
+			projects = []string{""}
+		}
 	}
+	skipped := ""
 	if !pluginsOnly {
 		for _, tool := range []string{"git", "ps", "lsof"} {
 			_, err := exec.LookPath(tool)
 			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: "Tools", label: tool})
+		}
+		if a.cfgErr != nil {
+			skipped = "host, provider, plugin and fence checks skipped: " + configDoesNotLoad
+			notes = append(notes, skipped)
+			cs = append(cs, check{Name: "config", Detail: plugin.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
 		seen := map[string]bool{}
 		for _, p := range projects {
@@ -364,7 +373,11 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
 		}
 	}
-	for _, s := range a.e.Plugins.List() {
+	var listed []plugin.Status
+	if a.e.Plugins != nil {
+		listed = a.e.Plugins.List()
+	}
+	for _, s := range listed {
 		if s.State == "quarantined" && (only == "" || s.Name == only) {
 			fix := "fix it, then run munsu plugin enable " + s.Name
 			for i := range cs {
@@ -421,6 +434,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		if unconfined {
 			tty = append(tty, unconfinedLine)
 		}
+		if skipped != "" {
+			tty = append(tty, skipped)
+		}
 		if inSeat {
 			tty = append(tty, paneChecksSkipped)
 		}
@@ -452,7 +468,7 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	failed := 0
 	var steps []string
 	step := func(s string) {
-		if s = plugin.Strip(s); !slices.Contains(steps, s) {
+		if s = plugin.Strip(s); s != "" && !slices.Contains(steps, s) {
 			steps = append(steps, s)
 		}
 	}
@@ -540,6 +556,9 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 			stuck = func(w int) string { return ui.KV(w, kv) }
 		}
 		cells = []ui.Cell{group("Tools"), group("Hosts"), group("Providers"), cells[0], panel("Stuck state", stuck, len(fs) > 0)}
+		if slices.ContainsFunc(cs, func(ch check) bool { return ch.group == "Config" }) {
+			cells = slices.Insert(cells, 1, group("Config"))
+		}
 	}
 	out := []string{r.Header(title, "", pills...), "", r.Grid(cells...)}
 	if len(notes)+len(steps) > 0 {

@@ -24,11 +24,39 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	var r *refusal
 	switch {
 	case err == nil:
-		return fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat), true
+		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
+		// The watcher marks a reader that exited absent, which restart then refuses.
+		if name, r, _ := t.role(seat); r.Access == "read" && name != layout.Chair {
+			step += " before the watcher records its exit; after that the reader is absent for good: " + t.roundStep()
+		}
+		return step, true
 	case errors.As(err, &r):
 		return r.step, false
 	}
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
+}
+
+// AllDeadStep is the lead's step once every seat of the task reads dead at once, as when the
+// pane server is gone: restart each dead writer, and give the readers a new round, since a reader
+// of an ended round does not come back.
+func (t *Task) AllDeadStep(dead []string) string {
+	var writers []string
+	readers := false
+	for _, s := range dead {
+		if name, r, err := t.role(s); err == nil && r.Access == "read" && name != layout.Chair {
+			readers = true
+		} else {
+			writers = append(writers, fmt.Sprintf("munsu restart %s/%s", t.ID, s))
+		}
+	}
+	var steps []string
+	if len(writers) > 0 {
+		steps = append(steps, "restart the writers with "+strings.Join(writers, ", "))
+	}
+	if readers {
+		steps = append(steps, "for the readers, "+t.roundStep())
+	}
+	return strings.Join(steps, "; ")
 }
 
 // ReaderEnded reports whether seat is a reader of a round that has an outcome.

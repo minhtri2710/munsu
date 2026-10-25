@@ -17,6 +17,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
@@ -420,8 +421,12 @@ func TestRoundLifecycle(t *testing.T) {
 			t.Fatalf("%s inbox %v", s, f.inbox("t1", s))
 		}
 	}
-	if n := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") {
+	if n := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
+		!strings.Contains(n, ": FAIL.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
+	}
+	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") {
+		t.Fatalf("the hand-in seat's decide carries the tally: %q", n)
 	}
 	f.vote("t1", "reviewer-2.r1", "PASS")
 	spawned := len(f.host.spawned)
@@ -1647,7 +1652,7 @@ func TestEndedReaderMail(t *testing.T) {
 	if len(lead) != 2 {
 		t.Fatalf("lead inbox %v", lead)
 	}
-	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again."}, []string{"its pane is gone"})
+	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
 }
 
 // TestGC: the 30s pass runs git gc --auto in the primary.
@@ -1761,7 +1766,7 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
 	first := f.inbox("t1", "lead")[0]
-	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack. Look with munsu attach t1/soldier-1"}, nil)
+	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack. Look with munsu ls t1/soldier-1"}, nil)
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
@@ -1954,7 +1959,7 @@ func TestBusyHold(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 0 {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
-	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu attach t1/soldier-1"}, nil)
+	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/soldier-1"}, nil)
 }
 
 // TestPanes: attention sets seat.yaml and tells the lead; a reader at attention, past
@@ -2011,6 +2016,7 @@ func TestPanes(t *testing.T) {
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), "stalled_t1_1") {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
+		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
 	})
 	t.Run("session not found", func(t *testing.T) {
 		f := newFixture(t)
@@ -2680,7 +2686,8 @@ func TestCouncilVote(t *testing.T) {
 		t.Fatalf("round %q", r)
 	}
 	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-	if !strings.Contains(n, "reasons of advisor-2.r1") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") {
+	if !strings.Contains(n, "reasons of advisor-2.r1") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") ||
+		!strings.Contains(n, ": PASS.\ntally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 0, no verdict 1 of N=3; PASS needs 2 of 3, FAIL needs 2") {
 		t.Fatalf("council notice %q", n)
 	}
 	if !slices.Contains(f.host.killed, "t1/advisor-3.r1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "decide") }) {
@@ -2860,7 +2867,7 @@ func TestCouncilSynthesis(t *testing.T) {
 				t.Fatalf("round %q lead inbox %v", r, f.inbox("t1", "lead"))
 			}
 			in := f.read("t1", "seats", "chair-1.r1", "inbox", "council_t1_chair-1.r1")
-			for _, s := range []string{"tally is PASS", "advisor-1.r1: PASS", long + "END\n[end of t1/advisor-1.r1's text]", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
+			for _, s := range []string{"tally is PASS", "tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3", "advisor-1.r1: PASS", long + "END\n[end of t1/advisor-1.r1's text]", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
 				if !strings.Contains(in, s) {
 					t.Fatalf("chair notice lacks %q: %q", s, in)
 				}
@@ -2871,7 +2878,7 @@ func TestCouncilSynthesis(t *testing.T) {
 			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("chair tree %+v", st.Tree)
 			}
-			want := []string{"The chair's synthesis:", "the synthesis", "chair lesson\n[end of t1/chair-1.r1's ## Remember]"}
+			want := []string{"The chair's synthesis:", "the synthesis", "chair lesson\n[end of t1/chair-1.r1's ## Remember]", "advisor-1.r1: PASS - reasons of advisor-1.r1 www", "advisor-2.r1: PASS - reasons of advisor-2.r1\n"}
 			absent := "advisor lesson\n[end of t1/advisor-1.r1's ## Remember]"
 			if exits {
 				f.host.state["t1/chair-1.r1"] = pane.Dead
@@ -2893,7 +2900,7 @@ func TestCouncilSynthesis(t *testing.T) {
 			}
 			f.w.files()
 			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-			for _, s := range append(want, "tally is PASS", "The council has concluded; munsu stops t1 once this notice is read.") {
+			for _, s := range append(want, "tally is PASS", "tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3; PASS needs 2 of 3, FAIL needs 2", "advisor-3.r1: ABSENT review_timeout", "The council has concluded; munsu stops t1 once this notice is read.") {
 				if !strings.Contains(n, s) {
 					t.Fatalf("lead notice lacks %q: %q", s, n)
 				}
@@ -2921,6 +2928,24 @@ func TestCouncilSynthesis(t *testing.T) {
 				t.Fatalf("chair spawned %d times, want 1: %v", spawns, f.host.spawned)
 			}
 		})
+	}
+}
+
+// TestCapNotice: a notice over the message cap is cut to the cap on a rune boundary, whichever
+// byte the budget lands on, keeps its tail, and says where the rest is; one under it is joined as is.
+func TestCapNotice(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "board")
+	tk := f.load("t1")
+	tail := "\n\nThe council has concluded."
+	if got := capNotice(tk, "head", tail); got != "head"+tail {
+		t.Fatalf("under the cap: %q", got)
+	}
+	for _, pre := range []string{"", "x"} {
+		got := capNotice(tk, pre+strings.Repeat("é", task.MaxBody), tail)
+		if len(got) > task.MaxBody || !utf8.ValidString(got) || !strings.HasSuffix(got, tail) || !strings.Contains(got, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") {
+			t.Fatalf("prefix %q over the cap: %d bytes, valid %v, ends %q", pre, len(got), utf8.ValidString(got), got[len(got)-200:])
+		}
 	}
 }
 
@@ -3064,8 +3089,17 @@ func TestConfigReload(t *testing.T) {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
 		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
-		if !f.pass() || len(f.inbox("t1", "soldier-1")) != 1 {
+		if !f.pass() || len(f.inbox("t1", "soldier-1")) != 1 || len(f.logs) != 2 || f.logs[1] != "config.yaml loads again" {
 			t.Fatalf("after the fix: inbox %v, logs %q", f.inbox("t1", "soldier-1"), f.logs)
+		}
+		f.pass()
+		os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+		f.pass()
+		f.pass()
+		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+		f.pass()
+		if len(f.logs) != 4 || f.logs[2] != f.logs[0] || f.logs[3] != "config.yaml loads again" {
+			t.Fatalf("a second break with the same error: logs %q", f.logs)
 		}
 	})
 }
@@ -3207,7 +3241,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
 		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
 }
 
 // TestPostOpenReader: a notice is posted into a reader of the open round.
