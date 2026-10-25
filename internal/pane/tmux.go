@@ -181,6 +181,8 @@ func (t *tmux) Attach(tag string) error {
 	return err
 }
 
+func (t *tmux) AttachNeedsTerminal() bool { return true }
+
 func (t *tmux) AttachCmd(tag string) (string, error) { return shellLine(t.attach(tag)) }
 
 func (t *tmux) attach(tag string) ([][]string, error) {

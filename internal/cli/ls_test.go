@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -294,13 +295,14 @@ func TestLsStoppedGolden(t *testing.T) {
 
 // TestLsWatcher: ls reports the watcher from watch.beat, running, stopped or unknown, and names
 // the step that starts it only for a stopped one with a live task. It starts nothing and
-// takes no lock.
+// never reads watch.lock: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	for _, tc := range []struct {
 		name, state, step string
 		beat              func(t *testing.T, r *rig)
 		drop              bool
 		second            bool
+		done              bool // only a stopped task is left, asked for by id
 	}{
 		{name: "running", state: "running"},
 		{name: "stopped, one task", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
@@ -310,6 +312,9 @@ func TestLsWatcher(t *testing.T) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, a stopped task only", state: "stopped", drop: true, done: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
 		{name: "unknown", state: "unknown", beat: func(t *testing.T, r *rig) {
@@ -330,7 +335,20 @@ func TestLsWatcher(t *testing.T) {
 				if tc.drop {
 					os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks"))
 				}
+				// A live watcher holds watch.lock; with the lock held and no beat, ls must still say stopped.
+				lk, err := os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { lk.Close() })
 				args := []string{"ls"}
+				if tc.done {
+					taskDir(t, r.tasks(".done", "scout.q.100"), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+					args = append(args, "scout.q")
+				}
 				if !tty {
 					args = append(args, "--json")
 				}
@@ -348,8 +366,8 @@ func TestLsWatcher(t *testing.T) {
 						t.Errorf("watcher %q (%v), want %q", s.Watcher, err, tc.state)
 					}
 				}
-				if _, err := os.Lstat(filepath.Join(r.home, ".munsu", "watch.lock")); err == nil || r.ensured != 0 {
-					t.Errorf("ls took the lock (%v) or ensured %d times", err, r.ensured)
+				if r.ensured != 0 {
+					t.Errorf("ls ensured the watcher %d times", r.ensured)
 				}
 			}
 		})

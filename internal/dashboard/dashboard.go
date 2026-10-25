@@ -31,8 +31,11 @@ type Snapshot struct {
 	Tasks      []Task `json:"tasks"`
 	Unconfined bool   `json:"unconfined"`
 	// Watcher is running, stopped or unknown, by the beat-identity rule of doctor.
-	Watcher string   `json:"watcher"`
-	Screen  []string `json:"screen,omitempty"`
+	Watcher string `json:"watcher"`
+	// WatcherNote and WatcherStep are set, with a live task and a stopped watcher, by the caller
+	// that builds the snapshot; ls and the dashboard print them.
+	WatcherNote, WatcherStep string   `json:"-"`
+	Screen                   []string `json:"screen,omitempty"`
 }
 
 type Task struct {

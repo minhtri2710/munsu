@@ -107,7 +107,21 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if rec != nil {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
+	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
+	}
 	return s, nil
+}
+
+// liveIDs are the ids of the live tasks.
+func liveIDs(ts []dashboard.Task) []string {
+	var ids []string
+	for _, t := range ts {
+		if t.State == "live" {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
 }
 
 func noSeat(id, seat string) error {
@@ -305,8 +319,8 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 		fmt.Fprintln(w, strings.Join(s.Screen, "\n"))
 	}
 	var notes []string
-	if note, _ := dashboard.WatcherNote(s); note != "" {
-		notes = append(notes, note)
+	if s.WatcherNote != "" {
+		notes = append(notes, s.WatcherNote)
 	}
 	if s.Unconfined {
 		notes = append(notes, unconfinedLine)

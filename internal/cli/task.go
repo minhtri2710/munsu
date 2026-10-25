@@ -594,8 +594,14 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
-			if !a.terminal {
-				return fmt.Errorf("munsu attach needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[1]s/%[2]s TEXT", id, seat)
+			if ta, ok := h.(pane.TerminalAttacher); ok && ta.AttachNeedsTerminal() && !a.terminal {
+				// A pane that is gone keeps the dead-seat step below.
+				switch _, err := h.AttachCmd(tag); {
+				case err == nil:
+					return fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT", t.Host, id, seat)
+				case !errors.Is(err, pane.ErrGone):
+					return err
+				}
 			}
 			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
 				return err

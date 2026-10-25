@@ -921,40 +921,21 @@ func write(t *testing.T, path, s string) {
 	}
 }
 
-// TestWatcherNote: a stopped watcher with a live task is a note and the step that starts it,
-// in the header; a running or unknown watcher, or no live task, shows nothing.
+// TestWatcherNote: a snapshot that carries a note and a step shows them in the header and the
+// steps; one without shows neither.
 func TestWatcherNote(t *testing.T) {
-	live := func(ids ...string) []Task {
-		var ts []Task
-		for _, id := range ids {
-			ts = append(ts, Task{ID: id, State: "live"})
-		}
-		return ts
-	}
-	for _, tc := range []struct {
-		name, watcher string
-		tasks         []Task
-		step          string
-	}{
-		{"stopped, one live task", "stopped", live("t1"), "munsu inbox t1 --wait"},
-		{"stopped, two live tasks", "stopped", live("t1", "t2"), "munsu inbox --wait"},
-		{"stopped, a stopped task only", "stopped", []Task{{ID: "t1", State: "stopped"}}, ""},
-		{"stopped, no task", "stopped", nil, ""},
-		{"running", "running", live("t1"), ""},
-		{"unknown", "unknown", live("t1"), ""},
+	for _, tc := range []struct{ name, note, step string }{
+		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu inbox t1 --wait"},
+		{"none", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			s := Snapshot{Watcher: tc.watcher, Tasks: tc.tasks}
-			note, step := WatcherNote(s)
-			if step != tc.step || (note != "") != (tc.step != "") {
-				t.Fatalf("note %q step %q, want step %q", note, step, tc.step)
-			}
+			s := Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []Task{{ID: "t1", State: "live"}}}
 			head := newRig(t, s).m.header(ui.R{W: 120})
-			if has := strings.Contains(head, "no watcher runs"); has != (tc.step != "") || strings.Contains(head, tc.step) != has && tc.step != "" {
+			if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") {
 				t.Fatalf("header %q", head)
 			}
-			if has := slices.Contains(Steps(s), tc.step); tc.step != "" && !has {
-				t.Fatalf("steps %q lack %q", Steps(s), tc.step)
+			if has := slices.Contains(Steps(s), tc.step); has != (tc.step != "") {
+				t.Fatalf("steps %q", Steps(s))
 			}
 		})
 	}

@@ -13,7 +13,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"charm.land/lipgloss/v2/tree"
-	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -376,21 +375,6 @@ func Pills(s Snapshot, unconfined bool) []string {
 	return out
 }
 
-// WatcherNote is the note and the step for a stopped watcher with a live task; it is empty when
-// the watcher runs, is unknown, or no task is live.
-func WatcherNote(s Snapshot) (note, step string) {
-	var live []string
-	for _, t := range s.Tasks {
-		if t.State == "live" {
-			live = append(live, t.ID)
-		}
-	}
-	if s.Watcher != "stopped" || len(live) == 0 {
-		return "", ""
-	}
-	return "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
-}
-
 // Steps are the next commands for what waits on the Human: a seat that needs it, a hold, held
 // mail and the leads' unacked messages.
 func Steps(s Snapshot) []string {
@@ -401,8 +385,8 @@ func Steps(s Snapshot) []string {
 		return fmt.Sprintf("%d messages", n)
 	}
 	var out []string
-	if _, step := WatcherNote(s); step != "" {
-		out = append(out, step)
+	if s.WatcherStep != "" {
+		out = append(out, s.WatcherStep)
 	}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
@@ -621,8 +605,8 @@ func (m *model) header(r ui.R) string {
 		sub += fmt.Sprintf(" · %d unacked", unacked)
 	}
 	lines := strings.Split(r.Header("dashboard", sub, Pills(m.snap, true)...), "\n")
-	if note, step := WatcherNote(m.snap); step != "" {
-		lines = append(lines, ui.Warn(note+": "+step))
+	if m.snap.WatcherStep != "" {
+		lines = append(lines, ui.Warn(m.snap.WatcherNote+": "+m.snap.WatcherStep))
 	}
 	for i := range lines {
 		lines[i] = clip(lines[i], r.W)

@@ -651,3 +651,21 @@ func TestAncestry(t *testing.T) {
 		t.Fatalf("Ancestry() = %q, %v", cmds, err)
 	}
 }
+
+// TestAttachNeedsTerminal: tmux's attach-session takes the caller's terminal; herdr's focus and
+// zoom do not.
+func TestAttachNeedsTerminal(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		host Host
+		want bool
+	}{
+		{"tmux", &tmux{}, true},
+		{"herdr", &herdr{}, false},
+	} {
+		ta, ok := tc.host.(TerminalAttacher)
+		if got := ok && ta.AttachNeedsTerminal(); got != tc.want {
+			t.Errorf("%s: needs a terminal %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

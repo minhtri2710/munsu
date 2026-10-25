@@ -67,10 +67,10 @@ nothing reaches the remote or your session unless you act.
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
-   respawns a stuck seat. `munsu attach <id>/<seat>` needs a terminal; from a shell tool read
-   the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. To type in a seat's
-   pane yourself, hold it first, because the watcher rings unheld seats by typing a line into
-   their pane and would land in the middle of your text.
+   respawns a stuck seat. On tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell
+   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. To type in
+   a seat's pane yourself, hold it first, because the watcher rings unheld seats by typing a
+   line into their pane and would land in the middle of your text.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}

@@ -142,6 +142,7 @@ type fixture struct {
 	clock   time.Time
 	logs    []string
 	w       *watcher
+	leaked  bool // a Run is still live, so the seams stay as they are
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -185,7 +186,11 @@ func newFixture(t *testing.T) *fixture {
 		return f.host, nil
 	}}
 	now, sleep = func() time.Time { return f.clock }, func(time.Duration) {}
-	t.Cleanup(func() { now, sleep, probe, detach = time.Now, time.Sleep, pane.Probe, startDetached })
+	t.Cleanup(func() {
+		if !f.leaked {
+			now, sleep, probe, detach = time.Now, time.Sleep, pane.Probe, startDetached
+		}
+	})
 	f.w = newWatcher(f.e)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	t.Cleanup(func() { f.w.hooks.Wait() })
@@ -2372,7 +2377,12 @@ func TestRunIdleHook(t *testing.T) {
 				if release != nil {
 					release.WriteString("\n")
 				}
-				<-finished
+				select {
+				case <-finished:
+				case <-time.After(generous):
+					f.leaked = true
+					t.Errorf("Run still running %s after the hook was released; the seams stay as they are\n%s", generous, strings.Join(runStacks(), "\n\n"))
+				}
 			})
 			deadline := time.After(generous)
 			if tc.hook {
@@ -2422,15 +2432,17 @@ func TestRunIdleHook(t *testing.T) {
 	}
 }
 
+// runStacks is the stack of each goroutine inside Run.
+func runStacks() []string {
+	buf := make([]byte, 1<<20)
+	return slices.DeleteFunc(strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n"), func(g string) bool {
+		return !strings.Contains(g, "internal/watch.Run(")
+	})
+}
+
 // parkedInWait reports a goroutine inside Run blocked on a WaitGroup.
 func parkedInWait() bool {
-	buf := make([]byte, 1<<20)
-	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
-		if strings.Contains(g, "sync.(*WaitGroup).Wait") && strings.Contains(g, "internal/watch.Run(") {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(runStacks(), func(g string) bool { return strings.Contains(g, "sync.(*WaitGroup).Wait") })
 }
 
 // TestRunIdleClears: a task that ends during a pass that saw it does not end the watcher at

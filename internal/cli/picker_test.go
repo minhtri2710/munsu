@@ -88,7 +88,6 @@ func TestAttach(t *testing.T) {
 				live[tag] = true
 			}
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost{}, live, &attached}, nil }
-			r.a.terminal = true
 			r.run("attach", c.target)
 			got := r.out.String() + r.err.String()
 			if attached != "" {
@@ -101,6 +100,72 @@ func TestAttach(t *testing.T) {
 				t.Errorf("%q named more than once in:\n%s", ref, got)
 			}
 		})
+	}
+}
+
+// termHost is goneHost with a pane lookup, and says whether its attach needs a terminal.
+type termHost struct {
+	goneHost
+	needs bool
+}
+
+func (h termHost) AttachNeedsTerminal() bool { return h.needs }
+
+func (h termHost) AttachCmd(tag string) (string, error) {
+	if !h.live[tag] {
+		return "", pane.ErrGone
+	}
+	return "attach " + tag, nil
+}
+
+// TestAttachTerminal: a host whose attach hands the terminal over refuses a live pane when stdin
+// or stdout is no terminal, naming ls and send; a host whose attach does not still attaches, and
+// a seat with no pane keeps its own dead-seat step.
+func TestAttachTerminal(t *testing.T) {
+	for _, c := range []struct {
+		name, target    string
+		needs, terminal bool
+		want            string
+	}{
+		{"tmux without a terminal", "fix.login/soldier-1", true, false,
+			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+		{"tmux with a terminal", "fix.login/soldier-1", true, true, "attached fix.login/soldier-1"},
+		{"herdr without a terminal", "fix.login/soldier-1", false, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat", "fix.login/soldier-2", true, false, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; revive it with munsu restart fix.login/soldier-2"},
+		{"tmux with a terminal, dead seat", "fix.login/soldier-2", true, true, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; revive it with munsu restart fix.login/soldier-2"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			var attached string
+			r.a.host = func(string, string) (pane.Host, error) {
+				return termHost{goneHost{fakeHost{}, map[string]bool{"fix.login/soldier-1": true}, &attached}, c.needs}, nil
+			}
+			r.a.terminal = c.terminal
+			r.run("attach", c.target)
+			got := r.out.String() + r.err.String()
+			if attached != "" {
+				got += "attached " + attached
+			}
+			if !strings.Contains(got, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+		})
+	}
+}
+
+// TestQuietKeepsTerminal: the dashboard runs attach through quiet, which turns tty and prompt
+// off but must leave the terminal it was started on.
+func TestQuietKeepsTerminal(t *testing.T) {
+	r := newRig(t, true)
+	r.fixture(t)
+	var attached string
+	r.a.host = func(string, string) (pane.Host, error) {
+		return termHost{goneHost{fakeHost{}, map[string]bool{"fix.login/soldier-1": true}, &attached}, true}, nil
+	}
+	r.a.terminal = true
+	if err := r.a.quiet("attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
+		t.Fatalf("quiet attach: %v, attached %q", err, attached)
 	}
 }
 
@@ -120,8 +185,6 @@ func TestPickers(t *testing.T) {
 	}{
 		{"attach picks a seat", true, false, false, []string{"attach"}, "2\n", "attached fix.login/soldier-1"},
 		{"attach without a TTY", false, false, false, []string{"attach"}, "", "usage: munsu attach"},
-		{"attach a named seat without a TTY", false, false, false, []string{"attach", "fix.login/soldier-1"}, "", "munsu attach needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
-		{"attach a named seat on a TTY", true, false, false, []string{"attach", "fix.login/soldier-1"}, "", "attached fix.login/soldier-1"},
 		{"send picks the recipient of the text", true, false, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
 		{"send asks the body for a lone address", true, false, false, []string{"send", "fix.login/soldier-1"}, "hello\n", "to: fix.login/soldier-1\n\nhello"},
 		{"send asks again for an empty body", true, false, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
@@ -164,7 +227,7 @@ func TestPickers(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) {
 				return attachHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}}, &attached}, nil
 			}
-			r.a.prompt, r.a.terminal, r.a.accessible = c.tty, c.tty, true
+			r.a.prompt, r.a.accessible = c.tty, true
 			if c.in != "" {
 				r.a.in = iotest.OneByteReader(strings.NewReader(c.in))
 			}
