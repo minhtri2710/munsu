@@ -158,6 +158,9 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	s.Role = roleName
 	if s.Harness == "" {
+		if len(r.Harness) == 0 {
+			return fmt.Errorf("seat %s/%s: role %s has no harness in tasks/%s/layout.yaml; not respawned: set one there, or munsu stop %s", t.ID, name, roleName, t.ID, t.ID)
+		}
 		i, _ := strconv.Atoi(strings.TrimPrefix(strings.SplitN(name, ".", 2)[0], roleName+"-"))
 		s.Harness = r.Harness[(i-1)%len(r.Harness)]
 	}
