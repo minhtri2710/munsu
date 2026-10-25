@@ -20,7 +20,7 @@ const preview = 2 << 10
 // Send writes a message into the sender's outbox for the watcher to route (§6 Messages): a
 // from and a to line, a blank line, then the whole body. dryRun only explains the route.
 func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
-	id, seat, err := Resolve(e, to)
+	id, seat, err := ResolveSend(e, to)
 	if err != nil {
 		return "", err
 	}
@@ -44,6 +44,11 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	}
 	if !ok {
 		return why, fmt.Errorf("%s; see the reports_to edges with munsu layout show %s (a role that sets none reports to lead)", why, t.Layout.Name)
+	}
+	if seat != "lead" {
+		if err := t.NotSpawned(seat); err != nil {
+			return "", err
+		}
 	}
 	if dryRun {
 		return why, nil
@@ -227,6 +232,19 @@ func (e *AmbiguousError) Error() string {
 // Resolve turns <id>/<seat> or a bare seat into a task and seat (§3). In a seat a bare name
 // is its own task's; from the lead it must be unique among live tasks.
 func Resolve(e Env, addr string) (id, seat string, err error) {
+	return resolve(e, addr, func(t *Task, seat string) bool { return slices.Contains(t.seats(), seat) })
+}
+
+// ResolveSend is Resolve for send, where a bare name also means a seat with a seat.yaml, as a
+// reader of an ended round has.
+func ResolveSend(e Env, addr string) (id, seat string, err error) {
+	return resolve(e, addr, func(t *Task, seat string) bool {
+		_, err := os.Lstat(t.seatDir(seat, "seat.yaml"))
+		return err == nil || slices.Contains(t.seats(), seat)
+	})
+}
+
+func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string, err error) {
 	if id, seat, ok := strings.Cut(addr, "/"); ok {
 		return id, seat, checkID(id)
 	}
@@ -236,7 +254,7 @@ func Resolve(e Env, addr string) (id, seat string, err error) {
 	ts, err := List(e)
 	var hits []string
 	for _, t := range ts {
-		if slices.Contains(t.seats(), addr) {
+		if has(t, addr) {
 			hits = append(hits, t.ID+"/"+addr)
 		}
 	}

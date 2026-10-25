@@ -297,7 +297,7 @@ func (a *app) sendCmd() *cobra.Command {
 			lone := len(as) == 1
 			var amb *task.AmbiguousError
 			if lone {
-				_, _, err := task.Resolve(a.e, as[0])
+				_, _, err := task.ResolveSend(a.e, as[0])
 				lone = err == nil || errors.As(err, &amb)
 			}
 			var body []byte

@@ -2,13 +2,28 @@ package task
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
 )
+
+// endRound gives t1's open round an outcome, so its readers belong to an ended round.
+func endRound(f *fixture, tk *Task) {
+	r, ok := tk.CurrentRound()
+	if !ok {
+		f.t.Fatal("no open round")
+	}
+	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
+	if err := os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "%d %s PASS\n", r.N, r.Sha), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
 
 // TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
 // child of t1/soldier-1, so soldier-1 is its lead.
@@ -16,31 +31,65 @@ func TestSendRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
+		// setup runs once t1 has its round 1 open.
+		setup func(*fixture, *Task)
 	}{
-		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox"},
-		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox"},
-		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", ""},
-		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox"},
-		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", ""},
-		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox"},
-		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", ""},
-		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox"},
+		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", nil},
+		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
+		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
+		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
+		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
+		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"child lead to the child's unspawned writer", "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", nil},
+		{"lead to a retired seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
+			s, err := tk.seat("soldier-1")
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			s.Retired = true
+			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{"lead by bare name to a dynamic seat never spawned", "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
+			tk.Dynamic = map[string]int{"soldier-2": 1}
+			if err := tk.save(); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
+		{"lead to a reader of an ended round", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
+		{"lead by bare name to a reader of an ended round", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.mustStart("t1")
+			tk := f.mustStart("t1")
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")
 			child.Parent, child.Lead = "t1/soldier-1", ""
 			child.save()
+			if tc.setup != nil {
+				tc.setup(f, tk)
+			}
 			e := f.e
 			e.Task, e.Seat = tc.task, tc.seat
 			body := strings.Repeat("x", 3*maxBody)
 			_, err := Send(e, tc.to, []byte(body), true)
 			want(t, err, tc.err)
 			if tc.err != "" {
+				if tc.outbox == "" {
+					return
+				}
+				_, err := Send(e, tc.to, []byte(body), false)
+				want(t, err, tc.err)
+				if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
+					t.Fatalf("refused send wrote %d files", len(ents))
+				}
 				return
 			}
 			if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
@@ -54,7 +103,10 @@ func TestSendRoutes(t *testing.T) {
 				t.Fatalf("outbox %s holds %d files", tc.outbox, len(ents))
 			}
 			data, _ := os.ReadFile(filepath.Join(f.e.Home.Path("tasks", tc.outbox), ents[0].Name()))
-			id, seat, _ := Resolve(e, tc.to)
+			id, seat, qualified := strings.Cut(tc.to, "/")
+			if !qualified {
+				id, seat = "t1", tc.to
+			}
 			if want := "from: " + tc.from + "\nto: " + id + "/" + seat + "\n\n" + body; string(data) != want {
 				t.Fatalf("message head %q, %d bytes, want %d", data[:min(len(data), 80)], len(data), len(want))
 			}

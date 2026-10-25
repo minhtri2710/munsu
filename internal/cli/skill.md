@@ -104,6 +104,7 @@ nothing reaches the remote or your session unless you act.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
+  `send` refuses a seat the task has not spawned; `munsu ls <id>` lists its seats.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 

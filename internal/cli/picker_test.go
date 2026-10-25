@@ -122,6 +122,7 @@ func TestPickers(t *testing.T) {
 		{"send picks the recipient of the text", true, false, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
 		{"send asks the body for a lone address", true, false, false, []string{"send", "fix.login/soldier-1"}, "hello\n", "to: fix.login/soldier-1\n\nhello"},
 		{"send asks again for an empty body", true, false, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
+		{"send asks the body for a bare reader of an ended round", true, false, false, []string{"send", "reviewer-1.r1"}, "hello\n", "to: fix.login/reviewer-1.r1\n\nhello"},
 		{"send sends a typed - as the body", true, false, false, []string{"send", "fix.login/soldier-1"}, "-\n", "to: fix.login/soldier-1\n\n-"},
 		{"send to a lone address of no task asks nothing", true, false, false, []string{"send", "fix.nope/soldier-1"}, "", "no task fix.nope"},
 		{"send dry-run of a lone address asks nothing", true, false, false, []string{"send", "fix.login/soldier-1", "--dry-run"}, "", "route to fix.login/soldier-1:"},
@@ -147,6 +148,13 @@ func TestPickers(t *testing.T) {
 		{"hold with --json never picks", true, false, false, []string{"hold", "--json"}, "2\n", "usage: munsu hold"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// huh reads options[-1] when accessible input ends, which would take down the
+			// binary and hide the rows after this one.
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("picker panicked, likely out of input %q: %v", c.in, p)
+				}
+			}()
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			var attached string
