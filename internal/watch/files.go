@@ -307,6 +307,9 @@ func (w *watcher) check(t *task.Task, from, to string) (box, string) {
 		}
 		return b, ""
 	}
+	if err := t.NotSpawned(seat); err != nil {
+		return box{}, err.Error()
+	}
 	return box{t, seat}, ""
 }
 

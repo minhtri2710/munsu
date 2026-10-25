@@ -1005,6 +1005,7 @@ const (
 	m3 = "33333333-3333-4333-8333-333333333333"
 	m4 = "44444444-4444-4444-8444-444444444444"
 	m5 = "55555555-5555-4555-8555-555555555555"
+	m6 = "66666666-6666-4666-8666-666666666666"
 )
 
 // TestRoute: the watcher links a message once its route checks. A forged sender, a reader
@@ -1026,8 +1027,12 @@ func TestRoute(t *testing.T) {
 	syscall.Mkfifo(filepath.Join(out, m5), 0o600)
 	os.MkdirAll(filepath.Join(out, "dir", "x"), 0o700)
 	os.WriteFile(filepath.Join(out, ".tmp-1"), nil, 0o600)
+	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
 	for range 3 {
 		f.w.files()
+	}
+	if _, err := os.Lstat(f.path("t1", "seats", "soldier-9")); err == nil {
+		t.Fatal("a message to an unspawned seat made its seat dir")
 	}
 	if n := f.inbox("t1", "soldier-1"); len(n) != 1 || !strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "hello") {
 		t.Fatalf("soldier inbox %v", n)
@@ -1036,10 +1041,10 @@ func TestRoute(t *testing.T) {
 		t.Fatalf("lead inbox %v", n)
 	}
 	ents, _ := os.ReadDir(out)
-	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 6 {
+	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 7 {
 		t.Fatalf("outbox %v logs %v", ents, f.logs)
 	}
-	for i, want := range []string{"does not name the outbox's owner", "not a regular file", "only lead reaches it", "decide_t1_1 refused: its name is not a uuid", "dir refused", "holds another file"} {
+	for i, want := range []string{"does not name the outbox's owner", "not a regular file", "only lead reaches it", "decide_t1_1 refused: its name is not a uuid", "dir refused", "holds another file", "t1/soldier-9 is not a spawned seat"} {
 		if !strings.Contains(strings.Join(f.logs, "\n"), want) {
 			t.Fatalf("log %d: %v", i, f.logs)
 		}
@@ -1295,12 +1300,16 @@ func TestChildRoute(t *testing.T) {
 	out := f.path("boss", "seats", "captain-1", "rw", "outbox")
 	os.WriteFile(filepath.Join(out, m1), []byte("from: boss/captain-1\nto: kid/reviewer-1.r1\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(out, m2), []byte("from: boss/captain-1\nto: other/soldier-1\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(out, m3), []byte("from: boss/captain-1\nto: kid/soldier-9\n\nx"), 0o600)
 	f.w.files()
+	if _, err := os.Lstat(f.path("kid", "seats", "soldier-9")); err == nil {
+		t.Fatal("a message to an unspawned child seat made its seat dir")
+	}
 	if len(f.inbox("kid", "soldier-1")) != 1 || len(f.inbox("boss", "captain-1")) != 1 || len(f.inbox("other", "soldier-1")) != 0 {
 		t.Fatalf("kid %v boss %v other %v", f.inbox("kid", "soldier-1"), f.inbox("boss", "captain-1"), f.inbox("other", "soldier-1"))
 	}
 	logs := strings.Join(f.logs, "\n")
-	if !strings.Contains(logs, "reaches only that child's writers") || !strings.Contains(logs, "captain-1 does not lead task other") {
+	if !strings.Contains(logs, "reaches only that child's writers") || !strings.Contains(logs, "captain-1 does not lead task other") || !strings.Contains(logs, "kid/soldier-9 is not a spawned seat") {
 		t.Fatalf("logs %v", f.logs)
 	}
 }
@@ -1502,6 +1511,30 @@ func TestRoundEnds(t *testing.T) {
 			t.Fatalf("%s: round %q lead %v soldier %v", tc.out, r, f.inbox("t1", "lead"), f.inbox("t1", "soldier-1"))
 		}
 	}
+}
+
+// TestEndedReaderMail: a reader of an ended round has a seat, so mail to it is linked, and
+// its pane is gone, so the lead hears at once (§6 Re-ring ladder).
+func TestEndedReaderMail(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	f.handIn("t1")
+	f.w.files()
+	f.vote("t1", "reviewer-1.r1", "PASS")
+	f.vote("t1", "reviewer-2.r1", "PASS")
+	f.w.files()
+	if _, err := task.Send(f.e, "t1/reviewer-1.r1", []byte("x"), false); err != nil {
+		t.Fatal(err)
+	}
+	f.w.files()
+	if n := f.inbox("t1", "reviewer-1.r1"); len(n) != 1 {
+		t.Fatalf("reader inbox %v", n)
+	}
+	lead := f.inbox("t1", "lead")
+	if len(lead) != 2 {
+		t.Fatalf("lead inbox %v", lead)
+	}
+	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: its pane is gone."}, nil)
 }
 
 // TestGC: the 30s pass runs git gc --auto in the primary.

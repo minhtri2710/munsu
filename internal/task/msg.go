@@ -45,6 +45,11 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	if !ok {
 		return why, fmt.Errorf("%s; see the reports_to edges with munsu layout show %s (a role that sets none reports to lead)", why, t.Layout.Name)
 	}
+	if seat != "lead" {
+		if err := t.NotSpawned(seat); err != nil {
+			return "", err
+		}
+	}
 	if dryRun {
 		return why, nil
 	}

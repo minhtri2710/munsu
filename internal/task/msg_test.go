@@ -16,15 +16,20 @@ func TestSendRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
+		// ghost is a seat dir a refused send must not create.
+		ghost string
 	}{
-		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox"},
-		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox"},
-		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", ""},
-		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox"},
-		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", ""},
-		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox"},
-		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", ""},
-		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox"},
+		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", ""},
+		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", ""},
+		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", ""},
+		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", ""},
+		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", ""},
+		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", ""},
+		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", ""},
+		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", ""},
+		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", "t1/seats/soldier-9"},
+		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", "t1/seats/reviewer-1.r2"},
+		{"child lead to the child's unspawned writer", "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", "t2/seats/soldier-9"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -41,6 +46,17 @@ func TestSendRoutes(t *testing.T) {
 			_, err := Send(e, tc.to, []byte(body), true)
 			want(t, err, tc.err)
 			if tc.err != "" {
+				if tc.ghost == "" {
+					return
+				}
+				_, err := Send(e, tc.to, []byte(body), false)
+				want(t, err, tc.err)
+				if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
+					t.Fatalf("refused send wrote %d files", len(ents))
+				}
+				if _, err := os.Lstat(f.e.Home.Path("tasks", tc.ghost)); err == nil {
+					t.Fatalf("refused send made %s", tc.ghost)
+				}
 				return
 			}
 			if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
