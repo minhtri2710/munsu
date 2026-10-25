@@ -218,7 +218,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	for _, n := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(t.Plugins), active...)))) {
 		pv := dashboard.Plugin{Name: n, State: "not in config"}
 		for _, st := range statuses {
-			if st.Name == n && (st.Project == "" || st.Project == t.Project) {
+			if st.Name == n && st.State != "installed" && st.State != "broken" && (st.Project == "" || st.Project == t.Project) {
 				pv.State, pv.Cause = st.State, st.Cause
 			}
 		}

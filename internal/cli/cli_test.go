@@ -612,6 +612,28 @@ func TestStartConcludedCouncil(t *testing.T) {
 	}
 }
 
+// TestStartEmptyBrief: a brief that was passed but is empty is called empty, whether it came
+// from -m or from --brief, and no brief at all still asks for one.
+func TestStartEmptyBrief(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"empty -m", []string{"-m", ""}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
+		{"empty brief file", []string{"--brief", "/dev/null"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
+		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...); code != 1 || !strings.Contains(r.err.String(), tc.want) {
+				t.Errorf("exit %d, want 1 with %q: %s%s", code, tc.want, r.out.String(), r.err.String())
+			}
+		})
+	}
+}
+
 func TestUnconfinedIsHomeWide(t *testing.T) {
 	for _, args := range [][]string{{"ls", "fix.login/reviewer-1.r1"}, {"ls", "other"}} {
 		r := newRig(t, false)

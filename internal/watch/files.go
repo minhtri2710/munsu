@@ -481,6 +481,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		return
 	}
 	refusal, retry := "", false
+	var failed []plugin.Result
 	if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
 		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
 	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
@@ -495,10 +496,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %s", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
 			retry = retry || r.Retry
+			if r.Failed != nil && r.Retry {
+				failed = append(failed, r)
+			}
 		}
 	}
 	if refusal == "" && retry {
 		w.retry(t, s, req)
+		for _, r := range failed {
+			w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, endsOf(plugin.Strip(r.Failed.Error()), 150, 250), w.backs[req].next.UTC().Format(time.RFC3339)))
+		}
 		return
 	}
 	delete(w.backs, req)
@@ -518,6 +525,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.record(p, handin{h, "ok"})
 		}
 	})
+}
+
+// endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
+// exit status it opens with and the end of the stderr it closes with.
+func endsOf(s string, head, tail int) string {
+	r := []rune(s)
+	if len(r) <= head+tail {
+		return s
+	}
+	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
 }
 
 // retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
@@ -664,7 +681,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
 	case !slices.Contains(r.CanManage, m.Verb):
-		why = fmt.Sprintf("role %s may not manage %s", role, m.Verb)
+		why = fmt.Sprintf("role %s may not manage %s on task %s", role, m.Verb, id)
 	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
 		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):

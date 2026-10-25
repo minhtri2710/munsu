@@ -145,7 +145,7 @@ func TestCheck(t *testing.T) {
 		{"layout prompt in the layouts dir", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "prompt: reviewer.md", "prompt: mine.md", 1),
 			"layouts/mine.md": "mine", "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"errors": [],`},
 		{"layout harness unknown", map[string]string{"layouts/mine.yaml": strings.ReplaceAll(layout, "harness: fake", "harness: nope")}, 1, `unknown harness \"nope\"`},
-		{"harness file does not parse", map[string]string{"harnesses/fake.yaml": fake + "colour: red\n"}, 1, "field colour not found"},
+		{"harness file does not parse", map[string]string{"harnesses/fake.yaml": fake + "colour: red\n"}, 1, `$HOME/.munsu/harnesses/fake.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/harnesses/fake.yaml:   line 5: field colour not found`},
 		{"harness without a live pass", map[string]string{"harnesses/fake.yaml": fake}, 0, "harness fake has no live pass; run munsu harness verify fake"},
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},
 		{"prompts file missing", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n"}, 1,

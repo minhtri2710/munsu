@@ -601,6 +601,32 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	}
 }
 
+// TestListInstalled: a dir under plugins/ with a plugin.yaml that config.yaml does not name
+// lists as installed, or as broken with the error that stops its manifest or exec; a name the
+// config has, a built-in name, a dir with no manifest and a plain file list nothing more.
+func TestListInstalled(t *testing.T) {
+	e := newEnv(t)
+	e.install("cfg")
+	e.enable("cfg", "")
+	e.install("idle")
+	e.install("sub")
+	e.install("noexec")
+	os.Remove(e.file("noexec", "run"))
+	e.install("notify")
+	os.MkdirAll(e.h.Path("plugins", "empty"), 0o700)
+	os.WriteFile(e.h.Path("plugins", "afile"), nil, 0o600)
+	got := e.p.List()
+	if len(got) != 4 || got[0] != (Status{Name: "cfg", State: "enabled"}) || got[1] != (Status{Name: "idle", State: "installed"}) ||
+		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
+		got[3] != (Status{Name: "sub", State: "installed"}) {
+		t.Fatalf("list %+v", got)
+	}
+	e.enable("idle", "p")
+	if got := e.p.List(); len(got) != 4 || got[1] != (Status{Name: "idle", Project: "p", State: "enabled"}) {
+		t.Fatalf("list after enable %+v", got)
+	}
+}
+
 func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	e := newEnv(t)
 	seatBin := e.h.Path("tasks", "x", "seats", "s", "rw")

@@ -361,9 +361,12 @@ func TestLsWatcher(t *testing.T) {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {
-					var s struct{ Watcher string }
-					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state {
-						t.Errorf("watcher %q (%v), want %q", s.Watcher, err, tc.state)
+					var s struct {
+						Watcher     string
+						WatcherNext string `json:"watcher_next"`
+					}
+					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherNext != tc.step {
+						t.Errorf("watcher %q next %q (%v), want %q next %q", s.Watcher, s.WatcherNext, err, tc.state, tc.step)
 					}
 				}
 				if r.ensured != 0 {

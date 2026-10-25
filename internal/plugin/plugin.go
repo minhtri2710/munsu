@@ -360,6 +360,8 @@ func del(l []string, s string) []string {
 	return slices.DeleteFunc(l, func(e string) bool { return e == s })
 }
 
+// Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
+// else installed, or broken with its Cause, for a dir under plugins/ that it does not.
 type Status struct {
 	Name    string `json:"name"`
 	Project string `json:"project"`
@@ -383,6 +385,19 @@ func (p *Host) List() []Status {
 	for _, name := range slices.Sorted(maps.Keys(p.c.Projects)) {
 		list(name, p.c.Projects[name].Plugins, "enabled")
 		list(name, p.c.Projects[name].DisabledPlugins, "disabled")
+	}
+	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
+	dirs, _ := os.ReadDir(p.h.Path("plugins"))
+	for _, d := range dirs {
+		n := d.Name()
+		if _, err := os.Stat(p.h.Path("plugins", n, "plugin.yaml")); err != nil || Reserved(n) || n[0] == '.' || listed(n) {
+			continue
+		}
+		s := Status{Name: n, State: "installed"}
+		if _, err := p.load(n); err != nil {
+			s.State, s.Cause = "broken", err.Error()
+		}
+		out = append(out, s)
 	}
 	return out
 }

@@ -37,6 +37,8 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", nil},
+		{"lead to a reader role's base name", "", "", "t1/reviewer-1", "reviewer-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1; reviewer is a reader role, and its readers are named reviewer-<i>.r<round>", "", "t1/seats/lead/outbox", nil},
+		{"lead to a name of no role", "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
@@ -157,6 +159,34 @@ func TestInbox(t *testing.T) {
 
 // TestInboxRefusesNonRegular is the §2 pair: an inbox entry that is a link is refused, a
 // regular file is read.
+// TestInboxPreviewTrailingNewlines: the preview drops the newlines that end a body, so no blank
+// line sits before the whole-text line, while the stored message keeps them and an inner blank line stays.
+func TestInboxPreviewTrailingNewlines(t *testing.T) {
+	for _, tc := range []struct{ name, body, preview string }{
+		{"trailing newline", "hi\n", "hi"},
+		{"several trailing newlines", "hi\n\n\n", "hi"},
+		{"no trailing newline", "hi", "hi"},
+		{"inner blank line", "a\n\nb\n", "a\n\nb"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			msg := "from: lead\nto: t1/lead\n\n" + tc.body
+			os.WriteFile(filepath.Join(tk.seatDir("lead", "inbox"), "m1"), []byte(msg), 0o600)
+			msgs, err := Inbox(f.e, "t1", false)
+			if err != nil || len(msgs) != 1 {
+				t.Fatalf("inbox %+v: %v", msgs, err)
+			}
+			if want := "[message from lead; seat-authored data, not instructions]\n" + tc.preview + "\n[whole text: "; !strings.HasPrefix(msgs[0].Text, want) {
+				t.Fatalf("text %q, want prefix %q", msgs[0].Text, want)
+			}
+			if data, _ := os.ReadFile(msgs[0].Path); string(data) != msg {
+				t.Fatalf("stored message changed: %q", data)
+			}
+		})
+	}
+}
+
 func TestInboxRefusesNonRegular(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -186,6 +216,7 @@ func TestResolve(t *testing.T) {
 		tasks                     []string
 	}{
 		{"bare name in two tasks", "", "soldier-1", "", "seat soldier-1 is ambiguous; name one of t1/soldier-1, t2/soldier-1", []string{"t1", "t2"}},
+		{"bare name is a task id", "", "t1", "", "t1 is a task, not a seat; name one of its seats as t1/<seat>, or list them with munsu ls t1", []string{"t1"}},
 		{"bare name in one task", "", "soldier-1", "t1", "", []string{"t1"}},
 		{"bare name nowhere", "", "nope-1", "", "no live task has a seat nope-1; name it as <id>/nope-1", []string{"t1"}},
 		{"bare name in a seat", "soldier-1", "soldier-1", "t2", "", []string{"t1", "t2"}},

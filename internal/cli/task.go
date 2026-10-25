@@ -83,6 +83,7 @@ func (a *app) startCmd() *cobra.Command {
 				}
 				o.Brief = string(b)
 			}
+			o.BriefGiven = file != "" || c.Flags().Changed("message")
 			if a.e.Seat != "" {
 				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project}
 				if o.DryRun {

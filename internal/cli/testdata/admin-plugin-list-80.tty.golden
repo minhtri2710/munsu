@@ -1,14 +1,20 @@
- munsu  plugin list   2 plugins                                                 
+ munsu  plugin list   4 plugins                                                 
 
 ╭─────────────────────────────────────╮
 │ PLUGIN  SCOPE         STATE         │
 ├─────────────────────────────────────┤
 │ p1      all projects  ✕ quarantined │
 │ p2      project app   · disabled    │
+│ p3      -             ✕ broken      │
+│ p4      -             · installed   │
 ╰─────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! p1: no pin                                                                 │
+│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not exist         │
+│ ! p4: installed, not enabled                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
 │ → fix p1, then run munsu plugin enable p1                                    │
+│ → fix p3, then run munsu plugin enable p3                                    │
+│ → munsu plugin enable p4                                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯

@@ -1069,6 +1069,8 @@ func TestStartWithoutBrief(t *testing.T) {
 	f := newFixture(t)
 	_, err := Start(f.e, StartOpts{ID: "t1", Project: "p"})
 	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
+	_, err = Start(f.e, StartOpts{ID: "t1", Project: "p", BriefGiven: true})
+	want(t, err, "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT")
 	f.mustStart("t1")
 	f.host.spawned, f.host.state["t1/soldier-1"] = nil, pane.Dead
 	if tk, err := Start(f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {

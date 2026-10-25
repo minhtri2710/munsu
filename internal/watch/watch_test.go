@@ -125,12 +125,13 @@ council: {mode: vote}
 `
 
 // fakeScript answers each hook with <hook>.out, or ok, appends every stdin to <hook>.all,
-// and copies the watcher's pid file as it was when the hook ran.
+// copies the watcher's pid file as it was when the hook ran, and runs <hook>.sh when there is one.
 const fakeScript = `#!/bin/sh
 d=$(dirname "$0")
 cp "$HOME/.munsu/watch.pid" "$d/$2.pid" 2>/dev/null
 cat >> "$d/$2.all"
 echo >> "$d/$2.all"
+[ -f "$d/$2.sh" ] && . "$d/$2.sh"
 cat "$d/$2.out" 2>/dev/null || echo '{"ok":true}'
 `
 
@@ -676,6 +677,63 @@ func TestDoneHooks(t *testing.T) {
 	})
 }
 
+// TestDoneHookFailureLog: each failed attempt of a done hook that retries is logged with its
+// plugin, seat, exit status, a bounded stderr tail and the time of the next try; the retry
+// timing is the same as for a hook that asks to retry.
+func TestDoneHookFailureLog(t *testing.T) {
+	for _, tc := range []struct {
+		name, script string
+		want, not    []string
+	}{
+		{"exit status and stderr", "echo boom >&2\nexit 9\n", []string{"plugin forge done: exit status 9: boom", "t1/soldier-1"}, nil},
+		{"stderr is bounded", "head -c 5000 /dev/zero | tr '\\0' 'x' >&2\nprintf '\\033[31mred' >&2\nexit 9\n", []string{"exit status 9", "xxxxred"}, []string{"\x1b", strings.Repeat("x", 600)}},
+		{"a hook that asks to retry fails nothing", "echo '{\"retry\":true}' > \"$d/done.out\"\n", nil, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.plugin("forge", "done", nil)
+			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(tc.script), 0o600)
+			f.start("t1", "")
+			f.handIn("t1")
+			var delays []time.Duration
+			for range 2 {
+				f.w.files()
+				for _, b := range f.w.backs {
+					delays = append(delays, b.delay)
+					f.clock = b.next
+				}
+			}
+			if !slices.Equal(delays, []time.Duration{30 * time.Second, time.Minute}) {
+				t.Fatalf("delays %v", delays)
+			}
+			if len(tc.want) == 0 {
+				if len(f.logs) != 0 {
+					t.Fatalf("logs %q", f.logs)
+				}
+				return
+			}
+			if len(f.logs) != 2 {
+				t.Fatalf("logs %q, want one per failed attempt", f.logs)
+			}
+			for _, l := range f.logs {
+				if !strings.Contains(l, "next try at ") || len(l) > 700 {
+					t.Fatalf("log %q", l)
+				}
+				for _, w := range tc.want {
+					if !strings.Contains(l, w) {
+						t.Fatalf("log %q lacks %q", l, w)
+					}
+				}
+				for _, n := range tc.not {
+					if strings.Contains(l, n) {
+						t.Fatalf("log %q holds %q", l, n)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestRecoverStopApply: a stop apply with no terminal result is re-delivered after a
 // restart, and recovery never replays tick.
 func TestRecoverStopApply(t *testing.T) {
@@ -735,10 +793,10 @@ func TestRequestRefusals(t *testing.T) {
 		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
 		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
-		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop", false, nil, ""},
+		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
-		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge", false, nil, ""},
+		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
 		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
 		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
 		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},

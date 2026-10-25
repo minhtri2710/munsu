@@ -742,13 +742,21 @@ func (a *app) pluginTable(l []plugin.Status) string {
 	var notes, steps []string
 	for _, s := range l {
 		n := plugin.Strip(s.Name)
-		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled")}[s.State]
-		if state == "" {
+		state := map[string]string{"enabled": ui.Mark(ui.OK, "enabled"), "disabled": ui.Mark(ui.Unset, "disabled"), "installed": ui.Mark(ui.Unset, "installed")}[s.State]
+		scope := map[bool]string{true: "all projects", false: "project " + plugin.Strip(s.Project)}[s.Project == ""]
+		if s.State == "installed" || s.State == "broken" {
+			scope = "-"
+		}
+		switch {
+		case s.State == "installed":
+			notes = append(notes, n+": installed, not enabled")
+			steps = append(steps, "munsu plugin enable "+n)
+		case state == "":
 			state = ui.Mark(ui.Failed, plugin.Strip(s.State))
 			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}
-		rows = append(rows, []string{ui.Bold(n), map[bool]string{true: "all projects", false: "project " + plugin.Strip(s.Project)}[s.Project == ""], state})
+		rows = append(rows, []string{ui.Bold(n), scope, state})
 	}
 	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SCOPE", "STATE"}, rows), r.Footer(notes, steps)}, "\n")
 }

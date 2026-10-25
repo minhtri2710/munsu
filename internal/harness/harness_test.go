@@ -182,16 +182,16 @@ func TestLoad(t *testing.T) {
 		name, file, body, want string
 	}{
 		{"valid file", "fake", base + "attention: {trust_gate: [x]}\n", ""},
-		{"unknown key", "fake", base + "colour: red\n", "field colour not found"},
+		{"unknown key", "fake", base + "colour: red\n", "fake.yaml: yaml: unmarshal errors:\n  line 4: field colour not found"},
 		{"attention code in the set", "fake", base + "attention: {mcp_gate: [x]}\n", ""},
 		{"attention code outside the set", "fake", base + "attention: {cost_gate: [x]}\n", `unknown attention code "cost_gate"`},
 		{"name matches file", "fake", base, ""},
-		{"name differs from file", "other", base, `file names "fake"`},
+		{"name differs from file", "other", base, `other.yaml: file names "fake"`},
 		{"name with a path, file on disk", "sub/fake", "name: sub/fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness "sub/fake"`},
 		{"dot-prefixed name, file on disk", ".fake", "name: .fake\nversion_cmd: [fake]\ncommand: [fake]\n", `unknown harness ".fake"`},
 		{"inner dot in name, file on disk", "fa.ke", "name: fa.ke\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command and version_cmd present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
-		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "command and version_cmd are required"},
+		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "fake.yaml: command and version_cmd are required"},
 		{"version_cmd missing", "fake", "name: fake\ncommand: [fake]\n", "command and version_cmd are required"},
 	}
 	for _, tt := range tests {

@@ -26,7 +26,8 @@ nothing reaches the remote or your session unless you act.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
    starts it until `munsu harness verify <name> --project P` passes, which needs the
-   project's fence opt-in first. Plugin keys, such as notify's under
+   project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
+   `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
    `munsu check` before it writes.
    ```sh
@@ -34,13 +35,16 @@ nothing reaches the remote or your session unless you act.
    ```
 2. **Start the task** from your own pane. The layout picks the seats: `munsu layout list`
    shows them, `munsu layout show <name>` shows one with its file shape. `solo` is one writer
-   and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
+   and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers,
+   but it sets no `reports_to`, so the sergeant and each soldier reach only you and cannot message one
+   another; for that, copy it with `munsu layout new` and set `reports_to: sergeant` on `soldier`.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
    built-in layout sets none. To pin a role, set `harness:` on it in a copy of the layout, or
    set the role's in `config.yaml` with `munsu config edit`.
-   Run with `--dry-run` first when unsure; it validates and starts nothing.
+   A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
+   Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
    wait by default: it blocks until the task's first message lands, then prints and acks it,
    and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
@@ -116,6 +120,19 @@ nothing reaches the remote or your session unless you act.
   `send` refuses a seat the task has not spawned; `munsu ls <id>` lists its seats.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
+
+## What a seat can run
+
+A seat's brief names its commands; knowing them tells you what it can and cannot do.
+- `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
+- `munsu send lead TEXT` or `munsu send <seat> TEXT` sends; the layout's `reports_to` edges decide the route.
+- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A reader ends with
+  `munsu done PASS|FAIL|BLOCKED -m REASONS`. A seat whose role has access `none` cannot run `done`
+  and reports with `send`.
+- `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
+- `munsu hold` and `munsu release` refuse in a seat. `munsu start`, `spawn`, `review`, `restart` and
+  `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
+  `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox.
 
 ## Many tasks at once
 
