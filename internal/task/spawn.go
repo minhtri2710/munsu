@@ -209,9 +209,13 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	ctx, proj, active := context.Background(), e.Config.Projects[t.Project], e.Plugins.Active(t.Project)
+	sockets := []string{s.Tmp, filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()))}
+	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
+		sockets = append(sockets, filepath.Dir(p))
+	}
 	ic := plugin.IsolationContext{Task: t.ID, Seat: name, Primary: proj.Path, Home: e.Home.Root, Env: env,
 		WriteRoots: []string{t.seatDir(name, "rw"), t.seatDir(name, "cfg"), s.Tmp, sp.Cwd},
-		SocketDirs: []string{s.Tmp, filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()))},
+		SocketDirs: sockets,
 		WatchProbe: e.Home.Path("watch.probe"), Level: t.level(e, roleName)}
 	for _, k := range proj.CacheEnv {
 		ic.WriteRoots = append(ic.WriteRoots, env[k])
@@ -448,6 +452,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	}
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
+	env["HERDR_SOCKET_PATH"] = filepath.Join(s.Tmp, "herdr.sock")
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
 	if t.Layout.Roles[s.Role].Access == "write" {
 		n, m := t.Identity(name)

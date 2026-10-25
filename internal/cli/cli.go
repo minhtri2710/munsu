@@ -99,6 +99,8 @@ func (a *app) root() *cobra.Command {
 	return root
 }
 
+var errSeatHost = errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead")
+
 // open builds the env and filters PATH before any host, ps or git lookup (§8).
 func (a *app) open() error {
 	h, err := store.Open()
@@ -114,8 +116,13 @@ func (a *app) open() error {
 	case err != nil:
 		return fmt.Errorf("%w; make it a readable file, then run munsu check", err)
 	}
-	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) { return a.host(name, h.Root) },
-		Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+	a.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+	a.e.Host = func(name string) (pane.Host, error) {
+		if a.e.Seat != "" {
+			return nil, errSeatHost
+		}
+		return a.host(name, h.Root)
+	}
 	return os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots()))
 }
 

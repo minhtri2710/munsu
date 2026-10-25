@@ -1,13 +1,20 @@
 package e2e
 
 import (
+	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"go.yaml.in/yaml/v3"
 )
 
 // TestHerdrLive is the §8 herdr live check, on a private herdr server: a pane's label
@@ -111,5 +118,52 @@ func TestHerdrLive(t *testing.T) {
 	r.herdr(&ps, "pane", "list", "--workspace", decoy.RootPane.WorkspaceID)
 	if len(ps.Panes) != 1 || ps.Panes[0].Label != nil || strings.HasPrefix(pa, decoy.RootPane.WorkspaceID+":") {
 		t.Fatalf("the unrecorded munsu workspace %s was used: %+v, seat pane %s", decoy.RootPane.WorkspaceID, ps.Panes, pa)
+	}
+}
+
+// TestSeatHerdrIsolated: a seat's own herdr call goes to <seat tmp>/herdr.sock and never to the
+// lead's server, which sits at the seat HOME's default socket. The seat's workspace list names
+// none of the private server's workspaces, and a server the call left under the seat's tmp is
+// reported and killed.
+func TestSeatHerdrIsolated(t *testing.T) {
+	present(t, "herdr")
+	r := newRig(t, "herdr")
+	r.must("start", "sock1", "-m", `soldier: herdr workspace list > "$FAKE_DIR/herdr.out" 2>&1; echo rc=$? > "$FAKE_DIR/herdr.rc"`)
+	type workspace struct {
+		ID string `json:"workspace_id"`
+	}
+	type workspaces struct{ Workspaces []workspace }
+	var before, after workspaces
+	r.herdr(&before, "workspace", "list")
+	rc := r.fake("sock1", "soldier-1", "herdr.rc")
+	r.waitFor("the seat's herdr call", 2*time.Minute, func() bool { return read(rc) != "" })
+	r.herdr(&after, "workspace", "list")
+	if len(before.Workspaces) == 0 || !slices.Equal(before.Workspaces, after.Workspaces) {
+		t.Fatalf("the private server's workspaces were %+v and are now %+v", before.Workspaces, after.Workspaces)
+	}
+	var res struct{ Result workspaces }
+	out := read(r.fake("sock1", "soldier-1", "herdr.out"))
+	if json.Unmarshal([]byte(out), &res) == nil {
+		for _, w := range res.Result.Workspaces {
+			if slices.Contains(before.Workspaces, w) {
+				t.Errorf("the seat's herdr reached the private server (%s): %s", strings.TrimSpace(read(rc)), out)
+			}
+		}
+	}
+	var seat struct {
+		Tmp string `yaml:"tmp"`
+	}
+	if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", "sock1", "seats", "soldier-1", "seat.yaml"))), &seat); err != nil || seat.Tmp == "" {
+		t.Fatalf("seat.yaml tmp %q: %v", seat.Tmp, err)
+	}
+	sock := filepath.Join(seat.Tmp, "herdr.sock")
+	if _, err := os.Lstat(sock); err == nil {
+		pids, _ := exec.Command("lsof", "-t", "--", sock).Output()
+		for _, f := range strings.Fields(string(pids)) {
+			if pid, err := strconv.Atoi(f); err == nil {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		t.Errorf("the seat's herdr call left a server socket %s (held by pids %q); herdr output %q", sock, strings.Fields(string(pids)), out)
 	}
 }

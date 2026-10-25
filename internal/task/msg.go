@@ -164,7 +164,12 @@ func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure f
 	}
 }
 
-// readInbox returns every message it acked, even with an error, so a caller shows what it acked.
+// beforeClaim lets tests ack a message between its read and its claim.
+var beforeClaim = func() {}
+
+// readInbox claims each unacked message with an exclusive ack after reading it, so a concurrent
+// reader that lost the claim skips it (--all lists it acked). It returns every message it
+// claimed, even with an error, so a caller shows what it acked.
 func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
@@ -190,7 +195,14 @@ func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
 				if err := os.MkdirAll(b.ack, 0o700); err != nil {
 					return msgs, err
 				}
-				if err := store.WriteFile(filepath.Join(b.ack, d.Name()), nil, 0o600); err != nil {
+				beforeClaim()
+				err := store.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
+				if errors.Is(err, fs.ErrExist) {
+					if !all {
+						continue
+					}
+					m.Acked = true
+				} else if err != nil {
 					return msgs, err
 				}
 			}
