@@ -368,16 +368,27 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
 		}
-		if v, verr := store.ReadNoFollow(w.seatPath(t, s, "verdict"), 1<<10); h.Result == "late" && !errors.Is(verr, fs.ErrNotExist) {
-			what := strings.TrimSpace("verdict " + h.Verdict)
-			text := fmt.Sprintf("your later %s for round %d was ignored; a reader's first verdict is final", what, roundOf(s))
-			if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
-				text = fmt.Sprintf("your %s for round %d was ignored: you were recorded absent (%s)", what, roundOf(s), strings.TrimSpace(why))
-			}
-			w.notice(box{t, s}, key("late", t.ID, s, req), text)
+		if h.Result == "late" {
+			w.lateNotice(t, s, req, h.Verdict)
 		}
 		w.record(p, h)
 	}
+}
+
+// lateNotice tells a reader that its second verdict was ignored, while its round is still open:
+// a chair is concluded, and a reader of an ended round is gone, by the time another could land.
+func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
+	rd, open := t.CurrentRound()
+	v, err := store.ReadNoFollow(w.seatPath(t, s, "verdict"), 1<<10)
+	if !open || roundOf(s) != rd.N || err != nil {
+		return
+	}
+	what := strings.TrimSpace("verdict " + verdict)
+	text := fmt.Sprintf("your later %s for round %d was ignored; a reader's first verdict is final", what, rd.N)
+	if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+		text = fmt.Sprintf("your %s for round %d was ignored: you were recorded absent (%s)", what, rd.N, strings.TrimSpace(why))
+	}
+	w.notice(box{t, s}, key("late", t.ID, s, req), text)
 }
 
 // record writes a consumed file whole, p in a seat dir's handin/ or req/; a seat-planted dir

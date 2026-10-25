@@ -617,27 +617,45 @@ func TestStartConcludedCouncil(t *testing.T) {
 // TestStartEmptyBrief: a brief that was passed but is empty is called empty, whether it came
 // from -m or from --brief, and no brief at all still asks for one.
 func TestStartEmptyBrief(t *testing.T) {
+	const empty = "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"
 	for _, tc := range []struct {
 		name string
 		args []string
-		want string
-		not  string
+		want string // the refusal, or "" when the start validates
 	}{
-		{"empty -m", []string{"-m", ""}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT", ""},
-		{"empty brief file", []string{"--brief", "/dev/null"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT", ""},
-		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT", ""},
-		{"-m text", []string{"-m", "x"}, "", "the brief for task new1"},
+		{"empty -m", []string{"-m", ""}, empty},
+		{"empty brief file", []string{"--brief", "/dev/null"}, empty},
+		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
+		{"-m text", []string{"-m", "x", "--dry-run"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
-			r.fixture(t)
+			startable(t, r)
 			code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...)
 			got := r.out.String() + r.err.String()
-			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.not != "" && strings.Contains(got, tc.not) {
-				t.Errorf("exit %d, want %q and not %q: %s", code, tc.want, tc.not, got)
+			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.want == "" && (code != 0 || !strings.Contains(got, `"state": "valid"`)) {
+				t.Errorf("exit %d, want %q: %s", code, tc.want, got)
 			}
 		})
 	}
+}
+
+// startable writes a config whose project app is a clean git repo and whose roles run a verified
+// fake harness, so a dry-run start of a new task validates.
+func startable(t *testing.T, r *rig) {
+	t.Helper()
+	repo := t.TempDir()
+	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=h", "-c", "user.email=h@x", "commit", "-q", "--allow-empty", "-m", "init"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo}, a...)...).CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	root := filepath.Join(r.home, ".munsu")
+	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
+		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
+		Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
 }
 
 func TestUnconfinedIsHomeWide(t *testing.T) {

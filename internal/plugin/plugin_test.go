@@ -391,12 +391,12 @@ func TestEnableClearsQuarantine(t *testing.T) {
 		t.Fatalf("malformed output: %+v", rs)
 	}
 	e.out("a", `{"ok":true}`)
-	before, _ := os.ReadFile(e.h.Path("config.yaml"))
-	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK {
-		t.Fatal("quarantine cleared without enable")
+	os.Remove(e.h.Path("config.yaml"))
+	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK || !strings.Contains(rs[0].Refuse, "malformed output") {
+		t.Fatalf("quarantine cleared without enable: %+v", rs)
 	}
-	if after, _ := os.ReadFile(e.h.Path("config.yaml")); !bytes.Equal(before, after) {
-		t.Fatalf("a call refused by an existing quarantine rewrote config.yaml: %q -> %q", before, after)
+	if _, err := os.Stat(e.h.Path("config.yaml")); err == nil {
+		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
 	}
 	if st := e.p.List(); st[0].State != "quarantined" || !strings.Contains(st[0].Cause, "malformed output") {
 		t.Fatalf("list %+v", st)

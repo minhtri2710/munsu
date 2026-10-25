@@ -328,7 +328,8 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
   between the watcher's consume and its record, is recorded `late` and tells its seat "your later
   verdict <V> for round N was ignored; a reader's first verdict is final", or, for a seat
   recorded absent, "your verdict <V> for round N was ignored: you were recorded absent
-  (<reason>)". Once the round has ended the seat is not posted to (words: §12, the trial 5
+  (<reason>)". Only a seat whose round is still open is told: a reader of an ended round and a
+  chair, whose round ended before it spawned, are not posted to (words: §12, the trial 5
   council record).
 - N is the number of readers, P the PASS count and F the FAIL count.
 - A reader is absent if it said BLOCKED, exited without a verdict, hit `attention_required`,
@@ -1332,7 +1333,7 @@ enabled list. A plugin on both lists runs once, at its global position.
   the Human clears it with `plugin enable`.
 - A view whose pin carries a quarantine reads `config.yaml` once before it refuses, and judges
   the pin there: a `plugin enable` that cleared it after the view was read lets the call run.
-  A file that does not load keeps the view's pin.
+  A file that is missing or does not load keeps the view's pin, and the refusal writes nothing.
 - A quarantine is written only while the pin in `config.yaml` is still the one the check
   judged, so a view older than the file never quarantines a plugin the Human has since
   enabled. A lost compare writes nothing and fails that call alone: `done` retries, a
