@@ -2301,7 +2301,11 @@ func TestRunIdle(t *testing.T) {
 
 // TestRunIdleHook: the exiting watcher waits for its notice hooks; with none it returns at once.
 // A task that appears while it waits keeps it up: it neither unlocks nor starts a successor.
+// The hook holds on two FIFOs the test keeps open for reading and writing, so neither side's
+// open, close or write can block, die of SIGPIPE or see EOF; the test releases the hook once Run
+// is parked in WaitGroup.Wait. The only deadline is generous, for a failing run.
 func TestRunIdleHook(t *testing.T) {
+	const generous = time.Minute
 	for _, tc := range []struct {
 		row          string
 		hook, appear bool
@@ -2317,15 +2321,23 @@ func TestRunIdleHook(t *testing.T) {
 			f.start("t1", "")
 			f.host.screen["t1/soldier-1"] = []string{"bye"}
 			dir := t.TempDir()
-			start, release := filepath.Join(dir, "start"), filepath.Join(dir, "release")
-			for _, p := range []string{start, release} {
-				if err := syscall.Mkfifo(p, 0o600); err != nil {
-					t.Fatal(err)
-				}
-			}
+			var started, release *os.File
 			if tc.hook {
+				fifo := func(name string) *os.File {
+					p := filepath.Join(dir, name)
+					if err := syscall.Mkfifo(p, 0o600); err != nil {
+						t.Fatal(err)
+					}
+					file, err := os.OpenFile(p, os.O_RDWR, 0)
+					if err != nil {
+						t.Fatal(err)
+					}
+					t.Cleanup(func() { file.Close() })
+					return file
+				}
+				started, release = fifo("start"), fifo("release")
 				pdir := f.plugin("pager", "notice", nil)
-				script := "#!/bin/sh\ncat >/dev/null\necho > " + start + "\ncat " + release + " >/dev/null\ntouch " + filepath.Join(dir, "ended") + "\necho '{\"ok\":true}'\n"
+				script := "#!/bin/sh\ncat >/dev/null\necho > " + started.Name() + "\nread line < " + release.Name() + "\ntouch " + filepath.Join(dir, "ended") + "\necho '{\"ok\":true}'\n"
 				os.WriteFile(filepath.Join(pdir, "run"), []byte(script), 0o700)
 				if err := f.e.Plugins.Enable("pager", ""); err != nil {
 					t.Fatal(err)
@@ -2349,50 +2361,55 @@ func TestRunIdleHook(t *testing.T) {
 					runtime.Goexit()
 				}
 			}
-			done, returned := make(chan error, 1), false
+			var ran bool
+			var err error
+			finished := make(chan struct{})
 			go func() {
-				defer close(done)
-				_, err := Run(f.e, false)
-				returned = true
-				done <- err
+				defer close(finished)
+				ran, err = Run(f.e, false)
 			}()
+			t.Cleanup(func() {
+				if release != nil {
+					release.WriteString("\n")
+				}
+				<-finished
+			})
+			deadline := time.After(generous)
 			if tc.hook {
-				opened := make(chan error, 1)
+				hooked := make(chan struct{})
 				go func() {
-					s, err := os.Open(start)
-					if err == nil {
-						s.Close()
-					}
-					opened <- err
+					started.Read(make([]byte, 1))
+					close(hooked)
 				}()
 				select {
-				case err := <-opened:
-					if err != nil {
-						t.Fatal(err)
-					}
-				case <-time.After(10 * time.Second):
+				case <-hooked:
+				case <-finished:
+					t.Fatalf("Run returned %v with a notice hook in flight", err)
+				case <-deadline:
 					t.Fatal("no notice hook started")
 				}
-				select {
-				case err := <-done:
-					t.Fatalf("Run returned %v with a notice hook in flight", err)
-				case <-time.After(300 * time.Millisecond):
+				for !parkedInWait() {
+					select {
+					case <-finished:
+						t.Fatalf("Run returned %v with a notice hook in flight", err)
+					case <-deadline:
+						t.Fatal("Run never waited for the notice hook")
+					case <-time.After(time.Millisecond):
+					}
 				}
 				if tc.appear {
 					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
 				}
-				r, err := os.OpenFile(release, os.O_WRONLY, 0)
-				if err != nil {
+				if _, err := release.WriteString("\n"); err != nil {
 					t.Fatal(err)
 				}
-				r.Close()
 			}
 			select {
-			case err := <-done:
-				if err != nil || !returned {
-					t.Fatalf("Run returned %v, returned %v", err, returned)
+			case <-finished:
+				if !ran || err != nil {
+					t.Fatalf("Run returned %v, ran %v", err, ran)
 				}
-			case <-time.After(10 * time.Second):
+			case <-deadline:
 				t.Fatal("Run did not return")
 			}
 			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != tc.hook {
@@ -2403,6 +2420,17 @@ func TestRunIdleHook(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parkedInWait reports a goroutine inside Run blocked on a WaitGroup.
+func parkedInWait() bool {
+	buf := make([]byte, 1<<20)
+	for _, g := range strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		if strings.Contains(g, "sync.(*WaitGroup).Wait") && strings.Contains(g, "internal/watch.Run(") {
+			return true
+		}
+	}
+	return false
 }
 
 // TestRunIdleClears: a task that ends during a pass that saw it does not end the watcher at
