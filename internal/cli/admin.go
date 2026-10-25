@@ -689,6 +689,14 @@ func (a *app) pluginCmd() *cobra.Command {
 	toggle := func(use, short string, f func(p *plugin.Host, name, project string) error) *cobra.Command {
 		c := &cobra.Command{Use: use + " <name>", Short: short, Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			n := plugin.Strip(as[0])
+			var was string
+			if use == "enable" {
+				for _, st := range a.e.Plugins.List() {
+					if st.Name == as[0] && st.State == "quarantined" {
+						was = st.Cause
+					}
+				}
+			}
 			if err := f(a.e.Plugins, as[0], project); err != nil {
 				again := "munsu plugin " + use + " " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]
 				switch {
@@ -700,13 +708,21 @@ func (a *app) pluginCmd() *cobra.Command {
 				}
 				return err
 			}
-			a.emit(map[string]string{"plugin": as[0], "project": project, "state": use + "d"}, func(w io.Writer) {
+			res := map[string]string{"plugin": as[0], "project": project, "state": use + "d"}
+			if was != "" {
+				res["was_quarantined"] = was
+			}
+			a.emit(res, func(w io.Writer) {
 				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""])
 				if use == "disable" {
 					fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.Unset, "disabled"), ui.Bold(n), scope)
 					return
 				}
-				fmt.Fprintf(w, "%s plugin %s%s\n%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope, ui.Mark(ui.Info, "check it with munsu plugin doctor "+n))
+				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope)
+				if was != "" {
+					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(plugin.Strip(was))+"; unless the plugin is fixed first, the next tick quarantines it again"))
+				}
+				fmt.Fprintf(w, "%s\n", ui.Mark(ui.Info, "check it with munsu plugin doctor "+n))
 			})
 			return nil
 		}}

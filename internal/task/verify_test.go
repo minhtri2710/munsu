@@ -215,6 +215,7 @@ func TestVerify(t *testing.T) {
 			primary := filepath.Join(t.TempDir(), "no-primary")
 			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off", "chair": "off"}}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
+			noGroupKill(t)
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
@@ -300,6 +301,7 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	f.e.Config.Projects["p"] = store.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
 	verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
+	noGroupKill(t)
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	// A seat's process runs the harness command, as exec-seat records it in ident.
 	read := probe
@@ -315,6 +317,17 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 		return h, nil
 	}
 	return h
+}
+
+// endedGroups are the pids noGroupKill's stand-in was asked to end.
+var endedGroups []int
+
+// noGroupKill stands in for killGroup, whose pids here are the test process's own.
+func noGroupKill(t *testing.T) {
+	orig := killGroup
+	endedGroups = nil
+	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
+	t.Cleanup(func() { killGroup = orig })
 }
 
 // verifyRun runs one verify, every seat taking every step, and returns the cwds its seats
@@ -360,6 +373,41 @@ func crashRun(t *testing.T, f *fixture) {
 	}()
 	Verify(f.e, "p", "", "fake")
 	t.Fatal("verify was not interrupted")
+}
+
+// TestVerifyEndsSeatGroups: a verify ends the process group of a seat whose pid is the seat's
+// or no process, an earlier run's included, and never one whose pid another process holds.
+func TestVerifyEndsSeatGroups(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		now   func(pid int) (pane.Ident, error)
+		reads int
+		pids  int
+	}{
+		{"the seat's process runs", nil, 0, 3},
+		{"the seat's process is gone", func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }, 1, 3},
+		{"another process holds the pid", func(pid int) (pane.Ident, error) {
+			return pane.Ident{PID: pid, Start: time.Unix(1, 0), Program: "fakeagent"}, nil
+		}, 2, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			crashRun(t, f)
+			if tc.now != nil {
+				live, n := probe, 0
+				probe = func(pid int) (pane.Ident, error) {
+					if n++; n <= tc.reads {
+						return tc.now(pid)
+					}
+					return live(pid)
+				}
+			}
+			verifyRun(t, f, "git-worktree")
+			if got := endedGroups; len(got) != tc.pids || slices.ContainsFunc(got, func(pid int) bool { return pid != f.host.pid }) {
+				t.Fatalf("ended groups %v, want %d of pid %d", got, tc.pids, f.host.pid)
+			}
+		})
+	}
 }
 
 // TestVerifyRefusals: verify.lock keeps a second verify out of the fixed paths; a run ends

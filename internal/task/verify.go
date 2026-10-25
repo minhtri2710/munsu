@@ -71,6 +71,9 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		return nil, configHost(err)
 	}
 	a, err := harness.Load(h, e.Home.Path("harnesses"))
+	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
+		return nil, fmt.Errorf("%w; fix it, then run munsu check", err)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -378,8 +381,34 @@ func waitFor(f func() (bool, error)) error {
 	}
 }
 
+// killGroup ends every process of the process group led by pid.
+var killGroup = func(pid int) error {
+	if err := syscall.Kill(-pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+// endGroup ends what a seat started: the processes in the group of the seat's pid, which a
+// seat that exited or ignored its pane's hangup leaves running in its tree. The group is
+// the seat's only while its pid is the seat's process, or no process at all, since the
+// kernel does not hand a pid to another process while a group still bears it.
+func (t *Task) endGroup(name string) error {
+	id, err := t.ident(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if _, perr := probe(id.PID); !errors.Is(perr, pane.ErrNoProcess) && pane.Running(id, probe) != pane.Alive {
+		return nil
+	}
+	return killGroup(id.PID)
+}
+
 // discard tears the verify task's seats down, then removes vdir whole. A seat whose
 // identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
+// Verify spawned every seat in vdir, so it ends their process groups first.
 func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 	ss := map[string]*Seat{}
 	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
@@ -389,6 +418,11 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 		}
 		if id, err := t.ident(d.Name()); err == nil && host.Alive(t.tag(d.Name()), id) == pane.Unknown {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		if err := t.endGroup(name); err != nil {
+			return fmt.Errorf("seat %s: %w", t.tag(name), err)
 		}
 	}
 	if err := t.teardown(e, host, ss, again); err != nil {

@@ -299,7 +299,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			continue
 		}
 		if round, ended := b.t.EndedRound(b.seat); ended {
-			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again", round), false)
+			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader", round), false)
 			bl.rings = rings + 1
 			continue
 		}
@@ -414,7 +414,7 @@ func (w *watcher) undelivered(b box, why string, live bool) {
 	w.undel[b.addr()] = now()
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
 	if live {
-		msg += " Look with munsu attach " + b.addr()
+		msg += " Look with munsu ls " + b.addr()
 	}
 	// The key comes from the mail itself, so a restarted watcher links the same one and runs
 	// no notice hook again.

@@ -19,6 +19,7 @@
           "fenced": false,
           "dynamic": false,
           "hold": false,
+          "branch": "munsu/fix.login-soldier-1",
           "held": 1,
           "status": "tests red",
           "percent": 40,

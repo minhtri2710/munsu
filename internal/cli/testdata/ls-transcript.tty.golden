@@ -5,6 +5,7 @@
 │ │        ! UNFENCED                                                          │
 │ │       ███████░░░░░░░░░░  40%  tests red                                    │
 │ │        ‖ HELD 1                                                            │
+│ │       ╰── branch munsu/fix.login-soldier-1                                 │
 │ ├── review                                                                   │
 │ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                       │
 │ │       ╰── reviewer-1.r1  ✓ PASS  looks good                                │

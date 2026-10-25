@@ -82,11 +82,26 @@ func Stop(e Env, id string, o StopOpts) error {
 		return retryApply(e, id)
 	}
 	p, err := planStop(e, id, o)
+	if errors.As(err, new(childRefusal)) {
+		cmd := "munsu stop " + id
+		if o.Seat != "" {
+			cmd += " --seat " + o.Seat
+		}
+		if o.Discard {
+			cmd += " --discard"
+		}
+		return fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
+	}
 	if err != nil {
 		return err
 	}
 	return p.run(e)
 }
+
+// childRefusal is a child task's refusal of its parent's --children stop.
+type childRefusal struct{ error }
+
+func (c childRefusal) Unwrap() error { return c.error }
 
 // stopping is one checked stop; lead is the root pane that --children reparent hands kids to.
 type stopping struct {
@@ -150,7 +165,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		for _, k := range p.kids {
 			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent"})
 			if err != nil {
-				return nil, fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)
+				return nil, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)}
 			}
 			p.stops = append(p.stops, kp)
 		}

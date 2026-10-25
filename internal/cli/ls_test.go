@@ -18,6 +18,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
 const sha = "0123456789abcdef0123456789abcdef01234567"
@@ -122,7 +123,7 @@ func TestLsDeadStep(t *testing.T) {
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, "ended", "", "open a new round with munsu review t1", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1", "", true},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, "unknown", "", "", false},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, "unknown", "", "", false},
 	} {
@@ -141,6 +142,87 @@ func TestLsDeadStep(t *testing.T) {
 			}
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
+			}
+		})
+	}
+}
+
+// TestLsSeatNotes: a seat's host state reads into the task: every seat asked reading dead at once
+// is the pane server gone, with one step; a council's chair is ended once its notice is posted;
+// a writer carries its tree and branch, a reader none.
+func TestLsSeatNotes(t *testing.T) {
+	open := "1 " + sha + " open\n"
+	dead, alive := pane.Dead, pane.Alive
+	for _, tc := range []struct {
+		name, lay, rounds string
+		seats             map[string]task.Seat
+		states            map[string]pane.State
+		notice, synth     bool
+		allDead           bool
+		step              string
+		chair             string // the chair's expected state
+		tree              string // soldier-1's tree and branch
+	}{
+		{name: "two writers dead at once", lay: "solo", rounds: open,
+			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			states:  map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead},
+			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"},
+		{name: "one seat alive", lay: "solo", rounds: open,
+			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead}},
+		{name: "one seat dead", lay: "solo", rounds: open,
+			seats:  map[string]task.Seat{"soldier-1": {}},
+			states: map[string]pane.State{"soldier-1": dead}},
+		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
+			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			states: map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead}},
+		{name: "a chair after the notice", lay: "scout", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
+			seats: map[string]task.Seat{"chair-1.r1": {Role: "chair"}}, states: map[string]pane.State{"chair-1.r1": dead}, notice: true, synth: true, chair: "ended"},
+		{name: "a chair before the notice", lay: "scout", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
+			seats: map[string]task.Seat{"chair-1.r1": {Role: "chair"}}, states: map[string]pane.State{"chair-1.r1": dead}, synth: true, chair: "dead"},
+		{name: "a writer with a tree", lay: "solo", rounds: open,
+			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Branch: "x", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
+			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.watcher(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			taskDir(t, r.tasks("t1"), "t1", tc.lay, tc.rounds)
+			if tc.synth {
+				l := mustLayout(t, tc.lay)
+				l.Council.Mode = "synthesis"
+				l.AddChair()
+				write(t, r.tasks("t1", "layout.yaml"), l)
+			}
+			for name, s := range tc.seats {
+				seatYAML(t, r.tasks("t1"), name, s, true)
+				r.host.alive["t1/"+name] = tc.states[name]
+			}
+			if tc.notice {
+				write(t, r.tasks("t1", "seats", "lead", "inbox", "council_t1_1"), []byte("notice\n"))
+			}
+			if err := r.a.open(); err != nil {
+				t.Fatal(err)
+			}
+			s, err := r.a.snapshot("t1", "")
+			if err != nil || len(s.Tasks) != 1 {
+				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
+			}
+			v := s.Tasks[0]
+			if v.AllDead != tc.allDead || v.AllDeadNext != tc.step {
+				t.Errorf("all dead %v %q, want %v %q", v.AllDead, v.AllDeadNext, tc.allDead, tc.step)
+			}
+			for _, sv := range v.Seats {
+				if sv.Name == "chair-1.r1" && sv.State != tc.chair {
+					t.Errorf("chair reads %q, want %q", sv.State, tc.chair)
+				}
+				if sv.Name == "soldier-1" && tc.tree != "" && sv.Tree+" "+sv.Branch != tc.tree {
+					t.Errorf("soldier-1 tree %q branch %q, want %q", sv.Tree, sv.Branch, tc.tree)
+				}
+				if sv.Role == "reviewer" && (sv.Tree != "" || sv.Branch != "") {
+					t.Errorf("reader %s carries tree %q branch %q", sv.Name, sv.Tree, sv.Branch)
+				}
 			}
 		})
 	}
@@ -265,6 +347,27 @@ func TestLsStopped(t *testing.T) {
 				t.Errorf("got %+v %+v, want %+v", got, got.Stopped, want)
 			}
 		})
+	}
+}
+
+// TestLsStoppedReasons: ls <id> of a stopped task reads each round's reasons from the record dir.
+func TestLsStoppedReasons(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	dir := r.tasks(".done", "gone.100")
+	taskDir(t, dir, "gone", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+	write(t, filepath.Join(dir, "seats", "scout-1.r1", "verdict"), []byte("PASS req1\n"))
+	write(t, filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md"), []byte("# Report\n\nanswered\n"))
+	if code := r.run("ls", "gone"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	var s dashboard.Snapshot
+	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Rounds) != 1 {
+		t.Fatalf("%v: %s", err, r.out.String())
+	}
+	want := []dashboard.Reason{{Seat: "scout-1.r1", Verdict: "PASS", Text: "answered", Path: filepath.Join(dir, "seats", "scout-1.r1", "files", "req1.md")}}
+	if got := s.Tasks[0].Rounds[0].Reasons; !slices.Equal(got, want) {
+		t.Errorf("reasons %+v, want %+v", got, want)
 	}
 }
 

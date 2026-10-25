@@ -27,7 +27,8 @@ nothing reaches the remote or your session unless you act.
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
-   `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`. Plugin keys, such as notify's under
+   `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
+   A plugin the watcher quarantines runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
    `munsu check` before it writes.
    ```sh
@@ -41,7 +42,9 @@ nothing reaches the remote or your session unless you act.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
-   built-in layout sets none. To pin a role, set `harness:` on it in a copy of the layout, or
+   built-in layout sets none; run from a shell no harness runs in, pass `--harness`, and the
+   built-in `scout` and `advisor` roles, which are readers, also need their `--fence-role` opt-in
+   when no isolation plugin is active. To pin a role, set `harness:` on it in a copy of the layout, or
    set the role's in `config.yaml` with `munsu config edit`.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
@@ -55,6 +58,8 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu start"}}
    ```
+   A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
+   file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
    `direct`, the default, the writers work in your own checkout and the hand-in seat commits on
    the branch it has checked out, so switch to the branch the work should land on, with a clean
@@ -84,6 +89,8 @@ nothing reaches the remote or your session unless you act.
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
    with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
    FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
+   A council's notice to you carries the tally and each advisor's verdict and reason, with the
+   cause of an absent advisor, before the chair's synthesis.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -99,6 +106,12 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu stop"}}
    ```
+   `--discard` drops only this task's unmerged work. A live child's unmerged work refuses the
+   whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
+   If the seat server is lost, `munsu ls <id>` and `munsu doctor` say so. Restart a writer with
+   `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
+   with `munsu review <id>`, and send again any mail meant for the old reader, because it stays
+   in that reader's inbox.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
    preview with `munsu gc --dry-run --older D`.
 
@@ -126,7 +139,8 @@ nothing reaches the remote or your session unless you act.
 A seat's brief names its commands; knowing them tells you what it can and cannot do.
 - `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
 - `munsu send lead TEXT` or `munsu send <seat> TEXT` sends; the layout's `reports_to` edges decide the route.
-- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A reader ends with
+- `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A hand-in with no commit past
+  the task's base is refused to the seat alone; you get no notice. A reader ends with
   `munsu done PASS|FAIL|BLOCKED -m REASONS`. A seat whose role has access `none` cannot run `done`
   and reports with `send`.
 - `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
@@ -141,7 +155,8 @@ child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and rep
 with `munsu send lead`. You talk to the captain, and `munsu ls` shows the whole tree. Stopping
 a task with live children needs `--children stop` or `--children reparent`. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
-refused. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
+refused. `max_tasks` caps only those child starts, never your own `munsu start`; a captain it
+refuses asks you with `munsu send lead`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
 `captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.

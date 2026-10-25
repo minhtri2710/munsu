@@ -226,6 +226,16 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, parent id climbs out of tasks", pane.Alive, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
 		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
 		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, unreported},
+		{"every seat dead at once, unreported", pane.Alive, func(f *fixture) {
+			Review(f.e, "t1", false)
+			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				f.host.state[tag] = pane.Dead
+			}
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
+		{"two seats, one still alive", pane.Alive, func(f *fixture) {
+			Review(f.e, "t1", false)
+			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
+		}, nil, unreported},
 		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
@@ -311,6 +321,35 @@ func TestRolePrompt(t *testing.T) {
 	}
 }
 
+// keyed gives the fake adapter a model and an effort key.
+const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
+
+// TestCheckConfigRoleKeys: a config role model or effort is an error when the harness the role
+// resolves to, the layout's or the config's, has no key for it.
+func TestCheckConfigRoleKeys(t *testing.T) {
+	for _, tc := range []struct {
+		name, config, err string
+		keys              string
+	}{
+		{"project role model on a layout harness without the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n",
+			`projects.p.roles.reviewer: role reviewer: harness fake has no model key, and model "m2" comes from projects.p.roles.reviewer in config.yaml; drop it there or pick a harness that has one`, ""},
+		{"project role model on a layout harness with the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed},
+		{"defaults role effort on its own harness without the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n",
+			`defaults.roles.captain: role captain: harness fake has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml; drop it there or pick a harness that has one`, ""},
+		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
+			errs, _ := CheckConfig(f.e.Home, []byte(tc.config))
+			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
+			if tc.err == "" && len(errs) != 0 || tc.err != "" && !slices.Equal(errs, want) {
+				t.Fatalf("errors %q, want %q", errs, want)
+			}
+		})
+	}
+}
+
 // TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
 // model or effort is not a token, and a warning when no layout has the role.
 func TestCheckConfigRoles(t *testing.T) {
@@ -328,6 +367,7 @@ func TestCheckConfigRoles(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+keyed), 0o600)
 			errs, warns := CheckConfig(f.e.Home, []byte(tc.config))
 			at := f.e.Home.Path("config.yaml") + ": "
 			for _, c := range []struct {

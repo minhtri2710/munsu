@@ -213,6 +213,25 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		for rn := range l.Roles {
 			roles[rn] = true
 		}
+		for _, p := range configProjects(c) {
+			applied := *l
+			applied.Roles = maps.Clone(l.Roles)
+			applied.Apply(c, p)
+			for _, rn := range slices.Sorted(maps.Keys(applied.Roles)) {
+				r := applied.Roles[rn]
+				for _, key := range []string{"model", "effort"} {
+					if from := map[string]string{"model": r.ModelFrom, "effort": r.EffortFrom}[key]; from != "" {
+						for _, hn := range r.Harness {
+							if a, err := harness.Load(hn, hdir); err == nil && !a.Takes(key) {
+								if msg := r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(errs, h.Path("config.yaml")+": "+from+": "+msg) {
+									bad(h.Path("config.yaml")+": "+from, errors.New(msg))
+								}
+							}
+						}
+					}
+				}
+			}
+		}
 		if uerr == nil {
 			perrs, hs := roleProblems(e, l)
 			for _, err := range perrs {
@@ -321,6 +340,14 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	return errs, warns
 }
 
+// configProjects are the projects of c, or the defaults alone when it has none.
+func configProjects(c *store.Config) []string {
+	if len(c.Projects) == 0 {
+		return []string{""}
+	}
+	return slices.Sorted(maps.Keys(c.Projects))
+}
+
 // roleProblems are the errors in the prompt file and the harness names of each role of l, which
 // has its chair, and the harnesses to look at further.
 func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
@@ -423,6 +450,8 @@ func Diagnose(e Env) ([]Finding, error) {
 				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
 			}
 		}
+		var dead []string
+		probed, deadAll := 0, true
 		for _, s := range t.seats() {
 			st, err := t.seat(s)
 			if err == nil && st.Retired {
@@ -434,7 +463,23 @@ func Diagnose(e Env) ([]Finding, error) {
 			if inbox != "" {
 				_, nerr = os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
 			}
-			if err == nil && ierr == nil && !st.Retired && st.Attention == "" && verr != nil && nerr != nil && host.Alive(t.tag(s), id) == pane.Dead {
+			if err != nil || ierr != nil || st.Retired {
+				continue
+			}
+			probed++
+			if host.Alive(t.tag(s), id) != pane.Dead {
+				deadAll = false
+			} else if st.Attention == "" && verr != nil && nerr != nil {
+				dead = append(dead, s)
+			}
+		}
+		// Seats that all read dead at once are one finding: the host cannot tell a lost pane
+		// server from seats that all exited.
+		switch {
+		case len(dead) >= 2 && deadAll && len(dead) == probed:
+			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
+		default:
+			for _, s := range dead {
 				add("dead_seat", "munsu restart "+t.tag(s), "seat %s exited and was never reported", t.tag(s))
 			}
 		}

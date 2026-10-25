@@ -92,7 +92,7 @@ func TestChildRefusals(t *testing.T) {
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
-		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one", false},
+		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead", false},
 		{"root's tree has room", "children: {layouts: [duo, post], max: 3, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
@@ -107,7 +107,7 @@ func TestChildRefusals(t *testing.T) {
 				f.kid("boss/captain-1", fmt.Sprintf("k%d", i), "duo")
 			}
 		}, "", StartOpts{}, "", false},
-		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1", false},
+		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead", false},
 		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, "", false},
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
@@ -186,7 +186,20 @@ func TestStopChildren(t *testing.T) {
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it, or drop the work with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
+			s, _ := Load(f.e, "kid")
+			w, _ := s.seat("soldier-1")
+			f.commit(w.Tree.Path, "b.txt")
+			if err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+				f.t.Fatal(err)
+			}
+			return "boss", StopOpts{Children: "stop", Discard: true}
+		}, "", nil, func(f *fixture) {
+			if r, err := Stopped(f.e, "kid"); err != nil || r.Why != "stopped with munsu stop --discard" {
+				f.t.Errorf("kid record %+v, %v; want why stopped with munsu stop --discard", r, err)
+			}
+		}},
 		{"a child's merged work", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
