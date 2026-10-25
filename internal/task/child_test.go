@@ -348,7 +348,7 @@ func TestManagedReview(t *testing.T) {
 			s, _ := tk.seat("soldier-1")
 			tc.setup(f, tk, s.Tree.Path)
 			before, _ := tk.Rounds()
-			_, err := Review(f.e, "t1", tc.managed)
+			_, _, err := Review(f.e, "t1", tc.managed)
 			want(t, err, tc.err)
 			rs, _ := tk.Rounds()
 			if tc.err != "" && len(rs) != len(before) || tc.err == "" && (len(rs) != len(before)+1 || rs[len(rs)-1].Sha != git(t, s.Tree.Path, "rev-parse", "HEAD")) {

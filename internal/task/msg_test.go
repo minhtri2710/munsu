@@ -29,7 +29,7 @@ func TestSendRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.mustStart("t1")
-			if _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")

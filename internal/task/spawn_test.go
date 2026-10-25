@@ -194,7 +194,7 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	f := newFixture(t)
 	f.mustStart("t1")
 	f.load(1, 2, nil)
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	f.host.state["t1/soldier-1"] = pane.Dead
@@ -250,7 +250,7 @@ func TestTreeReaderRound(t *testing.T) {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
 		for range 2 {
-			if _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 		}

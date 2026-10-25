@@ -322,41 +322,49 @@ func (f *fixture) handins(id, s string) []string {
 	return rs
 }
 
-func TestTally(t *testing.T) {
+// TestRoundSuperseded: a round still open when the next opens, by munsu review or by a hand-in
+// on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
+// its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
+func TestRoundSuperseded(t *testing.T) {
 	for _, tc := range []struct {
-		n, p, f, a int
-		want       Outcome
+		name  string
+		again func(f *fixture) string
 	}{
-		{1, 1, 0, 0, Pass}, {1, 0, 1, 0, Fail}, {1, 0, 0, 1, Stalled}, {1, 0, 0, 0, Open},
-		{2, 1, 0, 0, Open}, {2, 2, 0, 0, Pass}, {2, 0, 1, 0, Fail}, {2, 1, 0, 1, Stalled},
-		{3, 2, 0, 0, Pass}, {3, 1, 1, 0, Open}, {3, 0, 2, 0, Fail}, {3, 1, 1, 1, Stalled},
-		{4, 2, 0, 2, Stalled}, {4, 3, 0, 0, Pass}, {4, 0, 2, 0, Fail}, {4, 2, 1, 1, Stalled},
-		{5, 3, 0, 0, Pass}, {5, 2, 2, 1, Stalled}, {5, 0, 3, 0, Fail}, {5, 2, 2, 0, Open},
+		{"munsu review", func(f *fixture) string {
+			if _, _, err := task.Review(f.e, "t1", false); err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}},
+		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }},
 	} {
-		if got := Tally(tc.n, tc.p, tc.f, tc.p+tc.f+tc.a == tc.n); got != tc.want {
-			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
-		}
-	}
-	// Every mix for N=1..5 against the rule as written in §3.
-	for n := 1; n <= 5; n++ {
-		for p := 0; p <= n; p++ {
-			for fl := 0; p+fl <= n; fl++ {
-				for a := 0; p+fl+a <= n; a++ {
-					want := Open
-					switch {
-					case float64(p) > float64(n)/2:
-						want = Pass
-					case fl >= n-n/2:
-						want = Fail
-					case p+fl+a == n:
-						want = Stalled
-					}
-					if got := Tally(n, p, fl, p+fl+a == n); got != want {
-						t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", n, p, fl, a, got, want)
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			sha := f.handIn("t1")
+			f.w.files()
+			next := cmp.Or(tc.again(f), sha)
+			f.w.files()
+			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" STALLED\n2 "+next+" open\n"; r != want {
+				t.Fatalf("round %q, want %q", r, want)
+			}
+			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
+				t.Fatalf("verdict %q", v)
+			}
+			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.w.files()
+			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"late"}) {
+				t.Fatalf("vote after the supersede %v", rs)
+			}
+			for _, n := range f.inbox("t1", "lead") {
+				if strings.HasPrefix(n, "decide_") || strings.HasPrefix(n, "stalled_") {
+					t.Fatalf("lead notice %s for a superseded round", n)
 				}
 			}
-		}
+			if r := f.read("t1", "round"); strings.Count(r, "\n") != 3 {
+				t.Fatalf("round %q", r)
+			}
+		})
 	}
 }
 
@@ -478,7 +486,7 @@ func TestHandinRefusals(t *testing.T) {
 			sha := f.handIn("t1")
 			if tk, err := task.Load(f.e, "t1"); err != nil {
 				f.t.Fatal(err)
-			} else if _, err := tk.OpenRound(f.e, sha); err != nil {
+			} else if _, _, err := tk.OpenRound(f.e, sha); err != nil {
 				f.t.Fatal(err)
 			}
 			return "soldier-1"

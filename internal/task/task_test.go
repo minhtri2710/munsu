@@ -487,7 +487,7 @@ func TestReaderOptIn(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, fence: \"off\"", 1)), 0o600)
 			}
 			tk := f.mustStart("t1")
-			_, err := Review(f.e, "t1", false)
+			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
 			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
 				t.Fatalf("rounds %v after %v", rs, err)
@@ -644,7 +644,7 @@ func TestReviewRounds(t *testing.T) {
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	for n := 1; n <= 2; n++ {
-		if got, err := Review(f.e, "t1", false); err != nil || got != n {
+		if got, _, err := Review(f.e, "t1", false); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
@@ -662,7 +662,7 @@ func TestReviewRounds(t *testing.T) {
 		t.Fatalf("reviewer-1.r1 deny_read %v", first.DenyRead)
 	}
 	rs, _ := tk.Rounds()
-	if len(rs) != 2 || rs[1] != (Round{2, sha, ""}) {
+	if len(rs) != 2 || rs[0] != (Round{1, sha, "STALLED"}) || rs[1] != (Round{2, sha, ""}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"}) {
@@ -704,7 +704,7 @@ func TestReviewNoHandin(t *testing.T) {
 			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Review(f.e, "t1", false)
+			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
 		})
 	}
@@ -713,7 +713,7 @@ func TestReviewNoHandin(t *testing.T) {
 func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("soldier-1")
@@ -896,7 +896,7 @@ func TestDone(t *testing.T) {
 			f := newFixture(t)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: map[bool]string{true: "stand"}[tc.seat == "captain-1"]})
 			if err == nil && tc.seat != "captain-1" {
-				_, err = Review(f.e, "t1", false)
+				_, _, err = Review(f.e, "t1", false)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1045,7 +1045,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
 	git(t, s.Tree.Path, "add", "b.txt")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := tk.Rounds()
@@ -1102,7 +1102,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {
@@ -1411,7 +1411,7 @@ func TestDirectTask(t *testing.T) {
 		env["GIT_AUTHOR_EMAIL"] != "soldier-1@t1.munsu.invalid" || env["GIT_COMMITTER_EMAIL"] != "soldier-1@t1.munsu.invalid" {
 		t.Fatalf("writer identity env %v", env)
 	}
-	if _, err := tk.OpenRound(f.e, sha); err != nil {
+	if _, _, err := tk.OpenRound(f.e, sha); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := tk.seat("reviewer-1.r1")

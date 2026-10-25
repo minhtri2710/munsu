@@ -69,7 +69,8 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review <id>`; do not call it while a round is open.
+   with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
+   FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
    ```sh
 {{ex "munsu review"}}
    ```

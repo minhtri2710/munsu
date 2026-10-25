@@ -490,6 +490,56 @@ func TestSpawnLead(t *testing.T) {
 	}
 }
 
+// TestReviewSupersedes: munsu review over an open round prints the round it ended and, in JSON,
+// superseded; over an ended round it prints neither.
+func TestReviewSupersedes(t *testing.T) {
+	for _, tc := range []struct {
+		name, round string
+		tty         bool
+		want, not   string
+	}{
+		{"open round", "1 %s open\n", false, `"superseded": 1`, ""},
+		{"open round on a TTY", "1 %s open\n", true, "round 1 ended STALLED, superseded by round 2", ""},
+		{"ended round", "1 %s open\n1 %s PASS\n", false, `"round": 2`, "superseded"},
+		{"ended round on a TTY", "1 %s open\n1 %s PASS\n", true, "round 2 opened", "superseded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, tc.tty)
+			t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))
+			t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+			repo := filepath.Join(r.home, "repo")
+			for _, args := range [][]string{{"init", "-q", "-b", "main", repo}, {"-C", repo, "-c", "user.name=h", "-c", "user.email=h@x", "commit", "-q", "--allow-empty", "-m", "i"},
+				{"-C", repo, "branch", "munsu/t1-soldier-1"}} {
+				if out, err := exec.Command("git", args...).CombinedOutput(); err != nil {
+					t.Fatalf("git %v: %s", args, out)
+				}
+			}
+			out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
+			sha := strings.TrimSpace(string(out))
+			m := filepath.Join(r.home, ".munsu")
+			write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
+			write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
+			l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n  reviewer: {harness: fake, count: 1, access: read}\n"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(m, "tasks", "t1", "task.yaml"), task.Task{ID: "t1", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+			write(t, filepath.Join(m, "tasks", "t1", "layout.yaml"), l)
+			write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
+			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
+			write(t, filepath.Join(m, "tasks", "t1", "round"), []byte(strings.ReplaceAll(tc.round, "%s", sha)))
+			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			args := []string{"review", "t1"}
+			if !tc.tty {
+				args = append(args, "--json")
+			}
+			if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), tc.want) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
+				t.Fatalf("exit %d, want %q and not %q: %s%s", code, tc.want, tc.not, r.out.String(), r.err.String())
+			}
+		})
+	}
+}
+
 // plugin installs p1, whose doctor hook saves its stdin to $HOME/stdin.json.
 func (r *rig) plugin(t *testing.T) {
 	t.Helper()

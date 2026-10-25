@@ -507,7 +507,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.toLead(t, key("refused", id, s, req), refusal)
 			return
 		}
-		n, err := t.OpenRound(w.e, h.Sha)
+		n, _, err := t.OpenRound(w.e, h.Sha)
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
 		}
@@ -676,7 +676,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 func (w *watcher) manage(id, seat string, m manage) error {
 	switch m.Verb {
 	case "review":
-		_, err := task.Review(w.e, id, true)
+		_, _, err := task.Review(w.e, id, true)
 		return err
 	case "restart":
 		return task.Restart(w.e, id, seat, m.Fresh, m.Harness)

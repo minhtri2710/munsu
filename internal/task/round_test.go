@@ -1,0 +1,109 @@
+package task
+
+import (
+	"os"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTally(t *testing.T) {
+	for _, tc := range []struct {
+		n, p, f, a int
+		want       Outcome
+	}{
+		{1, 1, 0, 0, RoundPass}, {1, 0, 1, 0, RoundFail}, {1, 0, 0, 1, RoundStalled}, {1, 0, 0, 0, RoundOpen},
+		{2, 1, 0, 0, RoundOpen}, {2, 2, 0, 0, RoundPass}, {2, 0, 1, 0, RoundFail}, {2, 1, 0, 1, RoundStalled},
+		{3, 2, 0, 0, RoundPass}, {3, 1, 1, 0, RoundOpen}, {3, 0, 2, 0, RoundFail}, {3, 1, 1, 1, RoundStalled},
+		{4, 2, 0, 2, RoundStalled}, {4, 3, 0, 0, RoundPass}, {4, 0, 2, 0, RoundFail}, {4, 2, 1, 1, RoundStalled},
+		{5, 3, 0, 0, RoundPass}, {5, 2, 2, 1, RoundStalled}, {5, 0, 3, 0, RoundFail}, {5, 2, 2, 0, RoundOpen},
+	} {
+		if got := Tally(tc.n, tc.p, tc.f, tc.p+tc.f+tc.a == tc.n); got != tc.want {
+			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
+		}
+	}
+	// Every mix for N=1..5 against the rule as written in §3.
+	for n := 1; n <= 5; n++ {
+		for p := 0; p <= n; p++ {
+			for fl := 0; p+fl <= n; fl++ {
+				for a := 0; p+fl+a <= n; a++ {
+					want := RoundOpen
+					switch {
+					case float64(p) > float64(n)/2:
+						want = RoundPass
+					case fl >= n-n/2:
+						want = RoundFail
+					case p+fl+a == n:
+						want = RoundStalled
+					}
+					if got := Tally(n, p, fl, p+fl+a == n); got != want {
+						t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", n, p, fl, a, got, want)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestReviewSupersedes: a review over an open round ends it by the §3 table, its verdict-less
+// readers absent, in the one write that opens the next round; a round already ended gets no
+// second outcome line.
+func TestReviewSupersedes(t *testing.T) {
+	const tri = "name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 3, access: read, prompt: reviewer.md}\n"
+	for _, tc := range []struct {
+		name     string
+		verdicts map[string]string
+		decided  string
+		want     string
+		absent   []string
+	}{
+		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}},
+		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}},
+		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}},
+		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}},
+		{"a round already decided", nil, "FAIL", "FAIL", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("layouts", "tri.yaml"), []byte(tri), 0o600)
+			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := Review(f.e, "t1", false); err != nil {
+				t.Fatal(err)
+			}
+			tk, _ := Load(f.e, "t1")
+			for r, v := range tc.verdicts {
+				os.WriteFile(tk.seatDir(r, "verdict"), []byte(v+"\n"), 0o600)
+			}
+			if tc.decided != "" {
+				rd, _ := tk.CurrentRound()
+				data, _ := os.ReadFile(tk.dir + "/round")
+				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
+			}
+			n, sup, err := Review(f.e, "t1", false)
+			if err != nil || n != 2 {
+				t.Fatalf("round %d, %v", n, err)
+			}
+			rs, _ := tk.Rounds()
+			if len(rs) != 2 || rs[0].Outcome != tc.want || rs[1].Outcome != "" {
+				t.Fatalf("rounds %+v", rs)
+			}
+			if data, _ := os.ReadFile(tk.dir + "/round"); strings.Count(string(data), "\n") != 3 {
+				t.Fatalf("round file %q", data)
+			}
+			if wantSup := (tc.decided == ""); (sup.N == 1) != wantSup || wantSup && string(sup.Outcome) != tc.want {
+				t.Fatalf("superseded %+v", sup)
+			}
+			for _, r := range tk.Readers(1) {
+				v, _ := os.ReadFile(tk.seatDir(r, "verdict"))
+				if slices.Contains(tc.absent, r) != (string(v) == "ABSENT superseded by round 2\n") {
+					t.Fatalf("%s verdict %q", r, v)
+				}
+				if kept, ok := tc.verdicts[r]; ok && string(v) != kept+"\n" {
+					t.Fatalf("%s verdict %q was rewritten", r, v)
+				}
+			}
+		})
+	}
+}
