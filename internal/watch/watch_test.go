@@ -2062,11 +2062,13 @@ func TestPanes(t *testing.T) {
 				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
 			}
 			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
+			// The readers read unknown, so they do not time out and the round stays open.
+			f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Unknown, pane.Unknown
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
 			f.w.panes()
-			if v := f.read("t1", "seats", tc.seat, "verdict"); v != tc.verdict {
-				t.Fatalf("%s: verdict %q, want %q", tc.name, v, tc.verdict)
+			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
+				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
 		}
 	})
