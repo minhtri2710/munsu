@@ -148,6 +148,13 @@ func TestPickers(t *testing.T) {
 		{"hold with --json never picks", true, false, false, []string{"hold", "--json"}, "2\n", "usage: munsu hold"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			// huh reads options[-1] when accessible input ends, which would take down the
+			// binary and hide the rows after this one.
+			defer func() {
+				if p := recover(); p != nil {
+					t.Errorf("picker panicked, likely out of input %q: %v", c.in, p)
+				}
+			}()
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			var attached string

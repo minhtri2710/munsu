@@ -55,6 +55,12 @@ func TestSendRoutes(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}},
+		{"lead by bare name to a dynamic seat never spawned", "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
+			tk.Dynamic = map[string]int{"soldier-2": 1}
+			if err := tk.save(); err != nil {
+				f.t.Fatal(err)
+			}
+		}},
 		{"lead to a reader of an ended round", "", "", "t1/reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
 		{"lead by bare name to a reader of an ended round", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
 	} {
