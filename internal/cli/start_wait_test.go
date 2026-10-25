@@ -169,6 +169,9 @@ func TestStartWait(t *testing.T) {
 			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_1")) {
 				t.Fatal("start acked a message it was not meant to read")
 			}
+			if tc.id != "pc1" && r.ensured != 1 {
+				t.Fatalf("start ensured the watcher %d times, want once", r.ensured)
+			}
 		})
 	}
 }

@@ -150,7 +150,7 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				a.emit(res, line)
 			}
-			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll)
+			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(msgs) == 0 {
 				return err
@@ -376,7 +376,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll)
+				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
 				}

@@ -385,12 +385,16 @@ func Diagnose(e Env) ([]Finding, error) {
 		}
 		add("orphan_pane", next+", then close the pane", "a pane is tagged %s, but %s", tag, why)
 	}
-	watching, live := watcher(e.Home) != pane.Dead, map[string]bool{}
+	ids := make([]string, len(ts))
+	for i, t := range ts {
+		ids[i] = t.ID
+	}
+	watching, live := Watcher(e.Home) != pane.Dead, map[string]bool{}
 	for _, t := range ts {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", start, "task %s is live and no watcher runs", t.ID)
+			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs", t.ID)
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -454,9 +458,18 @@ func Diagnose(e Env) ([]Finding, error) {
 	return fs, nil
 }
 
-// watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
+// WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the
+// inbox of the one task, or of every live task.
+func WakeStep(ids []string) string {
+	if len(ids) == 1 {
+		return "munsu inbox " + ids[0] + " --wait"
+	}
+	return "munsu inbox --wait"
+}
+
+// Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
 // beat or a process that is gone or another reads as dead, an unreadable one as unknown.
-func watcher(h store.Home) pane.State {
+func Watcher(h store.Home) pane.State {
 	var b struct {
 		Ident   pane.Ident
 		Version string

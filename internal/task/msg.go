@@ -115,9 +115,10 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
-// does. It only reads the inbox dirs. The wait ends with an error if the task is gone or stopped,
-// and with ErrNoMessage after timeout.
-func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration) ([]Message, error) {
+// does. It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has found
+// a live box and before it reads or acks; an ensure error ends the wait. The wait ends with an
+// error if the task is gone or stopped, and with ErrNoMessage after timeout.
+func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	for {
 		boxes, err := inboxDirs(e, id)
@@ -126,6 +127,12 @@ func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration) ([]Messa
 		}
 		if err != nil {
 			return nil, fmt.Errorf("stopped waiting: %w", err)
+		}
+		if ensure != nil {
+			if err := ensure(); err != nil {
+				return nil, err
+			}
+			ensure = nil
 		}
 		msgs, err := readInbox(boxes, all)
 		if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked }) {

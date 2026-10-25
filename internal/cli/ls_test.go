@@ -291,3 +291,67 @@ func TestLsStoppedGolden(t *testing.T) {
 		})
 	}
 }
+
+// TestLsWatcher: ls reports the watcher from watch.beat, running, stopped or unknown, and names
+// the step that starts it only for a stopped one with a live task. It starts nothing and
+// takes no lock.
+func TestLsWatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, step string
+		beat              func(t *testing.T, r *rig)
+		drop              bool
+		second            bool
+	}{
+		{name: "running", state: "running"},
+		{name: "stopped, one task", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "unknown", state: "unknown", beat: func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.home, ".munsu", "watch.beat"), []byte("{"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tty := range []bool{false, true} {
+				r := newRig(t, tty)
+				r.fixture(t)
+				if tc.second {
+					d := filepath.Join(r.home, ".munsu", "tasks", "fix.other")
+					taskDir(t, d, "fix.other", "solo", "")
+				}
+				if tc.beat != nil {
+					tc.beat(t, r)
+				}
+				if tc.drop {
+					os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks"))
+				}
+				args := []string{"ls"}
+				if !tty {
+					args = append(args, "--json")
+				}
+				if code := r.run(args...); code != 0 {
+					t.Fatalf("tty=%v: exit %d: %s%s", tty, code, r.out.String(), r.err.String())
+				}
+				out := r.out.String()
+				if tty {
+					if has := strings.Contains(out, "no watcher runs"); has != (tc.step != "") || strings.Contains(out, tc.step) != has && tc.step != "" {
+						t.Errorf("tty ls:\n%s", out)
+					}
+				} else {
+					var s struct{ Watcher string }
+					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state {
+						t.Errorf("watcher %q (%v), want %q", s.Watcher, err, tc.state)
+					}
+				}
+				if _, err := os.Lstat(filepath.Join(r.home, ".munsu", "watch.lock")); err == nil || r.ensured != 0 {
+					t.Errorf("ls took the lock (%v) or ensured %d times", err, r.ensured)
+				}
+			}
+		})
+	}
+}

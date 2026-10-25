@@ -23,7 +23,7 @@ func TestDoctorStuckState(t *testing.T) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}
 		code := r.run("doctor")
-		stuck := strings.Contains(r.out.String(), `"next": "munsu start fix.login"`) && strings.Contains(r.err.String(), "doctor found 1 stuck state;")
+		stuck := strings.Contains(r.out.String(), `"next": "munsu inbox fix.login --wait"`) && strings.Contains(r.err.String(), "doctor found 1 stuck state;")
 		if (code != 0) == watcher || stuck == watcher {
 			t.Errorf("watcher %v: exit %d\n%s%s", watcher, code, r.out.String(), r.err.String())
 		}

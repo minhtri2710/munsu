@@ -59,7 +59,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; a lead's `--wait` also starts a stopped watcher, and `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
