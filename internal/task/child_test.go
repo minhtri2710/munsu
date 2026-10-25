@@ -186,7 +186,7 @@ func TestStopChildren(t *testing.T) {
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it, or drop the work with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")

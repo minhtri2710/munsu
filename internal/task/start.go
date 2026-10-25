@@ -46,6 +46,16 @@ func noProject(name string) error {
 	return fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", name)
 }
 
+// taskExists refuses an id that names a task already, in any project. A task still being
+// written has no task.yaml yet, so its project is unnamed.
+func taskExists(e Env, id string) error {
+	in := ""
+	if t, err := Load(e, id); err == nil && t.Project != "" {
+		in = " in project " + t.Project
+	}
+	return fmt.Errorf("task %s exists%s (task ids are global); resume it with munsu start %s, or pick another id", id, in, id)
+}
+
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
 // §5). Every refusal runs before the first write, except a direct task's re-check, which
 // removes what it wrote; a seat that fails to spawn after that is retried by resuming.
@@ -58,7 +68,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
 		if o.Brief != "" {
-			return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
+			return nil, taskExists(e, o.ID)
 		}
 		if o.Harness != "" || o.Layout != "" {
 			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
@@ -206,7 +216,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	if err := os.Mkdir(t.dir, 0o700); err != nil {
-		return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
+		return nil, taskExists(e, o.ID)
 	}
 	// A child is written under its parent's flock too, so a racing stop of the parent either
 	// sees the child or wins.

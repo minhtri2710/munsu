@@ -117,22 +117,26 @@ func TestLsDeadStep(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	for _, tc := range []struct {
 		name, seat, role, rounds string
-		unknown                  bool
+		unknown, started         bool // started: the seat wrote an ident and its pane reads dead
 		state, step, end         string
 		revives                  bool
 	}{
-		{"a dead writer", "soldier-1", "soldier", passed, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, "ended", "", "open a new round with munsu review t1", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1", "", true},
-		{"an unknown writer", "soldier-1", "soldier", passed, true, "unknown", "", "", false},
-		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, "unknown", "", "", false},
+		{"a dead writer", "soldier-1", "soldier", passed, false, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "ended", "", "open a new round with munsu review t1", false},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "dead", "revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1", "", true},
+		{"a reader of the open round that never wrote an ident", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, false, "dead", "revive it with munsu restart t1/reviewer-1.r1; it never started, so its round waits for review_timeout, or open a new round with munsu review t1", "", true},
+		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "unknown", "", "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "unknown", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", "solo", tc.rounds)
-			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown)
+			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown || tc.started)
+			if tc.started {
+				r.host.alive["t1/"+tc.seat] = pane.Dead
+			}
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}

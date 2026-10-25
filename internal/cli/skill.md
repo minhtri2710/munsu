@@ -64,6 +64,11 @@ nothing reaches the remote or your session unless you act.
    `direct`, the default, the writers work in your own checkout and the hand-in seat commits on
    the branch it has checked out, so switch to the branch the work should land on, with a clean
    tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
+   `direct` has its own `munsu harness verify` pass, and a start refuses a dirty primary.
+   Task ids are global across projects: `munsu start <id>` resumes a task of any project, and a
+   brief for a taken id is refused. `prompts` entries in `config.yaml` apply to tasks started
+   afterwards, since a task keeps its copy, and `munsu config edit` accepts one only when its
+   file is already in `~/.munsu/prompts/`.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
@@ -99,7 +104,8 @@ nothing reaches the remote or your session unless you act.
    worktree or clone task it is on the hand-in seat's branch: integrate exactly that sha,
    because the round covered nothing else, and merge with a merge commit, because `munsu stop`
    counts work as merged only when the sha is an ancestor of the base branch, so a squash or
-   rebase merge reads as unmerged.
+   rebase merge reads as unmerged: once its content is on the base, drop the branch with
+   `munsu stop <id> --discard`.
 7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged work needs
    `--discard`, which drops it. A direct task never needs `--discard`: its commits stay on the
    branch, and stop switches your checkout back to the project's base branch when it can.
@@ -132,6 +138,9 @@ nothing reaches the remote or your session unless you act.
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
   `send` refuses a seat the task has not spawned; `munsu ls <id>` lists its seats.
+- A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
+  "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
+  print the error to you.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 
@@ -147,7 +156,9 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 - `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
 - `munsu hold` and `munsu release` refuse in a seat. `munsu start`, `spawn`, `review`, `restart` and
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
-  `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox.
+  `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
+  seat asks you with `munsu send lead`. `can_spawn` is a role's power to add seats in its own
+  task; `can_manage` is a captain's power over its child tasks, in a standing layout only.
 
 ## Many tasks at once
 

@@ -87,8 +87,11 @@ func userPrompt(h store.Home, file string) ([]byte, error) {
 
 type noPrompt struct{ file, dir string }
 
+// NoPromptStep ends the error for a prompts file that is not in the prompts dir.
+const NoPromptStep = "add it there, or drop it from prompts with munsu config edit"
+
 func (e noPrompt) Error() string {
-	return e.file + " is not in " + e.dir + "/; add it there, or drop it from prompts with munsu config edit"
+	return e.file + " is not in " + e.dir + "/; " + NoPromptStep
 }
 
 func (noPrompt) Is(target error) bool { return target == fs.ErrNotExist }
@@ -256,11 +259,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			warns = append(warns, fmt.Sprintf("harness %s has no live pass; run munsu harness verify %s", n, n))
 		}
 	}
+	errs = append(errs, PromptErrors(h, c)...)
 	for i, p := range c.Prompts {
 		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Path("config.yaml"), i, p.File)
-		if _, err := userPrompt(h, p.File); err != nil {
-			bad(at, err)
-		}
 		for _, r := range p.Roles {
 			if !roles[r] {
 				warns = append(warns, fmt.Sprintf("%s: no layout has role %s", at, r))
@@ -339,6 +340,19 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		}
 	}
 	return errs, warns
+}
+
+// PromptErrors are the config.yaml prompts entries of c whose file is not a readable plain file
+// in the home's prompts dir, one line per problem.
+func PromptErrors(h store.Home, c *store.Config) (errs []string) {
+	for i, p := range c.Prompts {
+		if _, err := userPrompt(h, p.File); err != nil {
+			for _, l := range strings.Split(err.Error(), "\n") {
+				errs = append(errs, fmt.Sprintf("%s: prompts[%d] (%s): %s", h.Path("config.yaml"), i, p.File, l))
+			}
+		}
+	}
+	return errs
 }
 
 // configProjects are the projects of c, or the defaults alone when it has none.
@@ -427,7 +441,7 @@ func Diagnose(e Env) ([]Finding, error) {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs", t.ID)
+			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -509,6 +523,32 @@ func Diagnose(e Env) ([]Finding, error) {
 		}
 	}
 	return fs, nil
+}
+
+// waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, outbox messages and
+// unconsumed requests in t's files that only a watcher moves on, or is empty when there are none.
+func (t *Task) waitingOnWatcher() string {
+	count := func(elem ...string) int {
+		m, _ := filepath.Glob(filepath.Join(append([]string{t.dir, "seats", "*"}, elem...)...))
+		return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
+	}
+	var parts []string
+	for _, c := range []struct {
+		n    int
+		what string
+	}{
+		{count("rw", "done"), "seat hand-in"},
+		{count("rw", "outbox", "*") + count("outbox", "*"), "outbox message"},
+		{count("rw", "req", "*"), "request"},
+	} {
+		if c.n > 0 {
+			parts = append(parts, fmt.Sprintf("%d %s%s", c.n, c.what, map[bool]string{true: "s"}[c.n != 1]))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "; waiting for it: " + strings.Join(parts, ", ")
 }
 
 // WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the

@@ -70,7 +70,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	case r.Access == "read" || r.HandIn:
 		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
 	case lim.MaxSeats == 0:
-		return "", fmt.Errorf("layout %s sets no max_seats, so it spawns no seat; set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name, t.Layout.Name)
+		return "", &leadRefusal{&refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), fmt.Sprintf("set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name)}}
 	case full != nil:
 		return "", full
 	case depth > lim.MaxDepth:
@@ -124,7 +124,7 @@ func (t *Task) full() error {
 		}
 	}
 	if used >= t.Layout.Limits.MaxSeats {
-		return &refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}
+		return &leadRefusal{&refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}}
 	}
 	return nil
 }
@@ -481,6 +481,31 @@ func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
 		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// SpawnError is the failed spawn of one seat.
+type SpawnError struct {
+	Seat string
+	Err  error
+}
+
+func (e *SpawnError) Error() string { return e.Err.Error() }
+func (e *SpawnError) Unwrap() error { return e.Err }
+
+// SpawnFailures lists the seat spawns that err, from OpenRound, joins.
+func SpawnFailures(err error) []*SpawnError {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []*SpawnError
+		for _, e := range j.Unwrap() {
+			out = append(out, SpawnFailures(e)...)
+		}
+		return out
+	}
+	var s *SpawnError
+	if errors.As(err, &s) {
+		return []*SpawnError{s}
 	}
 	return nil
 }

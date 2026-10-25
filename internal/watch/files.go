@@ -542,11 +542,23 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		n, _, err := t.OpenRound(w.e, h.Sha)
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
+			for _, f := range task.SpawnFailures(err) {
+				w.spawnFailed(t, f.Seat, f)
+			}
 		}
 		if n > 0 {
 			w.record(p, handin{h, "ok"})
 		}
 	})
+}
+
+// spawnFailed tells t's lead that seat s did not start, with the cause and the seat's dead
+// step. Its key holds the seat and generation, so one attempt posts once. A reader is not
+// marked absent: its round ends by review_timeout or the lead's step. The caller holds the flock.
+func (w *watcher) spawnFailed(t *task.Task, s string, err error) {
+	st, _, _ := w.seat(t, s)
+	step, _ := t.DeadStep(s)
+	w.toLead(t, key("spawn", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
 }
 
 // endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
@@ -636,7 +648,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 		w.later = append(w.later, func() {
 			result, detail, err := act()
 			if err != nil {
-				result, detail = "refused", err.Error()
+				result, detail = "refused", task.ForSeat(err)
 			}
 			w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, result, detail) })
 		})
@@ -671,6 +683,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			seat, err := task.Spawn(w.e, q.ID, q.Role, q.Text, s)
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
+				w.locked(q.ID, func(t *task.Task) { w.spawnFailed(t, seat, err) })
 				return "spawned", q.ID + "/" + seat + ": " + err.Error(), nil
 			}
 			return "spawned", q.ID + "/" + seat, err
@@ -695,6 +708,13 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	default:
 		return nil, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
 	}
+	var keys map[string]any
+	yaml.Unmarshal(data, &keys)
+	for _, k := range []string{"discard", "children"} {
+		if _, ok := keys[k]; ok {
+			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead"
+		}
+	}
 	if err := store.DecodeYAML(data, &m); err != nil {
 		return nil, data, err.Error()
 	}
@@ -706,6 +726,8 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):
 		why = "restart names <id>/<seat>; review and stop name <id>"
+	case !exists(w.e.Home.Path("tasks", id)):
+		why = fmt.Sprintf("task %s does not exist", id)
 	case !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}

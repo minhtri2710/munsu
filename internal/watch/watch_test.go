@@ -38,12 +38,13 @@ type fakeHost struct {
 	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
+	failMsg  string // appended to that spawn's error
 	onNeeds  func() // runs once, inside the next ReportNeeds
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	if tag == h.fail {
-		return fmt.Errorf("spawn of %s failed", tag)
+		return fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
 	h.spawned = append(h.spawned, tag)
 	h.state[tag] = pane.Alive
@@ -829,21 +830,31 @@ func TestRequestRefusals(t *testing.T) {
 		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
-		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
+		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main; ask the lead with munsu send lead", false, moved, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
+		{"task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "task nope does not exist", false, nil, ""},
 		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
 		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
 		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},
 		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, nil, ""},
-		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "field discard not found", false, nil, ""},
-		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "field children not found", false, nil, ""},
-		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk", false, nil, ""},
+		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop discard: false", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndiscard: false\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; nothing stopped or deleted; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
 		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "a managed review runs only after STALLED or a new hand-in commit", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
+		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.path("boss", "layout.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "max_seats: 2", "max_seats: 0", 1)), 0o600)
+		}, ""},
 		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
@@ -1018,7 +1029,7 @@ func TestSpawnRequest(t *testing.T) {
 		store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c)
 		results[m] = c.Result
 	}
-	if results[m1] != "spawned boss/captain-2" || !strings.HasPrefix(results[m2], "refused 2 seats fill max_seats 2") {
+	if results[m1] != "spawned boss/captain-2" || results[m2] != "refused 2 seats fill max_seats 2; ask the lead with munsu send lead" {
 		t.Fatalf("results %v", results)
 	}
 	if b := f.read("boss", "seats", "captain-2", "brief.md"); !strings.HasSuffix(b, "watch the docs\n") {
@@ -1652,7 +1663,7 @@ func TestEndedReaderMail(t *testing.T) {
 	if len(lead) != 2 {
 		t.Fatalf("lead inbox %v", lead)
 	}
-	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
+	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again; its mail stays in " + f.path("t1", "seats", "reviewer-1.r1", "inbox") + "/ and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
 }
 
 // TestGC: the 30s pass runs git gc --auto in the primary.
@@ -2018,6 +2029,49 @@ func TestPanes(t *testing.T) {
 		}
 		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
 	})
+	t.Run("a reader that never wrote an ident", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		f.host.fail = "t1/reviewer-1.r1"
+		f.handIn("t1")
+		f.w.files()
+		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+		f.clock = f.clock.Add(44 * time.Minute)
+		f.w.panes()
+		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "" {
+			t.Fatalf("timed out early: %q", v)
+		}
+		f.clock = f.clock.Add(time.Minute)
+		f.w.panes()
+		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT review_timeout\n" {
+			t.Fatalf("verdict %q", v)
+		}
+	})
+	t.Run("a seat with no ident that is not an open reader", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, seat, verdict string
+		}{
+			{"a writer", "soldier-1", ""},
+			{"a reader that gave a verdict", "reviewer-1.r1", "PASS x\n"},
+		} {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.w.files()
+			if tc.verdict != "" {
+				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
+			}
+			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
+			// The readers read unknown, so they do not time out and the round stays open.
+			f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Unknown, pane.Unknown
+			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+			f.clock = f.clock.Add(2 * time.Hour)
+			f.w.panes()
+			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
+				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
+			}
+		}
+	})
 	t.Run("session not found", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")
@@ -2223,6 +2277,7 @@ func TestNoticeHook(t *testing.T) {
 		{"a plugin notice of a core kind runs none", func() {
 			f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "decide", Text: "x"}}}})
 		}, 5},
+		{"spawn to the pane lead runs", func() { f.w.notice(lead, key("spawn", "t1", "soldier-1", 1), "x") }, 6},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
@@ -2236,6 +2291,7 @@ func TestNoticeHook(t *testing.T) {
 		0: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
 		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": key("decide", "t1", 1), "seat_text": "PASS"},
 		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": key("held", "t2", "captain-1", "m"), "seat_text": "x"},
+		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
 	} {
 		var in struct {
 			Event   string
@@ -2949,6 +3005,64 @@ func TestCapNotice(t *testing.T) {
 	}
 }
 
+// TestSpawnFailNotice: a reader or spawned seat that does not start gets one notice to the lead,
+// naming the seat, the cause and the seat's dead step, however many passes follow; the reader is
+// not marked absent. A hand-in whose readers start posts none.
+func TestSpawnFailNotice(t *testing.T) {
+	for _, tc := range []struct {
+		name, id, seat string
+		run            func(f *fixture)
+		want           []string
+	}{
+		{"a reader of a hand-in round fails", "t1", "reviewer-1.r1", func(f *fixture) {
+			f.start("t1", "")
+			f.host.fail = "t1/reviewer-1.r1"
+			f.handIn("t1")
+		}, []string{"seat t1/reviewer-1.r1 did not start: spawn of t1/reviewer-1.r1 failed", "revive it with munsu restart t1/reviewer-1.r1"}},
+		{"a spawn error carrying control bytes", "t1", "reviewer-1.r1", func(f *fixture) {
+			f.start("t1", "")
+			f.host.fail, f.host.failMsg = "t1/reviewer-1.r1", ": \x1b[31mred\x1b[0m\rboom"
+			f.handIn("t1")
+		}, []string{"seat t1/reviewer-1.r1 did not start: spawn of t1/reviewer-1.r1 failed: redboom"}},
+		{"a seat spawned by request fails", "boss", "captain-2", func(f *fixture) {
+			f.start("boss", "stand")
+			os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
+			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+		}, []string{"seat boss/captain-2 did not start: ", "revive it with munsu restart boss/captain-2"}},
+		{"a hand-in whose readers start", "t1", "", func(f *fixture) {
+			f.start("t1", "")
+			f.handIn("t1")
+		}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.run(f)
+			for range 3 {
+				f.w.files()
+			}
+			var got []string
+			for _, n := range f.inbox(tc.id, "lead") {
+				if strings.HasPrefix(n, "spawn_") {
+					got = append(got, n)
+				}
+			}
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("spawn notices %v", got)
+				}
+				return
+			}
+			if len(got) != 1 || !strings.HasPrefix(got[0], "spawn_"+tc.id+"_"+tc.seat+"_") {
+				t.Fatalf("spawn notices %v", got)
+			}
+			f.notice(tc.id, got[0], tc.want, []string{"\x1b", "\r"})
+			if exists(f.path(tc.id, "seats", tc.seat, "verdict")) {
+				t.Fatalf("%s was marked absent", tc.seat)
+			}
+		})
+	}
+}
+
 // TestChairSpawnFails: a chair that does not start, before or after its seat is recorded, is
 // absent, so the council concludes once with every advisor's text and the chair never starts
 // later.
@@ -3241,7 +3355,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
 		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail stays in " + f.path("t1", "seats", reader, "inbox") + "/ and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
 }
 
 // TestPostOpenReader: a notice is posted into a reader of the open round.

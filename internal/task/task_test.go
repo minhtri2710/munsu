@@ -314,7 +314,7 @@ func TestStartRefusals(t *testing.T) {
 		id    string
 		err   string
 	}{
-		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists; resume it with munsu start t1"},
+		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists in project p (task ids are global); resume it with munsu start t1, or pick another id"},
 		{"other task exists", func(f *fixture) { f.mustStart("t2") }, "t1", ""},
 		{"max_tasks bounds a seat's child starts, not a lead's", func(f *fixture) { f.mustStart("t2"); f.e.Config.MaxTasks = 1 }, "t1", ""},
 		{"branch exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x-1") }, "t1", "branch munsu/t1-x-1 exists"},
@@ -1571,6 +1571,21 @@ func TestDirectStartRace(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestStartDirRace: a task dir that appears while start runs its hooks is refused as an existing
+// task, not as a write error.
+func TestStartDirRace(t *testing.T) {
+	f := newFixture(t)
+	dir := f.e.Home.Path("plugins", "race")
+	os.MkdirAll(dir, 0o700)
+	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmkdir -p "+f.e.Home.Path("tasks", "t1")+"\necho '{\"ok\":true}'\n"), 0o700)
+	if err := f.e.Plugins.Enable("race", ""); err != nil {
+		t.Fatal(err)
+	}
+	_, err := f.start("t1")
+	want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
 }
 
 // TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume

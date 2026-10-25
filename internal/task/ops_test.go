@@ -207,6 +207,18 @@ func TestDiagnose(t *testing.T) {
 	}{
 		{"watcher runs", pane.Alive, nil, nil, nil},
 		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
+		{"no watcher, hand-ins and mail waiting", pane.Dead, func(f *fixture) {
+			for _, p := range []string{"soldier-1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3"} {
+				p = f.e.Home.Path("tasks", "t1", "seats", p)
+				os.MkdirAll(filepath.Dir(p), 0o700)
+				os.WriteFile(p, nil, 0o600)
+			}
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 outbox messages -> munsu inbox t1 --wait"}},
+		{"no watcher, a request waiting", pane.Dead, func(f *fixture) {
+			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "rw", "req", "r1")
+			os.MkdirAll(filepath.Dir(p), 0o700)
+			os.WriteFile(p, nil, 0o600)
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
