@@ -196,9 +196,10 @@ func (a *app) startCmd() *cobra.Command {
 	return c
 }
 
-// outcomeStep reports whether msgs hold the outcome notice of t's latest such round and that
-// round passed or stalled, so that waiting on the inbox helps no more; step names what the lead
-// does instead. A FAIL goes back to the hand-in seat, which hands in again, so it does not count.
+// outcomeStep reports whether msgs hold the outcome notice of t's latest such round, that round
+// is the task's latest, and it passed or stalled, so that waiting on the inbox helps no more;
+// step names what the lead does instead. A FAIL goes back to the hand-in seat, which hands in
+// again, and a later round is already under way, so neither counts.
 func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 	rs, _ := t.Rounds()
 	var held task.Round
@@ -209,6 +210,9 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 		}) {
 			held = r
 		}
+	}
+	if held.N != len(rs) {
+		return "", false
 	}
 	switch held.Outcome {
 	case string(watch.Pass):

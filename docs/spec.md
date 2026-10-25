@@ -214,10 +214,12 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     `next`. Resuming it with `--wait` or `--timeout` is refused, naming that seat.
   - Text mode prints the start line before it blocks. If the messages hold the council notice,
     it says the council concluded and munsu stops the task now (§4 council). If they hold the
-    `decide` or `stalled` notice (§4 Rounds) of a round whose outcome in the task's rounds is
-    PASS or STALLED, it prints one dim line in place of `next`: after PASS the lead integrates
-    the branch as the notice says, then stops the task; after STALLED it opens a new round with
-    `munsu review <id>` or stops the task; waiting on the inbox helps neither. Otherwise, and
+    `decide` or `stalled` notice (§4 Rounds) of the latest round they hold one for, and that
+    round is the task's latest and its outcome in the task's rounds is PASS or STALLED (a later
+    round, open or ended, keeps `next`), it prints one dim line in place of `next`: after PASS
+    the lead integrates the branch as the notice says, then stops the task; after STALLED it
+    opens a new round with `munsu review <id>` or stops the task; waiting on the inbox helps
+    neither. Otherwise, and
     after a timeout, it prints the `next` step; a FAIL outcome keeps it, since the hand-in seat
     hands in again. `--json` prints one object at the end: the start result, `messages`, and
     `next` unless the council notice or such a PASS or STALLED notice was read (words: §12, the
@@ -1246,7 +1248,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of a PASS or STALLED round, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); in a seat, request a child, and `--wait` or `--timeout` there is refused |
 | `munsu spawn <id> <role> [-m T]` | add a seat |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; each message carries `acked`, true only for one acked before this call (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; exit 3 with nothing on stdout if none arrives) |

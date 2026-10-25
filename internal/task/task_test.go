@@ -806,6 +806,15 @@ func TestResumeRefusals(t *testing.T) {
 		{"direct tree, primary intact", func(*fixture, *Task) {}, ""},
 		{"session dir with no session file", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"session dir with a session file", withSessionDir("fake", "s.jsonl"), ""},
+		{"role with no harness in layout.yaml", func(_ *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.Harness = nil
+			tk.Layout.Roles["soldier"] = r
+			store.WriteYAML(filepath.Join(tk.dir, "layout.yaml"), tk.Layout)
+			s, _ := tk.seat("soldier-1")
+			s.Harness = ""
+			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
+		}, "seat t1/soldier-1: role soldier has no harness in tasks/t1/layout.yaml; not respawned: set one there, or munsu stop t1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
