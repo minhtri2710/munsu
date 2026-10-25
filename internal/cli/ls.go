@@ -145,14 +145,9 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
 	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
 		Unacked: len(t.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
-	// A seat's TMUX_TMPDIR points tmux at a socket that does not exist, so from inside a seat
-	// no pane host is asked and a seat with a pane reads unknown (§6).
+	// From inside a seat Host refuses, so a seat with a pane reads unknown (§6).
 	inSeat := a.e.Seat != ""
-	var host pane.Host
-	var herr error
-	if !inSeat {
-		host, herr = a.e.Host(t.Host)
-	}
+	host, herr := a.e.Host(t.Host)
 	ents, _ := os.ReadDir(dir("seats"))
 	for _, d := range ents {
 		var st task.Seat
@@ -172,7 +167,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		case st.Retired:
 			sv.State = "retired"
 		case store.ReadYAML(dir("seats", d.Name(), "ident"), 1<<20, &id) != nil:
-		case herr != nil || inSeat:
+		case herr != nil:
 			sv.State = "unknown"
 		default:
 			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+d.Name(), id)]

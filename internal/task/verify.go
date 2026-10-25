@@ -66,6 +66,10 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if !ok {
 		return nil, noProject(project)
 	}
+	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
+	if err != nil {
+		return nil, configHost(err)
+	}
 	a, err := harness.Load(h, e.Home.Path("harnesses"))
 	if err != nil {
 		return nil, err
@@ -82,10 +86,6 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	ver, err := a.Version()
 	if err != nil {
 		return nil, err
-	}
-	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
-	if err != nil {
-		return nil, configHost(err)
 	}
 	vdir, again := e.Home.Path("verify"), fmt.Sprintf("munsu harness verify %s --project %s", h, project)
 	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)

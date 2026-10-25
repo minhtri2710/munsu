@@ -315,6 +315,69 @@ func TestWaitInbox(t *testing.T) {
 	}
 }
 
+// TestInboxClaim: an ack is a claim. A rival that acks between a reader's read and its claim
+// takes the message, and the loser skips it, or with --all lists it acked. Each row ends with
+// one ack file and one acked:false copy across both calls.
+func TestInboxClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name, seat string
+		all, wait  bool
+		rival      bool
+		outer      int
+		outerAcked bool
+		err        error
+	}{
+		{"lead: a rival acks first", "", false, false, true, 0, false, nil},
+		{"lead --all: a rival acks first", "", true, false, true, 1, true, nil},
+		{"seat: a rival acks first", "soldier-1", false, false, true, 0, false, nil},
+		{"wait: a rival acks first, nothing claimed", "", false, true, true, 0, false, ErrNoMessage},
+		{"lead: no rival", "", false, false, false, 1, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			e := f.e
+			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+			if tc.seat != "" {
+				e.Task, e.Seat = "t1", tc.seat
+				in, ack = tk.seatDir(tc.seat, "inbox"), tk.seatDir(tc.seat, "rw", "ack")
+			}
+			os.MkdirAll(in, 0o700)
+			os.WriteFile(filepath.Join(in, "m1"), []byte("from: t1/x\n\nhi"), 0o600)
+			var rivalMsgs []Message
+			beforeClaim = func() {
+				beforeClaim = func() {}
+				if tc.rival {
+					rivalMsgs, _ = Inbox(e, "t1", false)
+				}
+			}
+			t.Cleanup(func() { beforeClaim = func() {} })
+			var msgs []Message
+			var err error
+			if tc.wait {
+				msgs, err = WaitInbox(e, "t1", tc.all, 0, time.Millisecond, nil)
+			} else {
+				msgs, err = Inbox(e, "t1", tc.all)
+			}
+			if !errors.Is(err, tc.err) || (tc.err == nil && err != nil) {
+				t.Fatalf("err %v, want %v", err, tc.err)
+			}
+			if len(msgs) != tc.outer || (tc.outer > 0 && msgs[0].Acked != tc.outerAcked) {
+				t.Fatalf("outer %+v, want %d messages, acked %v", msgs, tc.outer, tc.outerAcked)
+			}
+			unacked := 0
+			for _, m := range append(msgs, rivalMsgs...) {
+				if !m.Acked {
+					unacked++
+				}
+			}
+			if ents, _ := os.ReadDir(ack); len(ents) != 1 || unacked != 1 {
+				t.Fatalf("%d ack files, %d acked:false copies (rival %+v, outer %+v); want one of each", len(ents), unacked, rivalMsgs, msgs)
+			}
+		})
+	}
+}
+
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)

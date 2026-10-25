@@ -332,7 +332,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 					refusal = errors.New("no pane host is set; run munsu init, then run munsu doctor")
 					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: "Hosts", label: "not set"})
 				} else {
-					_, err := a.e.Host(host)
+					_, err := a.host(host, a.e.Home.Root)
 					if errors.Is(err, pane.ErrNotInstalled) {
 						refusal = fmt.Errorf("%w, or set host with munsu config edit, then run munsu doctor", err)
 					} else if err != nil {

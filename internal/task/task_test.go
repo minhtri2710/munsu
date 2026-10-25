@@ -496,6 +496,40 @@ func TestReaderOptIn(t *testing.T) {
 	}
 }
 
+// TestSeatHerdrSocket: the seat env carries <tmp>/herdr.sock whatever the spawner's
+// HERDR_SOCKET_PATH is, even when the adapter passes it through or sets another; the
+// isolation context's SocketDirs hold the spawner socket's dir only when it is set.
+func TestSeatHerdrSocket(t *testing.T) {
+	tmuxDir := filepath.Join("/spawner/tmux", fmt.Sprintf("tmux-%d", os.Getuid()))
+	for _, c := range []struct {
+		name, spawner string
+		dirs          func(tmp string) []string
+	}{
+		{"spawner socket set", "/spawner/herdr/herdr.sock", func(tmp string) []string { return []string{tmp, tmuxDir, "/spawner/herdr"} }},
+		{"spawner socket unset", "", func(tmp string) []string { return []string{tmp, tmuxDir} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			t.Setenv("TMUX_TMPDIR", "/spawner/tmux")
+			t.Setenv("HERDR_SOCKET_PATH", c.spawner)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"),
+				[]byte(strings.Replace(fakeHarness, "env: {", "env_pass: [HERDR_SOCKET_PATH]\nenv: {HERDR_SOCKET_PATH: /adapter/herdr.sock, ", 1)), 0o600)
+			dir := f.fakePlugin("probe", "hooks: [seat_probe]", nil)
+			tk := f.mustStart("t1")
+			s, _ := tk.seat("soldier-1")
+			if got, want := f.execs["soldier-1"].env["HERDR_SOCKET_PATH"], filepath.Join(s.Tmp, "herdr.sock"); got != want {
+				t.Errorf("seat HERDR_SOCKET_PATH %q, want %q", got, want)
+			}
+			var probe struct{ Context plugin.IsolationContext }
+			data, _ := os.ReadFile(filepath.Join(dir, "seat_probe.in"))
+			json.Unmarshal(data, &probe)
+			if want := c.dirs(s.Tmp); !slices.Equal(probe.Context.SocketDirs, want) {
+				t.Errorf("SocketDirs %q, want %q", probe.Context.SocketDirs, want)
+			}
+		})
+	}
+}
+
 func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	f := newFixture(t)
 	dir := f.fakePlugin("data", "hooks: [start, spawn_wrap, seat_probe]", map[string]string{

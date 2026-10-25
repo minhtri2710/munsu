@@ -418,14 +418,74 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 	}
 }
 
+// TestSeatPaneRefusals: attach and harness verify refuse in a seat before the pane host is
+// built and before verify.lock or ~/.munsu/verify exist; the lead reaches the host. Doctor's
+// host check builds a host from a seat all the same, so its exit does not change.
+func TestSeatPaneRefusals(t *testing.T) {
+	const seatRefusal = "a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead"
+	for _, c := range []struct {
+		name, seat, host string
+		args             []string
+		built            int
+		ok               bool
+		want             string
+	}{
+		{"attach in a seat", "soldier-2", "tmux", []string{"attach", "fix.login/soldier-1"}, 0, false, seatRefusal},
+		{"attach from the lead", "", "tmux", []string{"attach", "fix.login/soldier-1"}, 1, true, "attached fix.login/soldier-1"},
+		{"verify in a seat", "soldier-2", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, 0, false, seatRefusal},
+		{"verify from the lead", "", "tmux", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, 1, false, "layout solo has no role that runs omp"},
+		{"doctor in a seat, host missing", "soldier-2", "herdr", []string{"doctor"}, 1, false, "pane host herdr is not installed"},
+		{"doctor in a seat, host present", "soldier-2", "tmux", []string{"doctor"}, 1, true, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host,
+				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
+				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			var attached string
+			built, build := 0, attachHosts(&attached, false, pane.Alive, false)
+			r.a.host = func(name, home string) (pane.Host, error) {
+				built++
+				if name != "tmux" {
+					return nil, pane.NotInstalled(name)
+				}
+				return build(name, home)
+			}
+			if c.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", c.seat)
+			}
+			code := r.run(c.args...)
+			got := r.out.String() + r.err.String()
+			if attached != "" {
+				got += "attached " + attached
+			}
+			if !strings.Contains(got, c.want) || c.ok != (code == 0) {
+				t.Errorf("exit %d, want ok %v and %q in:\n%s", code, c.ok, c.want, got)
+			}
+			if built != c.built {
+				t.Errorf("host built %d times, want %d", built, c.built)
+			}
+			if c.seat != "" && c.want == seatRefusal {
+				for _, p := range []string{"verify.lock", "verify"} {
+					if _, err := os.Lstat(filepath.Join(r.home, ".munsu", p)); err == nil {
+						t.Errorf("a refused seat wrote ~/.munsu/%s", p)
+					}
+				}
+			}
+		})
+	}
+}
+
 // orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
 type orphanHost struct{ fakeHost }
 
 func (h orphanHost) PanePID(tag string) (int, error)    { h.asked["pane "+tag]++; return 1, nil }
 func (orphanHost) AttachCmd(tag string) (string, error) { return "attach " + tag, nil }
 
-// TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, because a seat's
-// TMUX_TMPDIR points tmux at a socket that does not exist. A seat with a pane reads unknown
+// TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, since Env.Host
+// refuses in a seat. A seat with a pane reads unknown
 // with no dead_step, a reader of an ended round still reads ended, and doctor says it skipped
 // its pane checks, the orphan check of a stopped task's panes included. The lead sees the
 // pane's real state and the orphan.
