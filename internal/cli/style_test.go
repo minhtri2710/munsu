@@ -28,7 +28,7 @@ func TestNoTask(t *testing.T) {
 		{"restart no task", []string{"restart", "nosuch/soldier-1", "--harness", "nope"}, noTask},
 		{"restart a task", []string{"restart", "fix.login/soldier-1", "--harness", "nope"}, "harness nope is not in role soldier's list"},
 		{"spawn no task", []string{"spawn", "nosuch", "soldier"}, noTask},
-		{"spawn a task", []string{"spawn", "fix.login", "nope"}, "layout solo has no role nope"},
+		{"spawn a task", []string{"spawn", "fix.login", "nope"}, "layout solo has no role nope, and none of its roles can be spawned: a spawned role is a write role that does not hand in"},
 		{"review no task", []string{"review", "nosuch"}, noTask},
 		{"review a task", []string{"review", "fix.login"}, "reader role reviewer would run unfenced"},
 		{"stop no task", []string{"stop", "nosuch"}, noTask},
@@ -151,6 +151,9 @@ func reviewer(t *testing.T, r *rig) {
 	t.Setenv("MUNSU_TASK", "fix.login")
 	t.Setenv("MUNSU_SEAT", "reviewer-1.r1")
 	if err := os.MkdirAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "verdict")); err != nil {
 		t.Fatal(err)
 	}
 }

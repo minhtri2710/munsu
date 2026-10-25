@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,8 +21,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"go.yaml.in/yaml/v3"
 )
-
-const maxBody = 256 << 10
 
 // files is the 1s pass over every live task.
 func (w *watcher) files() {
@@ -162,7 +159,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 			delete(w.logged, "message "+p)
 		}
 	}
-	if !uuid.MatchString(filepath.Base(p)) {
+	if !task.UUIDName.MatchString(filepath.Base(p)) {
 		refuse("its name is not a uuid, so it could take a notice's key")
 		return
 	}
@@ -343,7 +340,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		r := t.Layout.Roles[role]
 		switch {
 		case err != nil:
-		case len(h.Body) > maxBody:
+		case len(h.Body) > task.MaxBody:
 			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
 		case r.Access == "read" && s != t.Layout.ChairSeat() && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
 			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
@@ -371,8 +368,27 @@ func (w *watcher) handins(t *task.Task, s string) {
 			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
 			continue
 		}
+		if h.Result == "late" {
+			w.lateNotice(t, s, req, h.Verdict)
+		}
 		w.record(p, h)
 	}
+}
+
+// lateNotice tells a reader that its second verdict was ignored, while its round is still open:
+// a chair is concluded, and a reader of an ended round is gone, by the time another could land.
+func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
+	rd, open := t.CurrentRound()
+	v, err := store.ReadNoFollow(w.seatPath(t, s, "verdict"), 1<<10)
+	if !open || roundOf(s) != rd.N || err != nil {
+		return
+	}
+	what := strings.TrimSpace("verdict " + verdict)
+	text := fmt.Sprintf("your later %s for round %d was ignored; a reader's first verdict is final", what, rd.N)
+	if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
+		text = fmt.Sprintf("your %s for round %d was ignored: you were recorded absent (%s)", what, rd.N, strings.TrimSpace(why))
+	}
+	w.notice(box{t, s}, key("late", t.ID, s, req), text)
 }
 
 // record writes a consumed file whole, p in a seat dir's handin/ or req/; a seat-planted dir
@@ -442,14 +458,14 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches
 // only the lead, through remember.
 func (w *watcher) body(t *task.Task, s, req string) string {
-	b, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), maxBody)
+	b, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), task.MaxBody)
 	return task.Without(string(b), "Remember")
 }
 
 // remember frames the `## Remember` section of a seat's body for the lead, capped like a
 // preview, with who may keep it; munsu itself never writes it anywhere (§3 Hand-in).
 func (w *watcher) remember(t *task.Task, s, req string) string {
-	body, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), maxBody)
+	body, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), task.MaxBody)
 	r := task.Section(string(body), "Remember")
 	if r = strings.TrimSpace(plugin.Strip(r[:min(len(r), 2<<10)])); r == "" {
 		return ""
@@ -481,7 +497,10 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		return
 	}
 	refusal, retry := "", false
-	if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
+	var failed []plugin.Result
+	if h.Sha == t.BaseSha {
+		refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
+	} else if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
 		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
 	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
 		refusal = err.Error()
@@ -495,10 +514,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %s", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
 			retry = retry || r.Retry
+			if r.Failed != nil && r.Retry {
+				failed = append(failed, r)
+			}
 		}
 	}
 	if refusal == "" && retry {
 		w.retry(t, s, req)
+		for _, r := range failed {
+			w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, endsOf(plugin.Strip(r.Failed.Error()), 150, 250), w.backs[req].next.UTC().Format(time.RFC3339)))
+		}
 		return
 	}
 	delete(w.backs, req)
@@ -510,6 +535,10 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.toLead(t, key("refused", id, s, req), refusal)
 			return
 		}
+		if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+			w.record(p, handin{h, "duplicate"})
+			return
+		}
 		n, _, err := t.OpenRound(w.e, h.Sha)
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
@@ -518,6 +547,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.record(p, handin{h, "ok"})
 		}
 	})
+}
+
+// endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
+// exit status it opens with and the end of the stderr it closes with.
+func endsOf(s string, head, tail int) string {
+	r := []rune(s)
+	if len(r) <= head+tail {
+		return s
+	}
+	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
 }
 
 // retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
@@ -534,10 +573,6 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 		w.toLead(t, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
 }
-
-var (
-	uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-)
 
 // consumed is a consumed request in seats/<s>/req/; the result is written into it last.
 type consumed struct {
@@ -572,6 +607,8 @@ type startReq struct {
 	Project string `yaml:"project,omitempty"`
 	Harness string `yaml:"harness,omitempty"`
 	Text    string `yaml:"text,omitempty"`
+	// BriefGiven is set when the seat passed -m or --brief, even an empty one.
+	BriefGiven bool `yaml:"brief_given,omitempty"`
 }
 
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
@@ -609,7 +646,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 // validate checks a request's name, file, fields and grant, and returns the action a valid
 // one runs after the flock is released.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !uuid.MatchString(n) {
+	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !task.UUIDName.MatchString(n) {
 		return nil, nil, "the file name is not <uuid>.yaml"
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)
@@ -647,7 +684,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
+			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
 				return "started", q.ID + ": " + err.Error(), nil
@@ -664,7 +701,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
 	case !slices.Contains(r.CanManage, m.Verb):
-		why = fmt.Sprintf("role %s may not manage %s", role, m.Verb)
+		why = fmt.Sprintf("role %s may not manage %s on task %s", role, m.Verb, id)
 	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
 		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):

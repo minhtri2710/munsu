@@ -144,8 +144,15 @@ func stoppedView(r *task.Record) dashboard.Task {
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
 	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
-		Unacked: unacked(dir("seats", "lead", "inbox"), dir("seats", "lead", "ack")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
-	host, herr := a.e.Host(t.Host)
+		Unacked: len(t.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
+	// A seat's TMUX_TMPDIR points tmux at a socket that does not exist, so from inside a seat
+	// no pane host is asked and a seat with a pane reads unknown (§6).
+	inSeat := a.e.Seat != ""
+	var host pane.Host
+	var herr error
+	if !inSeat {
+		host, herr = a.e.Host(t.Host)
+	}
 	ents, _ := os.ReadDir(dir("seats"))
 	for _, d := range ents {
 		var st task.Seat
@@ -153,7 +160,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			continue
 		}
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced,
-			Unacked: unacked(dir("seats", d.Name(), "inbox"), dir("seats", d.Name(), "rw", "ack")), State: "dead"}
+			Unacked: len(t.UnackedMail(d.Name())), State: "dead"}
 		_, sv.Dynamic = t.Dynamic[d.Name()]
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
@@ -165,7 +172,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		case st.Retired:
 			sv.State = "retired"
 		case store.ReadYAML(dir("seats", d.Name(), "ident"), 1<<20, &id) != nil:
-		case herr != nil:
+		case herr != nil || inSeat:
 			sv.State = "unknown"
 		default:
 			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+d.Name(), id)]
@@ -181,7 +188,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(fi.ModTime()).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 		}
-		if sv.State == "dead" && t.ReaderEnded(d.Name()) {
+		if (sv.State == "dead" || inSeat && sv.State == "unknown") && t.ReaderEnded(d.Name()) {
 			sv.State = "ended"
 			sv.EndStep, _ = t.DeadStep(d.Name())
 		}
@@ -218,7 +225,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	for _, n := range slices.Compact(slices.Sorted(slices.Values(append(slices.Clone(t.Plugins), active...)))) {
 		pv := dashboard.Plugin{Name: n, State: "not in config"}
 		for _, st := range statuses {
-			if st.Name == n && (st.Project == "" || st.Project == t.Project) {
+			if st.Name == n && st.State != "installed" && st.State != "broken" && (st.Project == "" || st.Project == t.Project) {
 				pv.State, pv.Cause = st.State, st.Cause
 			}
 		}
@@ -245,18 +252,6 @@ func reason(body string) string {
 		}
 	}
 	return ""
-}
-
-// unacked counts the messages in inbox with no ack.
-func unacked(inbox, ack string) int {
-	ents, _ := os.ReadDir(inbox)
-	n := 0
-	for _, d := range ents {
-		if _, err := os.Lstat(ack + "/" + d.Name()); err != nil {
-			n++
-		}
-	}
-	return n
 }
 
 // screen reads a live seat's pane, else its saved last.txt, stripped of control bytes.

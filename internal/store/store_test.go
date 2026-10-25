@@ -57,6 +57,28 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	}
 }
 
+func TestWriteFileExcl(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "done")
+	if err := WriteFileExcl(path, []byte("first\n"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileExcl(path, []byte("second\n"), 0o640); !errors.Is(err, fs.ErrExist) {
+		t.Fatalf("second write: %v, want fs.ErrExist", err)
+	}
+	got, _ := os.ReadFile(path)
+	fi, _ := os.Stat(path)
+	if string(got) != "first\n" || fi.Mode().Perm() != 0o640 {
+		t.Fatalf("got %q %v", got, fi.Mode().Perm())
+	}
+	if ents, _ := os.ReadDir(dir); len(ents) != 1 {
+		t.Fatalf("want done only: %v", ents)
+	}
+	if err := WriteFileExcl(filepath.Join(dir, "gone", "f"), nil, 0o600); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("write into a missing dir: %v", err)
+	}
+}
+
 func TestReadNoFollow(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, "verdict")

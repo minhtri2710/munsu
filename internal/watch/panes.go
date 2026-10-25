@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -285,7 +284,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
-		n := w.unacked(b)
+		n := len(b.t.UnackedMail(b.seat))
 		bl := w.bells[b.addr()]
 		if n == 0 || w.held(b) {
 			delete(w.bells, b.addr())
@@ -297,6 +296,11 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		bl.n = n
 		if now().Before(bl.next) || bl.rings > rings {
+			continue
+		}
+		if round, ended := b.t.EndedRound(b.seat); ended {
+			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again", round), false)
+			bl.rings = rings + 1
 			continue
 		}
 		if bl.rings == rings {
@@ -336,17 +340,6 @@ func (w *watcher) held(b box) bool {
 	}
 	_, st, s := w.alive(b)
 	return !st.Retired && s != pane.Dead
-}
-
-func (w *watcher) unacked(b box) int {
-	ents, _ := os.ReadDir(w.inbox(b))
-	n := 0
-	for _, d := range ents {
-		if _, err := os.Lstat(filepath.Join(w.acks(b), d.Name())); err != nil {
-			n++
-		}
-	}
-	return n
 }
 
 // ring rings b's pane behind the ring guards (§6). The lead pane is never rung: it gets Notify.
@@ -423,5 +416,9 @@ func (w *watcher) undelivered(b box, why string, live bool) {
 	if live {
 		msg += " Look with munsu attach " + b.addr()
 	}
-	w.notice(lb, key("undelivered", b.t.ID, b.seat, now().Unix()), msg)
+	// The key comes from the mail itself, so a restarted watcher links the same one and runs
+	// no notice hook again.
+	st, _, _ := w.seat(b.t, b.seat)
+	sum := sha256.Sum256([]byte(strings.Join(b.t.UnackedMail(b.seat), "\n")))
+	w.notice(lb, key("undelivered", b.t.ID, b.seat, st.Gen, hex.EncodeToString(sum[:6])), msg)
 }

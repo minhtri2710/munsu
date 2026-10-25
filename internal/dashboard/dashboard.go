@@ -33,9 +33,10 @@ type Snapshot struct {
 	// Watcher is running, stopped or unknown, by the beat-identity rule of doctor.
 	Watcher string `json:"watcher"`
 	// WatcherNote and WatcherStep are set, with a live task and a stopped watcher, by the caller
-	// that builds the snapshot; ls and the dashboard print them.
-	WatcherNote, WatcherStep string   `json:"-"`
-	Screen                   []string `json:"screen,omitempty"`
+	// that builds the snapshot; ls and the dashboard print them, and ls --json carries the step.
+	WatcherNote string   `json:"-"`
+	WatcherStep string   `json:"watcher_next,omitempty"`
+	Screen      []string `json:"screen,omitempty"`
 }
 
 type Task struct {

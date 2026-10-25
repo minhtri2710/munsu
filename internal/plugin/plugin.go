@@ -197,12 +197,22 @@ func (p *Host) execSum(path string) (string, error) {
 	return s, nil
 }
 
-// check returns the manifest and, for an integrity failure, its cause.
-func (p *Host) check(name string) (*Manifest, string) {
+// check returns the manifest, for an integrity failure its cause, and the pin it judged.
+func (p *Host) check(name string) (*Manifest, string, store.Pin) {
 	m, err := p.load(name)
 	p.mu.Lock()
 	pin, pinned := p.c.Plugins.Pins[name]
 	p.mu.Unlock()
+	if pin.Quarantine != "" {
+		// A `plugin enable` after this view was read clears the quarantine, so confirm it on disk
+		// before refusing; a file that is missing or does not load keeps the view's pin, so the
+		// refusal writes nothing.
+		if data, err := os.ReadFile(p.h.Path("config.yaml")); err == nil {
+			if c, err := store.ParseConfig(p.h, data); err == nil {
+				pin, pinned = c.Plugins.Pins[name]
+			}
+		}
+	}
 	// A manifest that does not match its pin is trusted for nothing, hooks included.
 	if m != nil && m.argv == nil && !pinned {
 		m, err = nil, errors.New("no pin")
@@ -211,23 +221,28 @@ func (p *Host) check(name string) (*Manifest, string) {
 	}
 	switch {
 	case pin.Quarantine != "":
-		return m, pin.Quarantine
+		return m, pin.Quarantine, pin
 	case err != nil:
-		return m, err.Error()
+		return m, err.Error(), pin
 	case !slices.Contains(m.Platforms, runtime.GOOS):
-		return m, "platform " + runtime.GOOS + " is not in the manifest"
+		return m, "platform " + runtime.GOOS + " is not in the manifest", pin
 	case m.argv != nil:
-		return m, ""
+		return m, "", pin
 	}
 	if s, err := p.execSum(m.exec); err != nil {
-		return m, err.Error()
+		return m, err.Error(), pin
 	} else if s != pin.Exec {
-		return m, "exec does not match its pin"
+		return m, "exec does not match its pin", pin
 	}
-	return m, ""
+	return m, "", pin
 }
 
-func (p *Host) quarantine(name, cause string) {
+var errPinChanged = errors.New("the pin changed")
+
+// quarantine records cause in config.yaml, but only while the pin there is still judged, the
+// one check read, so a view older than the file never quarantines a plugin the Human has since
+// re-enabled. It reports whether the pin was still judged.
+func (p *Host) quarantine(name, cause string, judged store.Pin) bool {
 	set := func(c *store.Config) {
 		if c.Plugins.Pins == nil {
 			c.Plugins.Pins = map[string]store.Pin{}
@@ -238,14 +253,21 @@ func (p *Host) quarantine(name, cause string) {
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.c.Plugins.Pins[name].Quarantine != "" {
-		return
+	if judged.Quarantine != "" {
+		return true
 	}
-	set(p.c)
-	store.UpdateConfig(p.h, func(c *store.Config) error {
+	_, err := store.UpdateConfig(p.h, func(c *store.Config) error {
+		if c.Plugins.Pins[name] != judged {
+			return errPinChanged
+		}
 		set(c)
 		return nil
 	})
+	if errors.Is(err, errPinChanged) {
+		return false
+	}
+	set(p.c)
+	return true
 }
 
 // Enable checks the manifest and the enable refusals of §9, then records the plugin and a
@@ -360,6 +382,8 @@ func del(l []string, s string) []string {
 	return slices.DeleteFunc(l, func(e string) bool { return e == s })
 }
 
+// Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
+// else installed, or broken with its Cause, for a dir under plugins/ that it does not.
 type Status struct {
 	Name    string `json:"name"`
 	Project string `json:"project"`
@@ -372,7 +396,7 @@ func (p *Host) List() []Status {
 	list := func(project string, names []string, state string) {
 		for _, n := range names {
 			s := Status{Name: n, Project: project, State: state}
-			if _, cause := p.check(n); state == "enabled" && cause != "" {
+			if _, cause, _ := p.check(n); state == "enabled" && cause != "" {
 				s.State, s.Cause = "quarantined", cause
 			}
 			out = append(out, s)
@@ -383,6 +407,19 @@ func (p *Host) List() []Status {
 	for _, name := range slices.Sorted(maps.Keys(p.c.Projects)) {
 		list(name, p.c.Projects[name].Plugins, "enabled")
 		list(name, p.c.Projects[name].DisabledPlugins, "disabled")
+	}
+	listed := func(n string) bool { return slices.ContainsFunc(out, func(s Status) bool { return s.Name == n }) }
+	dirs, _ := os.ReadDir(p.h.Path("plugins"))
+	for _, d := range dirs {
+		n := d.Name()
+		if _, err := os.Stat(p.h.Path("plugins", n, "plugin.yaml")); err != nil || Reserved(n) || n[0] == '.' || listed(n) {
+			continue
+		}
+		s := Status{Name: n, State: "installed"}
+		if _, err := p.load(n); err != nil {
+			s.State, s.Cause = "broken", err.Error()
+		}
+		out = append(out, s)
 	}
 	return out
 }
@@ -449,11 +486,11 @@ type Result struct {
 func (p *Host) Run(ctx context.Context, plugins []string, c Call) []Result {
 	var out []Result
 	for _, name := range plugins {
-		m, cause := p.check(name)
+		m, cause, pin := p.check(name)
 		if m != nil && !slices.Contains(m.Hooks, c.Hook) {
 			continue
 		}
-		r := p.invoke(ctx, name, m, cause, c, false)
+		r := p.invoke(ctx, name, m, cause, pin, c, false)
 		out = append(out, r)
 		if c.Hook == "done" && !r.OK {
 			break
@@ -473,23 +510,26 @@ func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	for _, name := range p.Active(c.Project) {
-		if m, cause := p.check(name); m != nil && slices.Contains(m.Commands, c.Hook) {
-			r := p.invoke(ctx, name, m, cause, c, true)
+		if m, cause, pin := p.check(name); m != nil && slices.Contains(m.Commands, c.Hook) {
+			r := p.invoke(ctx, name, m, cause, pin, c, true)
 			return r, r.Failed
 		}
 	}
 	return Result{}, fmt.Errorf("no enabled plugin has the command %q", c.Hook)
 }
 
-func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, c Call, command bool) Result {
+func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin store.Pin, c Call, command bool) Result {
 	r := Result{Plugin: name}
 	var err error
 	if cause == "" {
 		r.Output, cause, err = p.exec(ctx, name, m, c, command)
 	}
 	if cause != "" {
-		p.quarantine(name, cause)
-		err = fmt.Errorf("plugin %s is quarantined: %s", name, cause)
+		if p.quarantine(name, cause, pin) {
+			err = fmt.Errorf("plugin %s is quarantined: %s", name, cause)
+		} else {
+			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call; munsu asks again", name)
+		}
 	}
 	if err == nil {
 		return r
@@ -717,7 +757,7 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 	call := Call{Hook: "spawn_wrap", Event: event, Project: project, Context: ic}
 	var iso string
 	for _, name := range plugins {
-		m, cause := p.check(name)
+		m, cause, pin := p.check(name)
 		if m != nil && !slices.Contains(m.Hooks, "spawn_wrap") {
 			continue
 		}
@@ -725,7 +765,7 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 			iso = name
 			continue
 		}
-		r := p.invoke(ctx, name, m, cause, call, false)
+		r := p.invoke(ctx, name, m, cause, pin, call, false)
 		if !r.OK {
 			return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %s", name, r.Refuse)
 		}
@@ -748,8 +788,8 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 	maps.Copy(env, ic.Env)
 	ic.Env = env
 	call.Context = ic
-	m, cause := p.check(iso)
-	r := p.invoke(ctx, iso, m, cause, call, false)
+	m, cause, pin := p.check(iso)
+	r := p.invoke(ctx, iso, m, cause, pin, call, false)
 	if !r.OK {
 		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %s", iso, r.Refuse)
 	}
@@ -847,9 +887,9 @@ type provider struct {
 }
 
 func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
-	m, cause := v.p.check(v.name)
+	m, cause, pin := v.p.check(v.name)
 	arg["op"] = op
-	r := v.p.invoke(ctx, v.name, m, cause, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
+	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
 	if !r.OK {
 		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %s", v.name, op, r.Refuse)
 	}

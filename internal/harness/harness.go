@@ -69,8 +69,10 @@ func Load(name, userDir string) (*Adapter, error) {
 	if name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") {
 		return nil, unknown(name)
 	}
-	data, err := os.ReadFile(filepath.Join(userDir, name+".yaml"))
+	at := filepath.Join(userDir, name+".yaml")
+	data, err := os.ReadFile(at)
 	if errors.Is(err, fs.ErrNotExist) {
+		at = "built-in harness " + name
 		data, err = builtin.ReadFile("builtin/" + name + ".yaml")
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, unknown(name)
@@ -81,17 +83,17 @@ func Load(name, userDir string) (*Adapter, error) {
 	}
 	a := &Adapter{}
 	if err := store.DecodeYAML(data, a); err != nil {
-		return nil, fmt.Errorf("harness %s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", at, err)
 	}
 	if a.Name != name {
-		return nil, fmt.Errorf("harness %s: file names %q", name, a.Name)
+		return nil, fmt.Errorf("%s: file names %q", at, a.Name)
 	}
 	if len(a.Command) == 0 || len(a.VersionCmd) == 0 {
-		return nil, fmt.Errorf("harness %s: command and version_cmd are required", name)
+		return nil, fmt.Errorf("%s: command and version_cmd are required", at)
 	}
 	for code := range a.Markers {
 		if !slices.Contains(Codes, code) {
-			return nil, fmt.Errorf("harness %s: unknown attention code %q", name, code)
+			return nil, fmt.Errorf("%s: unknown attention code %q", at, code)
 		}
 	}
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")

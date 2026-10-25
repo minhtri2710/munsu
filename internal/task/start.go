@@ -23,6 +23,8 @@ import (
 
 type StartOpts struct {
 	ID, Brief, Layout, Project string
+	// BriefGiven is set when the caller passed a brief, even an empty one.
+	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none (§3 Start).
 	Harness string
 	// Pick asks the Human to choose one of choices; nil when there is no terminal.
@@ -51,6 +53,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
 	}
+	if strings.TrimSpace(o.Brief) == "" {
+		o.Brief = ""
+	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
 		if o.Brief != "" {
 			return nil, fmt.Errorf("task %s exists; resume it with munsu start %s", o.ID, o.ID)
@@ -66,6 +71,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			err = o.Gate(t)
 		}
 		return t, err
+	}
+	if o.Brief == "" && o.BriefGiven {
+		return nil, fmt.Errorf("the brief for task %s is empty; give it text with munsu start %s -m TEXT", o.ID, o.ID)
 	}
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)

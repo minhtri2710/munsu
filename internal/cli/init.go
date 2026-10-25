@@ -298,6 +298,8 @@ type check struct {
 	group, label, meta string
 }
 
+const paneChecksSkipped = "pane checks skipped: a seat cannot reach munsu's pane server"
+
 func (a *app) doctorCmd() *cobra.Command {
 	return &cobra.Command{Use: "doctor", Short: "Check tools, host, provider, every plugin's doctor, then stuck state", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error { return a.doctor(false, "") }}
@@ -398,6 +400,10 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		refusal = cmp.Or(refusal, fmt.Errorf("%s found %d failed check%s; fix %s, then run munsu %s", name, failed, s, them, run))
 	}
 	fs := []task.Finding{}
+	inSeat := !pluginsOnly && a.e.Seat != ""
+	if inSeat {
+		notes = append(notes, paneChecksSkipped)
+	}
 	if !pluginsOnly {
 		found, err := task.Diagnose(a.e)
 		if len(found) > 0 {
@@ -414,6 +420,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		}
 		if unconfined {
 			tty = append(tty, unconfinedLine)
+		}
+		if inSeat {
+			tty = append(tty, paneChecksSkipped)
 		}
 		if len(cs)+len(fs) == 0 {
 			switch {

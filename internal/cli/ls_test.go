@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -361,14 +362,137 @@ func TestLsWatcher(t *testing.T) {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {
-					var s struct{ Watcher string }
-					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state {
-						t.Errorf("watcher %q (%v), want %q", s.Watcher, err, tc.state)
+					var s struct {
+						Watcher     string
+						WatcherNext string `json:"watcher_next"`
+					}
+					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherNext != tc.step {
+						t.Errorf("watcher %q next %q (%v), want %q next %q", s.Watcher, s.WatcherNext, err, tc.state, tc.step)
 					}
 				}
 				if r.ensured != 0 {
 					t.Errorf("ls ensured the watcher %d times", r.ensured)
 				}
+			}
+		})
+	}
+}
+
+// TestLsEndedReaderUnacked: a reader of an ended round counts only mail the lead sent, named by
+// a uuid; the answers munsu wrote while its round was open are not waiting for it.
+func TestLsEndedReaderUnacked(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	in := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "inbox")
+	write(t, filepath.Join(in, "refused_fix.login_reviewer-1.r1_req1"), []byte("from: munsu\n\nrefused\n"))
+	if code := r.run("ls", "--json"); code != 0 {
+		t.Fatalf("exit %d: %s", code, r.err.String())
+	}
+	unacked := func() int {
+		var s struct {
+			Tasks []struct {
+				Seats []struct {
+					Name    string
+					Unacked int
+				}
+			}
+		}
+		if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
+			t.Fatal(err)
+		}
+		for _, sv := range s.Tasks[0].Seats {
+			if sv.Name == "reviewer-1.r1" {
+				return sv.Unacked
+			}
+		}
+		t.Fatal("no reviewer-1.r1")
+		return -1
+	}
+	if n := unacked(); n != 0 {
+		t.Fatalf("a refusal counts: unacked %d", n)
+	}
+	write(t, filepath.Join(in, "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), []byte("from: lead\n\nx\n"))
+	r.out.Reset()
+	if code := r.run("ls", "--json"); code != 0 || unacked() != 1 {
+		t.Fatalf("exit %d: %s", code, r.out.String())
+	}
+}
+
+// orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
+type orphanHost struct{ fakeHost }
+
+func (h orphanHost) PanePID(tag string) (int, error)    { h.asked["pane "+tag]++; return 1, nil }
+func (orphanHost) AttachCmd(tag string) (string, error) { return "attach " + tag, nil }
+
+// TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, because a seat's
+// TMUX_TMPDIR points tmux at a socket that does not exist. A seat with a pane reads unknown
+// with no dead_step, a reader of an ended round still reads ended, and doctor says it skipped
+// its pane checks, the orphan check of a stopped task's panes included. The lead sees the
+// pane's real state and the orphan.
+func TestSeatAsksNoPaneHost(t *testing.T) {
+	for _, tc := range []struct {
+		row, seat string
+	}{{"lead", ""}, {"seat", "soldier-2"}} {
+		t.Run(tc.row, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			asked, built := map[string]int{}, 0
+			host := orphanHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Dead}, asked: asked}}
+			write(t, r.tasks(".done", "gone.100", "task.yaml"), task.Task{ID: "gone", Host: "tmux"})
+			write(t, r.tasks(".done", "gone.100", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
+			r.a.host = func(string, string) (pane.Host, error) { built++; return host, nil }
+			if tc.seat != "" {
+				t.Setenv("MUNSU_TASK", "fix.login")
+				t.Setenv("MUNSU_SEAT", tc.seat)
+			}
+			if code := r.run("ls", "fix.login", "--json"); code != 0 {
+				t.Fatalf("ls: exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			var s struct {
+				Tasks []struct {
+					Seats []struct {
+						Name, State string
+						DeadStep    string `json:"dead_step"`
+					}
+				}
+			}
+			if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
+				t.Fatal(err)
+			}
+			states := map[string]string{}
+			steps := map[string]string{}
+			for _, sv := range s.Tasks[0].Seats {
+				states[sv.Name], steps[sv.Name] = sv.State, sv.DeadStep
+			}
+			wantState, wantStep := "dead", true
+			if tc.seat != "" {
+				wantState, wantStep = "unknown", false
+			}
+			if states["soldier-1"] != wantState || (steps["soldier-1"] != "") != wantStep || states["reviewer-1.r1"] != "ended" {
+				t.Fatalf("states %v dead steps %v", states, steps)
+			}
+			if code := r.run("doctor", "--json"); code != 0 && tc.seat != "" {
+				t.Fatalf("doctor: exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			type finding struct{ Kind string }
+			var d struct {
+				Findings []finding
+				Notes    []string
+			}
+			if err := json.Unmarshal(r.out.Bytes(), &d); err != nil {
+				t.Fatal(err)
+			}
+			dead := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "dead_seat" })
+			orphan := slices.ContainsFunc(d.Findings, func(f finding) bool { return f.Kind == "orphan_pane" })
+			skipped := slices.Contains(d.Notes, "pane checks skipped: a seat cannot reach munsu's pane server")
+			if dead == (tc.seat != "") || orphan == (tc.seat != "") || skipped != (tc.seat != "") {
+				t.Fatalf("findings %+v notes %q", d.Findings, d.Notes)
+			}
+			if tc.seat != "" && (len(asked) != 0) {
+				t.Fatalf("a seat asked the pane host: %v", asked)
+			}
+			if tc.seat != "" && built != 1 {
+				t.Fatalf("host built %d times; only doctor's host check may build one", built)
 			}
 		})
 	}

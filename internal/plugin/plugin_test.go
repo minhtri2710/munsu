@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -302,6 +303,7 @@ func TestPinQuarantine(t *testing.T) {
 		}},
 		{name: "unpinned manifest without the hook still refuses", cause: "no pin", act: func(e *env) {
 			delete(e.c.Plugins.Pins, "a")
+			store.UpdateConfig(e.h, func(c *store.Config) error { delete(c.Plugins.Pins, "a"); return nil })
 			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
@@ -390,8 +392,8 @@ func TestEnableClearsQuarantine(t *testing.T) {
 	}
 	e.out("a", `{"ok":true}`)
 	os.Remove(e.h.Path("config.yaml"))
-	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK {
-		t.Fatal("quarantine cleared without enable")
+	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); rs[0].OK || !strings.Contains(rs[0].Refuse, "malformed output") {
+		t.Fatalf("quarantine cleared without enable: %+v", rs)
 	}
 	if _, err := os.Stat(e.h.Path("config.yaml")); err == nil {
 		t.Fatal("a call refused by an existing quarantine rewrote config.yaml")
@@ -402,6 +404,91 @@ func TestEnableClearsQuarantine(t *testing.T) {
 	e.enable("a", "")
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); !rs[0].OK {
 		t.Fatalf("after enable: %+v", rs)
+	}
+}
+
+// TestQuarantineCompareAndSet: a quarantine is written only while config.yaml's pin is the one
+// check judged. A view older than the file (the disk pins a, the view does not) writes nothing,
+// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open. A disk
+// with no pin either quarantines.
+func TestQuarantineCompareAndSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, hook         string
+		diskPinned         bool
+		refuse, retry, bad bool
+	}{
+		{"older view, start", "start", true, true, false, true},
+		{"older view, done", "done", true, false, true, true},
+		{"older view, tick", "tick", true, false, false, true},
+		{"unpinned disk, start", "start", false, true, false, false},
+		{"unpinned disk, done", "done", false, true, false, false},
+		{"unpinned disk, tick", "tick", false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.install("a", "hooks: [start, done, tick]")
+			stale, err := store.LoadConfig(e.h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.diskPinned {
+				e.enable("a", "")
+			}
+			before, _ := os.ReadFile(e.h.Path("config.yaml"))
+			rs := Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			after, _ := os.ReadFile(e.h.Path("config.yaml"))
+			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
+				t.Fatalf("results %+v", rs)
+			}
+			if tc.bad {
+				if !strings.Contains(rs[0].Failed.Error(), "plugin a changed in config.yaml during the call; munsu asks again") || !bytes.Equal(before, after) {
+					t.Fatalf("lost compare: %v; config.yaml changed: %q -> %q", rs[0].Failed, before, after)
+				}
+				return
+			}
+			if !strings.Contains(string(after), "quarantine: no pin") || bytes.Equal(before, after) {
+				t.Fatalf("no quarantine written: %q", after)
+			}
+		})
+	}
+}
+
+// TestQuarantineConfirmed: a view whose pin carries a quarantine confirms it against
+// config.yaml before it refuses. One that is still there refuses; one a `plugin enable` cleared
+// after the view was read runs the call.
+func TestQuarantineConfirmed(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cleared bool
+	}{
+		{"still quarantined on disk refuses", false},
+		{"cleared on disk after the view was read runs", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.install("a", "hooks: [start]")
+			e.enable("a", "")
+			os.WriteFile(e.file("a", "run"), []byte(fakeScript+"#\n"), 0o700)
+			call := func() []Result {
+				return e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start", Event: "U/start/create"})
+			}
+			if rs := call(); len(rs) != 1 || rs[0].OK || e.c.Plugins.Pins["a"].Quarantine == "" {
+				t.Fatalf("first call %+v, view pin %+v", rs, e.c.Plugins.Pins["a"])
+			}
+			if tc.cleared {
+				disk, err := store.LoadConfig(e.h)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := Open(e.h, disk).Enable("a", ""); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rs := call()
+			if len(rs) != 1 || rs[0].OK != tc.cleared || (rs[0].Refuse == "") != tc.cleared || !tc.cleared && !strings.Contains(rs[0].Refuse, "exec does not match its pin") {
+				t.Fatalf("second call %+v", rs)
+			}
+		})
 	}
 }
 
@@ -598,6 +685,32 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 	want := []Status{{"b", "", "enabled", ""}, {"a", "", "disabled", ""}, {"c", "p", "enabled", ""}, {"a", "p", "enabled", ""}, {"b", "p", "enabled", ""}, {"d", "q", "enabled", ""}}
 	if got := e.p.List(); !slices.Equal(got, want) {
 		t.Fatalf("list %+v", got)
+	}
+}
+
+// TestListInstalled: a dir under plugins/ with a plugin.yaml that config.yaml does not name
+// lists as installed, or as broken with the error that stops its manifest or exec; a name the
+// config has, a built-in name, a dir with no manifest and a plain file list nothing more.
+func TestListInstalled(t *testing.T) {
+	e := newEnv(t)
+	e.install("cfg")
+	e.enable("cfg", "")
+	e.install("idle")
+	e.install("sub")
+	e.install("noexec")
+	os.Remove(e.file("noexec", "run"))
+	e.install("notify")
+	os.MkdirAll(e.h.Path("plugins", "empty"), 0o700)
+	os.WriteFile(e.h.Path("plugins", "afile"), nil, 0o600)
+	got := e.p.List()
+	if len(got) != 4 || got[0] != (Status{Name: "cfg", State: "enabled"}) || got[1] != (Status{Name: "idle", State: "installed"}) ||
+		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
+		got[3] != (Status{Name: "sub", State: "installed"}) {
+		t.Fatalf("list %+v", got)
+	}
+	e.enable("idle", "p")
+	if got := e.p.List(); len(got) != 4 || got[1] != (Status{Name: "idle", Project: "p", State: "enabled"}) {
+		t.Fatalf("list after enable %+v", got)
 	}
 }
 

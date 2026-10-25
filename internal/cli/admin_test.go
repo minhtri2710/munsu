@@ -21,7 +21,7 @@ import (
 // to pi, so it needs claude on direct/off and pi on clone/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review. p3 has a manifest but no exec. bare drops the enabled plugin from
+// council-review. p3 has a manifest but no exec, and p4 is installed and in no config. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
@@ -87,6 +87,8 @@ func TestAdminGolden(t *testing.T) {
 				"- {harness: pi, version: \"0.9.0\", provider: clone, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "run"), []byte("#!/bin/sh\n"))
 			if code := r.run(c.args...); code != c.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, c.code, r.out.String(), r.err.String())
 			}
@@ -95,11 +97,30 @@ func TestAdminGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			got := strings.ReplaceAll(strings.ReplaceAll(r.out.String()+r.err.String(), resolved, "$HOME"), r.home, "$HOME")
+			// A resolved path with $HOME inside it, as /private/var on macOS, reads /private~ once tilded.
+			if prefix := strings.TrimSuffix(resolved, r.home); prefix != "" {
+				got = strings.ReplaceAll(got, prefix+"~", "~")
+			}
 			if strings.Contains(got, "\x1b") {
 				t.Errorf("output carries control bytes: %q", got)
 			}
 			golden(t, c.name, got)
 		})
+	}
+}
+
+// TestPluginListInstalled: plugin list shows a plugin dir that config.yaml does not name as
+// installed, with the step that enables it, in text and in JSON; a home with no plugin dir lists none.
+func TestPluginListInstalled(t *testing.T) {
+	r := newRig(t, false)
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+	if code := r.run("plugin", "list"); code != 0 || strings.TrimSpace(r.out.String()) != "[]" {
+		t.Fatalf("no plugin dir: exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	r.plugin(t)
+	r.out.Reset()
+	if code := r.run("plugin", "list"); code != 0 || strings.TrimSpace(r.out.String()) != "[\n  {\n    \"name\": \"p1\",\n    \"project\": \"\",\n    \"state\": \"installed\"\n  }\n]" {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }
 
@@ -387,7 +408,7 @@ func TestAdminErrors(t *testing.T) {
 		{"layout show broken", []string{"layout", "show", "broken"}, "layout broken: yaml: line 1: did not find expected node content; fix it, then run munsu check"},
 		{"layout show known", []string{"layout", "show", "solo"}, ""},
 		{"harness show unknown", []string{"harness", "show", "nope"}, `unknown harness "nope"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
-		{"harness show broken", []string{"harness", "show", "broken"}, "harness broken: yaml: unmarshal errors:\n  line 1: field colour not found in type harness.Adapter; fix it, then run munsu check"},
+		{"harness show broken", []string{"harness", "show", "broken"}, "$HOME/.munsu/harnesses/broken.yaml: yaml: unmarshal errors:\n  line 1: field colour not found in type harness.Adapter; fix it, then run munsu check"},
 		{"harness show known", []string{"harness", "show", "pi"}, ""},
 		{"enable without exec for a project", []string{"plugin", "enable", "b1", "--project", "app"}, "plugin b1: exec $HOME/.munsu/plugins/b1/run does not exist" + fix + "b1 --project app"},
 		{"enable with a bad manifest", []string{"plugin", "enable", "b2"}, "plugin b2 manifest: yaml: unmarshal errors:\n  line 1: field hook not found in type plugin.Manifest" + fix + "b2"},

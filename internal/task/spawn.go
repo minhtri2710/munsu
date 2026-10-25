@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,6 +63,8 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	}
 	depth, full := t.Dynamic[by]+1, t.full()
 	switch {
+	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != "read" && !r.HandIn }):
+		return "", fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
 	case !ok:
 		return "", fmt.Errorf("layout %s has no role %s; spawn one of its roles", t.Layout.Name, role)
 	case r.Access == "read" || r.HandIn:

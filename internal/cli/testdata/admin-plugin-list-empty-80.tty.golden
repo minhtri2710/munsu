@@ -1,7 +1,19 @@
- munsu  plugin list   0 plugins                                                 
+ munsu  plugin list   3 plugins                                                 
 
- · no plugins
+╭────────────────────────────╮
+│ PLUGIN  SCOPE  STATE       │
+├────────────────────────────┤
+│ p1      -      · installed │
+│ p3      -      ✕ broken    │
+│ p4      -      · installed │
+╰────────────────────────────╯
+╭─ Notes ──────────────────────────────────────────────────────────────────────╮
+│ ! p1: installed, not enabled                                                 │
+│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not exist         │
+│ ! p4: installed, not enabled                                                 │
+╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
-│ → install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable      │
-│   <name>                                                                     │
+│ → munsu plugin enable p1                                                     │
+│ → fix p3, then run munsu plugin enable p3                                    │
+│ → munsu plugin enable p4                                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯

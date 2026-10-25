@@ -83,8 +83,9 @@ func (a *app) startCmd() *cobra.Command {
 				}
 				o.Brief = string(b)
 			}
+			o.BriefGiven = file != "" || c.Flags().Changed("message")
 			if a.e.Seat != "" {
-				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project}
+				req := map[string]any{"kind": "start", "id": o.ID, "layout": o.Layout, "text": o.Brief, "project": o.Project, "brief_given": o.BriefGiven}
 				if o.DryRun {
 					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
 				}
@@ -110,7 +111,7 @@ func (a *app) startCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			verb := map[bool]string{true: "started", false: "resumed"}[o.Brief != ""]
+			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
 			if o.DryRun {
 				verb = "valid"
 			}
@@ -325,7 +326,7 @@ func (a *app) sendCmd() *cobra.Command {
 			} else if as, err = a.target(as, 2, "Send to which seat?", true, ""); err == nil {
 				body = []byte(as[1])
 				if as[1] == "-" {
-					body, err = io.ReadAll(a.in)
+					body, err = io.ReadAll(io.LimitReader(a.in, task.MaxBody+1))
 				}
 			}
 			if err != nil {
@@ -636,6 +637,9 @@ func (a *app) watchCmd() *cobra.Command {
 	var once bool
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
+			if a.e.Seat != "" {
+				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
+			}
 			ran, err := watch.Run(a.e, once)
 			if err != nil || !a.tty {
 				return err

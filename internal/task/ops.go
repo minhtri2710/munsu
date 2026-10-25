@@ -228,8 +228,10 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		harnesses[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(harnesses)) {
-		if _, err := harness.Load(n, hdir); err != nil {
+		if _, err := harness.Load(n, hdir); errors.Is(err, harness.ErrNoHarness) {
 			bad(hdir, err)
+		} else if err != nil {
+			named(filepath.Join(hdir, n+".yaml"), err)
 		} else if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }) {
 			warns = append(warns, fmt.Sprintf("harness %s has no live pass; run munsu harness verify %s", n, n))
 		}
@@ -308,7 +310,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		var m plugin.Manifest
 		if plugin.Reserved(d.Name()) {
 			warns = append(warns, fmt.Sprintf("%s is ignored: %s is a built-in plugin name", h.Path("plugins", d.Name()), d.Name()))
-		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool { return s.Name == d.Name() && s.State != "disabled" }) {
+		} else if !slices.ContainsFunc(ps, func(s plugin.Status) bool {
+			return s.Name == d.Name() && (s.State == "enabled" || s.State == "quarantined")
+		}) {
 			if err := store.ReadYAML(h.Path("plugins", d.Name(), "plugin.yaml"), 64<<10, &m); err != nil {
 				bad("plugin "+d.Name(), err)
 			}
@@ -360,7 +364,8 @@ type Finding struct {
 	Next   string `json:"next"`
 }
 
-// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read.
+// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read, and
+// not at all from a seat, whose tmux cannot reach munsu's pane server.
 func Diagnose(e Env) ([]Finding, error) {
 	ts, err := List(e)
 	if err != nil {
@@ -407,6 +412,9 @@ func Diagnose(e Env) ([]Finding, error) {
 				}
 			}
 		}
+		if e.Seat != "" {
+			continue
+		}
 		host, err := e.Host(t.Host)
 		if err != nil {
 			continue
@@ -445,6 +453,9 @@ func Diagnose(e Env) ([]Finding, error) {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
 		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
+			continue
+		}
+		if e.Seat != "" {
 			continue
 		}
 		host, err := e.Host(t.Host)
