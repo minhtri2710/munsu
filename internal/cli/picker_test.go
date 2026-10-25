@@ -137,7 +137,7 @@ func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) f
 // step, and a gone lead pane says so.
 func TestAttachTerminal(t *testing.T) {
 	const revive = " is dead: its process exited or its pane was closed; revive it with munsu restart "
-	const lead = "munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/lead, or talk to it with munsu send fix.login/lead TEXT"
+	const lead = "munsu attach on tmux needs a terminal; run munsu attach fix.login/lead from one"
 	for _, c := range []struct {
 		name, target   string
 		tmux, terminal bool
