@@ -600,9 +600,6 @@ type manage struct {
 	Fresh   bool   `yaml:"fresh,omitempty"`
 	Harness string `yaml:"harness,omitempty"`
 	Seat    string `yaml:"seat,omitempty"`
-	// Discard and Children are decoded only to be refused: they are never manageable.
-	Discard  bool   `yaml:"discard,omitempty"`
-	Children string `yaml:"children,omitempty"`
 }
 
 // spawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat (§4).
@@ -711,13 +708,18 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	default:
 		return nil, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
 	}
+	var keys map[string]any
+	yaml.Unmarshal(data, &keys)
+	for _, k := range []string{"discard", "children"} {
+		if _, ok := keys[k]; ok {
+			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead"
+		}
+	}
 	if err := store.DecodeYAML(data, &m); err != nil {
 		return nil, data, err.Error()
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
-	case m.Discard || m.Children != "":
-		why = "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead"
 	case !slices.Contains(r.CanManage, m.Verb):
 		why = fmt.Sprintf("role %s may not manage %s on task %s", role, m.Verb, id)
 	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -67,6 +68,10 @@ func (w *watcher) young(t *task.Task, s string) {
 // silence. The caller holds the flock.
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
+	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
+		w.unstarted(t, s, st)
+		return
+	}
 	if err != nil || st.Retired || st.Attention != "" {
 		return
 	}
@@ -119,10 +124,27 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
-	case reader && ferr == nil && now().Sub(fi.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute):
+	case reader && ferr == nil && reviewTimedOut(t, fi):
 		w.absent(t, s, "review_timeout")
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
+	}
+}
+
+// reviewTimedOut reports that the round file, whose mtime is the round's start, is older than
+// review_timeout.
+func reviewTimedOut(t *task.Task, round os.FileInfo) bool {
+	return now().Sub(round.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute)
+}
+
+// unstarted applies review_timeout to a reader of the open round that never wrote an ident:
+// it has no pane to poll, so the exit and timeout checks above never see it (§3).
+func (w *watcher) unstarted(t *task.Task, s string, st *task.Seat) {
+	if t.Layout.Roles[st.Role].Access != "read" || t.ReaderDone(s) {
+		return
+	}
+	if fi, err := os.Stat(w.path(t, "round")); err == nil && reviewTimedOut(t, fi) {
+		w.absent(t, s, "review_timeout")
 	}
 }
 

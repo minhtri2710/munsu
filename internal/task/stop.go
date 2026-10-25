@@ -149,7 +149,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, fmt.Errorf("seat %s/%s: %v; nothing stopped or deleted; check it with munsu attach %s/%s", t.ID, name, err, t.ID, name)
+			return nil, &leadRefusal{&refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}}
 		}
 	}
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
@@ -194,8 +194,8 @@ func (p *stopping) childless() error {
 	for _, k := range p.kids {
 		ids = append(ids, k.ID)
 	}
-	return fmt.Errorf("%s has live children %s; stop them too with --children stop, or hand them to the root pane with --children reparent",
-		strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", "))
+	return &leadRefusal{&refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")),
+		"stop them too with --children stop, or hand them to the root pane with --children reparent"}}
 }
 
 // run re-checks for children under the flock, since one may have started after the plan.

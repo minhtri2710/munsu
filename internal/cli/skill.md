@@ -138,7 +138,9 @@ nothing reaches the remote or your session unless you act.
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
   `send` refuses a seat the task has not spawned; `munsu ls <id>` lists its seats.
-- A seat that fails to start sends you "seat <id>/<seat> did not start: <cause>" with its step.
+- A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
+  "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
+  print the error to you.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 

@@ -333,11 +333,15 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		}
 		if c != nil {
 			if errs := task.PromptErrors(a.e.Home, c); len(errs) > 0 {
+				causes := make([]string, len(errs))
+				for i, e := range errs {
+					causes[i] = strings.TrimSuffix(e, "; "+task.NoPromptStep)
+				}
 				fix := "add the file to prompts/ or drop the entry with munsu config edit, then run munsu check"
 				if a.e.Seat != "" {
 					fix = "tell the lead with munsu send lead"
 				}
-				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(errs, "; ")), Fix: fix, group: "Config", label: "prompts"})
+				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
 		}
 		seen := map[string]bool{}

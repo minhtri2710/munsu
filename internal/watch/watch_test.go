@@ -38,12 +38,13 @@ type fakeHost struct {
 	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
+	failMsg  string // appended to that spawn's error
 	onNeeds  func() // runs once, inside the next ReportNeeds
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	if tag == h.fail {
-		return fmt.Errorf("spawn of %s failed", tag)
+		return fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
 	h.spawned = append(h.spawned, tag)
 	h.state[tag] = pane.Alive
@@ -837,14 +838,23 @@ func TestRequestRefusals(t *testing.T) {
 		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},
 		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, nil, ""},
 		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop discard: false", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndiscard: false\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
+		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
 		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk", false, nil, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; nothing stopped or deleted; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
 		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "a managed review runs only after STALLED or a new hand-in commit", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
+		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.path("boss", "layout.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "max_seats: 2", "max_seats: 0", 1)), 0o600)
+		}, ""},
 		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
@@ -2019,6 +2029,24 @@ func TestPanes(t *testing.T) {
 		}
 		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
 	})
+	t.Run("a reader that never wrote an ident", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		f.host.fail = "t1/reviewer-1.r1"
+		f.handIn("t1")
+		f.w.files()
+		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+		f.clock = f.clock.Add(44 * time.Minute)
+		f.w.panes()
+		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "" {
+			t.Fatalf("timed out early: %q", v)
+		}
+		f.clock = f.clock.Add(time.Minute)
+		f.w.panes()
+		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT review_timeout\n" {
+			t.Fatalf("verdict %q", v)
+		}
+	})
 	t.Run("session not found", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")
@@ -2966,6 +2994,11 @@ func TestSpawnFailNotice(t *testing.T) {
 			f.host.fail = "t1/reviewer-1.r1"
 			f.handIn("t1")
 		}, []string{"seat t1/reviewer-1.r1 did not start: spawn of t1/reviewer-1.r1 failed", "revive it with munsu restart t1/reviewer-1.r1"}},
+		{"a spawn error carrying control bytes", "t1", "reviewer-1.r1", func(f *fixture) {
+			f.start("t1", "")
+			f.host.fail, f.host.failMsg = "t1/reviewer-1.r1", ": \x1b[31mred\x1b[0m\rboom"
+			f.handIn("t1")
+		}, []string{"seat t1/reviewer-1.r1 did not start: spawn of t1/reviewer-1.r1 failed: redboom"}},
 		{"a seat spawned by request fails", "boss", "captain-2", func(f *fixture) {
 			f.start("boss", "stand")
 			os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
@@ -2997,7 +3030,7 @@ func TestSpawnFailNotice(t *testing.T) {
 			if len(got) != 1 || !strings.HasPrefix(got[0], "spawn_"+tc.id+"_"+tc.seat+"_") {
 				t.Fatalf("spawn notices %v", got)
 			}
-			f.notice(tc.id, got[0], tc.want, nil)
+			f.notice(tc.id, got[0], tc.want, []string{"\x1b", "\r"})
 			if exists(f.path(tc.id, "seats", tc.seat, "verdict")) {
 				t.Fatalf("%s was marked absent", tc.seat)
 			}

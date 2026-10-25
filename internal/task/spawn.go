@@ -70,7 +70,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	case r.Access == "read" || r.HandIn:
 		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
 	case lim.MaxSeats == 0:
-		return "", fmt.Errorf("layout %s sets no max_seats, so it spawns no seat; set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name, t.Layout.Name)
+		return "", &leadRefusal{&refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), fmt.Sprintf("set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name)}}
 	case full != nil:
 		return "", full
 	case depth > lim.MaxDepth:

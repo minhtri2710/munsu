@@ -494,12 +494,14 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - A `manage` request from a role without the verb in `can_manage` is refused as
   `role <role> may not manage <verb> on task <id>`, naming its target task. One that names a
   task that does not exist is refused as `task <id> does not exist`, not as a descent failure.
-  One that carries `discard` or `children` is decoded, then refused as "--discard and --children
-  are the lead's (never manageable); ask the lead with munsu send lead", with no Go type name.
-- A refusal of a seat's request never gives a step the seat cannot run. Where the lead's own
-  refusal steps through a command only the lead can run, the seat's text keeps the reason and
-  ends "ask the lead with munsu send lead": for the unmerged-work `munsu stop <id> --discard`
-  step and the `max_seats` `munsu stop <id> --seat S` step. A lead's request keeps its step.
+  One that carries a `discard` or `children` key, whatever its value, is refused as "--discard
+  and --children are the lead's (never manageable); ask the lead with munsu send lead", with no
+  YAML or Go text.
+- Some refusals step through a command or file only the lead can run. In a seat's text these
+  keep the reason and end "ask the lead with munsu send lead": the unmerged-work `munsu stop <id>
+  --discard` step, the live-children `--children` step, the `max_seats` `munsu stop <id> --seat
+  S` step, the `set limits.max_seats` layout edit and the `munsu attach` check of an unknown
+  seat identity. A lead's request keeps its step. Every other refusal keeps its own step.
 
 **Dynamic spawning.** `munsu spawn <id> <role> [-m T]` is run by the lead, or by a seat whose
 role lists `<role>` in `can_spawn`.
@@ -787,8 +789,9 @@ body.
 - A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
   For a reader of an ended round the notice reads "it belongs to ended round N, which never
   runs again; its mail stays in <home>/tasks/<id>/seats/<seat>/inbox/ (the real path) and is
-  not carried to a new round, so send it again to the new round's reader". The notice for a live seat says "Look with munsu ls
-  <id>/<seat>", since a lead is often not on a terminal. Only a pane lead gets `Notify`.
+  not carried to a new round, so send it again to the new round's reader". The notice for a
+  live seat says "Look with munsu ls <id>/<seat>", since a lead is often not on a terminal.
+  Only a pane lead gets `Notify`.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted by `ls`: the refusals and notices munsu wrote into it while its round was open
   are not waiting for it.
@@ -837,10 +840,11 @@ giá vào luôn đi").
 
 A `spawn` notice names the seat, the cause (the error text, stripped of control bytes) and the
 seat's `dead_step`. It is keyed by task, seat and generation, so one attempt posts once. A reader
-that did not start is not marked absent: its round still ends by `review_timeout` or the lead's
-step. A chair that does not start keeps its absent path and posts no `spawn` notice, since the
-council notice carries the cause. A managed `review` or `start` request answers its requester
-with the error, so it posts none.
+that did not start is not marked absent at once: with no ident it has no pane to poll, so the
+pane pass marks it absent with `review_timeout` once its round passes it, as for any reader, or
+the lead's step ends the round first. A chair that does not start keeps its absent path and
+posts no `spawn` notice, since the council notice carries the cause. A managed `review` or
+`start` request answers its requester with the error, so it posts none.
 
 Every `decide`, `stalled` and `council` notice to the lead states the tally on one line after
 its first sentence: the count of each verdict (PASS, FAIL, BLOCKED, ABSENT, and readers with

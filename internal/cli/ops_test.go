@@ -178,20 +178,32 @@ func TestDoctorPrompts(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		files map[string]string
+		seat  string
 		code  int
 		out   string
 	}{
-		{"prompts file missing", map[string]string{}, 1, "rules.md is not in "},
-		{"prompts file present", map[string]string{"prompts/rules.md": "rules"}, 0, ""},
+		{"prompts file missing", map[string]string{}, "", 1, "rules.md is not in "},
+		{"prompts file missing, for the lead", map[string]string{}, "", 1, "add the file to prompts/ or drop the entry with munsu config edit"},
+		{"prompts file missing, in a seat", map[string]string{}, "soldier-1", 1, "tell the lead with munsu send lead"},
+		{"prompts file present", map[string]string{"prompts/rules.md": "rules"}, "", 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := newRig(t, false)
+			tty := tc.seat != "" || strings.Contains(tc.name, "lead")
+			r := newRig(t, tty)
+			if tc.seat != "" {
+				t.Setenv("MUNSU_TASK", "t1")
+				t.Setenv("MUNSU_SEAT", tc.seat)
+			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprompts: [{file: rules.md, roles: [soldier]}]\n"))
 			for f, body := range tc.files {
 				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
 			}
-			code := r.run("doctor", "--json")
-			if code != tc.code || !strings.Contains(r.out.String(), tc.out) || tc.out == "" && strings.Contains(r.out.String(), "prompts[0]") {
+			args := []string{"doctor", "--json"}
+			if tty {
+				args = args[:1]
+			}
+			code := r.run(args...)
+			if code != tc.code || !strings.Contains(r.out.String(), tc.out) || tc.out == "" && strings.Contains(r.out.String(), "prompts[0]") || strings.Contains(r.out.String(), "add it there") {
 				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.out, r.out.String(), r.err.String())
 			}
 		})

@@ -87,8 +87,11 @@ func userPrompt(h store.Home, file string) ([]byte, error) {
 
 type noPrompt struct{ file, dir string }
 
+// NoPromptStep ends the error for a prompts file that is not in the prompts dir.
+const NoPromptStep = "add it there, or drop it from prompts with munsu config edit"
+
 func (e noPrompt) Error() string {
-	return e.file + " is not in " + e.dir + "/; add it there, or drop it from prompts with munsu config edit"
+	return e.file + " is not in " + e.dir + "/; " + NoPromptStep
 }
 
 func (noPrompt) Is(target error) bool { return target == fs.ErrNotExist }
