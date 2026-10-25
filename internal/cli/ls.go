@@ -166,6 +166,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		if sv.State == "dead" && t.ReaderEnded(d.Name()) {
 			sv.State = "ended"
+			sv.EndStep, _ = t.DeadStep(d.Name())
 		}
 		if sv.State == "dead" || sv.State == "retired" {
 			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())

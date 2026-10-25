@@ -395,20 +395,38 @@ func (a *app) inboxCmd() *cobra.Command {
 	return c
 }
 
+// wideMark stands in a panel body for the k-th line too wide for the panel, which inboxView
+// prints whole in its place.
+func wideMark(k int) string { return fmt.Sprintf("\ue000%d\ue000", k) }
+
 // inboxView prints msgs as inbox does, under a header counting them.
 func (a *app) inboxView(w io.Writer, msgs []task.Message) {
 	r := a.r()
 	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
 	for _, m := range msgs {
-		lines := strings.Split(m.Text, "\n")
-		lines[len(lines)-1] = ui.Tilde(lines[len(lines)-1])
-		lines = strings.Split(ui.WrapWords(strings.Join(lines, "\n"), r.W-4), "\n")
-		pw := r.W
-		for _, l := range lines {
-			pw = max(pw, lipgloss.Width(l)+4)
+		logical := strings.Split(m.Text, "\n")
+		logical[len(logical)-1] = ui.Tilde(logical[len(logical)-1])
+		var lines, wide []string
+		for i, l := range logical {
+			for _, wl := range strings.Split(ui.WrapWords(l, r.W-4), "\n") {
+				if i == 0 || i == len(logical)-1 {
+					wl = ui.Dim(wl)
+				}
+				if lipgloss.Width(wl) > r.W-4 {
+					wide, wl = append(wide, wl), wideMark(len(wide))
+				}
+				lines = append(lines, wl)
+			}
 		}
-		lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(lines[len(lines)-1])
-		out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), pw, 0))
+		rows := strings.Split(r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0), "\n")
+		for k, wl := range wide {
+			for i, row := range rows {
+				if strings.Contains(row, wideMark(k)) {
+					rows[i] = "  " + wl
+				}
+			}
+		}
+		out = append(out, strings.Join(rows, "\n"))
 	}
 	if len(msgs) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "no messages"))

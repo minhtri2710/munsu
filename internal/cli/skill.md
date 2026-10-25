@@ -17,7 +17,7 @@ nothing reaches the remote or your session unless you act.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
-   (reviewer, advisor, scout) run unfenced; a reader role starts without a fence plugin only
+   (reviewer, advisor, scout, and a synthesis council's chair) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
    YAML by hand.
    `munsu doctor` names what is missing, each with its fix.
@@ -109,7 +109,8 @@ the refusal arrives later in that seat's inbox.
 
 ## Commands
 
-Run `munsu <command> --help` for flags and more examples. Without a TTY every command prints
-JSON; pass `--json` to be explicit. Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed.
+Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report
+state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
+Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed.
 
 {{commands}}

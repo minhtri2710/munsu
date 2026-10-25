@@ -115,14 +115,14 @@ func TestLsDeadStep(t *testing.T) {
 	for _, tc := range []struct {
 		name, seat, role, rounds string
 		unknown                  bool
-		state, step              string
+		state, step, end         string
 		revives                  bool
 	}{
-		{"a dead writer", "soldier-1", "soldier", passed, false, "dead", "revive it with munsu restart t1/soldier-1", true},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, "ended", "", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1", true},
-		{"an unknown writer", "soldier-1", "soldier", passed, true, "unknown", "", false},
-		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, "unknown", "", false},
+		{"a dead writer", "soldier-1", "soldier", passed, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, "ended", "", "open a new round with munsu review t1", false},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true},
+		{"an unknown writer", "soldier-1", "soldier", passed, true, "unknown", "", "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, "unknown", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -137,8 +137,8 @@ func TestLsDeadStep(t *testing.T) {
 			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
-			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.Revives != tc.revives {
-				t.Errorf("state %q step %q revives %v, want %q %q %v", got.State, got.DeadStep, got.Revives, tc.state, tc.step, tc.revives)
+			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
+				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
 		})
 	}

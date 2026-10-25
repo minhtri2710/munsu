@@ -115,23 +115,25 @@ func Tilde(s string) string {
 	return s
 }
 
-// WrapWords wraps the lines of s to w columns at spaces only. A token wider than w stays whole
-// on a line of its own, so a path in s can be copied.
+// WrapWords wraps the lines of s to w columns at spaces only; a tab counts as the four columns
+// it renders in. A line keeps its indent, and a token wider than w stays whole on a line of its
+// own, so a path in s can be copied.
 func WrapWords(s string, w int) string {
 	var out []string
-	for _, l := range strings.Split(s, "\n") {
-		cur := ""
-		for i, tok := range strings.Split(l, " ") {
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\t", "    "), "\n") {
+		body := strings.TrimLeft(l, " ")
+		cur := l[:len(l)-len(body)]
+		for i, tok := range strings.Split(body, " ") {
 			switch {
 			case i == 0:
-				cur = tok
+				cur += tok
 			case lipgloss.Width(cur)+1+lipgloss.Width(tok) <= w:
 				cur += " " + tok
-			default:
+			case tok != "":
 				out, cur = append(out, cur), tok
 			}
 		}
-		out = append(out, cur)
+		out = append(out, strings.TrimRight(cur, " "))
 	}
 	return strings.Join(out, "\n")
 }

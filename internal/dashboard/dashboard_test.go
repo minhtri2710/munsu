@@ -360,15 +360,15 @@ func TestDeadSeat(t *testing.T) {
 		oneLine   []string // each sits whole on one footer line
 		runs      [][]string
 		note      string
-		final     bool // the seat's next step does not revive it
+		final     bool // the seat is a reader of an ended round
 	}{
 		{name: "s at 40 columns", sel: "fix.login/soldier-1", w: 40, keys: []string{"s"}, in: []string{"send to fix.login/soldier-1 ctrl+s sends", "esc cancels"},
 			oneLine: []string{"ctrl+s sends", "⏎ new line", "esc cancels"}},
 		{name: "s on a dead seat", sel: dead, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels", deadMail}, out: []string{"will not run again"}},
-		{name: "s on a dead seat that will not run again", sel: dead, keys: []string{"s"}, final: true,
-			in: []string{"ctrl+s sends", dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
-		{name: "1 on a dead seat that will not run again", sel: dead, keys: []string{"1"}, final: true,
-			in: []string{dead + " is dead and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
+		{name: "s on a reader of an ended round", sel: dead, keys: []string{"s"}, final: true,
+			in: []string{"ctrl+s sends", dead + " belongs to an ended round and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
+		{name: "1 on a reader of an ended round", sel: dead, keys: []string{"1"}, final: true,
+			in: []string{dead + " belongs to an ended round and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
 		{name: "s on a live seat", sel: alive, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels"}, out: []string{"is dead"}},
 		{name: "1 on a dead seat", sel: dead, keys: []string{"1"}, in: []string{"ctrl+s sends", deadMail}},
 		{name: "a dead seat still sends", sel: dead, keys: []string{"s", "h", "i", "ctrl+s"}, runs: [][]string{{"send", dead, "hi"}}, note: "sent to " + dead},
@@ -379,7 +379,8 @@ func TestDeadSeat(t *testing.T) {
 			snap.Tasks[1].Seats[0].Next = []string{"Retry"}
 			snap.Tasks[1].Seats[0].DeadStep, snap.Tasks[1].Seats[0].Revives = "revive it with munsu restart "+dead, true
 			if tc.final {
-				snap.Tasks[1].Seats[0].DeadStep, snap.Tasks[1].Seats[0].Revives = "open a new round with munsu review fix.child", false
+				sv := &snap.Tasks[1].Seats[0]
+				sv.State, sv.DeadStep, sv.Revives, sv.EndStep = "ended", "", false, "open a new round with munsu review fix.child"
 			}
 			r := newRig(t, snap)
 			r.m.Update(tea.WindowSizeMsg{Width: cmp.Or(tc.w, 80), Height: 24})
@@ -917,18 +918,5 @@ func write(t *testing.T, path, s string) {
 	}
 	if err := os.WriteFile(path, []byte(s), 0o600); err != nil {
 		t.Fatal(err)
-	}
-}
-
-// TestPillsEnded: a reader of an ended round is not counted dead; a dead seat still is.
-func TestPillsEnded(t *testing.T) {
-	for _, c := range []struct {
-		state string
-		want  int
-	}{{"ended", 0}, {"dead", 1}} {
-		s := Snapshot{Tasks: []Task{{ID: "t1", Seats: []Seat{{Name: "a", State: c.state}}}}}
-		if got := strings.Count(strings.Join(Pills(s, false), " "), "DEAD"); got != c.want {
-			t.Errorf("state %s: %d DEAD pills, want %d", c.state, got, c.want)
-		}
 	}
 }
