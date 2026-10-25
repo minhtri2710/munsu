@@ -589,7 +589,7 @@ func (a *app) watchCmd() *cobra.Command {
 			} else if once {
 				lipgloss.Fprintln(a.out, ui.Good("watcher ran one pass"))
 			} else {
-				lipgloss.Fprintln(a.out, ui.Dim("no task is live, so the watcher exits"))
+				lipgloss.Fprintln(a.out, ui.Dim("the watcher exited once no task was live; a lead call starts it again"))
 			}
 			return nil
 		}}

@@ -74,7 +74,7 @@ type beat struct {
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
 // and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
 // false when another watcher holds watch.lock. Otherwise it returns after the first pass that
-// finds tasks/ idle and its notice hooks done.
+// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle.
 func Run(e task.Env, once bool) (ran bool, err error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
@@ -105,6 +105,7 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 	w := newWatcher(e)
 	var next time.Time
 	for first := true; ; sleep(filePoll) {
+		quiet := idle(h)
 		if t := now(); !t.Before(next) {
 			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
 				return true, err
@@ -123,8 +124,11 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 			w.hooks.Wait()
 			return true, nil
 		}
-		if idle(h) {
+		if quiet {
 			w.hooks.Wait()
+			if !idle(h) {
+				continue
+			}
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
 				return true, err
 			}

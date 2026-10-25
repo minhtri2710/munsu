@@ -37,6 +37,7 @@ type fakeHost struct {
 	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
+	onNeeds  func() // runs once, inside the next ReportNeeds
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
@@ -59,6 +60,10 @@ func (h *fakeHost) Report(tag, summary, progress string) error {
 }
 func (h *fakeHost) ReportNeeds(text string) error {
 	h.reports = append(h.reports, "needs "+text)
+	if fn := h.onNeeds; fn != nil {
+		h.onNeeds = nil
+		fn()
+	}
 	return h.report
 }
 func (h *fakeHost) Attach(string) error              { return nil }
@@ -2167,9 +2172,17 @@ func TestRunIdle(t *testing.T) {
 }
 
 // TestRunIdleHook: the exiting watcher waits for its notice hooks; with none it returns at once.
+// A task that appears while it waits keeps it up: it neither unlocks nor starts a successor.
 func TestRunIdleHook(t *testing.T) {
-	for _, hook := range []bool{true, false} {
-		t.Run(fmt.Sprint("hook in flight ", hook), func(t *testing.T) {
+	for _, tc := range []struct {
+		row          string
+		hook, appear bool
+	}{
+		{"hook in flight", true, false},
+		{"no hook", false, false},
+		{"a task appears while the hook runs", true, true},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			h := f.e.Home
 			f.host.start = f.clock
@@ -2182,7 +2195,7 @@ func TestRunIdleHook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if hook {
+			if tc.hook {
 				pdir := f.plugin("pager", "notice", nil)
 				script := "#!/bin/sh\ncat >/dev/null\necho > " + start + "\ncat " + release + " >/dev/null\ntouch " + filepath.Join(dir, "ended") + "\necho '{\"ok\":true}'\n"
 				os.WriteFile(filepath.Join(pdir, "run"), []byte(script), 0o700)
@@ -2190,15 +2203,19 @@ func TestRunIdleHook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			detached := 0
+			detach = func(store.Home) error { detached++; return nil }
 			sleeps := 0
 			sleep = func(time.Duration) {
 				sleeps++
-				switch sleeps {
-				case 1:
+				switch {
+				case sleeps == 1:
 					f.host.state["t1/soldier-1"] = pane.Dead
 					f.clock = f.clock.Add(panePoll)
-				case 2:
+				case sleeps == 2:
 					os.RemoveAll(h.Path("tasks", "t1"))
+				case sleeps == 3 && tc.appear:
+					os.RemoveAll(h.Path("tasks", "t9"))
 				default:
 					t.Error("the watcher never exited")
 					runtime.Goexit()
@@ -2211,7 +2228,7 @@ func TestRunIdleHook(t *testing.T) {
 				returned = true
 				done <- err
 			}()
-			if hook {
+			if tc.hook {
 				opened := make(chan error, 1)
 				go func() {
 					s, err := os.Open(start)
@@ -2233,6 +2250,9 @@ func TestRunIdleHook(t *testing.T) {
 					t.Fatalf("Run returned %v with a notice hook in flight", err)
 				case <-time.After(300 * time.Millisecond):
 				}
+				if tc.appear {
+					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
+				}
 				r, err := os.OpenFile(release, os.O_WRONLY, 0)
 				if err != nil {
 					t.Fatal(err)
@@ -2247,10 +2267,39 @@ func TestRunIdleHook(t *testing.T) {
 			case <-time.After(10 * time.Second):
 				t.Fatal("Run did not return")
 			}
-			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != hook {
+			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != tc.hook {
 				t.Fatalf("hook ended: %v", err)
 			}
+			if want := 3; tc.appear != (sleeps == want) || detached != 0 {
+				t.Fatalf("sleeps %d detach %d", sleeps, detached)
+			}
 		})
+	}
+}
+
+// TestRunIdleClears: a task that ends during a pass that saw it does not end the watcher at
+// once; the next pass sends the sidebar clear, then it exits.
+func TestRunIdleClears(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	st := f.seat("t1", "soldier-1")
+	st.Attention = "trust_gate"
+	store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+	f.host.onNeeds = func() { os.RemoveAll(f.path("t1")) }
+	passes := 0
+	sleep = func(time.Duration) {
+		if passes++; passes > 3 {
+			t.Fatal("the watcher never exited")
+		}
+	}
+	if ran, err := Run(f.e, false); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if got := f.host.reports[len(f.host.reports)-2:]; passes != 1 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
+		t.Fatalf("sleeps %d reports %q", passes, f.host.reports)
+	}
+	if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); len(data) != 0 {
+		t.Fatalf("watch.needs %q", data)
 	}
 }
 

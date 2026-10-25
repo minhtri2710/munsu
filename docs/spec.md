@@ -734,10 +734,11 @@ thêm các giá trị đáng giá vào luôn đi").
 - It holds `watch.lock` and writes a heartbeat.
 - A lead call that finds a different binary version restarts it.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
-- It exits after a pass that finds no name under `tasks/` without a leading dot, once its
-  `notice` hooks finish. The names are counted raw, so a task dir still being written or one
-  that fails to load keeps it up, and so does a `tasks/` it cannot read. It frees `watch.lock`
-  and never deletes it, and keeps `watch.pid` and `watch.beat`.
+- It exits after a pass that began with no name under `tasks/` without a leading dot, so that
+  pass sends the sidebar clear, once its `notice` hooks finish and `tasks/` is still idle. The
+  names are counted raw, so a task dir still being written or one that fails to load keeps it
+  up, and so does a `tasks/` it cannot read. It frees `watch.lock` and never deletes it, and
+  keeps `watch.pid` and `watch.beat`.
 - After it frees `watch.lock` it reads `tasks/` once more and, if a task appeared, starts a
   successor the way a lead call does. A task dir is made before its lead call probes the lock:
   the probe either saw the lock held, so the re-read sees the dir, or saw it free, so the call
