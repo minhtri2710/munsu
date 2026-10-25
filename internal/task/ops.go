@@ -364,7 +364,8 @@ type Finding struct {
 	Next   string `json:"next"`
 }
 
-// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read.
+// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read, and
+// not at all from a seat, whose tmux cannot reach munsu's pane server.
 func Diagnose(e Env) ([]Finding, error) {
 	ts, err := List(e)
 	if err != nil {
@@ -411,6 +412,9 @@ func Diagnose(e Env) ([]Finding, error) {
 				}
 			}
 		}
+		if e.Seat != "" {
+			continue
+		}
 		host, err := e.Host(t.Host)
 		if err != nil {
 			continue
@@ -449,6 +453,9 @@ func Diagnose(e Env) ([]Finding, error) {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
 		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
+			continue
+		}
+		if e.Seat != "" {
 			continue
 		}
 		host, err := e.Host(t.Host)

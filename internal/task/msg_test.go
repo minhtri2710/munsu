@@ -80,7 +80,7 @@ func TestSendRoutes(t *testing.T) {
 			}
 			e := f.e
 			e.Task, e.Seat = tc.task, tc.seat
-			body := strings.Repeat("x", 3*maxBody)
+			body := strings.Repeat("x", MaxBody)
 			_, err := Send(e, tc.to, []byte(body), true)
 			want(t, err, tc.err)
 			if tc.err != "" {

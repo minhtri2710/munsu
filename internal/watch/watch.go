@@ -3,6 +3,7 @@
 package watch
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"crypto/sha256"
@@ -12,6 +13,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,6 +57,10 @@ type watcher struct {
 	sent   map[string][]time.Time // each seat's capped sends in the last minute
 	shown  map[string]string      // each sidebar value last sent
 	noted  string                 // watch.needs as last read or written
+	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
+	// until the first pass reads them.
+	view   []byte
+	viewed bool
 	later  []func()
 	hooks  sync.WaitGroup
 }
@@ -106,18 +112,21 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 	var next time.Time
 	for first := true; ; sleep(filePoll) {
 		quiet := idle(h)
+		loaded := w.reload()
 		if t := now(); !t.Before(next) {
 			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
 				return true, err
 			}
-			if first {
-				w.recover()
-				first = false
+			if loaded {
+				if first {
+					w.recover()
+					first = false
+				}
+				w.files()
+				w.panes()
 			}
-			w.files()
-			w.panes()
 			next = t.Add(panePoll)
-		} else {
+		} else if loaded {
 			w.files()
 		}
 		if once {
@@ -139,6 +148,34 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 			return true, detach(h)
 		}
 	}
+}
+
+// reload reads config.yaml at the start of a pass and, when its bytes differ from the ones the
+// view came from, replaces the config and the plugin host with ones parsed from them, so a
+// `plugin enable` or `config edit` after the watcher started is acted on (§6 Watcher). A file
+// that does not load is logged once per distinct error, and the pass does nothing else: it
+// never falls back to the old view.
+func (w *watcher) reload() bool {
+	h := w.e.Home
+	data, err := os.ReadFile(h.Path("config.yaml"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return w.unloaded(err)
+	}
+	if w.viewed && bytes.Equal(data, w.view) {
+		return true
+	}
+	c, err := store.ParseConfig(h, data)
+	if err != nil {
+		return w.unloaded(err)
+	}
+	w.e.Config, w.e.Plugins, w.view, w.viewed = c, plugin.Open(h, c), data, true
+	maps.DeleteFunc(w.logged, func(k string, _ bool) bool { return strings.HasPrefix(k, "config ") })
+	return true
+}
+
+func (w *watcher) unloaded(err error) bool {
+	w.once("config "+err.Error(), fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --editor, then run munsu check", err))
+	return false
 }
 
 // idle reports that tasks/ holds no name without a leading dot. It counts raw names, so a
@@ -339,13 +376,6 @@ func (w *watcher) toLead(t *task.Task, k, text string) {
 
 func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
 
-func (w *watcher) acks(b box) string {
-	if b.seat == "lead" {
-		return w.seatPath(b.t, "lead", "ack")
-	}
-	return w.seatPath(b.t, b.seat, "rw", "ack")
-}
-
 func key(parts ...any) string {
 	s := make([]string, len(parts))
 	for i, p := range parts {
@@ -365,6 +395,10 @@ func (w *watcher) notice(b box, k, text string) {
 // post delivers a message from munsu into b's inbox; linking it under its key makes it
 // once-only (§6 Messages). It reports whether this call linked it.
 func (w *watcher) post(b box, k, text string) (linked bool) {
+	if round, ended := b.t.EndedRound(b.seat); ended {
+		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again", k, b.addr(), round))
+		return false
+	}
 	in := w.inbox(b)
 	err := os.MkdirAll(in, 0o700)
 	var f *os.File
@@ -395,7 +429,8 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // replayed (§9).
 func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
-	active := w.e.Plugins.Active(t.Project)
+	plugins := w.e.Plugins
+	active := plugins.Active(t.Project)
 	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered", "held"}, kind) {
 		return
 	}
@@ -416,7 +451,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
 		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
 	w.hooks.Go(func() {
-		for _, r := range w.e.Plugins.Run(context.Background(), active, c) {
+		for _, r := range plugins.Run(context.Background(), active, c) {
 			if r.Failed != nil {
 				log.Print(r.Failed)
 			} else if r.Refuse != "" {

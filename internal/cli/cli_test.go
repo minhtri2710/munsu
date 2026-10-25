@@ -302,6 +302,11 @@ func TestRefusals(t *testing.T) {
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
+		{"send blank text", "tmux", "", []string{"send", "fix.login/soldier-1", " \n"}, "the message to fix.login/soldier-1 is empty; give a text, or pipe one with munsu send fix.login/soldier-1 -"},
+		{"send one character", "tmux", "", []string{"send", "fix.login/soldier-1", "x"}, ""},
+		{"send blank text on a dry run", "tmux", "", []string{"send", "fix.login/soldier-1", " ", "--dry-run"}, ""},
+		{"send text over the cap", "tmux", "", []string{"send", "fix.login/soldier-1", strings.Repeat("x", task.MaxBody+1)}, "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"},
+		{"send text at the cap", "tmux", "", []string{"send", "fix.login/soldier-1", strings.Repeat("x", task.MaxBody)}, ""},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
 		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
 		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
@@ -621,6 +626,7 @@ func TestStartEmptyBrief(t *testing.T) {
 		want string
 	}{
 		{"empty -m", []string{"-m", ""}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
+		{"blank -m", []string{"-m", " \n\t"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
 		{"empty brief file", []string{"--brief", "/dev/null"}, "the brief for task new1 is empty; give it text with munsu start new1 -m TEXT"},
 		{"no brief", nil, "task new1 does not exist; give it a brief with munsu start new1 -m TEXT"},
 	} {

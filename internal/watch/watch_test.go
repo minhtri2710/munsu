@@ -178,6 +178,9 @@ func newFixture(t *testing.T) *fixture {
 	}
 	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
 		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off", "advisor": "off", "chair": "off"}}}}
+	if err := store.WriteYAML(h.Path("config.yaml"), c); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
 	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}}
 	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
@@ -275,6 +278,15 @@ func (f *fixture) vote(id, seat, v string) {
 	}
 }
 
+// writeDone writes rw/done as a seat may by hand, past what munsu done accepts: a second
+// verdict, which the watcher ignores as late.
+func (f *fixture) writeDone(id, seat string, h task.Handin) {
+	f.t.Helper()
+	if err := store.WriteYAML(f.path(id, "seats", seat, "rw", "done"), h); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // inbox lists the names in a seat's inbox.
 func (f *fixture) inbox(id, seat string) []string {
 	ents, _ := os.ReadDir(f.path(id, "seats", seat, "inbox"))
@@ -357,7 +369,7 @@ func TestRoundSuperseded(t *testing.T) {
 			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
 				t.Fatalf("verdict %q", v)
 			}
-			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.w.files()
 			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"late"}) {
 				t.Fatalf("vote after the supersede %v", rs)
@@ -556,12 +568,12 @@ func TestHandinRefusals(t *testing.T) {
 		}, "ok"},
 		{"body over the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", maxBody+1)})
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", task.MaxBody+1)})
 			return "soldier-1"
 		}, "refused: the body is over the 256 KiB cap"},
 		{"body at the cap", func(f *fixture) string {
 			sha := f.handIn("t1")
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", maxBody)})
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: strings.Repeat("x", task.MaxBody)})
 			return "soldier-1"
 		}, "ok"},
 		{"done is a symlink", func(f *fixture) string {
@@ -1570,7 +1582,7 @@ func TestRoundEnds(t *testing.T) {
 		f.vote("t1", "reviewer-1.r1", tc.v1)
 		if tc.again != "" {
 			f.w.files()
-			f.vote("t1", "reviewer-1.r1", tc.again)
+			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: tc.again, Body: "reasons of reviewer-1.r1"})
 			f.w.files()
 			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"ok", "late"}) && !slices.Equal(rs, []string{"late", "ok"}) {
 				t.Fatalf("second verdict %v", rs)
@@ -1609,7 +1621,7 @@ func TestEndedReaderMail(t *testing.T) {
 	if len(lead) != 2 {
 		t.Fatalf("lead inbox %v", lead)
 	}
-	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: its pane is gone."}, nil)
+	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again."}, []string{"its pane is gone"})
 }
 
 // TestGC: the 30s pass runs git gc --auto in the primary.
@@ -1722,7 +1734,8 @@ func TestLadder(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], "undelivered_t1_soldier-1_") || len(f.host.rings) != 4 {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
-	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack. Look with munsu attach t1/soldier-1"}, nil)
+	first := f.inbox("t1", "lead")[0]
+	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack. Look with munsu attach t1/soldier-1"}, nil)
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
@@ -1738,7 +1751,7 @@ func TestLadder(t *testing.T) {
 	if n := f.inbox("t1", "lead"); len(n) != 2 {
 		t.Fatalf("dead endpoint: lead %v", n)
 	}
-	f.notice("t1", f.inbox("t1", "lead")[1], []string{"messages to t1/soldier-1 are undelivered: its pane is gone."}, []string{"munsu attach"})
+	f.notice("t1", slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return n == first })[0], []string{"messages to t1/soldier-1 are undelivered: its pane is gone."}, []string{"munsu attach"})
 	for _, m := range []string{"m1", "m2", "m3"} {
 		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", m), nil, 0o600)
 	}
@@ -2836,9 +2849,7 @@ func TestCouncilSynthesis(t *testing.T) {
 			if !slices.Contains(f.inbox("t1", "lead"), "council_t1_1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "council") && s != "council_t1_1" }) {
 				t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
 			}
-			if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("again")); err != nil {
-				t.Fatal(err)
-			}
+			f.writeDone("t1", "chair-1.r1", task.Handin{Body: "again"})
 			for range 3 {
 				f.w.files()
 			}
@@ -2917,4 +2928,193 @@ func (f *fixture) load(id string) *task.Task {
 		f.t.Fatal(err)
 	}
 	return tk
+}
+
+// pass is the watcher's start of a poll: it reloads config.yaml, then runs the file pass when
+// the config loaded.
+func (f *fixture) pass() bool {
+	f.t.Helper()
+	ok := f.w.reload()
+	if ok {
+		f.w.files()
+	}
+	return ok
+}
+
+// stale gives the watcher a view of the config as it was before want ran, as a watcher started
+// before `munsu plugin enable` has.
+func (f *fixture) stale(before *store.Config) {
+	f.w.e.Config, f.w.e.Plugins = before, plugin.Open(f.e.Home, before)
+}
+
+// TestConfigReload: each pass reads config.yaml, and a view older than the file never decides
+// for it. A done hook for a plugin the Human enabled after the watcher started runs, with no
+// quarantine written; a disk that is truly unpinned quarantines, and a quarantine the Human
+// cleared on disk runs on the next pass.
+func TestConfigReload(t *testing.T) {
+	t.Run("an older view runs the hook", func(t *testing.T) {
+		f := newFixture(t)
+		before, _ := store.LoadConfig(f.e.Home)
+		dir := f.plugin("logp", "done", nil)
+		f.start("t1", "")
+		f.handIn("t1")
+		f.stale(before)
+		if !f.pass() {
+			t.Fatal("config did not load")
+		}
+		all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
+		disk, _ := store.LoadConfig(f.e.Home)
+		if len(all) == 0 || disk.Plugins.Pins["logp"].Quarantine != "" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
+			t.Fatalf("hook input %q, disk pin %+v, results %v, logs %v", all, disk.Plugins.Pins["logp"], f.handins("t1", "soldier-1"), f.logs)
+		}
+	})
+	t.Run("an unpinned disk quarantines, and enabling it clears the quarantine for the next pass", func(t *testing.T) {
+		f := newFixture(t)
+		dir := f.plugin("logp", "done", nil)
+		f.start("t1", "")
+		store.UpdateConfig(f.e.Home, func(c *store.Config) error { delete(c.Plugins.Pins, "logp"); return nil })
+		f.handIn("t1")
+		f.pass()
+		disk, _ := store.LoadConfig(f.e.Home)
+		if rs := f.handins("t1", "soldier-1"); len(rs) != 1 || !strings.Contains(rs[0], "quarantined: no pin") || disk.Plugins.Pins["logp"].Quarantine != "no pin" {
+			t.Fatalf("results %v, disk pin %+v", rs, disk.Plugins.Pins["logp"])
+		}
+		if err := plugin.Open(f.e.Home, disk).Enable("logp", ""); err != nil {
+			t.Fatal(err)
+		}
+		f.clock = f.clock.Add(time.Minute)
+		f.handIn("t1")
+		f.pass()
+		all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
+		if rs := f.handins("t1", "soldier-1"); len(rs) != 2 || !slices.Contains(rs, "ok") || len(all) == 0 {
+			t.Fatalf("after enable: results %v, hook input %q", rs, all)
+		}
+	})
+	t.Run("a config that does not load keeps the outbox, logs once, and delivers after the fix", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+			t.Fatal(err)
+		}
+		good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
+		os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+		for range 2 {
+			if f.pass() {
+				t.Fatal("a bad config loaded")
+			}
+		}
+		out, _ := os.ReadDir(f.path("t1", "seats", "lead", "outbox"))
+		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
+			!strings.Contains(f.logs[0], "munsu config edit --editor, then run munsu check") {
+			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
+		}
+		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
+		if !f.pass() || len(f.inbox("t1", "soldier-1")) != 1 {
+			t.Fatalf("after the fix: inbox %v, logs %q", f.inbox("t1", "soldier-1"), f.logs)
+		}
+	})
+}
+
+// TestRunBadConfig: a pass whose config.yaml does not load writes the beat and acts on nothing.
+func TestRunBadConfig(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+	if ran, err := Run(f.e, true); !ran || err != nil {
+		t.Fatal(ran, err)
+	}
+	if _, err := os.Stat(f.e.Home.Path("watch.beat")); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
+		t.Fatalf("beat %v, inbox %v", err, f.inbox("t1", "soldier-1"))
+	}
+}
+
+// TestUndeliveredKey: the key of an undelivered notice comes from the seat's generation and its
+// unacked mail, so a restarted watcher links the same key and runs no notice hook again, while
+// new mail gives a new key and a second notice.
+func TestUndeliveredKey(t *testing.T) {
+	f := newFixture(t)
+	dir := f.plugin("pager", "notice", nil)
+	f.start("t1", "")
+	f.host.state["t1/soldier-1"] = pane.Dead
+	hooks := func() int {
+		f.w.hooks.Wait()
+		all, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
+		return strings.Count(string(all), `"event"`)
+	}
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+	f.w.files()
+	lead := f.inbox("t1", "lead")
+	if len(lead) != 1 || !strings.HasPrefix(lead[0], "undelivered_t1_soldier-1_1_") || len(lead[0]) != len("undelivered_t1_soldier-1_1_")+12 || hooks() != 1 {
+		t.Fatalf("lead inbox %v, hook runs %d", lead, hooks())
+	}
+	f.w = newWatcher(f.e)
+	f.w.log = func(s string) { f.logs = append(f.logs, s) }
+	f.w.files()
+	if n := f.inbox("t1", "lead"); !slices.Equal(n, lead) || hooks() != 1 {
+		t.Fatalf("after a restart: lead inbox %v, hook runs %d", n, hooks())
+	}
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
+	f.clock = f.clock.Add(time.Hour)
+	f.w.files()
+	if n := f.inbox("t1", "lead"); len(n) != 2 || !slices.Contains(n, lead[0]) || hooks() != 2 {
+		t.Fatalf("after m2: lead inbox %v, hook runs %d", n, hooks())
+	}
+}
+
+// TestEndedReaderRefusal: a refusal munsu wrote into a reader while its round was open is not
+// mail the reader waits for once the round ends: nothing escalates and nothing counts. A
+// message the lead sends it still counts, escalates at once with the ended-round reason, and
+// munsu posts no notice into it.
+func TestEndedReaderRefusal(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	f.handIn("t1")
+	f.w.files()
+	const reader = "reviewer-1.r1"
+	os.WriteFile(f.path("t1", "seats", reader, "rw", "req", "junk.yaml"), []byte("kind: spawn\n"), 0o600)
+	f.w.files()
+	if n := f.inbox("t1", reader); len(n) != 1 || !strings.HasPrefix(n[0], "refused_t1_"+reader+"_") {
+		t.Fatalf("reader inbox %v", n)
+	}
+	f.vote("t1", reader, "PASS")
+	f.vote("t1", "reviewer-2.r1", "PASS")
+	f.w.files()
+	tk := f.load("t1")
+	if len(tk.UnackedMail(reader)) != 0 {
+		t.Fatalf("a refusal counts as unacked: %v", tk.UnackedMail(reader))
+	}
+	lead := len(f.inbox("t1", "lead"))
+	f.clock = f.clock.Add(time.Hour)
+	f.w.files()
+	if len(f.inbox("t1", "lead")) != lead {
+		t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
+	}
+	f.w.notice(box{tk, reader}, "decide_t1_9", "late")
+	if n := f.inbox("t1", reader); len(n) != 1 {
+		t.Fatalf("a notice was posted into an ended reader: %v", n)
+	}
+	if _, err := task.Send(f.e, "t1/"+reader, []byte("x"), false); err != nil {
+		t.Fatal(err)
+	}
+	f.w.files()
+	n := f.inbox("t1", "lead")
+	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
+		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
+	}
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again."}, []string{"its pane is gone"})
+}
+
+// TestPostOpenReader: a notice is posted into a reader of the open round.
+func TestPostOpenReader(t *testing.T) {
+	f := newFixture(t)
+	tk := f.start("t1", "")
+	f.handIn("t1")
+	f.w.files()
+	f.w.notice(box{tk, "reviewer-1.r1"}, "decide_t1_9", "now")
+	if n := f.inbox("t1", "reviewer-1.r1"); !slices.Contains(n, "decide_t1_9") {
+		t.Fatalf("reader inbox %v", n)
+	}
 }

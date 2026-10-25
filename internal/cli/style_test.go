@@ -153,6 +153,9 @@ func reviewer(t *testing.T, r *rig) {
 	if err := os.MkdirAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "rw"), 0o700); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "verdict")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func lockWatch(t *testing.T, r *rig) {

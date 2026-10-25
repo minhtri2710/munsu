@@ -876,8 +876,12 @@ func TestDone(t *testing.T) {
 	}{
 		{"access none seat", "captain-1", "", 10, nil, "seat captain-1 has access none, which refuses munsu done"},
 		{"outside a seat", "", "", 10, nil, "munsu done runs inside a seat"},
-		{"body over 256 KiB", "soldier-1", "", maxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
-		{"body at the cap", "soldier-1", "", maxBody, nil, ""},
+		{"body over 256 KiB", "soldier-1", "", MaxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
+		{"body at the cap", "soldier-1", "", MaxBody, func(t *testing.T, tree string) {
+			os.WriteFile(filepath.Join(tree, "b.txt"), nil, 0o644)
+			git(t, tree, "add", "b.txt")
+			git(t, tree, "commit", "-q", "-m", "b")
+		}, ""},
 		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, tree string) { os.Remove(filepath.Join(tree, ".git")) },
 			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead"},
 		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ string) { t.Setenv("PATH", t.TempDir()) },

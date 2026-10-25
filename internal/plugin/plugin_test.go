@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -302,6 +303,7 @@ func TestPinQuarantine(t *testing.T) {
 		}},
 		{name: "unpinned manifest without the hook still refuses", cause: "no pin", act: func(e *env) {
 			delete(e.c.Plugins.Pins, "a")
+			store.UpdateConfig(e.h, func(c *store.Config) error { delete(c.Plugins.Pins, "a"); return nil })
 			os.WriteFile(e.file("a", "plugin.yaml"), []byte("name: a\nexec: run\nplatforms: [darwin, linux]\n"), 0o600)
 		}},
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
@@ -402,6 +404,52 @@ func TestEnableClearsQuarantine(t *testing.T) {
 	e.enable("a", "")
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "start"}); !rs[0].OK {
 		t.Fatalf("after enable: %+v", rs)
+	}
+}
+
+// TestQuarantineCompareAndSet: a quarantine is written only while config.yaml's pin is the one
+// check judged. A view older than the file (the disk pins a, the view does not) writes nothing,
+// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open. A disk
+// with no pin either quarantines.
+func TestQuarantineCompareAndSet(t *testing.T) {
+	for _, tc := range []struct {
+		name, hook         string
+		diskPinned         bool
+		refuse, retry, bad bool
+	}{
+		{"older view, start", "start", true, true, false, true},
+		{"older view, done", "done", true, false, true, true},
+		{"older view, tick", "tick", true, false, false, true},
+		{"unpinned disk, start", "start", false, true, false, false},
+		{"unpinned disk, done", "done", false, true, false, false},
+		{"unpinned disk, tick", "tick", false, false, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newEnv(t)
+			e.install("a", "hooks: [start, done, tick]")
+			stale, err := store.LoadConfig(e.h)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.diskPinned {
+				e.enable("a", "")
+			}
+			before, _ := os.ReadFile(e.h.Path("config.yaml"))
+			rs := Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			after, _ := os.ReadFile(e.h.Path("config.yaml"))
+			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
+				t.Fatalf("results %+v", rs)
+			}
+			if tc.bad {
+				if !strings.Contains(rs[0].Failed.Error(), "plugin a changed in config.yaml during the call; munsu asks again") || !bytes.Equal(before, after) {
+					t.Fatalf("lost compare: %v; config.yaml changed: %q -> %q", rs[0].Failed, before, after)
+				}
+				return
+			}
+			if !strings.Contains(string(after), "quarantine: no pin") || bytes.Equal(before, after) {
+				t.Fatalf("no quarantine written: %q", after)
+			}
+		})
 	}
 }
 

@@ -34,14 +34,45 @@ func (h Home) Path(elem ...string) string {
 var crashPoint = func() {}
 
 // WriteFile replaces path whole: CreateTemp in the same dir, fsync, then rename.
-func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
+func WriteFile(path string, data []byte, perm fs.FileMode) error {
+	name, err := writeTemp(path, data, perm)
+	if err != nil {
+		return err
+	}
+	crashPoint()
+	if err = os.Rename(name, path); err != nil {
+		os.Remove(name)
+	}
+	return err
+}
+
+// WriteFileExcl creates path whole, only while nothing is there: the same fsynced temp file as
+// WriteFile, linked onto path, so a reader never sees a partial file and a second writer gets
+// fs.ErrExist.
+func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
+	name, err := writeTemp(path, data, perm)
+	if err != nil {
+		return err
+	}
+	defer os.Remove(name)
+	if err = os.Link(name, path); err != nil {
+		var le *os.LinkError
+		if errors.As(err, &le) {
+			err = &fs.PathError{Op: "write", Path: path, Err: le.Err}
+		}
+	}
+	return err
+}
+
+// writeTemp writes data to a fsynced temp file beside path and returns its name.
+func writeTemp(path string, data []byte, perm fs.FileMode) (name string, err error) {
 	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
 	var pe *fs.PathError
 	if errors.As(err, &pe) {
-		return &fs.PathError{Op: "write", Path: path, Err: pe.Err}
+		return "", &fs.PathError{Op: "write", Path: path, Err: pe.Err}
 	}
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer func() {
 		if err != nil {
@@ -52,10 +83,9 @@ func WriteFile(path string, data []byte, perm fs.FileMode) (err error) {
 	// Every step runs; on any error the deferred cleanup removes the temp file.
 	_, err = f.Write(data)
 	if err = cmp.Or(err, f.Chmod(perm), f.Sync(), f.Close()); err != nil {
-		return err
+		return "", err
 	}
-	crashPoint()
-	return os.Rename(f.Name(), path)
+	return f.Name(), nil
 }
 
 // ErrNotRegular matches the refusal for a path that is a symbolic link or another non-regular file.

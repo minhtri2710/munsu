@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -22,8 +21,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"go.yaml.in/yaml/v3"
 )
-
-const maxBody = 256 << 10
 
 // files is the 1s pass over every live task.
 func (w *watcher) files() {
@@ -162,7 +159,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 			delete(w.logged, "message "+p)
 		}
 	}
-	if !uuid.MatchString(filepath.Base(p)) {
+	if !task.UUIDName.MatchString(filepath.Base(p)) {
 		refuse("its name is not a uuid, so it could take a notice's key")
 		return
 	}
@@ -343,7 +340,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		r := t.Layout.Roles[role]
 		switch {
 		case err != nil:
-		case len(h.Body) > maxBody:
+		case len(h.Body) > task.MaxBody:
 			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
 		case r.Access == "read" && s != t.Layout.ChairSeat() && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
 			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
@@ -442,14 +439,14 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches
 // only the lead, through remember.
 func (w *watcher) body(t *task.Task, s, req string) string {
-	b, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), maxBody)
+	b, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), task.MaxBody)
 	return task.Without(string(b), "Remember")
 }
 
 // remember frames the `## Remember` section of a seat's body for the lead, capped like a
 // preview, with who may keep it; munsu itself never writes it anywhere (§3 Hand-in).
 func (w *watcher) remember(t *task.Task, s, req string) string {
-	body, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), maxBody)
+	body, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), task.MaxBody)
 	r := task.Section(string(body), "Remember")
 	if r = strings.TrimSpace(plugin.Strip(r[:min(len(r), 2<<10)])); r == "" {
 		return ""
@@ -482,7 +479,9 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	}
 	refusal, retry := "", false
 	var failed []plugin.Result
-	if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
+	if h.Sha == t.BaseSha {
+		refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
+	} else if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
 		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
 	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
 		refusal = err.Error()
@@ -515,6 +514,10 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.record(p, handin{h, "refused: " + refusal})
 			w.notice(box{t, s}, key("refused", id, s, req), refusal)
 			w.toLead(t, key("refused", id, s, req), refusal)
+			return
+		}
+		if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+			w.record(p, handin{h, "duplicate"})
 			return
 		}
 		n, _, err := t.OpenRound(w.e, h.Sha)
@@ -551,10 +554,6 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 		w.toLead(t, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
 }
-
-var (
-	uuid = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-)
 
 // consumed is a consumed request in seats/<s>/req/; the result is written into it last.
 type consumed struct {
@@ -626,7 +625,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 // validate checks a request's name, file, fields and grant, and returns the action a valid
 // one runs after the flock is released.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !uuid.MatchString(n) {
+	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !task.UUIDName.MatchString(n) {
 		return nil, nil, "the file name is not <uuid>.yaml"
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)

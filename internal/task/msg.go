@@ -54,8 +54,14 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 			return "", err
 		}
 	}
+	if len(body) > MaxBody {
+		return "", errors.New("the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path")
+	}
 	if dryRun {
 		return why, nil
+	}
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return "", fmt.Errorf("the message to %s is empty; give a text, or pipe one with munsu send %[1]s -", to)
 	}
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return "", err
