@@ -14,29 +14,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-type Outcome string
-
-const (
-	Open    Outcome = ""
-	Pass    Outcome = "PASS"
-	Fail    Outcome = "FAIL"
-	Stalled Outcome = "STALLED"
-)
-
-// Tally is the §3 majority rule over n readers: PASS when P > N/2, FAIL when
-// F >= N - floor(N/2), STALLED when neither holds and every reader is in.
-func Tally(n, pass, fail int, allIn bool) Outcome {
-	switch {
-	case 2*pass > n:
-		return Pass
-	case fail >= n-n/2:
-		return Fail
-	case allIn:
-		return Stalled
-	}
-	return Open
-}
-
 // roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
 	n, _ := strconv.Atoi(seat[strings.LastIndex(seat, ".r")+2:])
@@ -75,8 +52,8 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 func (w *watcher) tally(t *task.Task, rd task.Round) {
 	readers := t.Readers(rd.N)
 	pass, fail, in, reasons := w.count(t, readers)
-	out := Tally(len(readers), pass, fail, in == len(readers))
-	if out == Open || t.Layout.ChairSeat() != "" && in < len(readers) {
+	out := task.Tally(len(readers), pass, fail, in == len(readers))
+	if out == task.RoundOpen || t.Layout.ChairSeat() != "" && in < len(readers) {
 		return
 	}
 	data, err := os.ReadFile(w.path(t, "round"))
@@ -93,7 +70,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	}
 	hs := t.HandinSeat()
 	msg := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
-	if out == Pass && hs != "" {
+	if out == task.RoundPass && hs != "" {
 		b := t.Branch(hs)
 		msg += fmt.Sprintf(" Branch %s at %s passed.\n", b, rd.Sha)
 		if st, _, _ := w.seat(t, hs); st.Provider == "direct" {
@@ -102,9 +79,12 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it; munsu never pushes.", b, t.BaseBranch)
 		}
 	}
+	if out == task.RoundStalled {
+		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
+	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
 	kind := "decide"
-	if out == Stalled {
+	if out == task.RoundStalled {
 		kind = "stalled"
 	}
 	lead := msg + w.remembers(t, readers)
@@ -115,7 +95,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		kind, lead = "council", lead+concluded(t)
 	}
 	w.toLead(t, key(kind, t.ID, rd.N), lead)
-	if out == Fail && hs != "" {
+	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}
 }
@@ -166,23 +146,15 @@ func (w *watcher) kill(t *task.Task, seats ...string) {
 // count reads the readers' verdicts: the PASS and FAIL counts, how many are in, and each
 // reason with a preview of its text.
 func (w *watcher) count(t *task.Task, readers []string) (pass, fail, in int, reasons []string) {
-	for _, r := range readers {
-		v, _ := store.ReadNoFollow(w.seatPath(t, r, "verdict"), 1<<10)
-		f := strings.Fields(string(v))
+	pass, fail, in, verdicts := t.Votes(readers)
+	for i, f := range verdicts {
 		if len(f) == 0 {
 			continue
 		}
-		in++
-		switch f[0] {
-		case "PASS":
-			pass++
-		case "FAIL":
-			fail++
-		}
 		if f[0] == "ABSENT" || len(f) < 2 {
-			reasons = append(reasons, r+": "+strings.Join(f, " "))
+			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
-			reasons = append(reasons, r+": "+f[0]+"\n"+w.preview(t, r, f[1]))
+			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
 		}
 	}
 	return pass, fail, in, reasons

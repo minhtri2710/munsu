@@ -215,9 +215,9 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 		return "", false
 	}
 	switch held.Outcome {
-	case string(watch.Pass):
+	case string(task.RoundPass):
 		return fmt.Sprintf("round %d passed; integrate the branch as the notice says, then munsu stop %s", held.N, t.ID), true
-	case string(watch.Stalled):
+	case string(task.RoundStalled):
 		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
 	}
 	return "", false
@@ -383,6 +383,9 @@ func (a *app) inboxCmd() *cobra.Command {
 			} else {
 				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
 			}
+			if err != nil && len(msgs) == 0 {
+				return err
+			}
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
@@ -474,18 +477,28 @@ func (a *app) reviewCmd() *cobra.Command {
 				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
 			}
 			var n int
+			var sup task.Round
 			err = a.spin("opening a round on "+as[0], func() (err error) {
-				n, err = task.Review(a.e, as[0], false)
+				n, sup, err = task.Review(a.e, as[0], false)
 				return err
 			})
 			if n > 0 {
 				err = cmp.Or(err, a.ensureLead())
 			}
-			if err != nil {
+			if err != nil && n == 0 {
 				return err
 			}
-			a.emit(map[string]any{"task": as[0], "round": n}, func(w io.Writer) { fmt.Fprintf(w, "%s round %d %s\n", ui.Bold(as[0]), n, ui.Good("opened")) })
-			return nil
+			res := map[string]any{"task": as[0], "round": n}
+			if sup.N > 0 {
+				res["superseded"] = sup.N
+			}
+			a.emit(res, func(w io.Writer) {
+				fmt.Fprintf(w, "%s round %d %s\n", ui.Bold(as[0]), n, ui.Good("opened"))
+				if sup.N > 0 {
+					fmt.Fprintf(w, "%s\n", ui.Dim(fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)))
+				}
+			})
+			return err
 		}}
 }
 

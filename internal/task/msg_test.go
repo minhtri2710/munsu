@@ -19,7 +19,7 @@ func TestSendRoutes(t *testing.T) {
 	}{
 		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox"},
 		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox"},
-		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead", "", ""},
+		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", ""},
 		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox"},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", ""},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox"},
@@ -29,7 +29,7 @@ func TestSendRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.mustStart("t1")
-			if _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")

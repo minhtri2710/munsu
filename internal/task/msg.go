@@ -43,7 +43,7 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 		ok, why = false, "a seat acting as a child's lead reaches only that child's writers"
 	}
 	if !ok {
-		return why, fmt.Errorf("%s; check routes with munsu send %s/%s --dry-run", why, id, seat)
+		return why, fmt.Errorf("%s; see the reports_to edges with munsu layout show %s (a role that sets none reports to lead)", why, t.Layout.Name)
 	}
 	if dryRun {
 		return why, nil

@@ -322,41 +322,49 @@ func (f *fixture) handins(id, s string) []string {
 	return rs
 }
 
-func TestTally(t *testing.T) {
+// TestRoundSuperseded: a round still open when the next opens, by munsu review or by a hand-in
+// on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
+// its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
+func TestRoundSuperseded(t *testing.T) {
 	for _, tc := range []struct {
-		n, p, f, a int
-		want       Outcome
+		name  string
+		again func(f *fixture) string
 	}{
-		{1, 1, 0, 0, Pass}, {1, 0, 1, 0, Fail}, {1, 0, 0, 1, Stalled}, {1, 0, 0, 0, Open},
-		{2, 1, 0, 0, Open}, {2, 2, 0, 0, Pass}, {2, 0, 1, 0, Fail}, {2, 1, 0, 1, Stalled},
-		{3, 2, 0, 0, Pass}, {3, 1, 1, 0, Open}, {3, 0, 2, 0, Fail}, {3, 1, 1, 1, Stalled},
-		{4, 2, 0, 2, Stalled}, {4, 3, 0, 0, Pass}, {4, 0, 2, 0, Fail}, {4, 2, 1, 1, Stalled},
-		{5, 3, 0, 0, Pass}, {5, 2, 2, 1, Stalled}, {5, 0, 3, 0, Fail}, {5, 2, 2, 0, Open},
+		{"munsu review", func(f *fixture) string {
+			if _, _, err := task.Review(f.e, "t1", false); err != nil {
+				t.Fatal(err)
+			}
+			return ""
+		}},
+		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }},
 	} {
-		if got := Tally(tc.n, tc.p, tc.f, tc.p+tc.f+tc.a == tc.n); got != tc.want {
-			t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", tc.n, tc.p, tc.f, tc.a, got, tc.want)
-		}
-	}
-	// Every mix for N=1..5 against the rule as written in §3.
-	for n := 1; n <= 5; n++ {
-		for p := 0; p <= n; p++ {
-			for fl := 0; p+fl <= n; fl++ {
-				for a := 0; p+fl+a <= n; a++ {
-					want := Open
-					switch {
-					case float64(p) > float64(n)/2:
-						want = Pass
-					case fl >= n-n/2:
-						want = Fail
-					case p+fl+a == n:
-						want = Stalled
-					}
-					if got := Tally(n, p, fl, p+fl+a == n); got != want {
-						t.Errorf("N=%d P=%d F=%d absent=%d: %q, want %q", n, p, fl, a, got, want)
-					}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			sha := f.handIn("t1")
+			f.w.files()
+			next := cmp.Or(tc.again(f), sha)
+			f.w.files()
+			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" STALLED\n2 "+next+" open\n"; r != want {
+				t.Fatalf("round %q, want %q", r, want)
+			}
+			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
+				t.Fatalf("verdict %q", v)
+			}
+			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.w.files()
+			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"late"}) {
+				t.Fatalf("vote after the supersede %v", rs)
+			}
+			for _, n := range f.inbox("t1", "lead") {
+				if strings.HasPrefix(n, "decide_") || strings.HasPrefix(n, "stalled_") {
+					t.Fatalf("lead notice %s for a superseded round", n)
 				}
 			}
-		}
+			if r := f.read("t1", "round"); strings.Count(r, "\n") != 3 {
+				t.Fatalf("round %q", r)
+			}
+		})
 	}
 }
 
@@ -478,7 +486,7 @@ func TestHandinRefusals(t *testing.T) {
 			sha := f.handIn("t1")
 			if tk, err := task.Load(f.e, "t1"); err != nil {
 				f.t.Fatal(err)
-			} else if _, err := tk.OpenRound(f.e, sha); err != nil {
+			} else if _, _, err := tk.OpenRound(f.e, sha); err != nil {
 				f.t.Fatal(err)
 			}
 			return "soldier-1"
@@ -816,6 +824,78 @@ func TestRequestRefusals(t *testing.T) {
 	}
 }
 
+// TestManagedReviewSupersedes: a seat's review request that ends an open round answers managed
+// with the superseded round and its outcome; over no open round it answers a bare managed.
+func TestManagedReviewSupersedes(t *testing.T) {
+	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
+	for _, tc := range []struct {
+		row    string
+		opened bool
+		fail   string
+		want   string
+	}{
+		{"an open round", true, "", "managed round 1 ended STALLED, superseded by round 2"},
+		{"no round", false, "", "managed"},
+		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "managed round 1 ended STALLED, superseded by round 2: spawn of gk/reviewer-2.r2 failed"},
+		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "managed round 1 opened: spawn of gk/reviewer-2.r1 failed"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			if tc.opened {
+				if _, _, err := task.Review(f.e, "gk", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tree := f.seat("gk", "soldier-1").Tree.Path
+			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
+			git(t, tree, "add", "b.txt")
+			git(t, tree, "commit", "-q", "-m", "b")
+			f.host.fail = tc.fail
+			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
+			f.w.files()
+			f.w.files()
+			var c consumed
+			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); err != nil || c.Result != tc.want {
+				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestCountReasons: each tally reason names its own reader, for a voted reader and an absent
+// one, and a reader with no verdict has none.
+func TestCountReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		vote           func(f *fixture)
+		pass, in, want int
+		prefix         string
+	}{
+		{"a voted reader", func(f *fixture) { f.vote("t1", "reviewer-2.r1", "PASS") }, 1, 1, 1, "reviewer-2.r1: PASS\n"},
+		{"an absent reader", func(f *fixture) {
+			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
+		}, 0, 1, 1, "reviewer-2.r1: ABSENT review_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.w.files()
+			tc.vote(f)
+			f.w.files()
+			tk, err := task.Load(f.e, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pass, fail, in, reasons := f.w.count(tk, tk.Readers(1))
+			if pass != tc.pass || fail != 0 || in != tc.in || len(reasons) != tc.want || !strings.HasPrefix(reasons[0], tc.prefix) {
+				t.Fatalf("pass %d fail %d in %d reasons %q", pass, fail, in, reasons)
+			}
+		})
+	}
+}
+
 // TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
 // brief, and a spawn that task.Spawn refuses answers refused with its reason. A seat that is
 // recorded but fails to start answers spawned with the error, since it respawns on resume.
@@ -875,7 +955,7 @@ func TestManageVerb(t *testing.T) {
 		t.Run(tc.verb, func(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
-			err := f.w.manage("t1", "", manage{Verb: tc.verb})
+			_, err := f.w.manage("t1", "", manage{Verb: tc.verb})
 			_, gone := os.Stat(f.path("t1"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
 				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)
@@ -1415,6 +1495,9 @@ func TestRoundEnds(t *testing.T) {
 		f.vote("t1", "reviewer-2.r1", tc.v2)
 		f.w.files()
 		kind := map[string]string{"PASS": "decide", "STALLED": "stalled"}[tc.out]
+		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), next) {
+			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"))
+		}
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), tc.want) || len(f.inbox("t1", "soldier-1")) != 0 {
 			t.Fatalf("%s: round %q lead %v soldier %v", tc.out, r, f.inbox("t1", "lead"), f.inbox("t1", "soldier-1"))
 		}

@@ -694,7 +694,7 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
-			if _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
 			if tc.setup != nil {

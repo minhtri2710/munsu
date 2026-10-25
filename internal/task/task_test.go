@@ -487,7 +487,7 @@ func TestReaderOptIn(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, fence: \"off\"", 1)), 0o600)
 			}
 			tk := f.mustStart("t1")
-			_, err := Review(f.e, "t1", false)
+			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
 			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
 				t.Fatalf("rounds %v after %v", rs, err)
@@ -644,7 +644,7 @@ func TestReviewRounds(t *testing.T) {
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	for n := 1; n <= 2; n++ {
-		if got, err := Review(f.e, "t1", false); err != nil || got != n {
+		if got, _, err := Review(f.e, "t1", false); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
@@ -662,7 +662,7 @@ func TestReviewRounds(t *testing.T) {
 		t.Fatalf("reviewer-1.r1 deny_read %v", first.DenyRead)
 	}
 	rs, _ := tk.Rounds()
-	if len(rs) != 2 || rs[1] != (Round{2, sha, ""}) {
+	if len(rs) != 2 || rs[0] != (Round{1, sha, "STALLED"}) || rs[1] != (Round{2, sha, ""}) {
 		t.Fatalf("rounds %+v", rs)
 	}
 	if !slices.Equal(f.host.killed, []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"}) {
@@ -704,7 +704,7 @@ func TestReviewNoHandin(t *testing.T) {
 			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Review(f.e, "t1", false)
+			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
 		})
 	}
@@ -713,7 +713,7 @@ func TestReviewNoHandin(t *testing.T) {
 func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("soldier-1")
@@ -896,7 +896,7 @@ func TestDone(t *testing.T) {
 			f := newFixture(t)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: map[bool]string{true: "stand"}[tc.seat == "captain-1"]})
 			if err == nil && tc.seat != "captain-1" {
-				_, err = Review(f.e, "t1", false)
+				_, _, err = Review(f.e, "t1", false)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1045,7 +1045,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
 	git(t, s.Tree.Path, "add", "b.txt")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := tk.Rounds()
@@ -1102,7 +1102,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake2, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
-	if _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
 	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {
@@ -1166,6 +1166,47 @@ func TestLeadResolution(t *testing.T) {
 			s, _ := tk.seat("captain-1")
 			if h := fmt.Sprintf("h%d", i); !slices.Equal(tk.Layout.Roles["captain"].Harness, []string{h}) || s.Harness != h {
 				t.Fatalf("layout.yaml harness %v, seat harness %s; want %s", tk.Layout.Roles["captain"].Harness, s.Harness, h)
+			}
+		})
+	}
+}
+
+// TestMissingHarnessNamesRole: a harness that is not installed fails start naming the role; a
+// role that took the harness from a fallback also names it, its source and the fix, and a role
+// with its own harness names neither.
+func TestMissingHarnessNamesRole(t *testing.T) {
+	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
+	for _, tc := range []struct {
+		name   string
+		layout string
+		set    func(f *fixture, o *StartOpts)
+		err    string
+		not    string
+	}{
+		{"--harness not installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "ghost" },
+			"role captain has no harness, so it runs ghost (from --harness): nosuchbin-t3 --version: exec: \"nosuchbin-t3\": executable file not found in $PATH; set harness: on the role in layout one, or pass --harness H", ""},
+		{"requesting seat not installed", one, func(_ *fixture, o *StartOpts) { o.seatHarness = "ghost" },
+			"role captain has no harness, so it runs ghost (from the requesting seat's harness): nosuchbin-t3 --version: ", ""},
+		{"pick not installed", one, func(_ *fixture, o *StartOpts) {
+			o.Pick = func([]string) (string, error) { return "ghost", nil }
+		}, "role captain has no harness, so it runs ghost (from your pick): nosuchbin-t3 --version: ", ""},
+		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
+		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
+			f.e.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
+		}, "role captain has no harness, so it runs ghost (from the agent running munsu): nosuchbin-t3 --version: ", ""},
+		{"own harness not installed", strings.Replace(one, "{count", "{harness: ghost, count", 1), func(*fixture, *StartOpts) {},
+			"role captain: nosuchbin-t3 --version: ", "has no harness"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "ghost.yaml"), []byte(strings.NewReplacer("name: fake", "name: ghost", "fakeagent", "ghostagent", `[echo, "1.0"]`, "[nosuchbin-t3, --version]").Replace(fakeHarness)), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(tc.layout), 0o600)
+			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
+			tc.set(f, &o)
+			_, err := Start(f.e, o)
+			want(t, err, tc.err)
+			if tc.not != "" && strings.Contains(err.Error(), tc.not) {
+				t.Fatalf("err %v holds %q", err, tc.not)
 			}
 		})
 	}
@@ -1375,7 +1416,7 @@ func TestDirectTask(t *testing.T) {
 		env["GIT_AUTHOR_EMAIL"] != "soldier-1@t1.munsu.invalid" || env["GIT_COMMITTER_EMAIL"] != "soldier-1@t1.munsu.invalid" {
 		t.Fatalf("writer identity env %v", env)
 	}
-	if _, err := tk.OpenRound(f.e, sha); err != nil {
+	if _, _, err := tk.OpenRound(f.e, sha); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := tk.seat("reviewer-1.r1")

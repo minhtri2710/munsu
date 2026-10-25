@@ -507,7 +507,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.toLead(t, key("refused", id, s, req), refusal)
 			return
 		}
-		n, err := t.OpenRound(w.e, h.Sha)
+		n, _, err := t.OpenRound(w.e, h.Sha)
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
 		}
@@ -669,21 +669,39 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	case !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
-	return func() (string, string, error) { return "managed", "", w.manage(id, seat, m) }, data, why
+	return func() (string, string, error) {
+		detail, err := w.manage(id, seat, m)
+		return "managed", detail, err
+	}, data, why
 }
 
-// manage runs the lead command's own code for a valid manage request.
-func (w *watcher) manage(id, seat string, m manage) error {
+// manage runs the lead command's own code for a valid manage request. A review that ends an
+// open round says so in its detail. One that opened a round and then failed answers managed
+// with the error, since the round is recorded and its readers respawn on resume.
+func (w *watcher) manage(id, seat string, m manage) (string, error) {
 	switch m.Verb {
 	case "review":
-		_, err := task.Review(w.e, id, true)
-		return err
+		n, sup, err := task.Review(w.e, id, true)
+		if n == 0 {
+			return "", err
+		}
+		detail := fmt.Sprintf("round %d opened", n)
+		if sup.N > 0 {
+			detail = fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)
+		}
+		if err != nil {
+			return detail + ": " + err.Error(), nil
+		}
+		if sup.N == 0 {
+			return "", nil
+		}
+		return detail, nil
 	case "restart":
-		return task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+		return "", task.Restart(w.e, id, seat, m.Fresh, m.Harness)
 	case "stop":
-		return task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		return "", task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
 	}
-	return fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
+	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
 
 // answer writes the result into the consumed request and sends it to the requester.

@@ -51,6 +51,9 @@ func (a *app) gcCmd() *cobra.Command {
 	c := &cobra.Command{Use: "gc", Short: "Remove the state of tasks stopped longer ago than --older", Args: args(0, 0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			gone, err := task.GC(a.e, older, dry)
+			if err != nil && len(gone) == 0 {
+				return err
+			}
 			verb := map[bool]string{true: "would remove", false: "removed"}[dry]
 			a.emit(map[string]any{"removed": append([]string{}, gone...), "dry_run": dry}, func(w io.Writer) {
 				r := a.r()

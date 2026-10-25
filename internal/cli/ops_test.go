@@ -189,6 +189,38 @@ func TestGCDefault(t *testing.T) {
 	}
 }
 
+// TestFailedExitStdout: a command that fails before it acts prints nothing on stdout, and one
+// that fails after acting, or whose report is the result, still prints what happened.
+func TestFailedExitStdout(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		args  []string
+		code  int
+		out   string
+		empty bool
+	}{
+		{"gc with a negative --older", []string{"gc", "--older", "-1s"}, 1, "", true},
+		{"gc with a valid --older", []string{"gc", "--older", "1s"}, 0, `"dry_run": false`, false},
+		{"inbox of an unknown task", []string{"inbox", "nosuch", "--json"}, 1, "", true},
+		{"inbox of a known task", []string{"inbox", "fix.login", "--json"}, 0, `"from": "fix.login/soldier-1"`, false},
+		{"inbox --wait of an unknown task", []string{"inbox", "nosuch", "--wait", "--timeout", "1s", "--json"}, 1, "", true},
+		{"inbox --wait of a known task", []string{"inbox", "fix.login", "--wait", "--timeout", "1s", "--json"}, 0, `"from": "fix.login/soldier-1"`, false},
+		{"check with an error keeps its report", []string{"check"}, 1, `"errors": [`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if strings.HasPrefix(tc.name, "check") {
+				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("max_lode: 1\n"))
+			}
+			code := r.run(tc.args...)
+			if code != tc.code || tc.empty && r.out.Len() != 0 || !strings.Contains(r.out.String(), tc.out) {
+				t.Errorf("exit %d, want %d; stdout %q (want empty %v, containing %q); stderr %s", code, tc.code, r.out.String(), tc.empty, tc.out, r.err.String())
+			}
+		})
+	}
+}
+
 // TestOpsGolden pins the TTY renders of check, with an error and a warning, and gc --dry-run,
 // at 80 and 120 columns.
 func TestOpsGolden(t *testing.T) {
