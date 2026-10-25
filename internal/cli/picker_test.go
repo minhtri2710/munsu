@@ -122,6 +122,7 @@ func TestPickers(t *testing.T) {
 		{"send picks the recipient of the text", true, false, false, []string{"send", "hi", "--dry-run"}, "2\n", "route to fix.login/soldier-1:"},
 		{"send asks the body for a lone address", true, false, false, []string{"send", "fix.login/soldier-1"}, "hello\n", "to: fix.login/soldier-1\n\nhello"},
 		{"send asks again for an empty body", true, false, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
+		{"send asks the body for a bare reader of an ended round", true, false, false, []string{"send", "reviewer-1.r1"}, "hello\n", "to: fix.login/reviewer-1.r1\n\nhello"},
 		{"send sends a typed - as the body", true, false, false, []string{"send", "fix.login/soldier-1"}, "-\n", "to: fix.login/soldier-1\n\n-"},
 		{"send to a lone address of no task asks nothing", true, false, false, []string{"send", "fix.nope/soldier-1"}, "", "no task fix.nope"},
 		{"send dry-run of a lone address asks nothing", true, false, false, []string{"send", "fix.login/soldier-1", "--dry-run"}, "", "route to fix.login/soldier-1:"},

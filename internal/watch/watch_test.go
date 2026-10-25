@@ -1006,6 +1006,7 @@ const (
 	m4 = "44444444-4444-4444-8444-444444444444"
 	m5 = "55555555-5555-4555-8555-555555555555"
 	m6 = "66666666-6666-4666-8666-666666666666"
+	m7 = "77777777-7777-4777-8777-777777777777"
 )
 
 // TestRoute: the watcher links a message once its route checks. A forged sender, a reader
@@ -1048,6 +1049,17 @@ func TestRoute(t *testing.T) {
 		if !strings.Contains(strings.Join(f.logs, "\n"), want) {
 			t.Fatalf("log %d: %v", i, f.logs)
 		}
+	}
+	// A retired seat has a seat.yaml, so mail to it is linked, not refused.
+	st := f.seat("t1", "soldier-1")
+	st.Retired = true
+	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
+	f.w.files()
+	if n := f.inbox("t1", "soldier-1"); len(n) != 2 || !slices.Contains(n, m7) {
+		t.Fatalf("retired seat inbox %v", n)
 	}
 }
 

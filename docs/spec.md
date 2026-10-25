@@ -675,7 +675,10 @@ seat has no `seat.yaml`. The refusal names `munsu ls <id>`, which lists the task
 a dynamic seat recorded but never spawned, `munsu start <id>`; the watcher logs it once, removes
 the file and makes no seat dir. A retired seat and a reader of an ended round have a seat, so
 they are accepted; an index never spawned (`soldier-9`) and a reader of a round not yet open
-(`reviewer-1.r2` while round 1 is open) are refused (words: §12, the unspawned seat record).
+(`reviewer-1.r2` while round 1 is open) are refused. A reader whose round is recorded but whose
+spawn has not yet written its `seat.yaml` is refused the same way until it has, and a retry
+succeeds. `send` also takes a bare seat name that has a `seat.yaml`, a reader of an ended round
+included, as it takes the qualified form (words: §12, the unspawned seat record).
 
 **Doorbell and ack.** The watcher types one constant line into the pane:
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
