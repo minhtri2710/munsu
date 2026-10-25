@@ -115,6 +115,29 @@ func Tilde(s string) string {
 	return s
 }
 
+// WrapWords wraps the lines of s to w columns at spaces only; a tab counts as the four columns
+// it renders in. A line keeps its indent, and a token wider than w stays whole on a line of its
+// own, so a path in s can be copied.
+func WrapWords(s string, w int) string {
+	var out []string
+	for _, l := range strings.Split(strings.ReplaceAll(s, "\t", "    "), "\n") {
+		body := strings.TrimLeft(l, " ")
+		cur := l[:len(l)-len(body)]
+		for i, tok := range strings.Split(body, " ") {
+			switch {
+			case i == 0:
+				cur += tok
+			case lipgloss.Width(cur)+1+lipgloss.Width(tok) <= w:
+				cur += " " + tok
+			case tok != "":
+				out, cur = append(out, strings.TrimRight(cur, " ")), tok
+			}
+		}
+		out = append(out, strings.TrimRight(cur, " "))
+	}
+	return strings.Join(out, "\n")
+}
+
 // Src is a dim [source] tag, such as [set], [default] or [built-in].
 func Src(s string) string { return Dim("[" + s + "]") }
 
@@ -239,7 +262,7 @@ func Tree(root string, kids ...any) *tree.Tree {
 func List(k Kind, w int, items ...string) string {
 	anys := make([]any, len(items))
 	for i, it := range items {
-		anys[i] = lipgloss.NewStyle().Width(max(10, w)).Render(it)
+		anys[i] = lipgloss.NewStyle().Width(max(10, w)).Render(WrapWords(it, max(10, w)))
 	}
 	return list.New(anys...).Enumerator(func(list.Items, int) string { return k.Glyph() }).
 		EnumeratorStyle(lipgloss.NewStyle().Foreground(k.Color()).Bold(true).PaddingRight(1)).String()

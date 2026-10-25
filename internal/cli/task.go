@@ -258,8 +258,9 @@ func (a *app) request(req map[string]any) error {
 	if err != nil {
 		return err
 	}
-	a.emit(map[string]string{"request": name}, func(w io.Writer) {
-		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; munsu inbox shows the result"))
+	next := "munsu inbox --wait --timeout 5m"
+	a.emit(map[string]string{"request": name, "next": next}, func(w io.Writer) {
+		fmt.Fprintf(w, "%s %s %s%s\n", ui.Dim("request"), ui.Bold(name), ui.Good("sent"), ui.Dim("; the result lands in your inbox: "+next))
 	})
 	return nil
 }
@@ -399,9 +400,28 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message) {
 	r := a.r()
 	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
 	for _, m := range msgs {
-		lines := strings.Split(m.Text, "\n")
-		lines[0], lines[len(lines)-1] = ui.Dim(lines[0]), ui.Dim(ui.Tilde(lines[len(lines)-1]))
-		out = append(out, r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0))
+		logical := strings.Split(m.Text, "\n")
+		logical[len(logical)-1] = ui.Tilde(logical[len(logical)-1])
+		// A line wider than the panel is left out of the body and put back whole in its row:
+		// every other body line fits, so row 1+j of the panel, under its title row, is line j.
+		var lines []string
+		wide := map[int]string{}
+		for i, l := range logical {
+			for _, wl := range strings.Split(ui.WrapWords(l, r.W-4), "\n") {
+				if i == 0 || i == len(logical)-1 {
+					wl = ui.Dim(wl)
+				}
+				if lipgloss.Width(wl) > r.W-4 {
+					wide[len(lines)], wl = wl, ""
+				}
+				lines = append(lines, wl)
+			}
+		}
+		rows := strings.Split(r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0), "\n")
+		for j, wl := range wide {
+			rows[1+j] = "  " + wl
+		}
+		out = append(out, strings.Join(rows, "\n"))
 	}
 	if len(msgs) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "no messages"))

@@ -384,6 +384,10 @@ func TestSeatRequests(t *testing.T) {
 		if len(ents) != 1 {
 			t.Fatalf("%v: %d requests", c.args, len(ents))
 		}
+		var res map[string]string
+		if err := json.Unmarshal(r.out.Bytes(), &res); err != nil || res["request"] != ents[0].Name() || res["next"] != "munsu inbox --wait --timeout 5m" {
+			t.Errorf("%v: printed %s (%v), want the request file and next", c.args, r.out.String(), err)
+		}
 		var got map[string]any
 		data, _ := os.ReadFile(filepath.Join(dir, ents[0].Name()))
 		yaml.Unmarshal(data, &got)

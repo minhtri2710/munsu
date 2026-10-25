@@ -13,14 +13,13 @@
           "name": "reviewer-1.r1",
           "role": "reviewer",
           "harness": "pi",
-          "state": "dead",
+          "state": "ended",
           "unacked": 0,
           "level": "off",
           "fenced": false,
           "dynamic": false,
           "hold": false,
-          "held": 0,
-          "dead_step": "open a new round with munsu review fix.login"
+          "held": 0
         },
         {
           "name": "soldier-1",

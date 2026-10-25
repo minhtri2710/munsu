@@ -40,7 +40,17 @@ func optInLine(projects []string) string {
 	if len(projects) > 1 {
 		subject, verb, its = "projects "+strings.Join(projects, ", "), "have", "their"
 	}
-	return fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials; writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}", subject, verb, its)
+	return fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials; %s", subject, verb, its, optInSteps(projects))
+}
+
+// optInSteps names the init flags that opt in writers and reader roles: the project's name when
+// there is one, else the <project> placeholder.
+func optInSteps(projects []string) string {
+	p := "<project>"
+	if len(projects) == 1 {
+		p = projects[0]
+	}
+	return fmt.Sprintf("writers start only with munsu init --project %s --fence off, and each reader role only with munsu init --project %[1]s --fence-role <role>=off", p)
 }
 
 // unfencedLine is the note for a project whose recorded opt-ins run seats unfenced under an
@@ -390,8 +400,8 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		var tty []string
 		if len(unfenced) > 0 {
 			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
-			tty = append(tty, plugin.Strip(strings.Join(unfenced, ", "))+": no active isolation plugin, so "+its+" seats run unfenced with full credentials. "+
-				"Writers start only with fence: off, and each reader role only with fence_roles: {<role>: off}.")
+			tty = append(tty, plugin.Strip(strings.Join(unfenced, ", "))+": no active isolation plugin, so "+its+" seats run unfenced with full credentials; "+
+				plugin.Strip(optInSteps(unfenced))+".")
 		}
 		if unconfined {
 			tty = append(tty, unconfinedLine)

@@ -1,7 +1,7 @@
- munsu  ls   1 task                                                                    ‖ HELD 2   ✓ 1 ALIVE   ✕ 2 DEAD  
+ munsu  ls   1 task                                                                    ‖ HELD 2   ✓ 1 ALIVE   ✕ 1 DEAD  
 ╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────────────────────────────────────────────╮
 │ ├── seats                                                                                                            │
-│ │   ├── ✕ reviewer-1.r1  dead  reviewer · pi · fence off                                                             │
+│ │   ├── ◌ reviewer-1.r1  ended  reviewer · pi · fence off                                                            │
 │ │   ├── ● soldier-1  alive  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                  │
 │ │   │    ! UNFENCED                                                                                                  │
 │ │   │    ‖ HELD 1                                                                                                    │

@@ -34,3 +34,26 @@ func TestBar(t *testing.T) {
 		}
 	}
 }
+
+func TestWrapWords(t *testing.T) {
+	for _, c := range []struct {
+		name, in string
+		w        int
+		want     string
+	}{
+		{"fits", "one two", 10, "one two"},
+		{"breaks at a space", "one two three", 8, "one two\nthree"},
+		{"a token wider than w stays whole", "see /a/very/long/path now", 8, "see\n/a/very/long/path\nnow"},
+		{"leading indent is kept", "  indented code", 8, "  indented\ncode"},
+		{"a leading space breaks no empty line", " lead", 4, " lead"},
+		{"a trailing space breaks no empty line", "word ", 4, "word"},
+		{"a tab counts as four columns", "a\tb c", 6, "a    b\nc"},
+		{"blank lines stay", "a\n\nb", 4, "a\n\nb"},
+		{"spaces inside a line stay", "a  b", 4, "a  b"},
+		{"no row ends in a space", "aaaa  bbbb", 5, "aaaa\nbbbb"},
+	} {
+		if got := WrapWords(c.in, c.w); got != c.want {
+			t.Errorf("%s: WrapWords(%q, %d) = %q, want %q", c.name, c.in, c.w, got, c.want)
+		}
+	}
+}

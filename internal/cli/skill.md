@@ -16,16 +16,19 @@ nothing reaches the remote or your session unless you act.
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. When no isolation plugin is active, `--fence off` and
-   `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles run
-   unfenced; set them only when the user agreed, and never by editing the YAML by hand.
+   `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
+   (reviewer, advisor, scout, and a synthesis council's chair) run unfenced; a reader role starts without a fence plugin only
+   with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
+   YAML by hand.
    `munsu doctor` names what is missing, each with its fix.
    ```sh
 {{ex "munsu init"}}
    ```
 2. **Start the task** from your own pane. The layout picks the seats: `munsu layout list`
-   shows them, `munsu layout show <name>` shows one. `solo` is one writer and one reviewer;
-   `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
-   `munsu layout new` copies one to change with `munsu layout edit`. A role that sets no
+   shows them, `munsu layout show <name>` shows one with its file shape. `solo` is one writer
+   and one reviewer; `council-review` adds reviewers; `squad` has a sergeant who splits work among soldiers.
+   `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
+   layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, unless `config.yaml` sets the role's
    (`munsu config edit`); `--harness` names another.
    Run with `--dry-run` first when unsure; it validates and starts nothing.
@@ -99,10 +102,15 @@ nothing reaches the remote or your session unless you act.
 Start a standing `fleet` task instead of leading each task yourself. Its captain seat starts
 child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
 with `munsu send lead`. You talk to the captain, and `munsu ls` shows the whole tree. Stopping
-a task with live children needs `--children stop` or `--children reparent`.
+a task with live children needs `--children stop` or `--children reparent`. Only a role with
+`can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
+refused. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
+the refusal arrives later in that seat's inbox.
 
 ## Commands
 
-Run `munsu <command> --help` for flags and more examples.
+Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report
+state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
+Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed.
 
 {{commands}}

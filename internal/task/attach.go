@@ -31,6 +31,13 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
 }
 
+// ReaderEnded reports whether seat is a reader of a round that has an outcome.
+func (t *Task) ReaderEnded(seat string) bool {
+	name, r, err := t.role(seat)
+	_, open := t.readerRound(seat)
+	return err == nil && r.Access == "read" && name != layout.Chair && !open
+}
+
 // NotSpawned is the refusal for a seat with no seat.yaml, nil for one that has it.
 func (t *Task) NotSpawned(seat string) error {
 	if _, err := t.seat(seat); errors.Is(err, fs.ErrNotExist) {
@@ -42,12 +49,11 @@ func (t *Task) NotSpawned(seat string) error {
 // restartable returns nil when the state of seat lets Restart respawn it, a *refusal when it
 // does not, and any other error when the state cannot be read.
 func (t *Task) restartable(seat string) error {
-	roleName, r, err := t.role(seat)
+	_, r, err := t.role(seat)
 	if err != nil {
 		return err
 	}
-	_, open := t.readerRound(seat)
-	if r.Access == "read" && roleName != layout.Chair && !open {
+	if t.ReaderEnded(seat) {
 		return &refusal{"reader " + seat + " belongs to an ended round", t.roundStep()}
 	}
 	if err := t.NotSpawned(seat); err != nil {

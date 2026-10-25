@@ -77,6 +77,8 @@ type Seat struct {
 	Held      int    `json:"held"` // its messages the mail cap holds
 	// DeadStep is the runnable next step for a dead or retired seat.
 	DeadStep string `json:"dead_step,omitempty"`
+	// EndStep is the runnable next step for a reader of an ended round, which never runs again.
+	EndStep string `json:"-"`
 	// The seat's own munsu status, and the `## Next` lines of its latest body.
 	Status  string   `json:"status,omitempty"`
 	Percent *int     `json:"percent,omitempty"`

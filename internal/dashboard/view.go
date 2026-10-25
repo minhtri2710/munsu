@@ -624,8 +624,11 @@ func clip(s string, w int) string {
 }
 
 // deadMail is what the send form says of a dead seat: its message waits only if the next step
-// revives the seat.
+// revives the seat. A reader of an ended round never runs again.
 func deadMail(sel string, st Seat) string {
+	if st.State == "ended" {
+		return sel + " belongs to an ended round and will not run again; " + st.EndStep
+	}
 	line := sel + " is dead and will not run again"
 	if st.Revives {
 		line = sel + " is dead; the message waits in its inbox"
@@ -678,7 +681,7 @@ func (m *model) footerText() string {
 			units = append(units, m.help.ShortHelpView([]key.Binding{b}))
 		}
 		lines := packUnits(units, max(m.w, 1))
-		if st := m.seat(m.to); st.State == "dead" {
+		if st := m.seat(m.to); st.State == "dead" || st.State == "ended" {
 			lines = append(lines, strings.Split(lipgloss.Wrap(ui.Warn(deadMail(m.to, st)), max(m.w, 1), ""), "\n")...)
 		}
 		lines = lines[:min(len(lines), max(m.h-2, 0))]

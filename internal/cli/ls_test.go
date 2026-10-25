@@ -108,25 +108,27 @@ func TestLsDone(t *testing.T) {
 }
 
 // TestLsDeadStep: a dead seat carries the next step and whether it revives the seat; a seat the
-// host cannot place (unknown) may still run, so it carries none.
+// host cannot place (unknown) may still run, so it carries none; a reader of an ended round is
+// ended, not dead, and carries none.
 func TestLsDeadStep(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	for _, tc := range []struct {
-		name, seat, role string
-		unknown          bool
-		step             string
-		revives          bool
+		name, seat, role, rounds string
+		unknown                  bool
+		state, step, end         string
+		revives                  bool
 	}{
-		{"a dead writer", "soldier-1", "soldier", false, "revive it with munsu restart t1/soldier-1", true},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", false, "open a new round with munsu review t1", false},
-		{"an unknown writer", "soldier-1", "soldier", true, "", false},
-		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", true, "", false},
+		{"a dead writer", "soldier-1", "soldier", passed, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, "ended", "", "open a new round with munsu review t1", false},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true},
+		{"an unknown writer", "soldier-1", "soldier", passed, true, "unknown", "", "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, "unknown", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.watcher(t)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
-			taskDir(t, r.tasks("t1"), "t1", "solo", passed)
+			taskDir(t, r.tasks("t1"), "t1", "solo", tc.rounds)
 			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown)
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
@@ -135,8 +137,8 @@ func TestLsDeadStep(t *testing.T) {
 			if err != nil || len(s.Tasks) != 1 || len(s.Tasks[0].Seats) != 1 {
 				t.Fatalf("snapshot %+v: %v", s.Tasks, err)
 			}
-			if got := s.Tasks[0].Seats[0]; got.DeadStep != tc.step || got.Revives != tc.revives {
-				t.Errorf("state %q step %q revives %v, want %q %v", got.State, got.DeadStep, got.Revives, tc.step, tc.revives)
+			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
+				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
 		})
 	}
