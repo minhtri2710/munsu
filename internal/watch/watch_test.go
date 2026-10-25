@@ -831,10 +831,13 @@ func TestManagedReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
 		row    string
 		opened bool
+		fail   string
 		want   string
 	}{
-		{"an open round", true, "managed round 1 ended STALLED, superseded by round 2"},
-		{"no round", false, "managed"},
+		{"an open round", true, "", "managed round 1 ended STALLED, superseded by round 2"},
+		{"no round", false, "", "managed"},
+		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "managed round 1 ended STALLED, superseded by round 2: spawn of gk/reviewer-2.r2 failed"},
+		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "managed round 1 opened: spawn of gk/reviewer-2.r1 failed"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -848,12 +851,46 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")
+			f.host.fail = tc.fail
 			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
 			f.w.files()
 			f.w.files()
 			var c consumed
 			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); err != nil || c.Result != tc.want {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
+			}
+		})
+	}
+}
+
+// TestCountReasons: each tally reason names its own reader, for a voted reader and an absent
+// one, and a reader with no verdict has none.
+func TestCountReasons(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		vote           func(f *fixture)
+		pass, in, want int
+		prefix         string
+	}{
+		{"a voted reader", func(f *fixture) { f.vote("t1", "reviewer-2.r1", "PASS") }, 1, 1, 1, "reviewer-2.r1: PASS\n"},
+		{"an absent reader", func(f *fixture) {
+			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
+		}, 0, 1, 1, "reviewer-2.r1: ABSENT review_timeout"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.w.files()
+			tc.vote(f)
+			f.w.files()
+			tk, err := task.Load(f.e, "t1")
+			if err != nil {
+				t.Fatal(err)
+			}
+			pass, fail, in, reasons := f.w.count(tk, tk.Readers(1))
+			if pass != tc.pass || fail != 0 || in != tc.in || len(reasons) != tc.want || !strings.HasPrefix(reasons[0], tc.prefix) {
+				t.Fatalf("pass %d fail %d in %d reasons %q", pass, fail, in, reasons)
 			}
 		})
 	}

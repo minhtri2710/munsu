@@ -676,17 +676,24 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 }
 
 // manage runs the lead command's own code for a valid manage request. A review that ends an
-// open round says so in its detail.
+// open round says so in its detail. One that opened a round and then failed answers managed
+// with the error, since the round is recorded and its readers respawn on resume.
 func (w *watcher) manage(id, seat string, m manage) (string, error) {
 	switch m.Verb {
 	case "review":
-		_, sup, err := task.Review(w.e, id, true)
-		if sup.N == 0 {
+		n, sup, err := task.Review(w.e, id, true)
+		if n == 0 {
 			return "", err
 		}
-		detail := fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, sup.N+1)
+		detail := fmt.Sprintf("round %d opened", n)
+		if sup.N > 0 {
+			detail = fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)
+		}
 		if err != nil {
-			return "", fmt.Errorf("%w; %s", err, detail)
+			return detail + ": " + err.Error(), nil
+		}
+		if sup.N == 0 {
+			return "", nil
 		}
 		return detail, nil
 	case "restart":
