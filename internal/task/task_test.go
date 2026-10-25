@@ -815,6 +815,12 @@ func TestResumeRefusals(t *testing.T) {
 			s.Harness = ""
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 		}, "seat t1/soldier-1: role soldier has no harness in tasks/t1/layout.yaml; not respawned: set one there, or munsu stop t1"},
+		{"role with no harness in layout.yaml, seat records one", func(_ *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.Harness = nil
+			tk.Layout.Roles["soldier"] = r
+			store.WriteYAML(filepath.Join(tk.dir, "layout.yaml"), tk.Layout)
+		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

@@ -219,12 +219,11 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     round, open or ended, keeps `next`), it prints one dim line in place of `next`: after PASS
     the lead integrates the branch as the notice says, then stops the task; after STALLED it
     opens a new round with `munsu review <id>` or stops the task; waiting on the inbox helps
-    neither. Otherwise, and
-    after a timeout, it prints the `next` step; a FAIL outcome keeps it, since the hand-in seat
-    hands in again. `--json` prints one object at the end: the start result, `messages`, and
-    `next` unless the council notice or such a PASS or STALLED notice was read (words: §12, the
-    outcome next-step record). Each message carries `acked`, which is true only for one acked
-    before this call, and every message printed is acked now.
+    neither. Otherwise, and after a timeout, it prints the `next` step; a FAIL outcome keeps
+    it, since the hand-in seat hands in again. `--json` prints one object at the end: the
+    start result, `messages`, and `next` unless the council notice or such a PASS or STALLED
+    notice was read (words: §12, the outcome next-step record). Each message carries `acked`,
+    which is true only for one acked before this call, and every message printed is acked now.
   - Exit 0 once a message printed. After `--timeout` it exits 3 with the start result and
     `next` still on stdout and `no message arrived` with `munsu inbox <id> --wait` on stderr. A
     refused start, or a task that stops or goes mid-wait, exits 1. Ctrl-C acks nothing.
