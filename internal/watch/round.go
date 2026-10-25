@@ -102,6 +102,9 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it; munsu never pushes.", b, t.BaseBranch)
 		}
 	}
+	if out == Stalled {
+		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
+	}
 	msg += "\n\n" + strings.Join(reasons, "\n\n")
 	kind := "decide"
 	if out == Stalled {

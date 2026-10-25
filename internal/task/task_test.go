@@ -1171,6 +1171,42 @@ func TestLeadResolution(t *testing.T) {
 	}
 }
 
+// TestMissingHarnessNamesRole: a harness that is not installed fails start naming the role; a
+// role that took the harness from a fallback also names it, its source and the fix, and a role
+// with its own harness names neither.
+func TestMissingHarnessNamesRole(t *testing.T) {
+	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
+	for _, tc := range []struct {
+		name   string
+		layout string
+		set    func(f *fixture, o *StartOpts)
+		err    string
+		not    string
+	}{
+		{"--harness not installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "ghost" },
+			"role captain has no harness, so it runs ghost (from --harness): nosuchbin-t3 --version: exec: \"nosuchbin-t3\": executable file not found in $PATH; set harness: on the role in layout one, or pass --harness H", ""},
+		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
+		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
+			f.e.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
+		}, "role captain has no harness, so it runs ghost (from the agent running munsu): nosuchbin-t3 --version: ", ""},
+		{"own harness not installed", strings.Replace(one, "{count", "{harness: ghost, count", 1), func(*fixture, *StartOpts) {},
+			"role captain: nosuchbin-t3 --version: ", "has no harness"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "ghost.yaml"), []byte(strings.NewReplacer("name: fake", "name: ghost", "fakeagent", "ghostagent", `[echo, "1.0"]`, "[nosuchbin-t3, --version]").Replace(fakeHarness)), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(tc.layout), 0o600)
+			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
+			tc.set(f, &o)
+			_, err := Start(f.e, o)
+			want(t, err, tc.err)
+			if tc.not != "" && strings.Contains(err.Error(), tc.not) {
+				t.Fatalf("err %v holds %q", err, tc.not)
+			}
+		})
+	}
+}
+
 // TestCaptainRestartLine: a can_start seat's restart line tells it to run munsu ls first.
 func TestCaptainRestartLine(t *testing.T) {
 	f := newFixture(t)

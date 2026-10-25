@@ -383,6 +383,9 @@ func (a *app) inboxCmd() *cobra.Command {
 			} else {
 				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
 			}
+			if err != nil && len(msgs) == 0 {
+				return err
+			}
 			if msgs == nil {
 				msgs = []task.Message{}
 			}

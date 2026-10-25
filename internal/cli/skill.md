@@ -20,7 +20,8 @@ nothing reaches the remote or your session unless you act.
    (reviewer, advisor, scout, and a synthesis council's chair) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
    YAML by hand.
-   `munsu doctor` names what is missing, each with its fix.
+   `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
+   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -56,9 +57,11 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu inbox"}}
    ```
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
-   `munsu spawn` adds a seat, `munsu restart` respawns a stuck seat. To type in a seat's
-   pane yourself, hold it first, because the watcher rings unheld seats by typing a line into
-   their pane and would land in the middle of your text.
+   `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
+   so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
+   respawns a stuck seat. To type in a seat's pane yourself, hold it first, because the
+   watcher rings unheld seats by typing a line into their pane and would land in the middle of
+   your text.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}
@@ -66,7 +69,7 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review`.
+   with `munsu review <id>`; do not call it while a round is open.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -82,6 +85,8 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu stop"}}
    ```
+   `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
+   preview with `munsu gc --dry-run --older D`.
 
 ## Rules
 
@@ -90,7 +95,11 @@ nothing reaches the remote or your session unless you act.
 - In a direct task, leave your checkout alone until `munsu stop`: no edits, commits or
   switches. The writers work in it, and a commit of yours on their branch makes munsu refuse
   the next hand-in.
-- Hold a seat before typing in its pane, and release it with `munsu hold --off` after.
+- Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
+- The watcher reads files every second but polls panes about every 30s, so a seat's exit,
+  `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
+- A seat may send 10 messages a minute. The rest wait held, and you get a `held` notice naming
+  the seat; read them where it says, then `munsu release <id>/<seat>` delivers them.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
@@ -105,7 +114,9 @@ with `munsu send lead`. You talk to the captain, and `munsu ls` shows the whole 
 a task with live children needs `--children stop` or `--children reparent`. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
 refused. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
-the refusal arrives later in that seat's inbox.
+the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
+yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
+`captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.
 
 ## Commands
 

@@ -1415,6 +1415,9 @@ func TestRoundEnds(t *testing.T) {
 		f.vote("t1", "reviewer-2.r1", tc.v2)
 		f.w.files()
 		kind := map[string]string{"PASS": "decide", "STALLED": "stalled"}[tc.out]
+		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), next) {
+			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"))
+		}
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), tc.want) || len(f.inbox("t1", "soldier-1")) != 0 {
 			t.Fatalf("%s: round %q lead %v soldier %v", tc.out, r, f.inbox("t1", "lead"), f.inbox("t1", "soldier-1"))
 		}
