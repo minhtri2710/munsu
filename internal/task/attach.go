@@ -16,6 +16,21 @@ type refusal struct{ why, step string }
 
 func (r *refusal) Error() string { return r.why + "; " + r.step }
 
+// leadRefusal is a refusal whose step only the lead can run.
+type leadRefusal struct{ *refusal }
+
+func (l *leadRefusal) Unwrap() error { return l.refusal }
+
+// ForSeat is err's text for a seat that asked the watcher: a step only the lead can run
+// becomes asking the lead.
+func ForSeat(err error) string {
+	var l *leadRefusal
+	if errors.As(err, &l) {
+		return l.why + "; ask the lead with munsu send lead"
+	}
+	return err.Error()
+}
+
 // DeadStep is the next step for a seat with no live pane: how to revive it, or, when Restart
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
 // revives is true only when the step restarts this seat.
@@ -27,6 +42,9 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
 		// The watcher marks a reader that exited absent, which restart then refuses.
 		if name, r, _ := t.role(seat); r.Access == "read" && name != layout.Chair {
+			if _, err := t.ident(seat); errors.Is(err, fs.ErrNotExist) {
+				return fmt.Sprintf("%s; it never started, so its round waits for review_timeout, or %s", step, t.roundStep()), true
+			}
 			step += " before the watcher records its exit; after that the reader is absent for good: " + t.roundStep()
 		}
 		return step, true

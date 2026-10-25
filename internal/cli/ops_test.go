@@ -172,6 +172,32 @@ func TestCheck(t *testing.T) {
 	}
 }
 
+// TestDoctorPrompts: doctor fails on a config.yaml prompts entry whose file is missing, as check
+// does, and passes once the file is there.
+func TestDoctorPrompts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		code  int
+		out   string
+	}{
+		{"prompts file missing", map[string]string{}, 1, "rules.md is not in "},
+		{"prompts file present", map[string]string{"prompts/rules.md": "rules"}, 0, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprompts: [{file: rules.md, roles: [soldier]}]\n"))
+			for f, body := range tc.files {
+				write(t, filepath.Join(r.home, ".munsu", f), []byte(body))
+			}
+			code := r.run("doctor", "--json")
+			if code != tc.code || !strings.Contains(r.out.String(), tc.out) || tc.out == "" && strings.Contains(r.out.String(), "prompts[0]") {
+				t.Errorf("exit %d, want %d and %q in\n%s%s", code, tc.code, tc.out, r.out.String(), r.err.String())
+			}
+		})
+	}
+}
+
 // TestGCDefault: munsu gc without --older removes tasks stopped more than 30 days ago.
 func TestGCDefault(t *testing.T) {
 	r := newRig(t, false)

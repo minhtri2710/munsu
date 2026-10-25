@@ -543,7 +543,7 @@ func (a *app) stopCmd() *cobra.Command {
 			}
 			if a.e.Seat != "" {
 				req := map[string]any{"kind": "manage", "verb": "stop", "target": as[0], "seat": o.Seat}
-				// Never manageable: the watcher's strict decode refuses both.
+				// Never manageable: sent only so the watcher refuses them with the lead's step.
 				if o.Discard {
 					req["discard"] = true
 				}

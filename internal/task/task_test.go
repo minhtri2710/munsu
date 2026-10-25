@@ -314,7 +314,7 @@ func TestStartRefusals(t *testing.T) {
 		id    string
 		err   string
 	}{
-		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists; resume it with munsu start t1"},
+		{"task exists", func(f *fixture) { f.mustStart("t1") }, "t1", "task t1 exists in project p (task ids are global); resume it with munsu start t1, or pick another id"},
 		{"other task exists", func(f *fixture) { f.mustStart("t2") }, "t1", ""},
 		{"max_tasks bounds a seat's child starts, not a lead's", func(f *fixture) { f.mustStart("t2"); f.e.Config.MaxTasks = 1 }, "t1", ""},
 		{"branch exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-x-1") }, "t1", "branch munsu/t1-x-1 exists"},

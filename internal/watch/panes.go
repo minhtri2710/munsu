@@ -299,7 +299,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			continue
 		}
 		if round, ended := b.t.EndedRound(b.seat); ended {
-			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail stays in that reader's inbox and is not carried to a new round, so send it again to the new round's reader", round), false)
+			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail stays in %s/ and is not carried to a new round, so send it again to the new round's reader", round, w.inbox(b)), false)
 			bl.rings = rings + 1
 			continue
 		}

@@ -44,7 +44,7 @@ func TestStopRefusals(t *testing.T) {
 		err   string
 	}{
 		{"unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} },
-			"munsu/t1-soldier-1 not merged into main; merge it, or drop the work with munsu stop t1 --discard"},
+			"munsu/t1-soldier-1 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
 		{"work merged into the base branch", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -119,7 +119,7 @@ func TestStopRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; munsu/t1-worker-2 has no commit of its own: it forks from the hand-in seat's branch munsu/t1-soldier-1, which is not merged; merge it, or drop the work with munsu stop t1 --discard"},
+		}, "munsu/t1-worker-2 not merged into main; munsu/t1-worker-2 has no commit of its own: it forks from the hand-in seat's branch munsu/t1-soldier-1, which is not merged; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
 		{"--seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -128,7 +128,7 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; merge it, or drop the work with munsu stop t1 --discard"},
+		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

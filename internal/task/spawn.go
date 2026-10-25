@@ -124,7 +124,7 @@ func (t *Task) full() error {
 		}
 	}
 	if used >= t.Layout.Limits.MaxSeats {
-		return &refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}
+		return &leadRefusal{&refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}}
 	}
 	return nil
 }
@@ -481,6 +481,31 @@ func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
 		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
 			return err
 		}
+	}
+	return nil
+}
+
+// SpawnError is the failed spawn of one seat.
+type SpawnError struct {
+	Seat string
+	Err  error
+}
+
+func (e *SpawnError) Error() string { return e.Err.Error() }
+func (e *SpawnError) Unwrap() error { return e.Err }
+
+// SpawnFailures lists the seat spawns that err, from OpenRound, joins.
+func SpawnFailures(err error) []*SpawnError {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		var out []*SpawnError
+		for _, e := range j.Unwrap() {
+			out = append(out, SpawnFailures(e)...)
+		}
+		return out
+	}
+	var s *SpawnError
+	if errors.As(err, &s) {
+		return []*SpawnError{s}
 	}
 	return nil
 }

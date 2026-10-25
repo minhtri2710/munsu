@@ -331,6 +331,15 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			notes = append(notes, skipped)
 			cs = append(cs, check{Name: "config", Detail: plugin.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
+		if c != nil {
+			if errs := task.PromptErrors(a.e.Home, c); len(errs) > 0 {
+				fix := "add the file to prompts/ or drop the entry with munsu config edit, then run munsu check"
+				if a.e.Seat != "" {
+					fix = "tell the lead with munsu send lead"
+				}
+				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(errs, "; ")), Fix: fix, group: "Config", label: "prompts"})
+			}
+		}
 		seen := map[string]bool{}
 		for _, p := range projects {
 			pc := c.Projects[p]

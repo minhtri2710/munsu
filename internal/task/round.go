@@ -251,7 +251,9 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 	}
 	var errs []error
 	for _, name := range t.Readers(n) {
-		errs = append(errs, t.spawn(e, host, name, false))
+		if err := t.spawn(e, host, name, false); err != nil {
+			errs = append(errs, &SpawnError{name, err})
+		}
 	}
 	return n, superseded, errors.Join(errs...)
 }

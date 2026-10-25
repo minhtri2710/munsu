@@ -332,7 +332,8 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	if len(forks) > 0 {
 		notes = "; " + strings.Join(forks, "; ")
 	}
-	return fmt.Errorf("%s not merged into %s%s; merge it, or drop the work with munsu stop %s --discard", strings.Join(open, ", "), t.BaseBranch, notes, t.ID)
+	return &leadRefusal{&refusal{fmt.Sprintf("%s not merged into %s%s", strings.Join(open, ", "), t.BaseBranch, notes),
+		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop " + t.ID + " --discard"}}
 }
 
 // teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,
