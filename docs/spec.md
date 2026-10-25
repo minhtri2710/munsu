@@ -734,6 +734,16 @@ thêm các giá trị đáng giá vào luôn đi").
 - It holds `watch.lock` and writes a heartbeat.
 - A lead call that finds a different binary version restarts it.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
+- It exits after a pass that began with no name under `tasks/` without a leading dot, so that
+  pass sends the sidebar clear, once its `notice` hooks finish and `tasks/` is still idle. The
+  names are counted raw, so a task dir still being written or one that fails to load keeps it
+  up, and so does a `tasks/` it cannot read. It frees `watch.lock` and never deletes it, and
+  keeps `watch.pid` and `watch.beat`.
+- After it frees `watch.lock` it reads `tasks/` once more and, if a task appeared, starts a
+  successor the way a lead call does. A task dir is made before its lead call probes the lock:
+  the probe either saw the lock held, so the re-read sees the dir, or saw it free, so the call
+  starts the watcher itself. A duplicate finds `watch.lock` held and exits.
+- A lead call that finds `watch.beat` naming a process that no longer exists starts a watcher.
 
 ## 7. Harness adapter files
 
@@ -1179,7 +1189,7 @@ The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with can
 - each tree's git dir and common dir, and the seat's branch ref;
 - the ancestors of the tree, the primary, the common dir and the home;
 - the socket dirs: the seat TMPDIR and the tmux dirs;
-- the `watch.probe` path and the watcher pid;
+- the `watch.probe` path and the watcher pid, which may name a watcher that has since exited;
 - the composed env;
 - the resolved level.
 
@@ -1261,7 +1271,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
 | `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat. A done task is one dim line in place of its seats (`done, awaiting stop`, or for a council `done, reading its inbox stops it`) with its latest round's outcome; `x` on it asks the same yes, then runs `munsu stop <id>`, and the other action keys note `x`. `s` and `1`-`9` on a dead seat name its `dead_step`, and say the message waits in its inbox only when that step revives the seat; the send form shows that `ctrl+s` sends and `esc` cancels. `attach` (enter) on a seat with no pane says the seat is dead and names the step `restart` would accept: `munsu restart`, or for a reader of an ended round `munsu review <id>`, or for a council `munsu inbox <id>` or `munsu stop <id>`. Nothing is stopped for the Human (words: §12, the done line record) |
-| `munsu watch [--once]` | the watcher |
+| `munsu watch [--once]` | the watcher; it exits once no task is live (§6 Watcher) |
 | `munsu layout list\|show\|new\|edit\|rm [--from L] [--editor] [--yaml]` | layouts; write and remove user layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins |
@@ -1509,6 +1519,11 @@ Core:
   first self-test trial, that `start` drops `next` after a PASS or STALLED round outcome notice,
   and that `acked` is documented as already acked before the call (§3 Start, §10 `start`,
   `inbox`).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
+  (the watcher exit record): a council of three Architects chose, unanimously, that the watcher
+  exits after a pass with no task under `tasks/`, once its notice hooks finish; it re-reads
+  `tasks/` after releasing `watch.lock` and starts a successor if a task appeared; a lead call
+  starts it again (§6 Watcher, §10 `watch`).
 - `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
   (the done line record): the dashboard folds a task whose seats are all dead and whose
   latest round has an outcome into one dim line with the stop key on it; nothing is stopped

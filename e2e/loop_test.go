@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
 )
 
 // killWatcher kills the rig's watcher by its proven identity, once one runs.
@@ -53,6 +55,10 @@ func TestLocalLoop(t *testing.T) {
 			inbox += r.must("inbox")
 			return strings.Contains(inbox, sha)
 		})
+		wid, err := watcher(r.home)
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, tc := range []struct {
 			name           string
 			merge, refused bool
@@ -77,6 +83,7 @@ func TestLocalLoop(t *testing.T) {
 		if out := r.git(r.repo, "branch", "--list", branch); out != "" {
 			t.Fatalf("branch %s survived stop", branch)
 		}
+		r.waitFor("the watcher to exit once no task is live", 30*time.Second, func() bool { return state(wid) == pane.Dead })
 	})
 }
 

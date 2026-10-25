@@ -34,11 +34,12 @@ const (
 )
 
 var (
-	now     = time.Now
-	sleep   = time.Sleep
-	probe   = pane.Probe
-	version = sync.OnceValue(binaryVersion)
-	detach  = startDetached
+	now      = time.Now
+	sleep    = time.Sleep
+	probe    = pane.Probe
+	version  = sync.OnceValue(binaryVersion)
+	detach   = startDetached
+	released = func() {}
 )
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -72,7 +73,8 @@ type beat struct {
 
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
 // and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
-// false when another watcher holds watch.lock.
+// false when another watcher holds watch.lock. Otherwise it returns after the first pass that
+// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle.
 func Run(e task.Env, once bool) (ran bool, err error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
@@ -103,6 +105,7 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 	w := newWatcher(e)
 	var next time.Time
 	for first := true; ; sleep(filePoll) {
+		quiet := idle(h)
 		if t := now(); !t.Before(next) {
 			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
 				return true, err
@@ -121,7 +124,32 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 			w.hooks.Wait()
 			return true, nil
 		}
+		if quiet {
+			w.hooks.Wait()
+			if !idle(h) {
+				continue
+			}
+			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
+				return true, err
+			}
+			released()
+			if idle(h) {
+				return true, nil
+			}
+			return true, detach(h)
+		}
 	}
+}
+
+// idle reports that tasks/ holds no name without a leading dot. It counts raw names, so a
+// task still being written or one that fails to load keeps the watcher up, and any read error
+// but a missing dir counts as live.
+func idle(h store.Home) bool {
+	ents, err := os.ReadDir(h.Path("tasks"))
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	return !slices.ContainsFunc(ents, func(d fs.DirEntry) bool { return !strings.HasPrefix(d.Name(), ".") })
 }
 
 // Ensure starts the watcher detached when none runs, and restarts one running another binary
@@ -140,6 +168,9 @@ func Ensure(e task.Env) error {
 			return nil
 		}
 		got, err := probe(b.Ident.PID)
+		if errors.Is(err, pane.ErrNoProcess) {
+			return detach(h)
+		}
 		if err != nil || !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program {
 			return fmt.Errorf("a watcher of another version holds %s, but pid %d does not match its identity; not signalled", h.Path("watch.lock"), b.Ident.PID)
 		}
