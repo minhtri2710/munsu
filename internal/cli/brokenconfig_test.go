@@ -118,8 +118,16 @@ func TestBrokenConfigViews(t *testing.T) {
 	if code := r.run("inbox", "--json"); code != 0 || !strings.Contains(r.err.String(), "cannot unmarshal") || strings.ContainsAny(r.err.String(), "\x1b\x07") {
 		t.Errorf("inbox exit %d, warning %q", code, r.err.String())
 	}
-	if code := r.run("doctor", "--json"); code != 1 || !strings.Contains(r.out.String(), "cannot unmarshal") || strings.ContainsAny(r.out.String(), "\x1b\x07") {
-		t.Errorf("doctor exit %d: %q", code, r.out.String())
+	var d struct {
+		Checks []struct{ Name, Detail string }
+	}
+	if code := r.run("doctor", "--json"); code != 1 || json.Unmarshal(r.out.Bytes(), &d) != nil {
+		t.Fatalf("doctor exit %d: %q", code, r.out.String())
+	}
+	for _, ch := range d.Checks {
+		if ch.Name == "config" && (!strings.Contains(ch.Detail, "cannot unmarshal") || strings.ContainsAny(ch.Detail, "\x1b\x07")) {
+			t.Errorf("doctor config detail %q", ch.Detail)
+		}
 	}
 	if p := s.Tasks[0].Plugins; len(p) != 1 || p[0].State != "unknown" || p[0].Cause != "config.yaml does not load" {
 		t.Errorf("plugin rows %+v", p)
@@ -150,6 +158,9 @@ func TestBrokenConfigNextStep(t *testing.T) {
 	r.a.tty = true
 	if code := r.run("ls"); code != 0 || strings.Contains(r.out.String(), "munsu config edit --editor") {
 		t.Errorf("ls exit %d:\n%s", code, r.out.String())
+	}
+	if code := r.run("doctor"); code != 1 || strings.Contains(r.out.String(), "munsu config edit --editor") || strings.Contains(r.out.String(), "Next steps") {
+		t.Errorf("doctor exit %d, want no step at all:\n%s", code, r.out.String())
 	}
 }
 
