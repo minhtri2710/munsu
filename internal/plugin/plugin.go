@@ -215,9 +215,9 @@ func (p *Host) check(name string) (*Manifest, string, store.Pin) {
 	}
 	// A manifest that does not match its pin is trusted for nothing, hooks included.
 	if m != nil && m.argv == nil && !pinned {
-		m, err = nil, errors.New("no pin")
+		m, err = nil, errNoPin
 	} else if m != nil && m.argv == nil && pin.Manifest != m.sum {
-		m, err = nil, errors.New("manifest does not match its pin")
+		m, err = nil, errManifestPin
 	}
 	switch {
 	case pin.Quarantine != "":
@@ -232,12 +232,31 @@ func (p *Host) check(name string) (*Manifest, string, store.Pin) {
 	if s, err := p.execSum(m.exec); err != nil {
 		return m, err.Error(), pin
 	} else if s != pin.Exec {
-		return m, "exec does not match its pin", pin
+		return m, errExecPin.Error(), pin
 	}
 	return m, "", pin
 }
 
 var errPinChanged = errors.New("the pin changed")
+
+// The integrity causes that a fresh pin from Enable clears.
+var (
+	errNoPin       = errors.New("no pin")
+	errManifestPin = errors.New("manifest does not match its pin")
+	errExecPin     = errors.New("exec does not match its pin")
+)
+
+// Unfixed is the quarantine cause recorded for plugin name that Enable does not clear by
+// itself, such as a hook's malformed output; it is empty when the cause is a pin mismatch.
+func (p *Host) Unfixed(name string) string {
+	p.mu.Lock()
+	q := p.c.Plugins.Pins[name].Quarantine
+	p.mu.Unlock()
+	if q == errNoPin.Error() || q == errManifestPin.Error() || q == errExecPin.Error() {
+		return ""
+	}
+	return q
+}
 
 // quarantine records cause in config.yaml, but only while the pin there is still judged, the
 // one check read, so a view older than the file never quarantines a plugin the Human has since

@@ -197,7 +197,7 @@ func TestDiagnose(t *testing.T) {
 	at := func(elem ...string) func(f *fixture) string {
 		return func(f *fixture) string { return f.e.Home.Path(elem...) }
 	}
-	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}
+	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
 		watcher pane.State
@@ -209,7 +209,7 @@ func TestDiagnose(t *testing.T) {
 		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
-			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}},
+			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
@@ -236,6 +236,18 @@ func TestDiagnose(t *testing.T) {
 			Review(f.e, "t1", false)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
 		}, nil, unreported},
+		{"every seat dead, one already reported", pane.Alive, func(f *fixture) {
+			Review(f.e, "t1", false)
+			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				f.host.state[tag] = pane.Dead
+			}
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
+		{"two seats dead, one alive", pane.Alive, func(f *fixture) {
+			Review(f.e, "t1", false)
+			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
+		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
+			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1"}},
 		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
@@ -324,8 +336,9 @@ func TestRolePrompt(t *testing.T) {
 // keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
-// TestCheckConfigRoleKeys: a config role model or effort is an error when the harness the role
-// resolves to, the layout's or the config's, has no key for it.
+// TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
+// harness the role resolves to, the layout's or the config's, has no key for it: start refuses
+// it, but a write that adds it must not fail.
 func TestCheckConfigRoleKeys(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, err string
@@ -341,10 +354,10 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
-			errs, _ := CheckConfig(f.e.Home, []byte(tc.config))
+			errs, warns := CheckConfig(f.e.Home, []byte(tc.config))
 			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
-			if tc.err == "" && len(errs) != 0 || tc.err != "" && !slices.Equal(errs, want) {
-				t.Fatalf("errors %q, want %q", errs, want)
+			if len(errs) != 0 || tc.err == "" && len(warns) != 0 || tc.err != "" && !slices.Equal(warns, want) {
+				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
 			}
 		})
 	}

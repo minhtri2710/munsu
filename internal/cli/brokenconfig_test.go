@@ -99,7 +99,7 @@ func TestBrokenConfig(t *testing.T) {
 func TestBrokenConfigViews(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
-	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: [\x1b]0;x\x07broken\n"))
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(`max_tasks: "\x1b]0;x\x07"`+"\n"))
 	if code := r.run("ls", "--json"); code != 0 {
 		t.Fatalf("ls exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -112,8 +112,14 @@ func TestBrokenConfigViews(t *testing.T) {
 	if err := json.Unmarshal(r.out.Bytes(), &s); err != nil {
 		t.Fatal(err)
 	}
-	if strings.ContainsAny(s.ConfigError, "\x1b\x07") || !strings.Contains(s.ConfigError, "config.yaml") {
+	if !strings.Contains(s.ConfigError, "cannot unmarshal") || strings.ContainsAny(s.ConfigError, "\x1b\x07") {
 		t.Errorf("config_error %q", s.ConfigError)
+	}
+	if code := r.run("inbox", "--json"); code != 0 || !strings.Contains(r.err.String(), "cannot unmarshal") || strings.ContainsAny(r.err.String(), "\x1b\x07") {
+		t.Errorf("inbox exit %d, warning %q", code, r.err.String())
+	}
+	if code := r.run("doctor", "--json"); code != 1 || !strings.Contains(r.out.String(), "cannot unmarshal") || strings.ContainsAny(r.out.String(), "\x1b\x07") {
+		t.Errorf("doctor exit %d: %q", code, r.out.String())
 	}
 	if p := s.Tasks[0].Plugins; len(p) != 1 || p[0].State != "unknown" || p[0].Cause != "config.yaml does not load" {
 		t.Errorf("plugin rows %+v", p)
@@ -127,6 +133,23 @@ func TestBrokenConfigViews(t *testing.T) {
 		if n := strings.Count(out, want); n != 1 {
 			t.Errorf("doctor shows %q %d times:\n%s", want, n, out)
 		}
+	}
+}
+
+// TestBrokenConfigNextStep: an error that names its own step (a bad max_load) gets no second one.
+func TestBrokenConfigNextStep(t *testing.T) {
+	r := newRig(t, false)
+	r.fixture(t)
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("max_load: -1\n"))
+	if code := r.run("inbox", "--json"); code != 0 {
+		t.Fatalf("inbox exit %d: %s", code, r.err.String())
+	}
+	if w := r.err.String(); !strings.Contains(w, "set a load per CPU such as 2, or remove it; the watcher acts on nothing until it does\n") || strings.Contains(w, "munsu config edit --editor") {
+		t.Errorf("warning %q", w)
+	}
+	r.a.tty = true
+	if code := r.run("ls"); code != 0 || strings.Contains(r.out.String(), "munsu config edit --editor") {
+		t.Errorf("ls exit %d:\n%s", code, r.out.String())
 	}
 }
 

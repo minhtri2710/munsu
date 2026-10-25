@@ -691,11 +691,7 @@ func (a *app) pluginCmd() *cobra.Command {
 			n := plugin.Strip(as[0])
 			var was string
 			if use == "enable" {
-				for _, st := range a.e.Plugins.List() {
-					if st.Name == as[0] && st.State == "quarantined" {
-						was = st.Cause
-					}
-				}
+				was = a.e.Plugins.Unfixed(as[0])
 			}
 			if err := f(a.e.Plugins, as[0], project); err != nil {
 				again := "munsu plugin " + use + " " + n + map[bool]string{true: " --project " + plugin.Strip(project)}[project != ""]

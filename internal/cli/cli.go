@@ -153,14 +153,18 @@ func (a *app) openOptional(how string) error {
 		if a.e.Seat != "" {
 			a.warn("config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then")
 		} else {
-			a.warn("config.yaml does not load: " + plugin.Strip(a.cfgErr.Error()) + "; the watcher acts on nothing until it does; " + configFix(a.cfgErr))
+			a.warn("config.yaml does not load: " + plugin.Strip(a.cfgErr.Error()) + "; the watcher acts on nothing until it does" + strings.TrimSuffix("; "+configFix(a.cfgErr), "; "))
 		}
 	}
 	return nil
 }
 
-// configFix is the lead's step for a config.yaml that does not load.
+// configFix is the lead's step for a config.yaml that does not load; an error that names its own
+// step (store.ErrNextStep) gets none.
 func configFix(err error) string {
+	if errors.Is(err, store.ErrNextStep) {
+		return ""
+	}
 	if errors.Is(err, store.ErrBadConfig) {
 		return "fix it with munsu config edit --editor, then run munsu check"
 	}

@@ -97,10 +97,11 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		lead += w.remember(t, hs, req)
 	}
+	tail := ""
 	if t.Layout.Council != nil {
-		kind, lead = "council", lead+concluded(t)
+		kind, tail = "council", concluded(t)
 	}
-	w.toLead(t, key(kind, t.ID, rd.N), lead)
+	w.toLead(t, key(kind, t.ID, rd.N), capNotice(t, lead, tail))
 	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}

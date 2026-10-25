@@ -375,20 +375,21 @@ func crashRun(t *testing.T, f *fixture) {
 	t.Fatal("verify was not interrupted")
 }
 
-// TestVerifyEndsSeatGroups: a verify ends the process group of a seat whose pid is the seat's
-// or no process, an earlier run's included, and never one whose pid another process holds.
+// TestVerifyEndsSeatGroups: a verify ends the process group of a seat whose recorded identity
+// is still the running process, an earlier run's included, and signals nothing for a pid that
+// is gone or that another process holds.
 func TestVerifyEndsSeatGroups(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		now   func(pid int) (pane.Ident, error)
-		reads int
-		pids  int
+		name string
+		now  func(pid int) (pane.Ident, error)
+		// pids are the groups ended: the new run's two seats, plus the earlier run's seat when proven.
+		pids int
 	}{
-		{"the seat's process runs", nil, 0, 3},
-		{"the seat's process is gone", func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }, 1, 3},
+		{"the seat's process runs", nil, 3},
+		{"the seat's process is gone", func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }, 2},
 		{"another process holds the pid", func(pid int) (pane.Ident, error) {
 			return pane.Ident{PID: pid, Start: time.Unix(1, 0), Program: "fakeagent"}, nil
-		}, 2, 2},
+		}, 2},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -396,7 +397,7 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 			if tc.now != nil {
 				live, n := probe, 0
 				probe = func(pid int) (pane.Ident, error) {
-					if n++; n <= tc.reads {
+					if n++; n == 1 {
 						return tc.now(pid)
 					}
 					return live(pid)

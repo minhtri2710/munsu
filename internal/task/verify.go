@@ -390,9 +390,9 @@ var killGroup = func(pid int) error {
 }
 
 // endGroup ends what a seat started: the processes in the group of the seat's pid, which a
-// seat that exited or ignored its pane's hangup leaves running in its tree. The group is
-// the seat's only while its pid is the seat's process, or no process at all, since the
-// kernel does not hand a pid to another process while a group still bears it.
+// seat that ignored its pane's hangup leaves running in its tree. It signals only while the
+// recorded identity proves the pid is still the seat's process; a pid that is gone or held by
+// another process proves nothing about its group.
 func (t *Task) endGroup(name string) error {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -400,7 +400,7 @@ func (t *Task) endGroup(name string) error {
 	} else if err != nil {
 		return err
 	}
-	if _, perr := probe(id.PID); !errors.Is(perr, pane.ErrNoProcess) && pane.Running(id, probe) != pane.Alive {
+	if pane.Running(id, probe) != pane.Alive {
 		return nil
 	}
 	return killGroup(id.PID)

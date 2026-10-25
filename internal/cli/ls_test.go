@@ -163,13 +163,16 @@ func TestLsSeatNotes(t *testing.T) {
 		chair             string // the chair's expected state
 		tree              string // soldier-1's tree and branch
 	}{
-		{name: "two writers dead at once", lay: "solo", rounds: open,
+		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states:  map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead},
 			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"},
 		{name: "one seat alive", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead}},
+		{name: "two seats dead, one alive", lay: "solo", rounds: open,
+			seats:  map[string]task.Seat{"soldier-1": {}, "soldier-2": {}, "reviewer-1.r1": {Role: "reviewer"}},
+			states: map[string]pane.State{"soldier-1": dead, "soldier-2": alive, "reviewer-1.r1": dead}},
 		{name: "one seat dead", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}},
 			states: map[string]pane.State{"soldier-1": dead}},

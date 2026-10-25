@@ -223,8 +223,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 					if from := map[string]string{"model": r.ModelFrom, "effort": r.EffortFrom}[key]; from != "" {
 						for _, hn := range r.Harness {
 							if a, err := harness.Load(hn, hdir); err == nil && !a.Takes(key) {
-								if msg := r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(errs, h.Path("config.yaml")+": "+from+": "+msg) {
-									bad(h.Path("config.yaml")+": "+from, errors.New(msg))
+								// A warning: start refuses it, but a write that would add it must not fail.
+								if w := h.Path("config.yaml") + ": " + from + ": " + r.KeyMissing(l.Name, rn, hn, key); !slices.Contains(warns, w) {
+									warns = append(warns, w)
 								}
 							}
 						}
@@ -450,8 +451,8 @@ func Diagnose(e Env) ([]Finding, error) {
 				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
 			}
 		}
-		var dead []string
-		probed, deadAll := 0, true
+		var dead, unreported []string
+		probed := 0
 		for _, s := range t.seats() {
 			st, err := t.seat(s)
 			if err == nil && st.Retired {
@@ -468,20 +469,22 @@ func Diagnose(e Env) ([]Finding, error) {
 			}
 			probed++
 			if host.Alive(t.tag(s), id) != pane.Dead {
-				deadAll = false
-			} else if st.Attention == "" && verr != nil && nerr != nil {
-				dead = append(dead, s)
+				continue
+			}
+			dead = append(dead, s)
+			if st.Attention == "" && verr != nil && nerr != nil {
+				unreported = append(unreported, s)
 			}
 		}
-		// Seats that all read dead at once are one finding: the host cannot tell a lost pane
-		// server from seats that all exited.
-		switch {
-		case len(dead) >= 2 && deadAll && len(dead) == probed:
+		// The rule of ls: two or more probed seats that all read dead are one finding, reported
+		// or not, since the host cannot tell a lost pane server from seats that all exited.
+		if len(dead) >= 2 && len(dead) == probed {
 			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
-		default:
-			for _, s := range dead {
-				add("dead_seat", "munsu restart "+t.tag(s), "seat %s exited and was never reported", t.tag(s))
-			}
+			continue
+		}
+		for _, s := range unreported {
+			step, _ := t.DeadStep(s)
+			add("dead_seat", step, "seat %s exited and was never reported", t.tag(s))
 		}
 	}
 	ents, _ := os.ReadDir(e.Home.Path("tasks", ".done"))

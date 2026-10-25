@@ -28,7 +28,7 @@ nothing reaches the remote or your session unless you act.
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
-   A plugin the watcher quarantines runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. Plugin keys, such as notify's under
+   A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
    `munsu check` before it writes.
    ```sh
@@ -108,7 +108,8 @@ nothing reaches the remote or your session unless you act.
    ```
    `--discard` drops only this task's unmerged work. A live child's unmerged work refuses the
    whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
-   If the seat server is lost, `munsu ls <id>` and `munsu doctor` say so. Restart a writer with
+   When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
+   and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
    with `munsu review <id>`, and send again any mail meant for the old reader, because it stays
    in that reader's inbox.

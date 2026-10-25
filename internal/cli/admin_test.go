@@ -47,6 +47,8 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-plugin-list-120.tty.golden", []string{"plugin", "list"}, 0, false, 120},
 		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80},
 		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
+		{"admin-plugin-enable-quarantined.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
+		{"admin-plugin-enable-repin.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
 		{"admin-plugin-enable-installed.tty.golden", []string{"plugin", "enable", "p4"}, 0, false, 0},
 		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false, 0},
 		{"admin-plugin-enable-missing-project.tty.golden", []string{"plugin", "enable", "p9", "--project", "app"}, 1, false, 0},
@@ -72,6 +74,11 @@ func TestAdminGolden(t *testing.T) {
 				Projects: map[string]store.Project{"app": {Path: "/src/app", DisabledPlugins: []string{"p2"}}}}
 			if c.bare {
 				cfg.Plugins, cfg.Projects = store.PluginConfig{}, nil
+			}
+			// A cause a hook recorded, and a pin mismatch that enable pins again.
+			if cause := map[string]string{"admin-plugin-enable-quarantined.tty.golden": `output field "v" is not allowed`,
+				"admin-plugin-enable-repin.tty.golden": "manifest does not match its pin"}[c.name]; cause != "" {
+				cfg.Plugins.Pins = map[string]store.Pin{"p1": {Quarantine: cause}}
 			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
 			layouts := filepath.Join(r.home, ".munsu", "layouts")

@@ -468,7 +468,7 @@ func (a *app) doctorView(pluginsOnly, enabled bool, cs []check, fs []task.Findin
 	failed := 0
 	var steps []string
 	step := func(s string) {
-		if s = plugin.Strip(s); !slices.Contains(steps, s) {
+		if s = plugin.Strip(s); s != "" && !slices.Contains(steps, s) {
 			steps = append(steps, s)
 		}
 	}

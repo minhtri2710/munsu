@@ -2931,8 +2931,8 @@ func TestCouncilSynthesis(t *testing.T) {
 	}
 }
 
-// TestCapNotice: a council notice over the message cap is cut to the cap, keeps its tail, and
-// says where the rest is; one under it is joined as is.
+// TestCapNotice: a notice over the message cap is cut to the cap on a rune boundary, whichever
+// byte the budget lands on, keeps its tail, and says where the rest is; one under it is joined as is.
 func TestCapNotice(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "board")
@@ -2941,9 +2941,11 @@ func TestCapNotice(t *testing.T) {
 	if got := capNotice(tk, "head", tail); got != "head"+tail {
 		t.Fatalf("under the cap: %q", got)
 	}
-	got := capNotice(tk, strings.Repeat("é", task.MaxBody), tail)
-	if len(got) > task.MaxBody || !utf8.ValidString(got) || !strings.HasSuffix(got, tail) || !strings.Contains(got, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") {
-		t.Fatalf("over the cap: %d bytes, valid %v, ends %q", len(got), utf8.ValidString(got), got[len(got)-200:])
+	for _, pre := range []string{"", "x"} {
+		got := capNotice(tk, pre+strings.Repeat("é", task.MaxBody), tail)
+		if len(got) > task.MaxBody || !utf8.ValidString(got) || !strings.HasSuffix(got, tail) || !strings.Contains(got, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") {
+			t.Fatalf("prefix %q over the cap: %d bytes, valid %v, ends %q", pre, len(got), utf8.ValidString(got), got[len(got)-200:])
+		}
 	}
 }
 

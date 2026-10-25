@@ -964,9 +964,9 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   `task.yaml` that holds no verify id or does not parse, a task that does not load, a pane host
   that is not installed, since its server may still hold live panes, or a failed kill, tree
   release or branch delete. Teardown, a failed pass's included, first ends each seat's process
-  group when its recorded pid is still the seat's process or no process at all, so what a seat
-  that exited or ignored its pane's hangup left running in a tree cannot block the next run;
-  a group whose pid another process holds is left alone. That refusal, and a run's own failed teardown, names the earlier
+  group while its recorded identity proves the pid is still the seat's process, so what a seat
+  that ignored its pane's hangup left running in a tree cannot block the next run; a pid that
+  is gone or that another process holds is never signalled. That refusal, and a run's own failed teardown, names the earlier
   seats' pids it can read and tells the Human to end them, `rm -r` the verify dir and run
   again; munsu keeps the verify dir then. A `seat.yaml` path it cannot prove contained (§8
   Containment) is refused before any kill, naming that `seat.yaml` to correct before running
@@ -1369,8 +1369,9 @@ enabled list. A plugin on both lists runs once, at its global position.
   the manifest bytes and of the exec. Built-ins carry no pin: they are the binary.
 - A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
   plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
-  clears its quarantine; for a quarantined plugin the command also prints the cause and says
-  the next tick quarantines it again unless the plugin is fixed first. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
+  clears its quarantine; for a plugin quarantined for a cause the new pin does not clear, such as a
+  hook's malformed output, the command also prints the cause and says the next tick quarantines
+  it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
   `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
   giá vào luôn đi").
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
@@ -1419,7 +1420,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu layout list\|show\|new\|edit\|rm [--from L] [--editor] [--yaml]` | layouts; write and remove user layouts |
 | `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes; `verify` in a seat refuses with the pane-server message of §8, before it writes `verify.lock` or `verify/` (words: §12, the herdr seat record) |
 | `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins; `list` also shows a dir under `~/.munsu/plugins/` with a `plugin.yaml` that `config.yaml` names nowhere, as `installed` with the step `munsu plugin enable <name>`, or as `broken` with the error its manifest or exec gives (words: §12, the trial 5 record) |
-| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; a task whose seats were all asked and all read dead at once, with two or more never reported, is one finding `all_seats_dead` with the `ls` step, not a `dead_seat` per seat; on a `config.yaml` that does not load it runs the tool checks and stuck state and fails the `config` check (§10 *A config.yaml that does not load*); `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`; from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (words: §12, the trial 5 council record) |
+| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; a task with two or more probed seats, every one reading dead, is one finding `all_seats_dead` with the `ls` step, whether or not any of them was reported, and no `dead_seat`; otherwise each dead seat never reported is a `dead_seat` whose step is the one `ls` gives it (`dead_step`); on a `config.yaml` that does not load it runs the tool checks and stuck state and fails the `config` check (§10 *A config.yaml that does not load*); `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`; from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (words: §12, the trial 5 council record) |
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
 | `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop); an error prints on stdout only the tasks removed before it, else nothing (words: §12, the trial 3 record) |
 | `munsu config show\|edit [--project P] [--editor] [--yaml]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
@@ -1489,11 +1490,10 @@ prompt files and harnesses, the adapter files, `verified.yaml` and the plugin ma
 runs no harness, host or plugin. A role whose harness is no adapter is reported at its layout
 file and role. A file that does not parse or validate is an error, and so is
 a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token, and so
-is a `model` or `effort` that the harness its role resolves to (the layout's, else the config's) has no key for, named by its config key, and so
 is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
 isolation plugin, unless it is a level of a named isolation plugin that is not active for the
 project, or a named plugin's manifest cannot be read, which are warnings (words: §12, the fence
-level record); a harness with no live pass, a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
+level record); a harness with no live pass, a `model` or `effort` that the harness its role resolves to (the layout's, else the config's) has no key for, named by its config key (`start` refuses it, so a write that adds it must not fail), a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
 built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
 (Recommended)"). Any error exits 1.
 
