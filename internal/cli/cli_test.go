@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -490,18 +491,26 @@ func TestSpawnLead(t *testing.T) {
 	}
 }
 
+// failSpawnHost fails every reader spawn, as a harness that does not start.
+type failSpawnHost struct{ spawnHost }
+
+func (failSpawnHost) Spawn(string, string, string, []string) error { return errors.New("spawn failed") }
+
 // TestReviewSupersedes: munsu review over an open round prints the round it ended and, in JSON,
-// superseded; over an ended round it prints neither.
+// superseded, even when a reader then fails to spawn; over an ended round it prints neither.
 func TestReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
 		name, round string
-		tty         bool
+		tty, fail   bool
 		want, not   string
 	}{
-		{"open round", "1 %s open\n", false, `"superseded": 1`, ""},
-		{"open round on a TTY", "1 %s open\n", true, "round 1 ended STALLED, superseded by round 2", ""},
-		{"ended round", "1 %s open\n1 %s PASS\n", false, `"round": 2`, "superseded"},
-		{"ended round on a TTY", "1 %s open\n1 %s PASS\n", true, "round 2 opened", "superseded"},
+		{"open round", "1 %s open\n", false, false, `"superseded": 1`, ""},
+		{"open round on a TTY", "1 %s open\n", true, false, "round 1 ended STALLED, superseded by round 2", ""},
+		{"ended round", "1 %s open\n1 %s PASS\n", false, false, `"round": 2`, "superseded"},
+		{"ended round on a TTY", "1 %s open\n1 %s PASS\n", true, false, "round 2 opened", "superseded"},
+		{"open round, spawn fails", "1 %s open\n", false, true, `"superseded": 1`, ""},
+		{"open round, spawn fails, on a TTY", "1 %s open\n", true, true, "round 1 ended STALLED, superseded by round 2", ""},
+		{"ended round, spawn fails", "1 %s open\n1 %s PASS\n", false, true, `"round": 2`, "superseded"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, tc.tty)
@@ -529,11 +538,14 @@ func TestReviewSupersedes(t *testing.T) {
 			write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 			write(t, filepath.Join(m, "tasks", "t1", "round"), []byte(strings.ReplaceAll(tc.round, "%s", sha)))
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+			if tc.fail {
+				r.a.host = func(string, string) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
+			}
 			args := []string{"review", "t1"}
 			if !tc.tty {
 				args = append(args, "--json")
 			}
-			if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), tc.want) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
+			if code := r.run(args...); code != map[bool]int{true: 1}[tc.fail] || !strings.Contains(r.out.String(), tc.want) || tc.not != "" && strings.Contains(r.out.String(), tc.not) {
 				t.Fatalf("exit %d, want %q and not %q: %s%s", code, tc.want, tc.not, r.out.String(), r.err.String())
 			}
 		})

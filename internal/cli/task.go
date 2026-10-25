@@ -485,7 +485,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			if n > 0 {
 				err = cmp.Or(err, a.ensureLead())
 			}
-			if err != nil {
+			if err != nil && n == 0 {
 				return err
 			}
 			res := map[string]any{"task": as[0], "round": n}
@@ -498,7 +498,7 @@ func (a *app) reviewCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s\n", ui.Dim(fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)))
 				}
 			})
-			return nil
+			return err
 		}}
 }
 

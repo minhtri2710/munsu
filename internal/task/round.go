@@ -14,6 +14,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
 
+// Outcome is how a review round ended: PASS, FAIL or STALLED, or RoundOpen while it has no outcome.
 type Outcome string
 
 const (
@@ -35,6 +36,28 @@ func Tally(n, pass, fail int, allIn bool) Outcome {
 		return RoundStalled
 	}
 	return RoundOpen
+}
+
+// Votes reads the verdict of each of readers: the PASS and FAIL counts, how many are in, and
+// each reader's verdict fields, nil for a reader with none (§3 Review round).
+func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string) {
+	verdicts = make([][]string, len(readers))
+	for i, r := range readers {
+		v, _ := store.ReadNoFollow(t.seatDir(r, "verdict"), 1<<10)
+		f := strings.Fields(string(v))
+		if len(f) == 0 {
+			continue
+		}
+		verdicts[i] = f
+		in++
+		switch f[0] {
+		case "PASS":
+			pass++
+		case "FAIL":
+			fail++
+		}
+	}
+	return pass, fail, in, verdicts
 }
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
@@ -69,7 +92,7 @@ func Review(e Env, id string, managed bool) (n int, superseded Round, err error)
 	if len(rs) > 0 {
 		last = rs[len(rs)-1]
 	}
-	if managed && last.Outcome != "STALLED" && last.Sha == sha {
+	if managed && last.Outcome != string(RoundStalled) && last.Sha == sha {
 		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, cmp.Or(last.Outcome, "open"))
 	}
 	return t.OpenRound(e, sha)
@@ -190,17 +213,11 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 	var absent []string
 	if len(rs) > 0 && rs[n-2].Outcome == "" {
 		superseded = rs[n-2]
-		var pass, fail int
 		readers := t.Readers(superseded.N)
-		for _, r := range readers {
-			v, _ := store.ReadNoFollow(t.seatDir(r, "verdict"), 1<<10)
-			switch f := strings.Fields(string(v)); {
-			case len(f) == 0:
+		pass, fail, _, verdicts := t.Votes(readers)
+		for i, r := range readers {
+			if verdicts[i] == nil {
 				absent = append(absent, r)
-			case f[0] == "PASS":
-				pass++
-			case f[0] == "FAIL":
-				fail++
 			}
 		}
 		superseded.Outcome = string(Tally(len(readers), pass, fail, true))

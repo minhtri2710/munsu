@@ -56,12 +56,15 @@ func TestReviewSupersedes(t *testing.T) {
 		decided  string
 		want     string
 		absent   []string
+		// unspawned is a round 1 reader whose seat dir is gone before the second review.
+		unspawned string
 	}{
-		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}},
-		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}},
-		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}},
-		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}},
-		{"a round already decided", nil, "FAIL", "FAIL", nil},
+		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, ""},
+		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, ""},
+		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}, ""},
+		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}, ""},
+		{"a round already decided", nil, "FAIL", "FAIL", nil, ""},
+		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -73,6 +76,11 @@ func TestReviewSupersedes(t *testing.T) {
 				t.Fatal(err)
 			}
 			tk, _ := Load(f.e, "t1")
+			if tc.unspawned != "" {
+				if err := os.RemoveAll(tk.seatDir(tc.unspawned)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			for r, v := range tc.verdicts {
 				os.WriteFile(tk.seatDir(r, "verdict"), []byte(v+"\n"), 0o600)
 			}
@@ -84,6 +92,9 @@ func TestReviewSupersedes(t *testing.T) {
 			n, sup, err := Review(f.e, "t1", false)
 			if err != nil || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
+			}
+			if tc.unspawned != "" && (!slices.Contains(f.host.killed, "t1/reviewer-1.r1") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1")) {
+				t.Fatalf("killed %v", f.host.killed)
 			}
 			rs, _ := tk.Rounds()
 			if len(rs) != 2 || rs[0].Outcome != tc.want || rs[1].Outcome != "" {

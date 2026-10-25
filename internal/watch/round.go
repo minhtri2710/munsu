@@ -146,23 +146,15 @@ func (w *watcher) kill(t *task.Task, seats ...string) {
 // count reads the readers' verdicts: the PASS and FAIL counts, how many are in, and each
 // reason with a preview of its text.
 func (w *watcher) count(t *task.Task, readers []string) (pass, fail, in int, reasons []string) {
-	for _, r := range readers {
-		v, _ := store.ReadNoFollow(w.seatPath(t, r, "verdict"), 1<<10)
-		f := strings.Fields(string(v))
+	pass, fail, in, verdicts := t.Votes(readers)
+	for i, f := range verdicts {
 		if len(f) == 0 {
 			continue
 		}
-		in++
-		switch f[0] {
-		case "PASS":
-			pass++
-		case "FAIL":
-			fail++
-		}
 		if f[0] == "ABSENT" || len(f) < 2 {
-			reasons = append(reasons, r+": "+strings.Join(f, " "))
+			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
-			reasons = append(reasons, r+": "+f[0]+"\n"+w.preview(t, r, f[1]))
+			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
 		}
 	}
 	return pass, fail, in, reasons

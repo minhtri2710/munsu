@@ -824,6 +824,41 @@ func TestRequestRefusals(t *testing.T) {
 	}
 }
 
+// TestManagedReviewSupersedes: a seat's review request that ends an open round answers managed
+// with the superseded round and its outcome; over no open round it answers a bare managed.
+func TestManagedReviewSupersedes(t *testing.T) {
+	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
+	for _, tc := range []struct {
+		row    string
+		opened bool
+		want   string
+	}{
+		{"an open round", true, "managed round 1 ended STALLED, superseded by round 2"},
+		{"no round", false, "managed"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			if tc.opened {
+				if _, _, err := task.Review(f.e, "gk", false); err != nil {
+					t.Fatal(err)
+				}
+			}
+			tree := f.seat("gk", "soldier-1").Tree.Path
+			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
+			git(t, tree, "add", "b.txt")
+			git(t, tree, "commit", "-q", "-m", "b")
+			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
+			f.w.files()
+			f.w.files()
+			var c consumed
+			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); err != nil || c.Result != tc.want {
+				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
+			}
+		})
+	}
+}
+
 // TestSpawnRequest: a seat's spawn request runs task.Spawn with its text in the new seat's
 // brief, and a spawn that task.Spawn refuses answers refused with its reason. A seat that is
 // recorded but fails to start answers spawned with the error, since it respawns on resume.
@@ -883,7 +918,7 @@ func TestManageVerb(t *testing.T) {
 		t.Run(tc.verb, func(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
-			err := f.w.manage("t1", "", manage{Verb: tc.verb})
+			_, err := f.w.manage("t1", "", manage{Verb: tc.verb})
 			_, gone := os.Stat(f.path("t1"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
 				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)

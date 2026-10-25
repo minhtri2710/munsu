@@ -1185,6 +1185,11 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 	}{
 		{"--harness not installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "ghost" },
 			"role captain has no harness, so it runs ghost (from --harness): nosuchbin-t3 --version: exec: \"nosuchbin-t3\": executable file not found in $PATH; set harness: on the role in layout one, or pass --harness H", ""},
+		{"requesting seat not installed", one, func(_ *fixture, o *StartOpts) { o.seatHarness = "ghost" },
+			"role captain has no harness, so it runs ghost (from the requesting seat's harness): nosuchbin-t3 --version: ", ""},
+		{"pick not installed", one, func(_ *fixture, o *StartOpts) {
+			o.Pick = func([]string) (string, error) { return "ghost", nil }
+		}, "role captain has no harness, so it runs ghost (from your pick): nosuchbin-t3 --version: ", ""},
 		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
 		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
 			f.e.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
