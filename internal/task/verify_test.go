@@ -189,7 +189,7 @@ func TestVerify(t *testing.T) {
 			duo("seat_probe idle ring !plant", "seat_probe idle ring !plant"), "munsu-planted-hook", "failed its live pass"},
 		{"standing layout", "stand", "", "", nil, false, 0, allSteps, "captain-1 git-worktree: " + pass, "", ""},
 		{"writer tree fails", "", "", "missing-provider", nil, false, 0, allSteps,
-			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off"},
+			"soldier-1 missing-provider: !seat_probe | reviewer-1.r1 clone: " + pass, "worktree provider missing-provider is missing", "failed its live pass for missing-provider/off; fix the failed check above, then run munsu harness verify fake --project p"},
 		{"a role that does not list the harness is not tried", "mixed", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
 		{"no role lists the harness", "other", "", "", nil, false, 0, allSteps, "", "",
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},

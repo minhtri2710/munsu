@@ -920,3 +920,23 @@ func write(t *testing.T, path, s string) {
 		t.Fatal(err)
 	}
 }
+
+// TestWatcherNote: a snapshot that carries a note and a step shows them in the header and the
+// steps; one without shows neither.
+func TestWatcherNote(t *testing.T) {
+	for _, tc := range []struct{ name, note, step string }{
+		{"note and step", "no watcher runs, so hand-ins and mail wait", "munsu inbox t1 --wait"},
+		{"none", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Snapshot{Watcher: "stopped", WatcherNote: tc.note, WatcherStep: tc.step, Tasks: []Task{{ID: "t1", State: "live"}}}
+			head := newRig(t, s).m.header(ui.R{W: 120})
+			if has := strings.Contains(head, tc.note+": "+tc.step); has != (tc.step != "") {
+				t.Fatalf("header %q", head)
+			}
+			if has := slices.Contains(Steps(s), tc.step); has != (tc.step != "") {
+				t.Fatalf("steps %q", Steps(s))
+			}
+		})
+	}
+}

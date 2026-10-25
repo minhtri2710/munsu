@@ -53,6 +53,7 @@
     }
   ],
   "unconfined": true,
+  "watcher": "running",
   "screen": [
     "working red",
     "done"

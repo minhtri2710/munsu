@@ -385,6 +385,9 @@ func Steps(s Snapshot) []string {
 		return fmt.Sprintf("%d messages", n)
 	}
 	var out []string
+	if s.WatcherStep != "" {
+		out = append(out, s.WatcherStep)
+	}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
 			at := t.ID + "/" + st.Name
@@ -602,6 +605,9 @@ func (m *model) header(r ui.R) string {
 		sub += fmt.Sprintf(" · %d unacked", unacked)
 	}
 	lines := strings.Split(r.Header("dashboard", sub, Pills(m.snap, true)...), "\n")
+	if m.snap.WatcherStep != "" {
+		lines = append(lines, ui.Warn(m.snap.WatcherNote+": "+m.snap.WatcherStep))
+	}
 	for i := range lines {
 		lines[i] = clip(lines[i], r.W)
 	}

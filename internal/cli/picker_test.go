@@ -103,6 +103,92 @@ func TestAttach(t *testing.T) {
 	}
 }
 
+// paneHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
+type paneHost struct{ goneHost }
+
+func (h paneHost) AttachCmd(tag string) (string, error) {
+	if !h.live[tag] {
+		return "", pane.ErrGone
+	}
+	return "attach " + tag, nil
+}
+
+type tmuxHost struct{ paneHost }
+
+func (tmuxHost) AttachHandsOverTerminal() {}
+
+// attachHosts builds the host of an attach test: soldier-1 has a pane whose seat reads as state,
+// Dead for a seat that died with its pane kept as tmux does with remain-on-exit, and the lead's
+// pane exists only when leadLive.
+func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) func(string, string) (pane.Host, error) {
+	return func(string, string) (pane.Host, error) {
+		live := map[string]bool{"fix.login/soldier-1": true, "lead:%1": leadLive}
+		h := paneHost{goneHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": state}}, live, attached}}
+		if tmux {
+			return tmuxHost{h}, nil
+		}
+		return h, nil
+	}
+}
+
+// TestAttachTerminal: a host whose attach hands the terminal over refuses an alive or unreadable
+// seat, and a live lead pane, when stdin or stdout is no terminal, naming ls and send; a host
+// whose attach does not still attaches, a dead seat, with its pane kept or gone, keeps its own
+// step, and a gone lead pane says so.
+func TestAttachTerminal(t *testing.T) {
+	const revive = " is dead: its process exited or its pane was closed; revive it with munsu restart "
+	const lead = "munsu attach on tmux needs a terminal; run munsu attach fix.login/lead from one"
+	for _, c := range []struct {
+		name, target   string
+		tmux, terminal bool
+		state          pane.State
+		leadLive       bool
+		want           string
+	}{
+		{"tmux without a terminal", "fix.login/soldier-1", true, false, pane.Alive, false,
+			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+		{"tmux without a terminal, seat state unreadable", "fix.login/soldier-1", true, false, pane.Unknown, false,
+			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+		{"tmux with a terminal", "fix.login/soldier-1", true, true, pane.Alive, false, "attached fix.login/soldier-1"},
+		{"herdr without a terminal", "fix.login/soldier-1", false, false, pane.Alive, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, false, pane.Dead, false, "seat fix.login/soldier-1" + revive + "fix.login/soldier-1"},
+		{"tmux without a terminal, dead seat with no pane", "fix.login/soldier-2", true, false, pane.Alive, false, "seat fix.login/soldier-2" + revive + "fix.login/soldier-2"},
+		{"tmux with a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, true, pane.Dead, false, "attached fix.login/soldier-1"},
+		{"tmux without a terminal, live lead pane", "fix.login/lead", true, false, pane.Alive, true, lead},
+		{"tmux without a terminal, gone lead pane", "fix.login/lead", true, false, pane.Alive, false, "the lead pane of task fix.login is gone"},
+		{"tmux with a terminal, live lead pane", "fix.login/lead", true, true, pane.Alive, true, "attached lead:%1"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			var attached string
+			r.a.host = attachHosts(&attached, c.tmux, c.state, c.leadLive)
+			r.a.terminal = c.terminal
+			r.run("attach", c.target)
+			got := r.out.String() + r.err.String()
+			if attached != "" {
+				got += "attached " + attached
+			}
+			if !strings.Contains(got, c.want) {
+				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+		})
+	}
+}
+
+// TestQuietKeepsTerminal: the dashboard runs attach through quiet, which turns tty and prompt
+// off but must leave the terminal it was started on.
+func TestQuietKeepsTerminal(t *testing.T) {
+	r := newRig(t, true)
+	r.fixture(t)
+	var attached string
+	r.a.host = attachHosts(&attached, true, pane.Alive, false)
+	r.a.terminal = true
+	if err := r.a.quiet("attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
+		t.Fatalf("quiet attach: %v, attached %q", err, attached)
+	}
+}
+
 // TestPickers: on a TTY the lead may leave out a command's target and pick it; a seat, --json
 // or no TTY keeps the usage refusal. Accessible huh reads the pick as an option number: tasks
 // list fix.login only, and its seats reviewer-1.r1, soldier-1, soldier-2. A lone send argument

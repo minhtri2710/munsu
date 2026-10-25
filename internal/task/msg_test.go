@@ -265,7 +265,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.timesOut {
 				timeout = 60 * time.Millisecond
 			}
-			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond)
+			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond, nil)
 			if tc.timesOut != errors.Is(err, ErrNoMessage) {
 				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
 			}
@@ -287,6 +287,51 @@ func TestWaitInbox(t *testing.T) {
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)
-	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond)
+	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
+}
+
+// TestWaitInboxEnsure: ensure runs once however many polls follow, before any ack, and its
+// error ends the wait with nothing acked.
+func TestWaitInboxEnsure(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		unacked int
+		fail    bool
+		calls   int
+		err     string
+	}{
+		{"polls without a message", 0, false, 1, ErrNoMessage.Error()},
+		{"a message is already there", 1, false, 1, ""},
+		{"ensure fails", 1, true, 1, "no watcher"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+			os.MkdirAll(in, 0o700)
+			for i := range tc.unacked {
+				os.WriteFile(filepath.Join(in, "u"+string(rune('0'+i))), []byte("from: t1/x\n\nhi"), 0o600)
+			}
+			calls := 0
+			ensure := func() error {
+				calls++
+				if _, err := os.Lstat(filepath.Join(ack, "u0")); err == nil {
+					t.Error("acked before ensure")
+				}
+				if tc.fail {
+					return errors.New("no watcher")
+				}
+				return nil
+			}
+			_, err := WaitInbox(f.e, "t1", false, 40*time.Millisecond, 5*time.Millisecond, ensure)
+			want(t, err, tc.err)
+			if calls != tc.calls {
+				t.Fatalf("ensure ran %d times, want %d", calls, tc.calls)
+			}
+			if _, aerr := os.Lstat(filepath.Join(ack, "u0")); tc.fail && aerr == nil {
+				t.Fatal("ensure error left a message acked")
+			}
+		})
+	}
 }

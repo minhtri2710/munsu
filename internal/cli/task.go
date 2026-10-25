@@ -150,7 +150,7 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				a.emit(res, line)
 			}
-			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll)
+			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(msgs) == 0 {
 				return err
@@ -376,7 +376,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll)
+				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
 				}
@@ -594,18 +594,41 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
+			dead := func() error {
+				step, _ := t.DeadStep(seat)
+				ls := "munsu ls " + tag
+				if !strings.Contains(step, ls) {
+					step += "; or read its last screen with " + ls
+				}
+				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
+			}
+			if _, ok := h.(pane.TerminalAttacher); ok && !a.terminal {
+				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT", t.Host, id, seat)
+				if seat == "lead" {
+					noTerminal = fmt.Errorf("munsu attach on %s needs a terminal; run munsu attach %s/lead from one", t.Host, id)
+					// A lead pane that is gone keeps its message below.
+					switch _, err := h.AttachCmd(tag); {
+					case err == nil:
+						return noTerminal
+					case !errors.Is(err, pane.ErrGone):
+						return err
+					}
+				} else {
+					// Alive, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
+					var ident pane.Ident
+					if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil || h.Alive(tag, ident) == pane.Dead {
+						return dead()
+					}
+					return noTerminal
+				}
+			}
 			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
 				return err
 			}
 			if seat == "lead" {
 				return fmt.Errorf("the lead pane of task %s is gone: its process exited or its pane was closed; see the task with munsu ls %s", id, id)
 			}
-			step, _ := t.DeadStep(seat)
-			ls := "munsu ls " + tag
-			if !strings.Contains(step, ls) {
-				step += "; or read its last screen with " + ls
-			}
-			return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
+			return dead()
 		}}
 }
 

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -288,6 +289,87 @@ func TestLsStoppedGolden(t *testing.T) {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
 			golden(t, tc.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
+		})
+	}
+}
+
+// TestLsWatcher: ls reports the watcher from watch.beat, running, stopped or unknown, and names
+// the step that starts it only for a stopped one with a live task. It starts nothing and
+// never reads watch.lock: a held lock without a beat still reads stopped.
+func TestLsWatcher(t *testing.T) {
+	for _, tc := range []struct {
+		name, state, step string
+		beat              func(t *testing.T, r *rig)
+		drop              bool
+		second            bool
+		done              bool // only a stopped task is left, asked for by id
+	}{
+		{name: "running", state: "running"},
+		{name: "stopped, one task", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "stopped, a stopped task only", state: "stopped", drop: true, done: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		}},
+		{name: "unknown", state: "unknown", beat: func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.home, ".munsu", "watch.beat"), []byte("{"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, tty := range []bool{false, true} {
+				r := newRig(t, tty)
+				r.fixture(t)
+				if tc.second {
+					d := filepath.Join(r.home, ".munsu", "tasks", "fix.other")
+					taskDir(t, d, "fix.other", "solo", "")
+				}
+				if tc.beat != nil {
+					tc.beat(t, r)
+				}
+				if tc.drop {
+					os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks"))
+				}
+				// A live watcher holds watch.lock; with the lock held and no beat, ls must still say stopped.
+				lk, err := os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { lk.Close() })
+				args := []string{"ls"}
+				if tc.done {
+					taskDir(t, r.tasks(".done", "scout.q.100"), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
+					args = append(args, "scout.q")
+				}
+				if !tty {
+					args = append(args, "--json")
+				}
+				if code := r.run(args...); code != 0 {
+					t.Fatalf("tty=%v: exit %d: %s%s", tty, code, r.out.String(), r.err.String())
+				}
+				out := r.out.String()
+				if tty {
+					if has := strings.Contains(out, "no watcher runs"); has != (tc.step != "") || strings.Contains(out, tc.step) != has && tc.step != "" {
+						t.Errorf("tty ls:\n%s", out)
+					}
+				} else {
+					var s struct{ Watcher string }
+					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state {
+						t.Errorf("watcher %q (%v), want %q", s.Watcher, err, tc.state)
+					}
+				}
+				if r.ensured != 0 {
+					t.Errorf("ls ensured the watcher %d times", r.ensured)
+				}
+			}
 		})
 	}
 }

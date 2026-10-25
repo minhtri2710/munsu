@@ -27,5 +27,6 @@
       }
     }
   ],
-  "unconfined": true
+  "unconfined": true,
+  "watcher": "running"
 }

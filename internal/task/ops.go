@@ -210,15 +210,15 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			continue
 		}
 		l.AddChair()
-		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		for rn := range l.Roles {
 			roles[rn] = true
-			if uerr != nil {
-				continue
+		}
+		if uerr == nil {
+			perrs, hs := roleProblems(e, l)
+			for _, err := range perrs {
+				bad(path, err)
 			}
-			if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
-				bad(path, fmt.Errorf("role %s prompt: %w", rn, err))
-			}
-			for _, hn := range l.Roles[rn].Harness {
+			for _, hn := range hs {
 				harnesses[hn] = true
 			}
 		}
@@ -317,6 +317,42 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	return errs, warns
 }
 
+// roleProblems are the errors in the prompt file and the harness names of each role of l, which
+// has its chair, and the harnesses to look at further.
+func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
+	ldir, hdir := e.Home.Path("layouts"), e.Home.Path("harnesses")
+	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+		if _, err := layout.Prompt(l.Roles[rn].Prompt, ldir); err != nil {
+			errs = append(errs, fmt.Errorf("role %s prompt: %w", rn, err))
+		}
+		for _, hn := range l.Roles[rn].Harness {
+			if _, err := harness.Load(hn, hdir); errors.Is(err, harness.ErrNoHarness) {
+				errs = append(errs, fmt.Errorf("role %s: %w", rn, err))
+			} else {
+				harnesses = append(harnesses, hn)
+			}
+		}
+	}
+	return errs, harnesses
+}
+
+// LayoutErrors are the errors munsu check reports for the user layout l, one per line and
+// without the layout's path.
+func LayoutErrors(e Env, l *layout.Layout) []string {
+	errs := []error{l.Validate(facts{e})}
+	withChair := *l
+	withChair.Roles = maps.Clone(l.Roles)
+	withChair.AddChair()
+	perrs, _ := roleProblems(e, &withChair)
+	var out []string
+	for _, err := range append(errs, perrs...) {
+		if err != nil {
+			out = append(out, strings.Split(err.Error(), "\n")...)
+		}
+	}
+	return out
+}
+
 // Finding is one stuck state munsu doctor reports, with the command to run next.
 type Finding struct {
 	Kind   string `json:"kind"`
@@ -349,12 +385,16 @@ func Diagnose(e Env) ([]Finding, error) {
 		}
 		add("orphan_pane", next+", then close the pane", "a pane is tagged %s, but %s", tag, why)
 	}
-	watching, live := watcher(e.Home) != pane.Dead, map[string]bool{}
+	ids := make([]string, len(ts))
+	for i, t := range ts {
+		ids[i] = t.ID
+	}
+	watching, live := Watcher(e.Home) != pane.Dead, map[string]bool{}
 	for _, t := range ts {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", start, "task %s is live and no watcher runs", t.ID)
+			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs", t.ID)
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -418,9 +458,18 @@ func Diagnose(e Env) ([]Finding, error) {
 	return fs, nil
 }
 
-// watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
+// WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the
+// inbox of the one task, or of every live task.
+func WakeStep(ids []string) string {
+	if len(ids) == 1 {
+		return "munsu inbox " + ids[0] + " --wait"
+	}
+	return "munsu inbox --wait"
+}
+
+// Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
 // beat or a process that is gone or another reads as dead, an unreadable one as unknown.
-func watcher(h store.Home) pane.State {
+func Watcher(h store.Home) pane.State {
 	var b struct {
 		Ident   pane.Ident
 		Version string

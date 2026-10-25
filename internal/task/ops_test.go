@@ -145,7 +145,7 @@ func TestWatcherState(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("watch.beat"), []byte(tc.beat), 0o600)
 			}
 			probe = func(int) (pane.Ident, error) { return tc.got, tc.err }
-			if got := watcher(f.e.Home); got != tc.state {
+			if got := Watcher(f.e.Home); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}
 			if _, err := os.Lstat(f.e.Home.Path("watch.lock")); err == nil {
@@ -206,7 +206,7 @@ func TestDiagnose(t *testing.T) {
 		want    []string
 	}{
 		{"watcher runs", pane.Alive, nil, nil, nil},
-		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
+		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> munsu restart t1/soldier-1"}},
@@ -235,12 +235,12 @@ func TestDiagnose(t *testing.T) {
 		{"pane of a retired seat", pane.Alive, retired, []string{"t1/soldier-2"},
 			[]string{"orphan_pane: a pane is tagged t1/soldier-2, but seat t1/soldier-2 is retired -> fake-attach t1/soldier-2, then close the pane"}},
 		{"retired seat, pane gone", pane.Alive, retired, nil, nil},
-		{"consumed request without a result", pane.Dead, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1",
+		{"consumed request without a result", pane.Dead, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait",
 			"unanswered_request: request %h/tasks/t1/seats/soldier-1/req/00000000-0000-4000-8000-000000000000.yaml was consumed and has no result -> munsu start t1"}},
-		{"consumed request with a result", pane.Dead, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
-		{"round past review_timeout", pane.Dead, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1",
+		{"consumed request with a result", pane.Dead, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
+		{"round past review_timeout", pane.Dead, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait",
 			"round_timeout: round 1 of task t1 is open past review_timeout 45m0s -> munsu start t1"}},
-		{"round within review_timeout", pane.Dead, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu start t1"}},
+		{"round within review_timeout", pane.Dead, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -441,6 +441,29 @@ func TestCheckConfigFence(t *testing.T) {
 			}
 			if !slices.Equal(fenceWarns, wantWarns) {
 				t.Errorf("warnings %q, want %q", fenceWarns, wantWarns)
+			}
+		})
+	}
+}
+
+// TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
+// file and the role.
+func TestCheckLayoutHarness(t *testing.T) {
+	for _, tc := range []struct{ name, harness, err string }{
+		{"role names no adapter", "nope", `role soldier: unknown harness "nope"; list adapters with munsu harness list`},
+		{"role names an adapter", "fake", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.e.Home.Path("layouts", "board.yaml")
+			os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600)
+			errs, _ := CheckFiles(f.e.Home)
+			var want []string
+			if tc.err != "" {
+				want = []string{path + ": " + tc.err}
+			}
+			if !slices.Equal(errs, want) {
+				t.Fatalf("errors %q, want %q", errs, want)
 			}
 		})
 	}

@@ -15,7 +15,7 @@
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! app, web, x: no active isolation plugin, so their     │ │ → munsu plugin enable nope, or set worktree with munsu   │
 │   seats run unfenced with full credentials; writers     │ │   config edit                                            │
-│   start only with munsu init --project <project>        │ │ → munsu start fix.login                                  │
+│   start only with munsu init --project <project>        │ │ → munsu inbox fix.login --wait                           │
 │   --fence off, and each reader role only with munsu     │ │                                                          │
 │   init --project <project> --fence-role <role>=off.     │ │                                                          │
 │ ! unconfined seat present: isolation guarantees void    │ │                                                          │

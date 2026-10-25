@@ -50,6 +50,11 @@ type Host interface {
 	Adopt() (tag string, err error)
 }
 
+// TerminalAttacher is implemented by a host whose Attach hands the caller's terminal over, so
+// it needs stdin and stdout to be terminals. herdr's Attach focuses and zooms through its own
+// CLI and does not implement it.
+type TerminalAttacher interface{ AttachHandsOverTerminal() }
+
 // Doorbell is the only line munsu types into a running pane (§6).
 const Doorbell = ": munsu message waiting, run munsu inbox"
 

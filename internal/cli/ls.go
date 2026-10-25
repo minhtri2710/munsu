@@ -58,7 +58,10 @@ func (a *app) lsCmd() *cobra.Command {
 // snapshot reads every live task, or one, and with seat that seat's screen. Unconfined is
 // home-wide: it counts every live task's seats (§2).
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
-	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
+	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e.Home)]}
+	if s.Watcher == "" {
+		s.Watcher = "unknown"
+	}
 	var rec *task.Record
 	if id != "" {
 		if _, err := task.Load(a.e, id); err != nil {
@@ -104,7 +107,21 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if rec != nil {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
+	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
+	}
 	return s, nil
+}
+
+// liveIDs are the ids of the live tasks.
+func liveIDs(ts []dashboard.Task) []string {
+	var ids []string
+	for _, t := range ts {
+		if t.State == "live" {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids
 }
 
 func noSeat(id, seat string) error {
@@ -302,6 +319,9 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 		fmt.Fprintln(w, strings.Join(s.Screen, "\n"))
 	}
 	var notes []string
+	if s.WatcherNote != "" {
+		notes = append(notes, s.WatcherNote)
+	}
 	if s.Unconfined {
 		notes = append(notes, unconfinedLine)
 	}

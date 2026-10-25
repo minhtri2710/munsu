@@ -140,13 +140,22 @@ func source(name, dir string, builtins []string) string {
 	return "user"
 }
 
+// listed is each name with its source, for the JSON of layout list and harness list.
+func listed(names []string, dir string, builtins []string) []map[string]string {
+	out := make([]map[string]string, len(names))
+	for i, n := range names {
+		out[i] = map[string]string{"name": n, "source": source(n, dir, builtins)}
+	}
+	return out
+}
+
 func (a *app) layoutCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("layouts") }
 	var raw bool
 	c := group("layout", "Layouts",
 		&cobra.Command{Use: "list", Short: "List layouts", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			names := layout.List(dir())
-			a.emit(names, func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
+			a.emit(listed(names, dir(), layout.List("")), func(w io.Writer) { fmt.Fprintln(w, a.layoutTable(names, dir())) })
 			return nil
 		}},
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show a layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
@@ -157,8 +166,19 @@ func (a *app) layoutCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
-			return a.show(l, raw, func(w io.Writer) {
-				fmt.Fprintln(w, a.layoutView(plugin.Strip(as[0]), source(as[0], dir(), layout.List("")), l))
+			from, errs := source(as[0], dir(), layout.List("")), []string{}
+			if from != "built-in" {
+				errs = task.LayoutErrors(a.e, l)
+			}
+			var v any = l
+			if len(errs) > 0 && !raw {
+				v = struct {
+					*layout.Layout `yaml:",inline"`
+					Errors         []string `yaml:"errors"`
+				}{l, errs}
+			}
+			return a.show(v, raw, func(w io.Writer) {
+				fmt.Fprintln(w, a.layoutView(plugin.Strip(as[0]), from, l, errs))
 			})
 		}}, &raw))
 	c.AddCommand(a.layoutWriteCmds()...)
@@ -209,7 +229,7 @@ func (a *app) layoutTable(names []string, dir string) string {
 
 // layoutView is a layout's roles in a table with the columns no role sets dropped, then its
 // limits, watch timings and children, each value marked set or default.
-func (a *app) layoutView(name, from string, l *layout.Layout) string {
+func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) string {
 	r, short := a.r(), false
 	sub := []string{"[" + from + "]"}
 	if l.Standing {
@@ -326,8 +346,16 @@ func (a *app) layoutView(name, from string, l *layout.Layout) string {
 		cells = append([]ui.Cell{func(w, h int) string { return r.Panel("More role keys", body, w, h) }}, cells...)
 	}
 	out := []string{r.Header("layout "+name, strings.Join(sub, " · ")), "", ui.Bold(" Roles"), r.Table(heads, rows), r.Grid(cells...)}
+	var steps []string
+	if len(errs) > 0 {
+		out = append(out, r.Panel("Errors", ui.List(ui.Warning, r.W-6, clean(errs)...), r.W, 0, ui.Warning))
+		steps = append(steps, "fix them, then run munsu check")
+	}
 	if short {
-		out = append(out, r.Footer(nil, []string{"munsu layout show " + name + " --yaml"}))
+		steps = append(steps, "munsu layout show "+name+" --yaml")
+	}
+	if len(steps) > 0 {
+		out = append(out, r.Footer(nil, steps))
 	}
 	return strings.Join(out, "\n")
 }
@@ -361,11 +389,15 @@ func (a *app) harnessCmd() *cobra.Command {
 					needs[n], needErr = task.Needs(a.e, n)
 				}
 			}
-			a.emit(names, func(w io.Writer) {
+			builtins := harness.List("")
+			a.emit(listed(names, dir(), builtins), func(w io.Writer) {
 				hs := make([]harnessRow, len(names))
 				var wg sync.WaitGroup
 				for i, n := range names {
-					wg.Go(func() { hs[i] = harnessLine(n, dir(), v, needs[n]) })
+					wg.Go(func() {
+						hs[i] = harnessLine(n, dir(), v, needs[n])
+						hs[i].source = source(n, dir(), builtins)
+					})
 				}
 				wg.Wait()
 				fmt.Fprintln(w, a.harnessTable(hs, needErr))
@@ -375,7 +407,7 @@ func (a *app) harnessCmd() *cobra.Command {
 		yamlFlag(&cobra.Command{Use: "show <name>", Short: "Show an adapter and its live passes", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 			ad, err := harness.Load(as[0], dir())
 			if errors.Is(err, harness.ErrNoHarness) {
-				return err
+				return a.userAdapterAt(err)
 			}
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
@@ -395,12 +427,12 @@ func (a *app) harnessCmd() *cobra.Command {
 // by provider, the providers a configured project needs with no live pass at any version, the
 // count of passes at other versions, and what the §7 start gate says.
 type harnessRow struct {
-	name, version, min string
-	failed             bool
-	current            map[string][]string
-	none, stale        []string
-	older              int
-	notes, steps       []string
+	name, source, version, min string
+	failed                     bool
+	current                    map[string][]string
+	none, stale                []string
+	older                      int
+	notes, steps               []string
 }
 
 // harnessLine runs adapter n's version_cmd and checks each need against the §7 start gate.
@@ -508,6 +540,9 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	var rows [][]string
 	for _, h := range hs {
 		row := []string{ui.Bold(h.name), h.version, h.min}
+		if h.source != "built-in" {
+			row[0] += " " + ui.Dim("("+h.source+")")
+		}
 		if h.failed {
 			row[1] = ui.Mark(ui.Failed, h.version)
 		}
@@ -608,6 +643,11 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.Ver
 	return strings.Join(out, "\n")
 }
 
+// userAdapterAt adds to an unknown-harness error where a user adapter file goes.
+func (a *app) userAdapterAt(err error) error {
+	return fmt.Errorf("%w, or add one as %s", err, ui.Tilde(a.e.Home.Path("harnesses", "<name>.yaml")))
+}
+
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
 	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
@@ -620,6 +660,9 @@ func (a *app) verifyCmd() *cobra.Command {
 			return err
 		})
 		if ps == nil {
+			if errors.Is(err, harness.ErrNoHarness) {
+				err = a.userAdapterAt(err)
+			}
 			return err
 		}
 		a.emit(ps, func(w io.Writer) {

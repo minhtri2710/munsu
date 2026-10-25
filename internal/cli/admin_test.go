@@ -104,7 +104,7 @@ func TestAdminGolden(t *testing.T) {
 }
 
 // TestShowJSON: layout show and harness show print one object with the YAML keys (A6), and
-// harness list stays an array of names.
+// harness list is an array of names with their sources.
 func TestShowJSON(t *testing.T) {
 	r := newRig(t, false)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
@@ -117,7 +117,8 @@ func TestShowJSON(t *testing.T) {
 		{[]string{"layout", "show", "solo"}, []string{"watch", "review_timeout"}, "45m0s"},
 		{[]string{"harness", "show", "pi"}, []string{"adapter", "version_cmd"}, []any{"pi", "--version"}},
 		{[]string{"harness", "show", "pi"}, []string{"verified"}, []any{}},
-		{[]string{"harness", "list"}, nil, []any{"claude", "codex", "omp", "pi"}},
+		{[]string{"harness", "list"}, nil, []any{map[string]any{"name": "claude", "source": "built-in"}, map[string]any{"name": "codex", "source": "built-in"},
+			map[string]any{"name": "omp", "source": "built-in"}, map[string]any{"name": "pi", "source": "built-in"}}},
 	} {
 		if code := r.run(c.args...); code != 0 {
 			t.Fatalf("%v: exit %d: %s", c.args, code, r.err.String())
@@ -264,6 +265,115 @@ func TestHarnessVersionReason(t *testing.T) {
 	}
 }
 
+// TestListSource: layout list and harness list mark each entry built-in, user, or a user file
+// shadowing a built-in, in JSON for all and on a TTY for the user files.
+func TestListSource(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		dir  string
+		file string
+		name string
+		want map[string]string
+	}{
+		{[]string{"layout", "list"}, "layouts", "solo.yaml", "solo", map[string]string{"solo": "user, shadows built-in", "mine": "user", "scout": "built-in"}},
+		{[]string{"harness", "list"}, "harnesses", "pi.yaml", "pi", map[string]string{"pi": "user, shadows built-in", "mine": "user", "claude": "built-in"}},
+	} {
+		t.Run(c.args[0], func(t *testing.T) {
+			r := newRig(t, false)
+			munsu := filepath.Join(r.home, ".munsu")
+			write(t, filepath.Join(munsu, "config.yaml"), store.Config{})
+			builtin, err := os.ReadFile(filepath.Join("..", c.args[0], "builtin", c.dir, c.file))
+			if c.args[0] == "harness" {
+				builtin, err = os.ReadFile(filepath.Join("..", "harness", "builtin", c.file))
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(t, filepath.Join(munsu, c.dir, c.file), builtin)
+			write(t, filepath.Join(munsu, c.dir, "mine.yaml"), []byte(strings.Replace(string(builtin), "name: "+c.name, "name: mine", 1)))
+			if code := r.run(c.args...); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			var got []map[string]string
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			have := map[string]string{}
+			for _, e := range got {
+				have[e["name"]] = e["source"]
+			}
+			for n, src := range c.want {
+				if have[n] != src {
+					t.Errorf("%s: source %q, want %q in %v", n, have[n], src, have)
+				}
+			}
+			if c.args[0] == "harness" {
+				tty := newRig(t, true)
+				tty.a.width = 120
+				write(t, filepath.Join(tty.home, ".munsu", "config.yaml"), store.Config{})
+				write(t, filepath.Join(tty.home, ".munsu", c.dir, c.file), builtin)
+				if code := tty.run(c.args...); code != 0 {
+					t.Fatalf("exit %d: %s", code, tty.err.String())
+				}
+				if out := tty.out.String(); !strings.Contains(out, "pi (user, shadows built-in)") || strings.Contains(out, "claude (") {
+					t.Errorf("harness list marks:\n%s", out)
+				}
+			}
+		})
+	}
+}
+
+// TestLayoutShowErrors: layout show prints a user layout that check refuses, with its errors
+// in JSON and in a panel, and exits 0; a sound layout has none, and nor has --yaml.
+func TestLayoutShowErrors(t *testing.T) {
+	const cycle = "name: cyc\nroles:\n  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, reports_to: x}\n  x: {harness: nosuch, count: 1, access: write, prompt: soldier.md, reports_to: w}\n"
+	for _, c := range []struct {
+		name, body string
+		args       []string
+		tty        bool
+		want       []string
+	}{
+		{"broken layout in JSON", cycle, []string{"layout", "show", "cyc"}, false,
+			[]string{"role w: reports_to forms a cycle", `role x: unknown harness "nosuch"; list adapters with munsu harness list`}},
+		{"broken layout on a TTY", cycle, []string{"layout", "show", "cyc"}, true, []string{"Errors", "role w: reports_to forms a cycle", "fix them, then run munsu check"}},
+		{"broken layout as YAML", cycle, []string{"layout", "show", "cyc", "--yaml"}, false, nil},
+		{"built-in layout", "", []string{"layout", "show", "solo"}, false, nil},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+			if c.body != "" {
+				write(t, filepath.Join(r.home, ".munsu", "layouts", "cyc.yaml"), []byte(c.body))
+			}
+			if code := r.run(c.args...); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			out := r.out.String()
+			if c.tty || len(c.want) == 0 {
+				if c.tty {
+					for _, w := range c.want {
+						if !strings.Contains(out, w) {
+							t.Errorf("no %q in\n%s", w, out)
+						}
+					}
+				} else if strings.Contains(out, "errors") {
+					t.Errorf("errors in\n%s", out)
+				}
+				return
+			}
+			var got struct{ Errors []string }
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil {
+				t.Fatal(err)
+			}
+			for _, w := range c.want {
+				if !slices.ContainsFunc(got.Errors, func(e string) bool { return strings.Contains(e, w) }) {
+					t.Errorf("no %q in %q", w, got.Errors)
+				}
+			}
+		})
+	}
+}
+
 // TestAdminErrors: each refusal of layout show, harness show and plugin enable names what
 // failed and the next step, beside its nearest valid row. b1 to b6 are broken plugins.
 func TestAdminErrors(t *testing.T) {
@@ -276,7 +386,7 @@ func TestAdminErrors(t *testing.T) {
 		{"layout show unknown", []string{"layout", "show", "nope"}, `no layout "nope" in $HOME/.munsu/layouts/ or the built-in layouts; list them with munsu layout list`},
 		{"layout show broken", []string{"layout", "show", "broken"}, "layout broken: yaml: line 1: did not find expected node content; fix it, then run munsu check"},
 		{"layout show known", []string{"layout", "show", "solo"}, ""},
-		{"harness show unknown", []string{"harness", "show", "nope"}, `unknown harness "nope"; list adapters with munsu harness list`},
+		{"harness show unknown", []string{"harness", "show", "nope"}, `unknown harness "nope"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
 		{"harness show broken", []string{"harness", "show", "broken"}, "harness broken: yaml: unmarshal errors:\n  line 1: field colour not found in type harness.Adapter; fix it, then run munsu check"},
 		{"harness show known", []string{"harness", "show", "pi"}, ""},
 		{"enable without exec for a project", []string{"plugin", "enable", "b1", "--project", "app"}, "plugin b1: exec $HOME/.munsu/plugins/b1/run does not exist" + fix + "b1 --project app"},

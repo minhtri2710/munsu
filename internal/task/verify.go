@@ -178,9 +178,15 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	}
 	if len(failed) > 0 {
 		rerun := "munsu harness verify " + h + map[bool]string{true: " --layout " + layoutName}[layoutName != ""] + " --project " + project
-		return passes, fmt.Errorf("%s %s failed its live pass for %s; a failed idle or ring check shows the seat's screen. "+
+		msg := fmt.Sprintf("%s %s failed its live pass for %s", h, ver, strings.Join(failed, ", "))
+		if !slices.ContainsFunc(passes, func(p Pass) bool {
+			return slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK && c.Name != "seat_probe" })
+		}) {
+			return passes, fmt.Errorf("%s; fix the failed check above, then run %s", msg, rerun)
+		}
+		return passes, fmt.Errorf("%s; a failed idle or ring check shows the seat's screen. "+
 			"A failure %s prints there, such as a login, API key, model or quota error, is fixed in %s's own config, which munsu never changes; fix it there, then run %s",
-			h, ver, strings.Join(failed, ", "), h, h, rerun)
+			msg, h, h, rerun)
 	}
 	return passes, nil
 }
