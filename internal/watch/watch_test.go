@@ -2047,6 +2047,29 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("verdict %q", v)
 		}
 	})
+	t.Run("a seat with no ident that is not an open reader", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, seat, verdict string
+		}{
+			{"a writer", "soldier-1", ""},
+			{"a reader that gave a verdict", "reviewer-1.r1", "PASS x\n"},
+		} {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.handIn("t1")
+			f.w.files()
+			if tc.verdict != "" {
+				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
+			}
+			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
+			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+			f.clock = f.clock.Add(2 * time.Hour)
+			f.w.panes()
+			if v := f.read("t1", "seats", tc.seat, "verdict"); v != tc.verdict {
+				t.Fatalf("%s: verdict %q, want %q", tc.name, v, tc.verdict)
+			}
+		}
+	})
 	t.Run("session not found", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")

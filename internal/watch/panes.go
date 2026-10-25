@@ -69,7 +69,7 @@ func (w *watcher) young(t *task.Task, s string) {
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
-		w.unstarted(t, s, st)
+		w.unstarted(t, s)
 		return
 	}
 	if err != nil || st.Retired || st.Attention != "" {
@@ -137,12 +137,10 @@ func reviewTimedOut(t *task.Task, round os.FileInfo) bool {
 	return now().Sub(round.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute)
 }
 
-// unstarted applies review_timeout to a reader of the open round that never wrote an ident:
-// it has no pane to poll, so the exit and timeout checks above never see it (§3).
-func (w *watcher) unstarted(t *task.Task, s string, st *task.Seat) {
-	if t.Layout.Roles[st.Role].Access != "read" || t.ReaderDone(s) {
-		return
-	}
+// unstarted applies review_timeout to a seat that never wrote an ident: it has no pane to poll,
+// so the exit and timeout checks above never see it (§3). absent ignores a seat that is not a
+// reader of the open round, or that has a verdict.
+func (w *watcher) unstarted(t *task.Task, s string) {
 	if fi, err := os.Stat(w.path(t, "round")); err == nil && reviewTimedOut(t, fi) {
 		w.absent(t, s, "review_timeout")
 	}
