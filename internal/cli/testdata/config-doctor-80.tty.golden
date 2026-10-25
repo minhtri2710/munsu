@@ -19,9 +19,9 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! app, web, x: no active isolation plugin, so their seats run unfenced with  │
-│   full credentials. Writers start only with munsu init --project NAME --     │
-│   fence off, and each reader role only with munsu init --project NAME --     │
-│   fence-role <role>=off.                                                     │
+│   full credentials; writers start only with munsu init --project <project>   │
+│   --fence off, and each reader role only with munsu init --project <project> │
+│   --fence-role <role>=off.                                                   │
 │ ! unconfined seat present: isolation guarantees void for the whole home      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮

@@ -357,6 +357,34 @@ func TestDoctorGolden(t *testing.T) {
 	}
 }
 
+// TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
+// wraps at spaces, so no flag breaks at its hyphens; with several projects it names none.
+func TestDoctorOptInNote(t *testing.T) {
+	for _, c := range []struct {
+		name, projects, want string
+	}{
+		{"one project", "{app: {path: /src/app}}", "--project app --fence off"},
+		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, true)
+			r.a.width = 80
+			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprojects: "+c.projects+"\n"))
+			r.run("doctor")
+			out := r.out.String()
+			if flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " "); !strings.Contains(flat, c.want) {
+				t.Errorf("no %q in\n%s", c.want, out)
+			}
+			for _, l := range strings.Split(out, "\n") {
+				if body := strings.TrimRight(strings.Trim(l, "│ "), " "); strings.HasSuffix(body, "-") {
+					t.Errorf("a flag breaks at a hyphen: %q in\n%s", l, out)
+				}
+			}
+		})
+	}
+}
+
 // TestRepoProjectSymlink: init inside a project's checkout finds the project whether
 // config.yaml records its real path or a symlink to it, and adds no second project.
 func TestRepoProjectSymlink(t *testing.T) {

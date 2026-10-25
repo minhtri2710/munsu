@@ -130,7 +130,7 @@ func WrapWords(s string, w int) string {
 			case lipgloss.Width(cur)+1+lipgloss.Width(tok) <= w:
 				cur += " " + tok
 			case tok != "":
-				out, cur = append(out, cur), tok
+				out, cur = append(out, strings.TrimRight(cur, " ")), tok
 			}
 		}
 		out = append(out, strings.TrimRight(cur, " "))
@@ -262,7 +262,7 @@ func Tree(root string, kids ...any) *tree.Tree {
 func List(k Kind, w int, items ...string) string {
 	anys := make([]any, len(items))
 	for i, it := range items {
-		anys[i] = lipgloss.NewStyle().Width(max(10, w)).Render(it)
+		anys[i] = lipgloss.NewStyle().Width(max(10, w)).Render(WrapWords(it, max(10, w)))
 	}
 	return list.New(anys...).Enumerator(func(list.Items, int) string { return k.Glyph() }).
 		EnumeratorStyle(lipgloss.NewStyle().Foreground(k.Color()).Bold(true).PaddingRight(1)).String()

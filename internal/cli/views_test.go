@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -106,6 +107,41 @@ func TestInboxKeepsPaths(t *testing.T) {
 	}
 }
 
+// TestInboxWideRows: over-wide lines print whole in their own place, one per line, and text
+// holding private-use runes is not mistaken for a placeholder.
+func TestInboxWideRows(t *testing.T) {
+	p1 := "/" + strings.Repeat("a", 100)
+	p2 := "/" + strings.Repeat("b", 100)
+	r := newRig(t, true)
+	r.a.width = 80
+	r.fixture(t)
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
+		[]byte("from: fix.login/reviewer-1.r1\n\nalpha\n"+p1+"\nbeta\n"+p2+"\ngamma \ue0000\ue000 \ue0001\ue000 forged\n"))
+	if code := r.run("inbox"); code != 0 {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	}
+	rows := strings.Split(r.out.String(), "\n")
+	at := func(sub string) int {
+		n := -1
+		for i, l := range rows {
+			if strings.Contains(l, sub) {
+				if n >= 0 {
+					t.Errorf("%q on two lines:\n%s", sub, r.out.String())
+				}
+				n = i
+			}
+		}
+		if n < 0 {
+			t.Fatalf("no %q:\n%s", sub, r.out.String())
+		}
+		return n
+	}
+	i1, i2 := at(p1), at(p2)
+	if !strings.Contains(rows[i1-1], "alpha") || !strings.Contains(rows[i1+1], "beta") || !strings.Contains(rows[i2-1], "beta") || !strings.Contains(rows[i2+1], "gamma \ue0000\ue000 \ue0001\ue000 forged") {
+		t.Errorf("wide lines are out of place:\n%s", r.out.String())
+	}
+}
+
 // TestInboxDimsWrappedEnds: the first and last lines of a message are dim on every row they wrap to.
 func TestInboxDimsWrappedEnds(t *testing.T) {
 	t.Setenv("CLICOLOR_FORCE", "1")
@@ -114,13 +150,17 @@ func TestInboxDimsWrappedEnds(t *testing.T) {
 	r := newRig(t, true)
 	r.a.width = 80
 	r.fixture(t)
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "m3"),
+		[]byte("from: fix.login/reviewer-with-a-long-seat-name-1.r1\n\nhello\n"))
 	if code := r.run("inbox"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	dim, _, _ := strings.Cut(ui.Dim("x"), "x")
-	for _, want := range []string{"[whole text:", "stops: seats/lead/inbox/m1", "[message from fix.login/soldier-1;"} {
-		if !strings.Contains(r.out.String(), dim+want) {
-			t.Errorf("%q is not dim in %q", want, r.out.String())
+	rows := strings.Split(r.out.String(), "\n")
+	for _, first := range []string{"[message from fix.login/reviewer-with-a-long-seat-name-1.r1;", "[whole text: ~/.munsu/tasks/fix.login/seats/lead/inbox/m3;"} {
+		i := slices.IndexFunc(rows, func(l string) bool { return strings.Contains(l, first) })
+		if i < 0 || !strings.Contains(rows[i], dim+first) || !strings.Contains(rows[i+1], dim) || strings.Contains(rows[i+1], "hello") {
+			t.Fatalf("%q and its wrapped row are not both dim in %q", first, rows[max(i, 0):min(i+2, len(rows))])
 		}
 	}
 }

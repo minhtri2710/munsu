@@ -50,6 +50,7 @@ func TestWrapWords(t *testing.T) {
 		{"a tab counts as four columns", "a\tb c", 6, "a    b\nc"},
 		{"blank lines stay", "a\n\nb", 4, "a\n\nb"},
 		{"spaces inside a line stay", "a  b", 4, "a  b"},
+		{"no row ends in a space", "aaaa  bbbb", 5, "aaaa\nbbbb"},
 	} {
 		if got := WrapWords(c.in, c.w); got != c.want {
 			t.Errorf("%s: WrapWords(%q, %d) = %q, want %q", c.name, c.in, c.w, got, c.want)
