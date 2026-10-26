@@ -82,7 +82,6 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		return nil, err
 	}
 	l.Apply(e.Config, project)
-	l.AddChair()
 	if !slices.ContainsFunc(slices.Collect(maps.Values(l.Roles)), func(r layout.Role) bool { return runs(e, r, h) }) {
 		return nil, fmt.Errorf("layout %s has no role that runs %s; pass --layout with a layout that uses it, or add %s to a role's harness list", l.Name, h, h)
 	}
@@ -117,12 +116,11 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 
 	// One role per provider, level and args among the roles that run h, each with one seat of h.
 	// An access none role is verified as a writer, which gets a tree of the same provider.
-	// The chair comes last, so a role of its key runs with that role's model and effort in its stead.
 	roles, keys := map[string]layout.Role{}, map[string]harness.Key{}
-	for _, name := range append(slices.DeleteFunc(slices.Sorted(maps.Keys(l.Roles)), func(n string) bool { return n == layout.Chair }), layout.Chair) {
+	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 		r := l.Roles[name]
 		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
-		if _, ok := l.Roles[name]; ok && runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
 			access := r.Access
 			if access == "none" {
 				access = "write"
@@ -137,9 +135,6 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		prompts[name] = []byte(verifyBrief)
 	}
 	seats := append(t.Layout.Seats(), t.Readers(1)...)
-	if c := t.Layout.ChairSeat(); c != "" {
-		seats = append(seats, c)
-	}
 	err = os.MkdirAll(t.dir, 0o700)
 	if err == nil {
 		t.BaseSha, err = scratchRepo(e, a, repo)
@@ -510,7 +505,6 @@ func Needs(e Env, h string) ([]Need, error) {
 			return nil, fmt.Errorf("project %s: %w; fix it, then run munsu check", p, err)
 		}
 		l.Apply(e.Config, p)
-		l.AddChair()
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]

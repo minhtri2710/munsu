@@ -124,16 +124,10 @@ roles:
   reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}
 `
 
-const board = `name: board
-roles:
-  advisor: {harness: fake, count: 3, access: read, prompt: reviewer.md}
-council: {mode: synthesis}
-`
-
 const poll = `name: poll
 roles:
   advisor: {harness: fake, count: 3, access: read, prompt: reviewer.md}
-council: {mode: vote}
+council: true
 `
 
 // fakeScript answers each hook with <hook>.out, or ok, appends every stdin to <hook>.all,
@@ -183,13 +177,13 @@ func newFixture(t *testing.T) *fixture {
 	git(t, primary, "add", "a.txt")
 	git(t, primary, "commit", "-q", "-m", "init")
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
-	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/board.yaml": board, "layouts/poll.yaml": poll,
+	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/poll.yaml": poll,
 		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
 	c := &store.Config{MaxTasks: 16, Defaults: store.Defaults{Host: "fake", Layout: "duo", Worktree: "git-worktree"},
-		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off", "advisor": "off", "chair": "off"}}}}
+		Projects: map[string]store.Project{"p": {Path: primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "captain": "off", "advisor": "off"}}}}
 	if err := store.WriteYAML(h.Path("config.yaml"), c); err != nil {
 		t.Fatal(err)
 	}
@@ -2908,8 +2902,8 @@ func TestEnsure(t *testing.T) {
 	}
 }
 
-// TestCouncilVote: the majority ends the council early, the lead gets council with every
-// reason and the stop line, and the task stops without --discard.
+// TestCouncilVote: a council's round stays open past its majority until every advisor is in,
+// then the lead gets council with the majority outcome, every reason and the stop line.
 func TestCouncilVote(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "poll")
@@ -2917,16 +2911,26 @@ func TestCouncilVote(t *testing.T) {
 	f.vote("t1", "advisor-1.r1", "PASS")
 	f.vote("t1", "advisor-2.r1", "PASS")
 	f.w.files()
+	if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 || slices.Contains(f.host.killed, "t1/advisor-3.r1") {
+		t.Fatalf("2 PASS of 3: round %q, lead inbox %v, killed %v", r, f.inbox("t1", "lead"), f.host.killed)
+	}
+	f.vote("t1", "advisor-3.r1", "FAIL")
+	f.w.files()
 	if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" {
 		t.Fatalf("round %q", r)
 	}
 	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-	if !strings.Contains(n, "reasons of advisor-2.r1") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") ||
-		!strings.Contains(n, ": PASS.\ntally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 0, no verdict 1 of N=3; PASS needs 2 of 3, FAIL needs 2") {
-		t.Fatalf("council notice %q", n)
+	want := []string{": PASS.\ntally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3; PASS needs 2 of 3, FAIL needs 2"}
+	for seat, v := range map[string]string{"advisor-1.r1": "PASS", "advisor-2.r1": "PASS", "advisor-3.r1": "FAIL"} {
+		want = append(want, seat+": "+v+"\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
 	}
-	if !slices.Contains(f.host.killed, "t1/advisor-3.r1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "decide") }) {
-		t.Fatalf("killed %v lead inbox %v", f.host.killed, f.inbox("t1", "lead"))
+	for _, s := range want {
+		if !strings.Contains(n, s) {
+			t.Fatalf("council notice lacks %q: %q", s, n)
+		}
+	}
+	if !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "decide") }) {
+		t.Fatalf("council notice %q, lead inbox %v", n, f.inbox("t1", "lead"))
 	}
 }
 
@@ -2962,6 +2966,7 @@ func TestCouncilRetire(t *testing.T) {
 			inbox, ack := tc.setup(f)
 			f.vote("t1", "advisor-1.r1", "PASS")
 			f.vote("t1", "advisor-2.r1", "PASS")
+			f.vote("t1", "advisor-3.r1", "PASS")
 			f.w.files()
 			if _, err := os.Lstat(filepath.Join(inbox, "council_t1_1")); err != nil {
 				t.Fatal(err)
@@ -3000,10 +3005,11 @@ func TestCouncilTextSurvivesStop(t *testing.T) {
 	f.start("t1", "poll")
 	f.vote("t1", "advisor-1.r1", "PASS")
 	f.vote("t1", "advisor-2.r1", "PASS")
+	f.vote("t1", "advisor-3.r1", "PASS")
 	f.w.files()
 	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
 	rels := regexp.MustCompile(`\[whole text: \S+; once t1 stops: (seats/\S+\.md) under the record path munsu ls t1 prints\]`).FindAllStringSubmatch(n, -1)
-	if len(rels) != 2 {
+	if len(rels) != 3 {
 		t.Fatalf("council notice %q", n)
 	}
 	ack := f.path("t1", "seats", "lead", "ack")
@@ -3032,6 +3038,7 @@ func TestCouncilCorruptParent(t *testing.T) {
 	store.WriteYAML(f.path("t1", "task.yaml"), tk)
 	f.vote("t1", "advisor-1.r1", "PASS")
 	f.vote("t1", "advisor-2.r1", "PASS")
+	f.vote("t1", "advisor-3.r1", "PASS")
 	f.w.files()
 	f.w.files()
 	want := fmt.Sprintf("notice council_t1_1: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", tk.Parent)
@@ -3046,137 +3053,11 @@ func TestCouncilCorruptParent(t *testing.T) {
 	}
 }
 
-// TestCouncilSynthesisCorruptParent: a synthesis council with a corrupt parent concludes under
-// its own notice name, so the one log line says whose notice has no lead.
-func TestCouncilSynthesisCorruptParent(t *testing.T) {
-	f := newFixture(t)
-	f.host.start = f.clock
-	f.start("t1", "board")
-	tk := f.load("t1")
-	tk.Parent = "boss/../../x"
-	store.WriteYAML(f.path("t1", "task.yaml"), tk)
-	f.vote("t1", "advisor-1.r1", "PASS")
-	f.vote("t1", "advisor-2.r1", "PASS")
-	f.w.files()
-	f.w.absent(f.load("t1"), "advisor-3.r1", "review_timeout")
-	f.w.files()
-	if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis")); err != nil {
-		t.Fatal(err)
-	}
-	f.w.files()
-	f.w.files()
-	want := fmt.Sprintf("notice council_t1_1: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", tk.Parent)
-	if len(f.logs) != 1 || f.logs[0] != want {
-		t.Fatalf("logs %q, want [%q]", f.logs, want)
-	}
-	if _, err := os.Lstat(f.path("x")); err == nil {
-		t.Fatal("a notice dir was made outside t1")
-	}
-}
-
-// TestCouncilSynthesis: no early majority end; once every advisor is in, the tally is the
-// round outcome and the chair spawns once at the base sha with one notice carrying every
-// whole text. The chair's text reaches the lead once and the chair is killed; a chair that
-// exits within 30s is absent at once, with no restart, as is a live one past
-// review_timeout, and the lead gets the advisors' texts.
-func TestCouncilSynthesis(t *testing.T) {
-	for _, end := range []string{"done", "exits", "timeout", "attention"} {
-		t.Run(end, func(t *testing.T) {
-			exits := end == "exits"
-			f := newFixture(t)
-			f.host.start = f.clock
-			f.start("t1", "board")
-			base := git(t, f.primary, "rev-parse", "main")
-			long := strings.Repeat("w", 3<<10)
-			if err := task.Done(f.seatEnv("t1", "advisor-1.r1"), "PASS", []byte("## Remember\nadvisor lesson\n## Why\nreasons of advisor-1.r1 "+long+"\x1b[31mEND")); err != nil {
-				t.Fatal(err)
-			}
-			f.vote("t1", "advisor-2.r1", "PASS")
-			f.w.files()
-			if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 {
-				t.Fatalf("round %q lead inbox %v", r, f.inbox("t1", "lead"))
-			}
-			f.w.absent(f.load("t1"), "advisor-3.r1", "review_timeout")
-			f.w.files()
-			if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" || len(f.inbox("t1", "lead")) != 0 {
-				t.Fatalf("round %q lead inbox %v", r, f.inbox("t1", "lead"))
-			}
-			in := f.read("t1", "seats", "chair-1.r1", "inbox", "council_t1_chair-1.r1")
-			for _, s := range []string{"tally is PASS", "tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3", "advisor-1.r1: PASS", long + "END\n[end of t1/advisor-1.r1's text]", "reasons of advisor-2.r1\n[end of t1/advisor-2.r1's text]", "advisor-3.r1: absent: review_timeout"} {
-				if !strings.Contains(in, s) {
-					t.Fatalf("chair notice lacks %q: %q", s, in)
-				}
-			}
-			if strings.Contains(in, "\x1b") || strings.Contains(in, "advisor lesson") || strings.Contains(in, "## Remember") {
-				t.Fatalf("chair notice carries control bytes or a Remember section: %q", in)
-			}
-			if st := f.seat("t1", "chair-1.r1"); git(t, st.Tree.Path, "rev-parse", "HEAD") != base {
-				t.Fatalf("chair tree %+v", st.Tree)
-			}
-			want := []string{"The chair's synthesis:", "the synthesis", "chair lesson\n[end of t1/chair-1.r1's ## Remember]", "advisor-1.r1: PASS - reasons of advisor-1.r1 www", "advisor-2.r1: PASS - reasons of advisor-2.r1\n"}
-			absent := "advisor lesson\n[end of t1/advisor-1.r1's ## Remember]"
-			if exits {
-				f.host.state["t1/chair-1.r1"] = pane.Dead
-				f.clock = f.clock.Add(10 * time.Second)
-				f.w.files()
-				if !slices.Contains(f.inbox("t1", "lead"), "exit_t1_chair-1.r1_1") || f.read("t1", "seats", "chair-1.r1", "verdict") != "" || slices.Contains(f.inbox("t1", "lead"), "council_t1_1") {
-					t.Fatalf("a chair that exited: lead %v", f.inbox("t1", "lead"))
-				}
-				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
-				f.clock = f.clock.Add(46 * time.Minute)
-				f.w.panes()
-				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1", absent}
-			} else if end == "timeout" {
-				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
-				f.clock = f.clock.Add(46 * time.Minute)
-				f.w.panes()
-				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1", absent}
-			} else if end == "attention" {
-				f.host.screen["t1/chair-1.r1"] = []string{"TRUST?"}
-				f.w.panes()
-				f.notice("t1", "attention_t1_chair-1.r1_1", []string{"seat t1/chair-1.r1 is blocked: fake shows trust_gate.", "chair-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
-				want = []string{"chair absent: attention_required trust_gate", "reasons of advisor-1.r1", absent}
-			} else if err := task.Done(f.seatEnv("t1", "chair-1.r1"), "", []byte("the synthesis\n## Remember\nchair lesson")); err != nil {
-				t.Fatal(err)
-			}
-			f.w.files()
-			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-			for _, s := range append(want, "tally is PASS", "tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3; PASS needs 2 of 3, FAIL needs 2", "advisor-3.r1: ABSENT review_timeout", "The council has concluded; munsu stops t1 once this notice is read.") {
-				if !strings.Contains(n, s) {
-					t.Fatalf("lead notice lacks %q: %q", s, n)
-				}
-			}
-			if !exits && !slices.Contains(f.host.killed, "t1/chair-1.r1") {
-				t.Fatalf("chair not killed after conclude: %v", f.host.killed)
-			}
-			if !slices.Contains(f.inbox("t1", "lead"), "council_t1_1") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "council") && s != "council_t1_1" }) {
-				t.Fatalf("lead inbox %v", f.inbox("t1", "lead"))
-			}
-			f.writeDone("t1", "chair-1.r1", task.Handin{Body: "again"})
-			for range 3 {
-				f.w.files()
-			}
-			if rs := f.handins("t1", "chair-1.r1"); !slices.Contains(rs, "late") {
-				t.Fatalf("chair results %v", rs)
-			}
-			spawns := 0
-			for _, s := range f.host.spawned {
-				if s == "t1/chair-1.r1" {
-					spawns++
-				}
-			}
-			if spawns != 1 {
-				t.Fatalf("chair spawned %d times, want 1: %v", spawns, f.host.spawned)
-			}
-		})
-	}
-}
-
 // TestCapNotice: a notice over the message cap is cut to the cap on a rune boundary, whichever
 // byte the budget lands on, keeps its tail, and says where the rest is; one under it is joined as is.
 func TestCapNotice(t *testing.T) {
 	f := newFixture(t)
-	f.start("t1", "board")
+	f.start("t1", "poll")
 	tk := f.load("t1")
 	tail := "\n\nThe council has concluded."
 	if got := capNotice(tk, "head", tail); got != "head"+tail {
@@ -3243,58 +3124,6 @@ func TestSpawnFailNotice(t *testing.T) {
 			f.notice(tc.id, got[0], tc.want, []string{"\x1b", "\r"})
 			if exists(f.path(tc.id, "seats", tc.seat, "verdict")) {
 				t.Fatalf("%s was marked absent", tc.seat)
-			}
-		})
-	}
-}
-
-// TestChairSpawnFails: a chair that does not start, before or after its seat is recorded, is
-// absent, so the council concludes once with every advisor's text and the chair never starts
-// later.
-func TestChairSpawnFails(t *testing.T) {
-	var host func(string) (pane.Host, error)
-	for _, tc := range []struct {
-		name         string
-		break_, heal func(f *fixture)
-		why          string
-	}{
-		{"pane spawn fails after seat.yaml", func(f *fixture) { f.host.fail = "t1/chair-1.r1" }, func(f *fixture) { f.host.fail = "" }, "spawn of t1/chair-1.r1 failed"},
-		{"pane host fails before seat.yaml", func(f *fixture) {
-			host = f.w.e.Host
-			f.w.e.Host = func(string) (pane.Host, error) {
-				return nil, pane.NotInstalled("tmux")
-			}
-		}, func(f *fixture) { f.w.e.Host = host }, "the chair did not start: pane host tmux is not installed; install it\n"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			f.start("t1", "board")
-			for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
-				f.vote("t1", s, "PASS")
-			}
-			tc.break_(f)
-			for range 3 {
-				f.w.files()
-			}
-			if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"council_t1_1"}) {
-				t.Fatalf("lead inbox %v", n)
-			}
-			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-			for _, s := range []string{"chair absent: the chair did not start: ", tc.why, "reasons of advisor-3.r1", "munsu stops t1 once this notice is read"} {
-				if !strings.Contains(n, s) {
-					t.Fatalf("council notice lacks %q: %q", s, n)
-				}
-			}
-			if v := f.read("t1", "seats", "chair-1.r1", "verdict"); !strings.HasPrefix(v, "ABSENT the chair did not start") {
-				t.Fatalf("chair verdict %q", v)
-			}
-			if _, err := os.Lstat(f.path("t1", "seats", "chair-1.r1", "seat.yaml")); (err == nil) != strings.HasSuffix(tc.name, "after seat.yaml") {
-				t.Fatalf("chair seat.yaml: %v", err)
-			}
-			tc.heal(f)
-			f.w.files()
-			if slices.Contains(f.host.spawned, "t1/chair-1.r1") {
-				t.Fatal("an absent chair was spawned after the council concluded")
 			}
 		})
 	}

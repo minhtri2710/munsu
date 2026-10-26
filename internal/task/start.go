@@ -165,12 +165,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.Layout.Validate(facts{e}); err != nil {
 		return nil, fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err)
 	}
-	// layout.yaml never holds the chair: Load adds it in memory, and verify gates it too.
 	ly, err := yaml.Marshal(t.Layout)
 	if err != nil {
 		return nil, err
 	}
-	t.Layout.AddChair()
 	if err := t.verify(e, fell); err != nil {
 		return nil, err
 	}
@@ -185,11 +183,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	iso, _ := t.isolation(e)
 	seats := t.Layout.Seats()
-	if t.Layout.Council != nil {
+	if t.Layout.Council {
 		seats = append(seats, t.Readers(1)...)
-	}
-	if c := t.Layout.ChairSeat(); c != "" {
-		seats = append(seats, c)
 	}
 	for _, s := range seats {
 		role, _, _ := t.role(s)

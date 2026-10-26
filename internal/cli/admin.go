@@ -235,8 +235,8 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	if l.Standing {
 		sub = append(sub, "standing, runs until munsu stop")
 	}
-	if l.Council != nil {
-		sub = append(sub, "council "+plugin.Strip(l.Council.Mode))
+	if l.Council {
+		sub = append(sub, "council")
 	}
 	names := slices.SortedFunc(maps.Keys(l.Roles), func(x, y string) int {
 		if hx, hy := l.Roles[x].HandIn, l.Roles[y].HandIn; hx != hy {

@@ -214,12 +214,6 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			sv.State = "ended"
 			sv.EndStep, _ = t.DeadStep(d.Name())
 		}
-		// A council's chair has done its work once the notice is posted: it ends with the task.
-		if name, inbox, _, ok := t.CouncilNotice(a.e); ok && sv.State == "dead" && d.Name() == t.Layout.ChairSeat() {
-			if _, err := os.Lstat(filepath.Join(inbox, name)); err == nil {
-				sv.State, sv.EndStep = "ended", "the council concluded; munsu stops "+t.ID+" once its notice is read"
-			}
-		}
 		if sv.State == "dead" || sv.State == "retired" {
 			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
 		}

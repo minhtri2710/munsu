@@ -303,7 +303,7 @@ func lockSpawn(e Env) (*os.File, error) {
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
 // clone at its round's sha every spawn (§5 Recovery 3).
 func (t *Task) tree(e Env, name string, s *Seat) error {
-	role, r, _ := t.role(name)
+	_, r, _ := t.role(name)
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	dest := filepath.Join(t.treesDir(e), name)
 	if r.Access == "none" {
@@ -345,9 +345,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
 		rd, ok := t.readerRound(name)
-		if role == layout.Chair {
-			rd.Sha = t.BaseSha
-		} else if !ok {
+		if !ok {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {

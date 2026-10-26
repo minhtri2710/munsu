@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -26,7 +25,7 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	switch {
 	case err == nil:
 		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
-		if name, r, _ := t.role(seat); r.Access == "read" && name != layout.Chair {
+		if _, r, _ := t.role(seat); r.Access == "read" {
 			step += ", or " + t.roundStep()
 		}
 		return step, true
@@ -43,7 +42,7 @@ func (t *Task) AllDeadStep(dead []string) string {
 	var writers []string
 	readers := false
 	for _, s := range dead {
-		if name, r, err := t.role(s); err == nil && r.Access == "read" && name != layout.Chair {
+		if _, r, err := t.role(s); err == nil && r.Access == "read" {
 			readers = true
 		} else {
 			writers = append(writers, fmt.Sprintf("munsu restart %s/%s", t.ID, s))
@@ -61,9 +60,9 @@ func (t *Task) AllDeadStep(dead []string) string {
 
 // ReaderEnded reports whether seat is a reader of a round that has an outcome.
 func (t *Task) ReaderEnded(seat string) bool {
-	name, r, err := t.role(seat)
+	_, r, err := t.role(seat)
 	_, open := t.readerRound(seat)
-	return err == nil && r.Access == "read" && name != layout.Chair && !open
+	return err == nil && r.Access == "read" && !open
 }
 
 // NotSpawned is the refusal for a seat with no seat.yaml, nil for one that has it.
@@ -123,7 +122,7 @@ func (t *Task) roundStep() string {
 
 // endStep is how a task without a hand-in seat ends: a council when the lead reads its notice.
 func (t *Task) endStep() string {
-	if t.Layout.Council != nil {
+	if t.Layout.Council {
 		return fmt.Sprintf("a council ends once the lead has read its notice: run munsu inbox %s, or end it now with munsu stop %[1]s", t.ID)
 	}
 	return "end the task with munsu stop " + t.ID

@@ -730,7 +730,7 @@ func TestReviewNoHandin(t *testing.T) {
 		roles        map[string]string
 		err          string
 	}{
-		{"a council", board, map[string]string{"advisor": "off", "chair": "off"}, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
+		{"a council", board, map[string]string{"advisor": "off"}, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"readers only", scout, map[string]string{"scout": "off"}, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
 		{"a hand-in seat", duo, map[string]string{"reviewer": "off"}, ""},
 	} {
@@ -914,7 +914,7 @@ roles:
 `
 
 // TestDone holds one blocking row and its nearest valid row per munsu done refusal: the
-// hand-in seat at the base sha, and a read seat's second verdict, the chair's included.
+// hand-in seat at the base sha, and a read seat's second verdict.
 func TestDone(t *testing.T) {
 	commit := func(t *testing.T, _ *fixture, tree string) {
 		os.WriteFile(filepath.Join(tree, "b.txt"), nil, 0o644)
@@ -979,29 +979,15 @@ func TestDone(t *testing.T) {
 			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
 		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", "ABSENT superseded by round 2\n"),
 			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead"},
-		{"chair's first synthesis", "chair-1.r1", "", 10, nil, ""},
-		{"chair's second synthesis while the first waits", "chair-1.r1", "", 10, doneAs("chair-1.r1", "", "one"),
-			"your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
-		{"chair's synthesis already recorded", "chair-1.r1", "", 10, recorded("chair-1.r1", "SYNTHESIS req1\n"),
-			"seat chair-1.r1 already gave its verdict for round 1, and a reader's first verdict is final"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			var tk *Task
 			var err error
-			switch tc.seat {
-			case "chair-1.r1":
-				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-				f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
-				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err == nil {
-					conclude(t, f, tk, "")
-				}
-			default:
-				os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
-				layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
-				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && tc.seat != "captain-1" {
-					_, _, err = Review(f.e, "t1", false)
-				}
+			os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
+			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
+			if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && tc.seat != "captain-1" {
+				_, _, err = Review(f.e, "t1", false)
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1368,34 +1354,23 @@ func TestCacheEnv(t *testing.T) {
 const board = `name: board
 roles:
   advisor: {harness: fake, count: 2, access: read, prompt: reviewer.md}
-council: {mode: synthesis}
+council: true
 `
 
 // TestCouncilStart: a council opens round 1 on the base sha at start and spawns only the
-// advisors; the advisors and the chair need the reader opt-in and a live pass before
-// anything is written. The chair takes no worktree key, so it runs on clone.
+// advisors; the advisors need the reader opt-in before anything is written.
 func TestCouncilStart(t *testing.T) {
-	both := map[string]string{"advisor": "off", "chair": "off"}
-	onWorktree := strings.Replace(board, "access: read,", "access: read, worktree: git-worktree,", 1)
-	worktreeOnly := "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"
 	for _, tc := range []struct {
-		name             string
-		roles            map[string]string
-		layout, verified string
-		err              string
+		name  string
+		roles map[string]string
+		err   string
 	}{
-		{"advisor without opt-in", map[string]string{"chair": "off"}, board, "", "reader role advisor would run unfenced with full credentials; opt in with munsu init --project p --fence-role advisor=off"},
-		{"chair without opt-in", map[string]string{"advisor": "off"}, board, "", "reader role chair would run unfenced with full credentials; opt in with munsu init --project p --fence-role chair=off"},
-		{"chair without a live pass", both, onWorktree, worktreeOnly, "role chair: fake has no live pass for clone at level off with args e3b0c44298fc; run munsu harness verify fake --layout board --project p"},
-		{"chair with a live pass", both, onWorktree, "", ""},
-		{"advisors and chair opted in", both, board, "", ""},
+		{"advisor without opt-in", nil, "reader role advisor would run unfenced with full credentials; opt in with munsu init --project p --fence-role advisor=off"},
+		{"advisors opted in", map[string]string{"advisor": "off"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
-			if tc.verified != "" {
-				os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(tc.verified), 0o600)
-			}
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			p := f.e.Config.Projects["p"]
 			p.FenceRoles = tc.roles
 			f.e.Config.Projects["p"] = p
@@ -1424,24 +1399,12 @@ func TestCouncilStart(t *testing.T) {
 			if s, _ := tk.seat("advisor-2.r1"); git(t, s.Tree.Path, "rev-parse", "HEAD") != base {
 				t.Fatalf("advisor tree %+v", s.Tree)
 			}
-			if _, err := os.Stat(filepath.Join(tk.dir, "roles", "chair.md")); err != nil {
-				t.Fatal(err)
-			}
-			if ly, _ := os.ReadFile(filepath.Join(tk.dir, "layout.yaml")); strings.Contains(string(ly), "chair") {
-				t.Fatalf("layout.yaml holds the chair:\n%s", ly)
-			}
-			e := f.e
-			e.Task, e.Seat = "t1", "chair-1.r1"
-			os.MkdirAll(tk.seatDir(e.Seat, "rw"), 0o700)
-			if err := Done(e, "", []byte("synthesis")); err != nil {
-				t.Fatalf("chair done without a verdict: %v", err)
-			}
 		})
 	}
 }
 
 // TestCouncilResume: resume opens a council's round once, after a crash before its line,
-// and respawns only a chair that has not concluded.
+// and respawns no reader of its ended round.
 func TestCouncilResume(t *testing.T) {
 	advisors := []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}
 	for _, tc := range []struct {
@@ -1457,17 +1420,14 @@ func TestCouncilResume(t *testing.T) {
 			}
 		}, advisors, "", []string{"advisor-1.r1", "advisor-2.r1"}},
 		{"open round", func(*fixture, *Task) {}, nil, "", []string{"advisor-1.r1", "advisor-2.r1"}},
-		{"chair dead before concluding", func(f *fixture, tk *Task) {
-			conclude(t, f, tk, "")
-		}, []string{"t1/chair-1.r1"}, "PASS", []string{"chair-1.r1"}},
-		{"after conclusion", func(f *fixture, tk *Task) {
-			conclude(t, f, tk, "SYNTHESIS x\n")
-		}, nil, "PASS", []string{"chair-1.r1"}},
+		{"after the tally", func(f *fixture, tk *Task) {
+			conclude(t, f, tk)
+		}, nil, "PASS", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off"}}
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				t.Fatal(err)
@@ -1491,19 +1451,11 @@ func TestCouncilResume(t *testing.T) {
 	}
 }
 
-// conclude ends the advisors' round, spawns the chair, writes its verdict if any, and
-// leaves every seat dead.
-func conclude(t *testing.T, f *fixture, tk *Task, verdict string) {
+// conclude ends the advisors' round and leaves every seat dead.
+func conclude(t *testing.T, f *fixture, tk *Task) {
 	t.Helper()
 	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
 	os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "1 %s PASS\n", tk.BaseSha), 0o600)
-	tk, _ = Load(f.e, tk.ID)
-	if err := tk.OpenChair(f.e); err != nil {
-		t.Fatal(err)
-	}
-	if verdict != "" {
-		os.WriteFile(tk.seatDir("chair-1.r1", "verdict"), []byte(verdict), 0o600)
-	}
 	for tag := range f.host.state {
 		f.host.state[tag] = pane.Dead
 	}

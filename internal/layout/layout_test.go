@@ -32,9 +32,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"role name regex ok", roles(w, "rev: {harness: a, count: 1, access: read}\n"), ""},
 		{"role name too long", roles(w, "abcdefghijklmnopq: {harness: a, count: 1, access: read}\n"), `role "abcdefghijklmnopq": name must match`},
 		{"role name 16 ok", roles(w, "abcdefghijklmnop: {harness: a, count: 1, access: read}\n"), ""},
-		{"reserved name", roles(w, "chair: {harness: a, count: 1, access: read}\n"), `role "chair": name is reserved`},
-		{"reserved name ok", roles(w, "chairs: {harness: a, count: 1, access: read}\n"), ""},
 		{"reserved lead", roles(w, "lead: {harness: a, count: 1, access: read}\n"), `role "lead": name is reserved`},
+		{"reserved name ok", roles(w, "leads: {harness: a, count: 1, access: read}\n"), ""},
 		{"reserved munsu", roles(w, "munsu: {harness: a, count: 1, access: read}\n"), `role "munsu": name is reserved`},
 		{"unknown access", roles(w, rd, "n: {harness: a, count: 1, access: rw}\n"), `role n: access must be write, read or none, not "rw"`},
 		{"empty access", roles(w, rd, "n: {harness: a, count: 1}\n"), `role n: access must be write, read or none, not ""`},
@@ -50,9 +49,8 @@ func TestValidateRefusals(t *testing.T) {
 		{"can_spawn a reader", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [r]}\n", "x: {harness: a, count: 1, access: write}\n", rd), "role w: can_spawn names r, a read or hand-in role"},
 		{"can_spawn the hand-in role", roles(w, "x: {harness: a, count: 1, access: write, can_spawn: [w]}\n", rd), "role x: can_spawn names w, a read or hand-in role"},
 		{"can_spawn a worker role", roles("w: {harness: a, count: 1, access: write, hand_in: true, can_spawn: [x]}\n", "x: {harness: a, count: 1, access: write}\n", rd), ""},
-		{"unknown council mode", roles(rd) + "council: {mode: debate}\n", `council mode must be vote or synthesis, not "debate"`},
-		{"empty council mode", roles(rd) + "council: {}\n", `council mode must be vote or synthesis, not ""`},
-		{"council mode synthesis", roles(rd) + "council: {mode: synthesis}\n", ""},
+		{"council mode", roles(rd) + "council: {mode: vote}\n", "cannot unmarshal !!map into bool"},
+		{"council true", roles(rd) + "council: true\n", ""},
 		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth must not be negative"},
 		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth must not be negative"},
 		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
@@ -82,12 +80,10 @@ func TestValidateRefusals(t *testing.T) {
 		{"no cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), ""},
 		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats do not fit in max_seats 1"},
 		{"max_seats fits", roles(w, rd) + "limits: {max_seats: 2}\n", ""},
-		{"chair overflows max_seats", roles("r: {harness: a, count: 2, access: read}\n") + "council: {mode: synthesis}\nlimits: {max_seats: 2}\n", "3 seats do not fit in max_seats 2"},
-		{"vote needs no chair seat", roles("r: {harness: a, count: 2, access: read}\n") + "council: {mode: vote}\nlimits: {max_seats: 2}\n", ""},
 		{"unverified harness", roles(w, "r: {harness: [a, unverified], count: 1, access: read}\n"), "role r: harness unverified has no live pass; run munsu harness verify unverified"},
 		{"verified harness", roles(w, "r: {harness: [a, b], count: 1, access: read}\n"), ""},
-		{"council with a writer", roles(w, rd) + "council: {mode: vote}\n", "council needs a layout with no write role"},
-		{"council without a writer", roles(rd) + "council: {mode: vote}\n", ""},
+		{"council with a writer", roles(w, rd) + "council: true\n", "council needs a layout with no write role"},
+		{"council without a writer", roles(rd) + "council: true\n", ""},
 		{"standing with a writer", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", w, rd), "role w: a standing layout uses only access none"},
 		{"standing with a reader", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n", rd), "role r: a standing layout uses only access none"},
 		{"standing with none only", "standing: true\n" + roles("n: {harness: a, count: 1, access: none}\n"), ""},
@@ -380,9 +376,9 @@ func TestSeats(t *testing.T) {
 
 func TestCouncilBuiltins(t *testing.T) {
 	for _, c := range []struct {
-		name, mode, chair string
-		readers, slots    int
-	}{{"council", "synthesis", "chair-1.r1", 3, 4}, {"scout", "vote", "", 1, 1}, {"advisor", "vote", "", 1, 1}} {
+		name    string
+		readers int
+	}{{"council", 3}, {"scout", 1}, {"advisor", 1}} {
 		l, err := Load(c.name, t.TempDir())
 		if err != nil {
 			t.Fatal(err)
@@ -390,29 +386,13 @@ func TestCouncilBuiltins(t *testing.T) {
 		if err := l.Validate(facts{}); err != nil {
 			t.Fatalf("%s: %v", c.name, err)
 		}
-		n := 0
-		for _, r := range l.Roles {
-			n += r.Count
-		}
-		if l.Council == nil || l.Council.Mode != c.mode || n != c.readers || len(l.Seats()) != 0 {
-			t.Errorf("%s: council %+v, %d readers, seats %v", c.name, l.Council, n, l.Seats())
-		}
-		before := l.Slots()
-		l.Apply(&store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"advisor": {Harness: store.Names{"pi", "claude"}}}}}, "")
-		l.AddChair()
-		if before != c.slots || l.Slots() != c.slots {
-			t.Errorf("%s: slots %d before AddChair and %d after, want %d: the chair counts once", c.name, before, l.Slots(), c.slots)
-		}
-		if got := l.ChairSeat(); got != c.chair {
-			t.Errorf("%s: chair seat %q, want %q", c.name, got, c.chair)
+		if !l.Council || l.Slots() != c.readers || l.Limits.MaxSeats != c.readers || len(l.Seats()) != 0 {
+			t.Errorf("%s: council %v, %d slots, max_seats %d, seats %v", c.name, l.Council, l.Slots(), l.Limits.MaxSeats, l.Seats())
 		}
 		for name, r := range l.Roles {
 			if p, err := Prompt(r.Prompt, t.TempDir()); err != nil || len(p) == 0 {
 				t.Errorf("%s: role %s prompt %s: %v", c.name, name, r.Prompt, err)
 			}
-		}
-		if role, err := l.SeatRole(c.chair); c.chair != "" && (err != nil || role != Chair || l.Roles[Chair].Harness[0] != "pi" || l.Roles[Chair].Access != "read") {
-			t.Errorf("%s: chair role %q %+v: %v", c.name, role, l.Roles[Chair], err)
 		}
 	}
 }

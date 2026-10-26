@@ -233,7 +233,7 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 func TestFrozenLayoutRoundTrip(t *testing.T) {
 	const full = `name: full
 standing: true
-council: {mode: synthesis}
+council: true
 roles:
   soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
     worktree: clone, fence: "off", project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}

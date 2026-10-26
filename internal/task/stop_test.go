@@ -633,12 +633,12 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
 			Stop(f.e, "t1", StopOpts{Discard: true})
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off"}}
 			c, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				f.t.Fatal(err)
 			}
-			conclude(f.t, f, c, "")
+			conclude(f.t, f, c)
 			*tk = *c
 		}, "reader advisor-1.r1 belongs to an ended round; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {

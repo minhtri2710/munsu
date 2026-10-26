@@ -13,7 +13,7 @@ import (
 // same state rules Restart applies; a restartable seat is the nearest valid row.
 func TestDeadStep(t *testing.T) {
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
-	council := map[string]string{"advisor": "off", "chair": "off"}
+	council := map[string]string{"advisor": "off"}
 	reviewed := func(f *fixture, tk *Task) { Review(f.e, "t1", false) }
 	verdict := func(seat, text string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
