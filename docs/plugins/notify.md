@@ -26,10 +26,9 @@ At least one of `desktop` and `ntfy` is set. An optional ntfy access token lives
 (§9). The text holds seat screens and repo content, so no notice text leaves the machine: the
 plugin never reads `seat_text`, and both channels carry only the title
 `<project> · <task>/<seat>`, or `<project> · <task>` for a notice with no seat, and the body
-`notice <key>; run munsu inbox` (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+`notice <key>; run munsu inbox` (W-58).
 
-**Sound.** Only a notice the Human alone can clear makes a sound (words: §12, "nếu cái gì tốt
-thì cứ thêm"):
+**Sound.** Only a notice the Human alone can clear makes a sound (W-54):
 - `attention`: a seat shows an attention code, which the Human answers at the seat (§7);
 - `held`: the mail cap holds a seat's messages until the Human runs `munsu release` (§6).
 
@@ -49,27 +48,16 @@ is needed.*
   replayed. Errors never carry the topic URL, which is the secret on a public server.
 
 **`doctor`** checks only what it can locally: it runs no desktop tool and sends no request.
-It refuses when (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"):
+It refuses when (R-67):
 - neither `desktop` nor `ntfy` is set;
 - the desktop tool is not found at `/usr/bin/osascript` or on the filtered `PATH`;
 - `ntfy` is not an http or https URL;
 - a token is set and `ntfy` is not https;
 - the token file is readable or writable by group or others;
-- the token file is a symbolic link or not a regular file (words: §12, "Duyệt cả lô
-  (Recommended)");
-- the token file is over 4096 bytes (words: §12, "Giới hạn 4 KiB (Recommended)").
+- the token file is a symbolic link or not a regular file (R-68);
+- the token file is over 4096 bytes (R-69).
 
 Each of these also fails a `notice`, before anything is sent.
 
 Accepted exposure: a public ntfy server's topic, and so each task id, notice kind and key, is
 readable by anyone who knows the topic's name.
-
-**Words records.**
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  the `notify` plugin, its channels, and its `doctor` and `notice` refusals.
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
-  the title with project and seat, the sound only for `attention` and `held`, and `mute`.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả lô (Recommended)"`:
-  the refusal of a token file that is a symbolic link or not a regular file.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Giới hạn 4 KiB (Recommended)"`:
-  the refusal of a token file over 4096 bytes.

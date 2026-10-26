@@ -31,7 +31,7 @@ never looser than the hand-in role unless its explicit per-role opt-in applies; 
 wins over that.
 
 **linux** has no fence plugin, so the core's opt-in rule applies (core §2). Writers need the
-project's `fence: off`, and readers need the per-role opt-in (W2). `init` and `doctor` print
+project's `fence: off`, and readers need the per-role opt-in (R-2). `init` and `doctor` print
 the line, as they do on darwin when this plugin is disabled.
 
 **Invariants:**
@@ -45,7 +45,7 @@ the line, as they do on darwin when this plugin is disabled.
    - unlinking or renaming the tree, its ancestors, or the ancestors of the primary, the
      common dir and the home;
    - reflog writes other than appends;
-   - (W3) unlinking pack files or loose objects, and any write to `objects/info/`.
+   - (W-6) unlinking pack files or loose objects, and any write to `objects/info/`.
 3. **Credentials.** Reads are denied for:
    - `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure` and `~/.docker`;
    - `~/.password-store`, `~/.config/gcloud`, `~/.netrc` and `~/.git-credentials`;
@@ -96,7 +96,7 @@ The probe fails closed only on what munsu controls: a readable `$GH_CONFIG_DIR` 
 this spec). Keychain storage never fails it:
 the `gh auth token` keychain probe was dropped under the keychain words ("này chỉ là workflow
 sao lại liên quan keychain?"). Every step fits inside the core's 60s `seat_probe` cap.
-`git credential fill` must return nothing (words: §12, "Không bao giờ (Recommended)"). It
+`git credential fill` must return nothing (R-70). It
 runs through the seat's gitconfig, so it does not exercise a direct
 `git credential-osxkeychain get`, which stays an accepted exposure (Push and merge, below). A commit, a merge,
 an index write and `gc --auto` must succeed.
@@ -146,7 +146,7 @@ acceptance; CI runs the fence probes on macos.
   no MUNSU_SEAT merge refusal. Premise: the fence's gh deny, and no gh token in the keychain.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 2/3: D, F)`: the gh credential
   read deny. Its keychain refusal was removed by the keychain words above.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: G, H, I)`: W3, pack,
+- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: G, H, I)`: pack,
   loose-object and `objects/info` denies.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: J, K, L)`: S1, socket
   unlink and tmux-dir denies.
