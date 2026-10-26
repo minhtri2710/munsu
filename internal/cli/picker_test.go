@@ -132,7 +132,7 @@ func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) f
 }
 
 // TestAttachTerminal: a host whose attach hands the terminal over refuses an alive or unreadable
-// seat, and a live lead pane, when stdin or stdout is no terminal, naming ls and send; a host
+// seat, and a live lead pane, when stdin is no terminal, naming ls and send; a host
 // whose attach does not still attaches, a dead seat, with its pane kept or gone, keeps its own
 // step, and a gone lead pane says so.
 func TestAttachTerminal(t *testing.T) {

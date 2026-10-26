@@ -42,10 +42,10 @@ var builtins = map[string]struct {
 // self is the munsu binary, which runs a built-in as munsu plugin-run <name>.
 var self = os.Executable
 
-// coreCommands are the §10 commands plus cobra's own.
-var coreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "review", "restart",
-	"stop", "ls", "dashboard", "attach", "watch", "layout", "harness", "plugin", "doctor", "exec-seat",
-	"plugin-run", "help", "completion"}
+// CoreCommands are munsu's top-level commands, cobra's help and completion included.
+var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "status", "review", "restart",
+	"stop", "ls", "dashboard", "attach", "watch", "layout", "harness", "plugin", "doctor", "check", "gc",
+	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion"}
 
 // failClosed hooks refuse the call on a failure; done retries, the rest fail open.
 var failClosed = []string{"start", "spawn_wrap", "seat_probe", "worktree"}
@@ -306,7 +306,7 @@ func (p *Host) Enable(name, project string) error {
 		return broken{fmt.Errorf("isolation plugin %s does not implement seat_probe", name)}
 	}
 	for _, c := range m.Commands {
-		if slices.Contains(coreCommands, c) {
+		if slices.Contains(CoreCommands, c) {
 			return broken{fmt.Errorf("plugin %s command %q collides with a core command", name, c)}
 		}
 	}

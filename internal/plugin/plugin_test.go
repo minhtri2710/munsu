@@ -129,6 +129,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "known project allowed", plugin: "a", project: "p"},
 		{name: "core command collision refused", broken: true, plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
 		{name: "dashboard command collision refused", broken: true, plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
+		{name: "status command collision refused", broken: true, plugin: "a", manifest: "commands: [status]", refuse: `command "status" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x; disable it first with munsu plugin disable x --project q, or rename the command in a's plugin.yaml`, step: true,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
@@ -605,31 +606,49 @@ func TestTimeoutCap(t *testing.T) {
 }
 
 func TestErrorRules(t *testing.T) {
+	const ok = `{"ok":true}`
 	for _, tc := range []struct {
 		hook, out, exit string
 		refuse, retry   bool
 	}{
 		{"start", "", "1", true, false},
+		{"spawn_wrap", "", "1", true, false},
 		{"seat_probe", "", "1", true, false},
+		{"worktree", "", "1", true, false},
+		{"seat_probe", "", "hang", true, false},
+		{"start", ok, "0", false, false},
+		{"spawn_wrap", ok, "0", false, false},
+		{"seat_probe", ok, "0", false, false},
+		{"worktree", ok, "0", false, false},
 		{"done", "", "1", false, true},
 		{"done", "{", "0", true, false},
 		{"tick", "", "1", false, false},
+		{"tick", "", "hang", false, false},
 		{"stop", "", "1", false, false},
 		{"stop", "{", "0", false, false},
 		{"doctor", "", "1", false, false},
 	} {
 		t.Run(tc.hook+"/"+tc.exit, func(t *testing.T) {
 			e := newEnv(t)
-			e.install("a", "hooks: [start, seat_probe, done, tick, stop, doctor]")
+			lines := []string{"hooks: [start, spawn_wrap, seat_probe, worktree, done, tick, stop, doctor]"}
+			if tc.exit == "hang" {
+				lines = append(lines, "timeouts: {"+tc.hook+": 1s}")
+			}
+			e.install("a", lines...)
 			e.enable("a", "")
 			e.out("a", tc.out)
 			os.WriteFile(e.file("a", "run.exit"), []byte(tc.exit), 0o600)
+			if tc.exit == "hang" {
+				os.WriteFile(e.file("a", "run.hang"), nil, 0o600)
+			}
 			rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
 			r := rs[0]
-			if r.Failed == nil || r.OK || (r.Refuse != "") != tc.refuse || r.Retry != tc.retry {
+			failed := tc.out != ok || tc.exit != "0"
+			if (r.Failed != nil) != failed || r.OK == failed || (r.Refuse != "") != tc.refuse || r.Retry != tc.retry ||
+				strings.Contains(fmt.Sprint(r.Failed), "timed out") != (tc.exit == "hang") {
 				t.Fatalf("result %+v", r)
 			}
-			if q := e.c.Plugins.Pins["a"].Quarantine; (q != "") != (tc.exit == "0") {
+			if q := e.c.Plugins.Pins["a"].Quarantine; (q != "") != (failed && tc.exit == "0") {
 				t.Fatalf("quarantine %q", q)
 			}
 		})
