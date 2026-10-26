@@ -2066,10 +2066,11 @@ Core:
   council's, `studies/council-design-2026-10-26.md` D1 option (b), 3/3: a reader that exits
   without a verdict is not absent. The lead gets the `exit` notice and may `restart` it. A
   reader is absent only on BLOCKED, on `attention_required`, when its round passes
-  `review_timeout` with no verdict, or when a newer round supersedes it. This delivery added
-  two readings that follow from the round passing `review_timeout` in any pane state, neither
-  written by the council nor the Human's words: a pane that is alive, dead, unreadable or never
-  started makes no difference, and a council's chair follows the same rule (§3 Review round, §6).
+  `review_timeout` with no verdict (alive, dead or never started, as the council wrote), or when
+  a newer round supersedes it. This delivery added two readings that follow from the round
+  passing `review_timeout` in any pane state, neither written by the council nor the Human's
+  words: a pane the host cannot read makes no difference either, and a council's chair follows
+  the same rule (§3 Review round, §6).
 
 Plugin-owned records live in `plugins/fence-darwin.md`.
 
