@@ -2086,9 +2086,10 @@ func TestBusyHold(t *testing.T) {
 	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/soldier-1"}, nil)
 }
 
-// TestPanes: attention sets seat.yaml and tells the lead; a reader at attention, past
-// review_timeout, or exited without a verdict is absent; munsu never restarts a seat on its
-// own; a quiet, non-idle seat gets silent once.
+// TestPanes: attention sets seat.yaml and tells the lead; a reader at attention or past
+// review_timeout is absent, and one that exited without a verdict gets the lead an exit notice
+// and stays a reader of its round; munsu never restarts a seat on its own; a quiet, non-idle
+// seat gets silent once.
 func TestPanes(t *testing.T) {
 	t.Run("attention", func(t *testing.T) {
 		f := newFixture(t)
@@ -2129,12 +2130,17 @@ func TestPanes(t *testing.T) {
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.w.panes()
-		if v := f.read("t1", "seats", "reviewer-2.r1", "verdict"); v != "" {
-			t.Fatalf("timed out early: %q", v)
+		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
+			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
+		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1"}, nil)
+		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+			t.Fatalf("restart of a reader that exited: %v", err)
+		}
+		f.host.state["t1/reviewer-1.r1"] = pane.Dead
 		f.clock = f.clock.Add(time.Minute)
 		f.w.panes()
-		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exited without a verdict\n" || b != "ABSENT review_timeout\n" {
+		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT review_timeout\n" || b != "ABSENT review_timeout\n" {
 			t.Fatalf("verdicts %q %q", a, b)
 		}
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), "stalled_t1_1") {
@@ -3057,7 +3063,13 @@ func TestCouncilSynthesis(t *testing.T) {
 				f.host.state["t1/chair-1.r1"] = pane.Dead
 				f.clock = f.clock.Add(10 * time.Second)
 				f.w.files()
-				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1", absent}
+				if !slices.Contains(f.inbox("t1", "lead"), "exit_t1_chair-1.r1_1") || f.read("t1", "seats", "chair-1.r1", "verdict") != "" || slices.Contains(f.inbox("t1", "lead"), "council_t1_1") {
+					t.Fatalf("a chair that exited: lead %v", f.inbox("t1", "lead"))
+				}
+				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				f.clock = f.clock.Add(46 * time.Minute)
+				f.w.panes()
+				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1", absent}
 			} else if end == "timeout" {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)

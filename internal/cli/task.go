@@ -105,11 +105,8 @@ func (a *app) startCmd() *cobra.Command {
 				t, err = task.Start(a.e, o)
 				return err
 			})
-			var dead []string
 			if t != nil && !o.DryRun {
-				var werr error
-				dead, werr = a.ensureLead()
-				err = cmp.Or(err, werr)
+				err = cmp.Or(err, a.ensureLead())
 			}
 			if err != nil {
 				return err
@@ -129,11 +126,6 @@ func (a *app) startCmd() *cobra.Command {
 			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
-			}
-			declined := len(dead) > 0
-			if declined {
-				next = "restart the dead readers first: " + strings.Join(dead, "; ")
-				nextLine = func(w io.Writer) { fmt.Fprintln(w, ui.Dim(next)) }
 			}
 			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
 				switch {
@@ -156,9 +148,6 @@ func (a *app) startCmd() *cobra.Command {
 				return nil
 			}
 			notice, _, _, ok := t.CouncilNotice(a.e)
-			if declined {
-				timeout = 0
-			}
 			if a.tty {
 				a.emit(res, line)
 			}
@@ -192,9 +181,6 @@ func (a *app) startCmd() *cobra.Command {
 				}
 			})
 			if timedOut {
-				if declined {
-					return exitError{fmt.Errorf("no message yet; %s", next), exitTimeout}
-				}
 				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", dur(timeout), t.ID), exitTimeout}
 			}
 			return err
@@ -250,28 +236,12 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// startWatcher starts the watcher for a lead command; seats never start it (§6).
-func (a *app) startWatcher() error {
+// ensureLead starts the watcher after a lead command succeeded; seats never start it (§6).
+func (a *app) ensureLead() error {
 	if a.e.Seat != "" {
 		return nil
 	}
 	return a.ensure(a.e)
-}
-
-// ensureLead is startWatcher after a lead command succeeded, except that while no watcher runs
-// and a reader of an open round reads dead it starts none and says what to restart first: a
-// starting watcher marks that reader absent for good (§5 Recovery). It asks the host only when no watcher runs.
-// steps are the restart steps of the dead readers when it started none for that reason.
-func (a *app) ensureLead() (steps []string, err error) {
-	if a.e.Seat == "" && task.Watcher(a.e.Home) == pane.Dead {
-		ts, _ := task.List(a.e)
-		if steps := task.DeadReaderSteps(a.e, ts); len(steps) > 0 {
-			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead readers first: " +
-				strings.Join(steps, "; ") + ". The watcher starts with the last restart, or with munsu inbox --wait")
-			return steps, nil
-		}
-	}
-	return nil, a.startWatcher()
 }
 
 // request writes a seat request for the watcher to validate and act on (§4 Seat requests).
@@ -309,8 +279,7 @@ func (a *app) spawnCmd() *cobra.Command {
 				return err
 			})
 			if seat != "" {
-				_, werr := a.ensureLead()
-				err = cmp.Or(err, werr)
+				err = cmp.Or(err, a.ensureLead())
 			}
 			if err != nil {
 				return err
@@ -365,7 +334,7 @@ func (a *app) sendCmd() *cobra.Command {
 			}
 			why, err := task.Send(a.e, as[0], body, dry)
 			if err == nil && !dry {
-				_, err = a.ensureLead()
+				err = a.ensureLead()
 			}
 			if err != nil {
 				return err
@@ -408,7 +377,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.startWatcher)
+				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
 				}
@@ -515,8 +484,7 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			})
 			if n > 0 {
-				_, werr := a.ensureLead()
-				err = cmp.Or(err, werr)
+				err = cmp.Or(err, a.ensureLead())
 			}
 			if err != nil && n == 0 {
 				return err
@@ -552,7 +520,7 @@ func (a *app) restartCmd() *cobra.Command {
 				return err
 			}
 			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn) }); err == nil {
-				_, err = a.ensureLead()
+				err = a.ensureLead()
 			}
 			if err != nil {
 				return err

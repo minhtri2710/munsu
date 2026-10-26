@@ -103,12 +103,8 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	switch {
 	case err == nil:
 		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
-		// The watcher marks a reader that exited absent, which restart then refuses.
 		if name, r, _ := t.role(seat); r.Access == "read" && name != layout.Chair {
-			if _, err := t.ident(seat); errors.Is(err, fs.ErrNotExist) {
-				return fmt.Sprintf("%s; it never started, so its round waits for review_timeout, or %s", step, t.roundStep()), true
-			}
-			step += " before the watcher records its exit; after that the reader is absent for good: " + t.roundStep()
+			step += ", or " + t.roundStep()
 		}
 		return step, true
 	case errors.As(err, &r):

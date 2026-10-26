@@ -124,8 +124,7 @@ func TestLsDeadStep(t *testing.T) {
 	}{
 		{"a dead writer", "soldier-1", "soldier", passed, false, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "ended", "", "open a new round with munsu review t1", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "dead", "revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1", "", true},
-		{"a reader of the open round that never wrote an ident", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, false, "dead", "revive it with munsu restart t1/reviewer-1.r1; it never started, so its round waits for review_timeout, or open a new round with munsu review t1", "", true},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "unknown", "", "", false},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "unknown", "", "", false},
 	} {
@@ -441,17 +440,6 @@ func TestLsWatcher(t *testing.T) {
 		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
-		{name: "stopped, a reader of an open round of another task exited", state: "stopped", step: "restart the dead readers first (a starting watcher marks a dead reader of an open round absent), then munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
-			r.deadReader(t)
-		}},
-		{name: "stopped, a reader exited and its exit notice is in the lead inbox", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
-			r.deadReader(t)
-			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_reviewer-1.r1_0"), []byte{})
-		}},
-		{name: "stopped, a writer exited", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
-			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-			r.host.alive["fix.login/soldier-1"] = pane.Dead
-		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
@@ -498,8 +486,7 @@ func TestLsWatcher(t *testing.T) {
 				}
 				out := r.out.String()
 				if tty {
-					flat := strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ")
-					if has := strings.Contains(flat, "no watcher runs"); has != (tc.step != "") || strings.Contains(flat, tc.step) != has && tc.step != "" {
+					if has := strings.Contains(out, "no watcher runs"); has != (tc.step != "") || strings.Contains(out, tc.step) != has && tc.step != "" {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {

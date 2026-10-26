@@ -120,7 +120,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
 	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, len(task.DeadReaderSteps(a.e, ts)) > 0)
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
 	}
 	return s, nil
 }
@@ -223,7 +223,6 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if sv.State == "dead" || sv.State == "retired" {
 			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
 		}
-
 		v.Seats = append(v.Seats, sv)
 	}
 	// The host cannot tell a lost pane server from seats that all exited, so every seat asked
