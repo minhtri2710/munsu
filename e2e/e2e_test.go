@@ -1,4 +1,4 @@
-// Package e2e drives the built munsu binary on a real pane host (§10 Tests): a fake harness,
+// Package e2e drives the built munsu binary on a real pane host: a fake harness,
 // a scratch repo with a local bare remote, and a private pane server for each test.
 package e2e
 

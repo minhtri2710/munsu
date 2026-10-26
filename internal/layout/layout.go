@@ -340,7 +340,7 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 }
 
 // Apply fills each role's harness, model and effort that the layout leaves out from the
-// project's roles in c, then the defaults' roles (§4 Resolution).
+// project's roles in c, then the defaults' roles (§4 Config roles).
 func (l *Layout) Apply(c *store.Config, project string) {
 	for name, r := range l.Roles {
 		for _, o := range []struct {

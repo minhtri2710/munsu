@@ -1,10 +1,10 @@
-# munsu plugin `fence-darwin`, from spec revision 7.2, 2026-10-19
+# munsu plugin `fence-darwin`
 
 All first-party plugins ship inside the munsu binary, run as `munsu plugin-run <name>`, and
 speak the plugin protocol of the core spec (`../spec.md` §9). They are built after the
 core runs.
 
-## 12. Plugin `fence-darwin`
+## Plugin `fence-darwin`
 
 It is enabled by default on macOS, declares `isolation: true`, and uses the `start`,
 `spawn_wrap`, `seat_probe` and `doctor` hooks. `spawn_wrap` returns the prefix
@@ -37,8 +37,7 @@ the line, as they do on darwin when this plugin is disabled.
 **Invariants:**
 1. **Write roots.** Seats write only the context's write roots (R-84). Everything else is read-only,
    including `~/.munsu` and its plugins. The deny-read set is unreadable (R-82, R-83).
-2. **Git dirs.** The profile ports the legacy denies (`profile.go:139-200`, `511-545`) for
-   every tree's git dir (R-85):
+2. **Git dirs.** The profile denies, for every tree's git dir (R-85):
    - `config`, `hooks/`, `info/` and `packed-refs`;
    - every ref except the seat's own branch;
    - linked-worktree admin files;
@@ -54,7 +53,7 @@ the line, as they do on darwin when this plugin is disabled.
    - `~/.munsu/secrets/` (R-73).
 
    Unix-socket connects are denied except DNS and the seat's own TMPDIR (R-87).
-4. **S1, sockets.** Ported from legacy G1149 and widened (R-78).
+4. **S1, sockets** (R-78).
    ```
    (deny file-write-unlink (vnode-type SOCKET))
    (allow file-write-unlink (vnode-type SOCKET) (subpath "<seat TMPDIR>"))
@@ -67,7 +66,8 @@ the line, as they do on darwin when this plugin is disabled.
    (deny signal)
    (allow signal (target same-sandbox))   ; probed: (target others) and (target pgrp) do NOT block outside processes
    ```
-6. **S3, LaunchServices and AppleEvents** (J's rule first, K's prefix layer second; R-80).
+6. **S3, LaunchServices and AppleEvents** (the `lsopen` and `appleevent-send` denies first,
+   the mach-lookup prefix layer second; R-80).
    ```
    (deny lsopen)
    (deny appleevent-send)
@@ -116,13 +116,11 @@ this plugin at `strict` or `standard` holding invariants 1-6, on the core's isol
 rules, on the gh credential deny, and on the keychain premise above, which holds only for
 setups where gh keeps its token in `hosts.yml`.
 
-**Moved from the core threat model (rev 8):**
-
 **Push and merge.** Seats cannot push or merge only while `fence-darwin` is enabled and the
 Human's gh and git github.com credentials are not in the login keychain. The keychain is
 reachable by Human ruling, and gh's default `gh auth login` stores its token there, as does
-git's `osxkeychain` helper. On this machine the gh token is in `~/.config/gh/hosts.yml`
-today, which the fence denies. One default `gh auth login` would void the property. munsu
+git's `osxkeychain` helper. The property holds only while gh keeps its token in
+`~/.config/gh/hosts.yml`, which the fence denies; one default `gh auth login` voids it. munsu
 never reads the keychain; when `gh auth status` shows the token stored there, `doctor` and
 `ls` report "push/merge protection void: gh token in keychain" as information, not a refusal.
 

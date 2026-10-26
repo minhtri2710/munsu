@@ -1,10 +1,10 @@
-# munsu plugin `treehouse`, from spec revision 7.2, 2026-10-19
+# munsu plugin `treehouse`
 
 All first-party plugins ship inside the munsu binary, run as `munsu plugin-run <name>`, and
 speak the plugin protocol of the core spec (`../spec.md` §9). They are built after the
 core runs.
 
-## 13. Plugin `treehouse`
+## Plugin `treehouse`
 
 It provides the `treehouse` worktree provider through the `worktree` hook.
 - **Acquire:** `treehouse get --lease --lease-holder munsu:<id>/<seat>` with `--root
@@ -19,4 +19,3 @@ It provides the `treehouse` worktree provider through the `worktree` hook.
 
 A slot an unfenced holder tampered with is not checked; the home-taint rule (core §2) covers it.
 `harness verify` checks that a returned slot comes back clean.
-*Borrowed from firstmate `docs/configuration.md`.*

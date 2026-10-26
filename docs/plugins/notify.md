@@ -1,4 +1,4 @@
-# munsu plugin `notify`, 2026-10-22
+# munsu plugin `notify`
 
 All first-party plugins ship inside the munsu binary, run as `munsu plugin-run <name>`, and
 speak the plugin protocol of the core spec (`../spec.md` §9).
@@ -16,8 +16,6 @@ carries no pin.
 - `ntfy: <topic URL>`, http or https;
 - `mute: true`, optional: every `notice` sends nothing and succeeds, until the Human removes
   it. The channels are still checked, and `doctor` says the plugin is muted.
-  *Borrowed from herdr-projects `src/notify.rs:1-3` (`origin/legacy`), where `mute` silences all
-  but munsu's own errors; this plugin sends no errors, so it silences everything.*
 
 At least one of `desktop` and `ntfy` is set. An optional ntfy access token lives in
 `~/.munsu/secrets/notify/ntfy-token`, mode 0600, and is sent as `Authorization: Bearer`.
@@ -34,8 +32,6 @@ plugin never reads `seat_text`, and both channels carry only the title
 
 `exit`, `silent`, `decide`, `stalled`, `council` and `undelivered` are the lead's to act on
 and stay silent.
-*Borrowed from herdr-projects `src/notify.rs:7-15` (`origin/legacy`): a sound only when the user
-is needed.*
 - **Desktop:** on darwin `/usr/bin/osascript` runs a constant `on run argv` script that reads
   both as argv items, with `sound name "Glass"` for a sound; on linux,
   `notify-send <hint> -- <title> <body>` from the filtered `PATH`, where the hint is the
