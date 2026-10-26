@@ -216,6 +216,16 @@ func (f *fixture) start(id, layout string) *task.Task {
 	return tk
 }
 
+// stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
+func (f *fixture) stopped(id string) {
+	f.t.Helper()
+	done := f.e.Home.Path("tasks", ".done", id+".1700000000")
+	os.MkdirAll(filepath.Dir(done), 0o700)
+	if err := os.Rename(f.path(id), done); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 func (f *fixture) seatEnv(id, seat string) task.Env {
 	e := f.e
 	e.Task, e.Seat = id, seat
@@ -1694,7 +1704,7 @@ func TestSidebar(t *testing.T) {
 			edit(func(st *task.Seat) { st.Gen++ })
 		}, []string{"t1/soldier-1 writing tests|40%"}, 2, "fake\n"},
 		{"attention counts again", func() { edit(func(st *task.Seat) { st.Attention = "trust_gate" }) }, []string{"t1/soldier-1 needs you: trust_gate|40%", "needs 1 need you"}, 2, "fake\n"},
-		{"the last task ends, the count clears", func() { os.RemoveAll(f.path("t1")) }, []string{"needs "}, 2, ""},
+		{"the last task ends, the count clears", func() { f.stopped("t1") }, []string{"needs "}, 2, ""},
 		{"a cleared count is not sent again", func() {}, nil, 2, ""},
 	} {
 		f.host.reports = nil
@@ -2814,7 +2824,7 @@ func TestRunIdleClears(t *testing.T) {
 	st := f.seat("t1", "soldier-1")
 	st.Attention = "trust_gate"
 	store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
-	f.host.onNeeds = func() { os.RemoveAll(f.path("t1")) }
+	f.host.onNeeds = func() { f.stopped("t1") }
 	passes := 0
 	sleep = func(time.Duration) {
 		if passes++; passes > 3 {
@@ -3315,7 +3325,7 @@ func TestRunRecoversFirst(t *testing.T) {
 		case 1:
 			os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
 		case 2:
-			os.RemoveAll(f.path("t2"))
+			f.stopped("t2")
 		case 5:
 			t.Fatal("the watcher never exited")
 		}

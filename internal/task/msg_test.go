@@ -262,7 +262,7 @@ func TestWaitInbox(t *testing.T) {
 		{"only an acked one", "", "t1", false, 1, 0, false, false, 0, "", true},
 		{"all prints history with the new one", "", "t1", true, 1, 0, true, false, 2, "", false},
 		{"nothing arrives", "", "t1", false, 0, 0, false, false, 0, "", true},
-		{"task stopped", "", "t1", false, 0, 0, false, true, 0, "stopped waiting: no task t1", false},
+		{"task stopped", "", "t1", false, 0, 0, false, true, 0, "stopped waiting: task t1 stopped; its lead mail is in ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -290,7 +290,9 @@ func TestWaitInbox(t *testing.T) {
 				time.AfterFunc(30*time.Millisecond, func() { put("m9") })
 			}
 			if tc.stop {
-				time.AfterFunc(30*time.Millisecond, func() { os.RemoveAll(tk.dir) })
+				done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+				os.MkdirAll(filepath.Dir(done), 0o700)
+				time.AfterFunc(30*time.Millisecond, func() { os.Rename(tk.dir, done) })
 			}
 			timeout := 5 * time.Second
 			if tc.timesOut {
