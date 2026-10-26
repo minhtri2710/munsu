@@ -126,8 +126,8 @@ Accepted exposures:
 
 Seats are addressed as `<id>/<seat>`, and an address that names no seat is refused. Inside a
 seat, a bare `<seat>` means its own task. From the lead, a bare name must be unique among live
-tasks, and a bare name that is a live task's id is refused in every command that takes a bare
-seat (R-5, W-97).
+tasks, or it is refused with the candidates, and a bare name that is a live task's id is
+refused in every command that takes a bare seat (R-5, W-97).
 
 **Start.** `munsu start <id>` creates a task from a brief, or resumes the task with that id.
 - The id matches `^[a-z0-9][a-z0-9.-]{0,39}$`, with no `..`, `.-`, `-.` or `--`, no trailing
@@ -142,7 +142,7 @@ seat (R-5, W-97).
   effort passes no flag for it. `layout.yaml` holds the resolved values, so resume, rounds and
   `restart` never resolve them again (W-78, W-79, W-80, W-81).
 - `start` refuses (R-6) when:
-  - a brief is given for an id whose task exists, which a start with no brief resumes;
+  - a non-empty brief is given for an id whose task exists, which a start with no brief resumes;
   - a `munsu/<id>-<seat>` branch exists;
   - a stopped task with that id has a pending apply (§3 Stop) (R-8);
   - the host or provider is missing;
@@ -303,8 +303,8 @@ hand-in seat (R-24); seat indices are never reused.
   (a managed stop, §4), `discard`, or else `stop`.
 - `munsu gc` removes each `tasks/.done/<id>.<UTC seconds>` dir stamped longer ago than
   `--older` whose `task.yaml` names that id. It never removes one holding a pending-apply
-  record, a name of another form, or a link. An `--older` that is negative or not in hours
-  refuses (R-25).
+  record, a name of another form, or a link. An `--older` that is negative or is not a
+  duration with a known unit, such as `5d`, refuses (R-25).
 
 ## 4. Layouts
 
@@ -1100,7 +1100,7 @@ level (R-65).
 
 Kills and respawns one seat, `--fresh` in a new harness session. `--harness` must be in the
 role's list and meet the isolate rule (§4 Validation). It refuses a reader of an ended round or
-an absent one (R-48, R-61).
+an absent one (R-61).
 
 ### `ls`
 
@@ -1241,7 +1241,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
 | R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
 | R-24 | `stop --seat` of a seat that is not dynamic | §3 Stop | Human | TestStopRefusals | W-26 |
-| R-25 | `gc --older` that is negative or not hours | §3 Stop | Human | TestGCOlder | W-58 |
+| R-25 | `gc --older` that is negative or not a duration with a known unit | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
 | R-27 | a layout that breaks the hand-in, reader, graph, seat, harness or standing rules | §4 Validation | Human | TestValidateRefusals | W-1 |
 | R-28 | a malformed role: access, count, harness, edges, `project_config` or limits | §4 Validation | council archive/council-layoutval-{a,b,c}.md 3/3 and 2/3 | TestValidateRefusals | W-6 |

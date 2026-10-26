@@ -27,8 +27,8 @@ To uninstall, run `munsu stop` on every task, then remove munsu's home and the b
 
 ```sh
 rm -rf ~/.munsu
-rm "$(go env GOBIN)/munsu"   # when GOBIN is set
-rm ~/go/bin/munsu            # when GOBIN is unset
+rm "$(go env GOBIN)/munsu"         # when GOBIN is set
+rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset
 ```
 
 `munsu --version` prints the module version and commit from Go's VCS stamp. A build without one
