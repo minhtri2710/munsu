@@ -366,6 +366,8 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		projects = []string{p.Project}
 	}
 	switch {
+	case o.Layout == "":
+		return nil, fmt.Errorf("start needs --layout naming one of layout %s's children.layouts %v", p.Layout.Name, ch.Layouts)
 	case !slices.Contains(ch.Layouts, o.Layout):
 		return nil, fmt.Errorf("layout %q is not in layout %s's children.layouts %v; start one of those", o.Layout, p.Layout.Name, ch.Layouts)
 	case !slices.Contains(projects, o.Project):
@@ -576,12 +578,13 @@ func (t *Task) optIn(e Env, role string) error {
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
-// for the role's provider and level; a pass at another version only warns.
+// for the role's provider and level; a pass at another version only warns, once per warning.
 func (t *Task) verify(e Env, fell map[string]string) error {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
 		return err
 	}
+	warned := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
 			a, err := harness.Load(h, e.Home.Path("harnesses"))
@@ -600,7 +603,8 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}
-			if warn != "" {
+			if warn != "" && !warned[warn] {
+				warned[warn] = true
 				e.warn(warn)
 			}
 		}

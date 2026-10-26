@@ -85,7 +85,7 @@ func (a *app) gcCmd() *cobra.Command {
 			})
 			return err
 		}}
-	c.Flags().StringVar(&typed, "older", "720h", "remove tasks stopped longer ago than this `duration`, in hours")
+	c.Flags().StringVar(&typed, "older", "720h", "remove tasks stopped longer ago than this `duration`, a Go duration such as 720h or 90m; d and w are not units")
 	c.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed, remove nothing")
 	return c
 }

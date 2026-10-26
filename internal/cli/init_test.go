@@ -204,9 +204,11 @@ func TestInitProjectFlags(t *testing.T) {
 		git      bool
 		recorded string
 		args     []string
-		check    func(t *testing.T, c *store.Config, repo string)
+		// note is the init note a run from this repository prints.
+		note  string
+		check func(t *testing.T, c *store.Config, repo string)
 	}{
-		{"project flags record a new project", true, "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"},
+		{"project flags record a new project", true, "", []string{"--project", "web", "--host", "tmux", "--worktree", "git-worktree", "--layout", "fleet"}, "",
 			func(t *testing.T, c *store.Config, repo string) {
 				if got := c.Projects["web"]; got.Path != repo || got.Host != "tmux" || got.Worktree != "git-worktree" || got.Layout != "fleet" {
 					t.Errorf("project web %+v", got)
@@ -216,6 +218,7 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"project flags change a recorded project and keep its path", true, "", []string{"--project", "app", "--layout", "fleet"},
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
 			func(t *testing.T, c *store.Config, _ string) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
@@ -224,13 +227,19 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("defaults %+v", c.Defaults)
 				}
 			}},
-		{"flags without a project write the defaults", true, "web", []string{"--layout", "fleet"},
+		{"project flags in the project's own repository print no path note", true, "web", []string{"--project", "web", "--layout", "fleet"}, "",
+			func(t *testing.T, c *store.Config, repo string) {
+				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
+					t.Errorf("project web %+v", got)
+				}
+			}},
+		{"flags without a project write the defaults", true, "web", []string{"--layout", "fleet"}, "",
 			func(t *testing.T, c *store.Config, _ string) {
 				if c.Defaults.Layout != "fleet" || c.Projects["web"].Layout != "" {
 					t.Errorf("defaults %+v projects %+v", c.Defaults, c.Projects)
 				}
 			}},
-		{"fence flags write the project", true, "web", []string{"--fence", "off", "--fence-role", "scout=off", "--fence-role", "reviewer=off"},
+		{"fence flags write the project", true, "web", []string{"--fence", "off", "--fence-role", "scout=off", "--fence-role", "reviewer=off"}, "",
 			func(t *testing.T, c *store.Config, _ string) {
 				if p := c.Projects["web"]; p.Fence != "off" || len(p.FenceRoles) != 2 || p.FenceRoles["scout"] != "off" || p.FenceRoles["reviewer"] != "off" {
 					t.Errorf("project web %+v", p)
@@ -247,6 +256,15 @@ func TestInitProjectFlags(t *testing.T) {
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
+			var out struct{ Notes []string }
+			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
+				t.Fatal(err)
+			}
+			note := strings.ReplaceAll(c.note, "$repo", repo)
+			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool { return !strings.Contains(n, "recorded path") })
+			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
+				t.Errorf("notes %q, want %q", out.Notes, note)
 			}
 			got, err := store.LoadConfig(store.Home{Root: filepath.Join(r.home, ".munsu")})
 			if err != nil {

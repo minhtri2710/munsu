@@ -728,9 +728,6 @@ func (a *app) pluginCmd() *cobra.Command {
 	return group("plugin", "Plugins",
 		&cobra.Command{Use: "list", Short: "List plugins and their state", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			l := a.e.Plugins.List()
-			if l == nil {
-				l = []plugin.Status{}
-			}
 			a.emit(l, func(w io.Writer) { fmt.Fprintln(w, a.pluginTable(l)) })
 			return nil
 		}},
@@ -741,15 +738,11 @@ func (a *app) pluginCmd() *cobra.Command {
 		}})
 }
 
-// pluginTable is each plugin's scope and state; a quarantined plugin's cause and next step go
-// in the footer.
+// pluginTable is each plugin's source, scope and state; a quarantined plugin's cause and next
+// step go in the footer, and so does the enable step of an installed user plugin.
 func (a *app) pluginTable(l []plugin.Status) string {
 	r := a.r()
 	head := r.Header("plugin list", count(len(l), "plugin"))
-	if len(l) == 0 {
-		return strings.Join([]string{head, "", " " + ui.Mark(ui.Unset, "no plugins"),
-			r.Footer(nil, []string{"install one in ~/.munsu/plugins/<name>/, then run munsu plugin enable <name>"})}, "\n")
-	}
 	var rows [][]string
 	var notes, steps []string
 	for _, s := range l {
@@ -760,6 +753,7 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			scope = "-"
 		}
 		switch {
+		case s.State == "installed" && s.Source == "built-in":
 		case s.State == "installed":
 			notes = append(notes, n+": installed, not enabled")
 			steps = append(steps, "munsu plugin enable "+n)
@@ -768,7 +762,7 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}
-		rows = append(rows, []string{ui.Bold(n), scope, state})
+		rows = append(rows, []string{ui.Bold(n), s.Source, scope, state})
 	}
-	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SCOPE", "STATE"}, rows), r.Footer(notes, steps)}, "\n")
+	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SOURCE", "SCOPE", "STATE"}, rows), r.Footer(notes, steps)}, "\n")
 }

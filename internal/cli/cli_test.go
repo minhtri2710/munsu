@@ -679,6 +679,30 @@ func TestStartEmptyBrief(t *testing.T) {
 	}
 }
 
+// TestStartWarnsOnce: soldier and reviewer run the same harness, which passed only at another
+// version, so the start gate raises one warning twice; the command prints it once. Two starts
+// in one Env, as a watcher makes, print it once each.
+func TestStartWarnsOnce(t *testing.T) {
+	r := newRig(t, false)
+	startable(t, r)
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	const w = "fake 1.0 has no live pass; it passed at another version"
+	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
+	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
+		t.Errorf("exit %d, warning printed %d times: %s%s", code, n, r.out.String(), r.err.String())
+	}
+	r.err.Reset()
+	for range 2 {
+		if _, err := task.Start(r.a.e, task.StartOpts{ID: "new1", Project: "app", Brief: "x", BriefGiven: true, DryRun: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := strings.Count(r.err.String(), w); n != 2 {
+		t.Errorf("two starts in one Env printed the warning %d times: %s", n, r.err.String())
+	}
+}
+
 // startable writes a config whose project app is a clean git repo and whose roles run a verified
 // fake harness, so a dry-run start of a new task validates.
 func startable(t *testing.T, r *rig) {

@@ -167,6 +167,7 @@ func lockWatch(t *testing.T, r *rig) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { lk.Close() })
+	write(t, filepath.Join(r.home, ".munsu", "watch.pid"), []byte("4242\n"))
 }
 
 // noTasks leaves the watcher no task to ring through the fake host.

@@ -21,17 +21,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// repoProject returns the git toplevel of the cwd and the recorded project with that path,
-// or one whose path resolves to it: git resolves symlinks in the toplevel.
+// repoProject returns the git toplevel of the cwd and the recorded project with that path.
 func (a *app) repoProject() (name, top string, err error) {
 	top, err = a.e.Git("", nil).Run(context.Background(), "rev-parse", "--show-toplevel")
 	for n, p := range a.e.Config.Projects {
-		real, rerr := filepath.EvalSymlinks(p.Path)
-		if err == nil && (p.Path == top || rerr == nil && real == top) {
+		if err == nil && atTop(p.Path, top) {
 			name = n
 		}
 	}
 	return name, top, err
+}
+
+// atTop reports whether path is the git toplevel top or resolves to it: git resolves symlinks
+// in the toplevel.
+func atTop(path, top string) bool {
+	real, err := filepath.EvalSymlinks(path)
+	return path == top || err == nil && real == top
 }
 
 // optInLine is the reader opt-in note for projects, which have no active isolation plugin.
@@ -222,6 +227,9 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			var notes []string
 			pc := now.Projects[name]
+			if recorded && gerr == nil && !atTop(pc.Path, top) {
+				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --editor", name, pc.Path, top))
+			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
