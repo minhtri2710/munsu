@@ -156,7 +156,6 @@ func TestStopRefusals(t *testing.T) {
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, tc.err)
-			seatSafe(t, err)
 			_, terr := os.Lstat(tk.dir)
 			_, wterr := os.Lstat(w.Tree.Path)
 			// A clone writer's branch lives in its clone.
@@ -287,10 +286,6 @@ func TestStopContainment(t *testing.T) {
 			}
 			err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
-			seatSafe(t, err)
-			if err != nil && strings.Contains(tc.err, "nothing deleted") && !strings.Contains(ForSeat(err), "; nothing deleted") {
-				t.Fatalf("a seat loses the reason in %q", ForSeat(err))
-			}
 			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
 					t.Fatalf("%s lost: %v", p, err)
@@ -558,7 +553,6 @@ func TestStopApplyRetry(t *testing.T) {
 	tk := f.mustStart("t1")
 	err := Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1")
-	seatSafe(t, err)
 	if len(f.stopped("t1")) != 1 {
 		t.Fatalf("task not moved: %v", f.stopped("t1"))
 	}
@@ -569,7 +563,6 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
-	seatSafe(t, err)
 	want(t, Stop(f.e, "t1", StopOpts{}), "stop apply failed for forge")
 	os.Remove(filepath.Join(badDir, "stop.out"))
 	want(t, Stop(f.e, "t1", StopOpts{}), "")

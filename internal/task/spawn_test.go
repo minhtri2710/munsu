@@ -90,7 +90,6 @@ func TestSpawnRefusals(t *testing.T) {
 				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by)
 			}
 			want(t, err, tc.err)
-			seatSafe(t, err)
 			after, _ := Load(f.e, "t1")
 			if tc.err != "" {
 				if !maps.Equal(before.Dynamic, after.Dynamic) || len(f.host.spawned) != spawned {

@@ -46,7 +46,7 @@ func (e Env) headroom(next string) error {
 	}
 	l, err := loadAvg()
 	if err != nil {
-		return leadWhy(fmt.Sprintf("host_busy: the load average is unreadable (%v) and max_load is %g", err, e.Config.MaxLoad), "fix it or unset max_load in config.yaml, then run "+next)
+		return &refusal{fmt.Sprintf("host_busy: the load average is unreadable (%v) and max_load is %g", err, e.Config.MaxLoad), "fix it or unset max_load in config.yaml, then run " + next}
 	}
 	if per := l / float64(runtime.NumCPU()); per > e.Config.MaxLoad {
 		return fmt.Errorf("host_busy: load %.2f per CPU is over max_load %g; wait for the host to quiet down, then run %s", per, e.Config.MaxLoad, next)

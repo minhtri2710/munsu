@@ -271,17 +271,6 @@ func want(t *testing.T, err error, sub string) {
 	}
 }
 
-// seatSafe fails when err's text for a seat that asked the watcher gives a step only the lead
-// can run.
-func seatSafe(t *testing.T, err error) {
-	t.Helper()
-	if err != nil {
-		if step := LeadOnlyStep(err); step != "" {
-			t.Fatalf("a seat reads %q in %q", step, ForSeat(err))
-		}
-	}
-}
-
 func TestCheckID(t *testing.T) {
 	for id, sub := range map[string]string{
 		"fix.login":                     "",
@@ -456,13 +445,9 @@ func TestStartRefusals(t *testing.T) {
 					wantErr = ""
 				}
 				want(t, err, wantErr)
-				seatSafe(t, err)
 				// The host's own refusal reaches the Human whole, with no prefix or second step.
 				if tc.name == "host missing" && err.Error() != wantErr {
 					t.Fatalf("err %q, want exactly %q", err, wantErr)
-				}
-				if tc.name == "host unknown" && ForSeat(err) != `unknown pane host "nope"`+askLead {
-					t.Fatalf("a seat reads %q", ForSeat(err))
 				}
 				if tc.name == "task exists" {
 					return
@@ -509,7 +494,6 @@ func TestReaderOptIn(t *testing.T) {
 			tk := f.mustStart("t1")
 			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
-			seatSafe(t, err)
 			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
 				t.Fatalf("rounds %v after %v", rs, err)
 			}
@@ -761,7 +745,6 @@ func TestReviewNoHandin(t *testing.T) {
 			}
 			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
-			seatSafe(t, err)
 		})
 	}
 }

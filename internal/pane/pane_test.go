@@ -519,7 +519,7 @@ func TestNewRefusesMissingHost(t *testing.T) {
 		{"installed tmux allows", "tmux", both, "", &tmux{}},
 		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "pane host herdr is not installed; install it", nil},
 		{"installed herdr allows", "herdr", both, "", &herdr{}},
-		{"unknown host blocks", "zellij", both, `unknown pane host "zellij": use tmux or herdr`, nil},
+		{"unknown host blocks", "zellij", both, `unknown pane host "zellij"; use tmux or herdr`, nil},
 		{"binary found only through a relative PATH entry blocks with its reason", "tmux", ".",
 			`pane host tmux: exec: "tmux": cannot run executable found relative to current directory`, nil},
 	}

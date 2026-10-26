@@ -92,7 +92,7 @@ func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 // New opens host name. home is the munsu home, where herdr keeps its workspace record.
 func New(name, home string) (Host, error) {
 	if name != "tmux" && name != "herdr" {
-		return nil, fmt.Errorf("unknown pane host %q: use tmux or herdr", name)
+		return nil, fmt.Errorf("unknown pane host %q; use tmux or herdr", name)
 	}
 	bin, err := exec.LookPath(name)
 	if errors.Is(err, exec.ErrNotFound) {

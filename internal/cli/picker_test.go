@@ -103,17 +103,17 @@ func TestAttach(t *testing.T) {
 	}
 }
 
-// paneHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
-type paneHost struct{ goneHost }
+// lookupHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
+type lookupHost struct{ goneHost }
 
-func (h paneHost) AttachCmd(tag string) (string, error) {
+func (h lookupHost) AttachCmd(tag string) (string, error) {
 	if !h.live[tag] {
 		return "", pane.ErrGone
 	}
 	return "attach " + tag, nil
 }
 
-type tmuxHost struct{ paneHost }
+type tmuxHost struct{ lookupHost }
 
 func (tmuxHost) AttachHandsOverTerminal() {}
 
@@ -123,7 +123,7 @@ func (tmuxHost) AttachHandsOverTerminal() {}
 func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) func(string, string) (pane.Host, error) {
 	return func(string, string) (pane.Host, error) {
 		live := map[string]bool{"fix.login/soldier-1": true, "lead:%1": leadLive}
-		h := paneHost{goneHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": state}}, live, attached}}
+		h := lookupHost{goneHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": state}}, live, attached}}
 		if tmux {
 			return tmuxHost{h}, nil
 		}

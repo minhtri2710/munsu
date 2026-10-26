@@ -57,3 +57,16 @@ func TestWrapWords(t *testing.T) {
 		}
 	}
 }
+
+// TestTilde: $HOME/ becomes ~/ only where it starts a path, never inside a longer path.
+func TestTilde(t *testing.T) {
+	t.Setenv("HOME", "/h/me")
+	for _, c := range []struct{ name, in, want string }{
+		{"a path under $HOME", "exec /h/me/run, or /h/me/b", "exec ~/run, or ~/b"},
+		{"a path with $HOME inside it", "exec /private/h/me/run", "exec /private/h/me/run"},
+	} {
+		if got := Tilde(c.in); got != c.want {
+			t.Errorf("%s: Tilde(%q) = %q, want %q", c.name, c.in, got, c.want)
+		}
+	}
+}

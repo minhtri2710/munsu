@@ -505,20 +505,9 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   One that carries a `discard` or `children` key, whatever its value, is refused as "--discard
   and --children are the lead's (never manageable); ask the lead with munsu send lead", with no
   YAML or Go text.
-- A refusal of a seat's request never gives a step the seat cannot run in munsu's own words. A
-  refusal whose step only the lead can run keeps its reason in a seat's text and ends "ask the
-  lead with munsu send lead". These are the unmerged-work `munsu stop <id> --discard` step, the live-children
-  `--children` step, the `max_seats` `munsu stop <id> --seat S` step, the `set limits.max_seats`
-  layout edit, the `munsu attach` check of an unknown seat identity, a stopped task's pending
-  apply, a project or project path that `config.yaml` does not hold or a pane host that is not
-  installed, a direct task's primary that is on a detached HEAD, unclean or shared with another
-  direct writer, the fence opt-in of a role, a harness below `min_version` or without a live
-  pass, a worktree provider that is missing, a layout that does not validate, a role prompt or
-  prompts file that is missing or unreadable, an unreadable load average under `max_load`, a
-  seat's pane that cannot be closed, and a stop that a seat's tree, a process in it, `lsof` or a
-  stop apply blocks. A lead's request keeps
-  its step. Every other refusal keeps its own step. A plugin's refusal text and a git error reach
-  the seat as they are.
+- Every `refused` result a seat's request gets reaches the seat as its reason, the first line
+  of its text before that line's last `; `, then `; ask the lead with munsu send lead`, never a
+  step. The lead's own commands and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed`, and a `restart` answers `refused`, with the seats that did not start and "the lead
   has the cause and the step", never the error text, whose steps the seat may not be able to
@@ -602,7 +591,8 @@ captain, sergeant or soldier.
   - at most `max_tasks` tasks in the home (default 16), counting every task there, finished
     ones awaiting a stop included. It bounds a seat's child start only: a lead `start` and a
     resume are never refused by it. Its refusal, like `children.max`'s, ends with "ask the lead
-    to stop one with munsu send lead" (words: §12, the trial 6 council record);
+    to stop one with munsu send lead" (words: §12, the trial 6 council record), which a seat
+    reads as Seat requests gives;
   - a depth of at most the minimum `children.depth` over all ancestors (default 1).
 
   An existing id that descends from the requester is resumed, not refused. Children on one

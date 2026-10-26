@@ -675,7 +675,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 		w.later = append(w.later, func() {
 			result, detail, err := act()
 			if err != nil {
-				result, detail = "refused", task.ForSeat(err)
+				result, detail = "refused", err.Error()
 			}
 			w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, result, detail) })
 		})
@@ -701,7 +701,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	case "spawn":
 		var q spawnReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, data, err.Error()
+			return nil, data, oneLine(err)
 		}
 		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
 			return nil, data, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
@@ -718,7 +718,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	case "start":
 		var q startReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, data, err.Error()
+			return nil, data, oneLine(err)
 		}
 		if !r.CanStart {
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
@@ -743,7 +743,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		}
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
-		return nil, data, err.Error()
+		return nil, data, oneLine(err)
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
@@ -763,6 +763,10 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		return "managed", detail, err
 	}, data, why
 }
+
+// oneLine is err's text on one line, so a seat's refusal, cut to its first line, keeps a yaml
+// error's field.
+func oneLine(err error) string { return strings.Join(strings.Fields(err.Error()), " ") }
 
 // rounds is how many rounds task id has recorded.
 func (w *watcher) rounds(id string) (n int) {
@@ -806,15 +810,22 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
 
-// answer writes the result into the consumed request and sends it to the requester.
+// answer writes the result into the consumed request and sends it to the requester. A refusal
+// reaches the seat as its reason, the first line of its text before that line's last "; ",
+// and asks the lead; the lead's log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p := w.seatPath(t, s, "req", name)
+	if result == "refused" {
+		w.log(fmt.Sprintf("request %s refused: %s", p, why))
+		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
+		if i := strings.LastIndex(why, "; "); i >= 0 {
+			why = why[:i]
+		}
+		why += "; ask the lead with munsu send lead"
+	}
 	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
-	}
-	if result == "refused" {
-		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 	}
 	w.record(p, c)
 	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %s: %s", name, c.Result))

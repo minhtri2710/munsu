@@ -9,7 +9,7 @@
 ╰────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! p1: installed, not enabled                                                 │
-│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not exist         │
+│ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not exist                 │
 │ ! p4: installed, not enabled                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
