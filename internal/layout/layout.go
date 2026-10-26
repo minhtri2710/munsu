@@ -25,7 +25,7 @@ type Layout struct {
 	Roles    map[string]Role `yaml:",omitempty"`
 	Limits   Limits          `yaml:",omitempty"`
 	Watch    Watch           `yaml:",omitempty"`
-	Council  *Council        `yaml:",omitempty"`
+	Council  bool            `yaml:",omitempty"`
 	Children *Children       `yaml:",omitempty"`
 }
 
@@ -72,20 +72,12 @@ type Watch struct {
 	ReviewTimeout time.Duration `yaml:"review_timeout,omitempty"`
 }
 
-type Council struct {
-	Mode string `yaml:",omitempty"`
-}
-
 type Children struct {
 	Layouts, Projects []string `yaml:",omitempty"`
 	Max, Depth        int      `yaml:",omitempty"`
 }
 
-const (
-	lead = "lead"
-	// Chair is the reserved role of a synthesis council's chair.
-	Chair = "chair"
-)
+const lead = "lead"
 
 var (
 	roleRE = regexp.MustCompile(`^[a-z][a-z0-9]{0,15}$`)
@@ -93,7 +85,7 @@ var (
 	SeatRE = regexp.MustCompile(`^([a-z][a-z0-9]{0,15})-[1-9][0-9]*(\.r[1-9][0-9]*)?$`)
 	// TokenRE is the form of a role's model or effort.
 	TokenRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@\[\]-]{0,63}$`)
-	reserved = []string{lead, "munsu", Chair}
+	reserved = []string{lead, "munsu"}
 	verbs    = []string{"review", "restart", "stop"}
 )
 
@@ -268,11 +260,8 @@ func (l *Layout) Validate(f Facts) error {
 	if writers > 0 && (handIn != 1 || readers == 0) {
 		bad("a layout with a write role needs exactly one hand_in role and at least one read role")
 	}
-	if l.Council != nil && writers > 0 {
+	if l.Council && writers > 0 {
 		bad("council needs a layout with no write role")
-	}
-	if l.Council != nil && l.Council.Mode != "vote" && l.Council.Mode != "synthesis" {
-		bad("council mode must be vote or synthesis, not %q", l.Council.Mode)
 	}
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")
@@ -347,21 +336,6 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 	return "", fmt.Errorf("%s is not a seat of layout %s", seat, l.Name)
 }
 
-// AddChair adds a synthesis council's chair as a read role on the first harness of the first
-// read role, or none when that role has none, with chair.md. Validation runs before it, so the
-// reserved name stays refused.
-func (l *Layout) AddChair() {
-	if l.Council == nil || l.Council.Mode != "synthesis" {
-		return
-	}
-	for _, name := range l.roleNames() {
-		if r := l.Roles[name]; r.Access == "read" {
-			l.Roles[Chair] = Role{Harness: slices.Clone(r.Harness[:min(1, len(r.Harness))]), Count: 1, Access: "read", Prompt: "chair.md"}
-			return
-		}
-	}
-}
-
 // Apply fills each role's harness, model and effort that the layout leaves out from the
 // project's roles in c, then the defaults' roles (§4 Resolution).
 func (l *Layout) Apply(c *store.Config, project string) {
@@ -384,25 +358,11 @@ func (l *Layout) Apply(c *store.Config, project string) {
 	}
 }
 
-// ChairSeat is the chair's seat once AddChair has run, or "".
-func (l *Layout) ChairSeat() string {
-	if _, ok := l.Roles[Chair]; ok {
-		return Chair + "-1.r1"
-	}
-	return ""
-}
-
-// Slots counts the layout's own seats against max_seats: every role's count, plus a chair.
-// AddChair's in-memory chair role is the same chair, so it is not counted again.
+// Slots counts the layout's own seats against max_seats: every role's count.
 func (l *Layout) Slots() int {
 	n := 0
-	for name, r := range l.Roles {
-		if name != Chair {
-			n += r.Count
-		}
-	}
-	if l.Council != nil && l.Council.Mode == "synthesis" {
-		n++
+	for _, r := range l.Roles {
+		n += r.Count
 	}
 	return n
 }

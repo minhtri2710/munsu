@@ -36,7 +36,7 @@ func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
 	if c.Flags().Changed("wait") {
 		return wait
 	}
-	return l.Council != nil
+	return l.Council
 }
 
 func (a *app) startCmd() *cobra.Command {

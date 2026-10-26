@@ -152,8 +152,7 @@ func TestLsDeadStep(t *testing.T) {
 }
 
 // TestLsSeatNotes: a seat's host state reads into the task: every seat asked reading dead at once
-// is the pane server gone, with one step; a council's chair is ended once its notice is posted;
-// a writer carries its tree and branch, a reader none.
+// is the pane server gone, with one step; a writer carries its tree and branch, a reader none.
 func TestLsSeatNotes(t *testing.T) {
 	open := "1 " + sha + " open\n"
 	dead, alive := pane.Dead, pane.Alive
@@ -161,10 +160,8 @@ func TestLsSeatNotes(t *testing.T) {
 		name, lay, rounds string
 		seats             map[string]task.Seat
 		states            map[string]pane.State
-		notice, synth     bool
 		allDead           bool
 		step              string
-		chair             string // the chair's expected state
 		tree              string // soldier-1's tree and branch
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
@@ -183,10 +180,6 @@ func TestLsSeatNotes(t *testing.T) {
 		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead}},
-		{name: "a chair after the notice", lay: "scout", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
-			seats: map[string]task.Seat{"chair-1.r1": {Role: "chair"}}, states: map[string]pane.State{"chair-1.r1": dead}, notice: true, synth: true, chair: "ended"},
-		{name: "a chair before the notice", lay: "scout", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
-			seats: map[string]task.Seat{"chair-1.r1": {Role: "chair"}}, states: map[string]pane.State{"chair-1.r1": dead}, synth: true, chair: "dead"},
 		{name: "a writer with a tree", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Branch: "x", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
@@ -196,18 +189,9 @@ func TestLsSeatNotes(t *testing.T) {
 			r.watcher(t)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			taskDir(t, r.tasks("t1"), "t1", tc.lay, tc.rounds)
-			if tc.synth {
-				l := mustLayout(t, tc.lay)
-				l.Council.Mode = "synthesis"
-				l.AddChair()
-				write(t, r.tasks("t1", "layout.yaml"), l)
-			}
 			for name, s := range tc.seats {
 				seatYAML(t, r.tasks("t1"), name, s, true)
 				r.host.alive["t1/"+name] = tc.states[name]
-			}
-			if tc.notice {
-				write(t, r.tasks("t1", "seats", "lead", "inbox", "council_t1_1"), []byte("notice\n"))
 			}
 			if err := r.a.open(); err != nil {
 				t.Fatal(err)
@@ -221,9 +205,6 @@ func TestLsSeatNotes(t *testing.T) {
 				t.Errorf("all dead %v %q, want %v %q", v.AllDead, v.AllDeadNext, tc.allDead, tc.step)
 			}
 			for _, sv := range v.Seats {
-				if sv.Name == "chair-1.r1" && sv.State != tc.chair {
-					t.Errorf("chair reads %q, want %q", sv.State, tc.chair)
-				}
 				if sv.Name == "soldier-1" && tc.tree != "" && sv.Tree+" "+sv.Branch != tc.tree {
 					t.Errorf("soldier-1 tree %q branch %q, want %q", sv.Tree, sv.Branch, tc.tree)
 				}

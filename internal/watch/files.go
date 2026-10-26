@@ -36,7 +36,6 @@ func (w *watcher) files() {
 				w.handins(t, s)
 				w.young(t, s)
 			}
-			w.chair(t)
 		})
 		w.doorbells(t)
 		w.retire(t)
@@ -344,7 +343,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		case err != nil:
 		case len(h.Body) > task.MaxBody:
 			err = errors.New("the body is over the 256 KiB cap; shorten it, or write it to a file in your tree and name that path")
-		case r.Access == "read" && s != t.Layout.ChairSeat() && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
+		case r.Access == "read" && (h.Sha != "" || !slices.Contains([]string{"PASS", "FAIL", "BLOCKED"}, h.Verdict)):
 			err = errors.New("a reader ends with munsu done PASS|FAIL|BLOCKED -m reasons")
 		case r.Access == "write" && h.Verdict != "":
 			err = errors.New("a writer hands in with munsu done -m summary, without a verdict")
@@ -357,8 +356,6 @@ func (w *watcher) handins(t *task.Task, s string) {
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
 			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
-		} else if s == t.Layout.ChairSeat() {
-			h.Result = w.conclude(t, s, "SYNTHESIS "+req)
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
@@ -378,17 +375,16 @@ func (w *watcher) handins(t *task.Task, s string) {
 }
 
 // lateNotice tells a reader that its second verdict was ignored, while its round is still open:
-// a chair is concluded, and a reader of an ended round is gone, by the time another could land.
+// a reader of an ended round is gone by the time another could land.
 func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 	rd, open := t.CurrentRound()
 	v, err := store.ReadNoFollow(w.seatPath(t, s, "verdict"), 1<<10)
 	if !open || roundOf(s) != rd.N || err != nil {
 		return
 	}
-	what := strings.TrimSpace("verdict " + verdict)
-	text := fmt.Sprintf("your later %s for round %d was ignored; a reader's first verdict is final", what, rd.N)
+	text := fmt.Sprintf("your later verdict %s for round %d was ignored; a reader's first verdict is final", verdict, rd.N)
 	if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
-		text = fmt.Sprintf("your %s for round %d was ignored: you were recorded absent (%s)", what, rd.N, strings.TrimSpace(why))
+		text = fmt.Sprintf("your verdict %s for round %d was ignored: you were recorded absent (%s)", verdict, rd.N, strings.TrimSpace(why))
 	}
 	w.notice(box{t, s}, key("late", t.ID, s, req), text)
 }
@@ -831,8 +827,9 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 }
 
 // recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),
-// and stop apply events with no terminal result are re-delivered. Consumed hand-ins with no
-// result are re-delivered by the first pass.
+// an open round is tallied again, as a crash between a verdict and its tally leaves it, and
+// stop apply events with no terminal result are re-delivered. Consumed hand-ins with no result
+// are re-delivered by the first pass.
 func (w *watcher) recover() {
 	for _, t := range w.tasks() {
 		w.locked(t.ID, func(t *task.Task) {
@@ -844,6 +841,9 @@ func (w *watcher) recover() {
 						w.answer(t, s, d.Name(), "refused", "interrupted")
 					}
 				}
+			}
+			if rd, open := t.CurrentRound(); open {
+				w.tally(t, rd)
 			}
 		})
 	}

@@ -101,7 +101,7 @@ func (r *Record) mailNotice() error {
 // its name but no dirs.
 func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 	rs, _ := t.Rounds()
-	if t.Layout.Council == nil || len(rs) == 0 {
+	if !t.Layout.Council || len(rs) == 0 {
 		return "", "", "", false
 	}
 	name, inbox, ack = fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")

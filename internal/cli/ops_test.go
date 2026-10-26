@@ -151,7 +151,7 @@ func TestCheck(t *testing.T) {
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},
 		{"prompts file missing", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n"}, 1,
 			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit"`},
-		{"prompts file present", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier, chair]}]\n", "prompts/rules.md": "rules"}, 0, `"warnings": []`},
+		{"prompts file present", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n", "prompts/rules.md": "rules"}, 0, `"warnings": []`},
 		{"prompts role in no layout", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [painter]}]\n", "prompts/rules.md": "rules"}, 0, "prompts[0] (rules.md): no layout has role painter"},
 		{"plugin manifest does not parse", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhook: [doctor]\n"}, 1, "plugin p1: "},
 		{"plugin manifest parses", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 0, `"errors": [],`},

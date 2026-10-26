@@ -17,7 +17,7 @@ nothing reaches the remote or your session unless you act.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
-   (reviewer, advisor, scout, and a synthesis council's chair) run unfenced; a reader role starts without a fence plugin only
+   (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
    YAML by hand.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
@@ -95,7 +95,9 @@ nothing reaches the remote or your session unless you act.
    with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
    FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
-   cause of an absent advisor, before the chair's synthesis.
+   cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
+   is weak evidence. Read the texts once, last advisor first, then state the decision, the
+   dissent, and what would reopen it.
    ```sh
 {{ex "munsu review"}}
    ```

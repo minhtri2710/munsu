@@ -403,12 +403,12 @@ func TestResumeFleet(t *testing.T) {
 }
 
 // TestCouncilChild: a council child convenes on resume like a root council, and --children
-// stop releases its chair's tree with the rest.
+// stop releases its ended round's trees with the rest.
 func TestCouncilChild(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 	p := f.e.Config.Projects["p"]
-	p.FenceRoles = map[string]string{"advisor": "off", "chair": "off"}
+	p.FenceRoles = map[string]string{"advisor": "off"}
 	f.e.Config.Projects["p"] = p
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
@@ -425,13 +425,13 @@ func TestCouncilChild(t *testing.T) {
 	if want := []string{"boss/captain-1", "c1/advisor-1.r1", "c1/advisor-2.r1"}; !slices.Equal(f.host.spawned[n:], want) {
 		t.Fatalf("resume spawned %v, want %v", f.host.spawned[n:], want)
 	}
-	conclude(t, f, c, "SYNTHESIS x\n")
-	chair := must(must(Load(f.e, "c1")).seat("chair-1.r1")).Tree.Path
+	conclude(t, f, c)
+	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
 	if err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Lstat(chair); chair == "" || !os.IsNotExist(err) || len(f.live()) != 0 {
-		t.Fatalf("chair tree %q: %v, live %v", chair, err, f.live())
+	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {
+		t.Fatalf("advisor tree %q: %v, live %v", adv, err, f.live())
 	}
 }
 

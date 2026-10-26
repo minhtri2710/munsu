@@ -713,9 +713,9 @@ func TestUnconfinedIsHomeWide(t *testing.T) {
 // which stay; spaces inside a line stay.
 
 // TestClocks: a live seat that is not idle and has access counts toward silent_after from its
-// last.txt; an idle seat, one without access or with attention, and a reader with a verdict or,
-// but for the chair, off the open round do not, as the watcher never calls them silent; only an
-// open round runs its timer.
+// last.txt; an idle seat, one without access or with attention, and a reader with a verdict or
+// off the open round do not, as the watcher never calls them silent; only an open round runs its
+// timer.
 func TestClocks(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
@@ -734,7 +734,6 @@ func TestClocks(t *testing.T) {
 		{name: "reader on the open round", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", silent: true},
 		{name: "reader with a verdict", seat: "reviewer-1.r1", round: "1 " + sha + " open\n", verdict: true},
 		{name: "reader off the open round", seat: "reviewer-1.r1"},
-		{name: "chair off the open round", seat: "chair-1.r1", silent: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -742,12 +741,6 @@ func TestClocks(t *testing.T) {
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
 			if tc.attention != "" {
 				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention, Wrap: plugin.Wrap{Level: "off"}})
-			}
-			if tc.seat == "chair-1.r1" {
-				l, _ := layout.Load("solo", "")
-				l.Roles[layout.Chair] = layout.Role{Harness: store.Names{"pi"}, Count: 1, Access: "read"}
-				write(t, filepath.Join(d, "layout.yaml"), l)
-				write(t, filepath.Join(d, "seats", tc.seat, "seat.yaml"), task.Seat{Role: layout.Chair, Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
 			}
 			if strings.Contains(tc.seat, ".r") {
 				write(t, filepath.Join(d, "seats", tc.seat, "ident"), pane.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})

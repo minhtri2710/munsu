@@ -62,7 +62,7 @@ func TestAttach(t *testing.T) {
 		}, "); check it with munsu ls fix.login/soldier-2"},
 		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
 		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
-			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: {mode: synthesis}\n"))
+			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: true\n"))
 			write(t, filepath.Join(dir, "seats", "advisor-1.r1", "seat.yaml"), task.Seat{Role: "advisor", Harness: "fake"})
 		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login; or read its last screen with munsu ls fix.login/advisor-1.r1"},
 		{"a dead reader that is absent in the open round", "fix.login/reviewer-1.r1", nil, func(t *testing.T, dir string) {

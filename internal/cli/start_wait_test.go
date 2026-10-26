@@ -123,7 +123,7 @@ func TestStartWait(t *testing.T) {
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
-		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
+		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting: task sc1 stopped"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -139,7 +139,9 @@ func TestStartWait(t *testing.T) {
 				r.outcomeNotice(t, tc.outcome)
 			}
 			if tc.vanish {
-				time.AfterFunc(40*time.Millisecond, func() { os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", tc.id)) })
+				done := filepath.Join(r.home, ".munsu", "tasks", ".done", tc.id+".1700000000")
+				os.MkdirAll(filepath.Dir(done), 0o700)
+				time.AfterFunc(40*time.Millisecond, func() { os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done) })
 			}
 			if code := r.run(append([]string{"start", tc.id, "--json"}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())

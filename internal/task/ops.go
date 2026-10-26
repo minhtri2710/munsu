@@ -209,7 +209,6 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		if l == nil {
 			continue
 		}
-		l.AddChair()
 		for rn := range l.Roles {
 			roles[rn] = true
 		}
@@ -360,8 +359,8 @@ func configProjects(c *store.Config) []string {
 	return slices.Sorted(maps.Keys(c.Projects))
 }
 
-// roleProblems are the errors in the prompt file and the harness names of each role of l, which
-// has its chair, and the harnesses to look at further.
+// roleProblems are the errors in the prompt file and the harness names of each role of l, and
+// the harnesses to look at further.
 func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 	ldir, hdir := e.Home.Path("layouts"), e.Home.Path("harnesses")
 	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
@@ -383,10 +382,7 @@ func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 // without the layout's path.
 func LayoutErrors(e Env, l *layout.Layout) []string {
 	errs := []error{l.Validate(facts{e})}
-	withChair := *l
-	withChair.Roles = maps.Clone(l.Roles)
-	withChair.AddChair()
-	perrs, _ := roleProblems(e, &withChair)
+	perrs, _ := roleProblems(e, l)
 	var out []string
 	for _, err := range append(errs, perrs...) {
 		if err != nil {

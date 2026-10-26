@@ -36,10 +36,6 @@ var verifyLayouts = map[string]string{
 		"  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], model: m2, effort: high, prompt: reviewer.md}\n",
 	"other":  "name: other\nroles:\n  soldier: {harness: other, count: 1, access: write, prompt: soldier.md}\n",
 	"either": "name: either\nroles:\n  soldier: {harness: [other, fake], count: 1, access: write, prompt: soldier.md}\n",
-	"chairx": "name: chairx\nroles:\n  advisor: {harness: fake, count: 1, access: read, worktree: git-worktree, prompt: advisor.md}\n" +
-		"  critic: {harness: other, count: 1, access: read, prompt: critic.md}\ncouncil: {mode: synthesis}\n",
-	"chairy": "name: chairy\nroles:\n  reviewer: {harness: fake, count: 1, access: read, args: [--model, m1], prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
-	"chairz": "name: chairz\nroles:\n  reviewer: {harness: fake, count: 1, access: read, model: m1, prompt: reviewer.md}\ncouncil: {mode: synthesis}\n",
 	"open":   "name: open\nroles:\n  soldier: {count: 1, access: write, prompt: soldier.md}\n",
 }
 
@@ -195,9 +191,6 @@ func TestVerify(t *testing.T) {
 			"layout other has no role that runs fake; pass --layout with a layout that uses it, or add fake to a role's harness list"},
 		{"--layout names a layout that lists the harness", "other", "mixed", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
 		{"a role lists the harness with another", "either", "", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
-		{"the synthesis chair", "chairx", "", "", nil, false, 0, allSteps, "advisor-1.r1 git-worktree: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
-		{"a role of the chair's key stands for it", "chairz", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass, "", ""},
-		{"a role of the chair's provider with other args", "chairy", "", "", nil, false, 0, allSteps, "reviewer-1.r1 clone: " + pass + " | chair-1.r1 clone: " + pass, "", ""},
 		{"a role with no harness runs it", "open", "", "", nil, false, 0, allSteps, "soldier-1 git-worktree: " + pass, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -213,7 +206,7 @@ func TestVerify(t *testing.T) {
 			}
 			os.Remove(f.e.Home.Path("verified.yaml"))
 			primary := filepath.Join(t.TempDir(), "no-primary")
-			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off", "chair": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
 			noGroupKill(t)
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
@@ -237,7 +230,7 @@ func TestVerify(t *testing.T) {
 					}
 				}
 				var args []string
-				if p.Seat == "reviewer-1.r1" && slices.Contains([]string{"mixed", "chairy"}, cmp.Or(tc.flag, tc.layout)) {
+				if p.Seat == "reviewer-1.r1" && cmp.Or(tc.flag, tc.layout) == "mixed" {
 					args = []string{"--model", "m1"}
 				}
 				if p.Level != "off" || p.Version != "1.0" || p.Args != harness.ArgsKey(args) {
@@ -260,9 +253,6 @@ func TestVerify(t *testing.T) {
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
-			}
-			if x := f.execs["reviewer-1.r1"].argv; slices.Contains([]string{"mixed", "chairy"}, cmp.Or(tc.flag, tc.layout)) && !strings.Contains(strings.Join(x, " "), "--model m1") {
-				t.Fatalf("reviewer argv %q lacks its role's args", x)
 			}
 			if x := f.execs["reviewer-1.r1"].argv; cmp.Or(tc.flag, tc.layout) == "mixed" && !strings.Contains(strings.Join(x, " "), "--model m2 --effort high --model m1") {
 				t.Fatalf("reviewer argv %q lacks its role's model and effort", x)

@@ -1,7 +1,6 @@
 package task
 
 import (
-	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -58,7 +57,7 @@ func TestSpawnRefusals(t *testing.T) {
 	}{
 		{"reader role", fit, nil, "lead", "reviewer", "role reviewer is a read or hand-in role, which is never spawned", "", 0},
 		{"hand-in role", fit, nil, "lead", "soldier", "role soldier is a read or hand-in role, which is never spawned", "", 0},
-		{"chair", fit, nil, "lead", "chair", "layout crew has no role chair", "", 0},
+		{"unknown role", fit, nil, "lead", "nope", "layout crew has no role nope; spawn one of its roles", "", 0},
 		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat", "", 0},
 		{"max_depth unset", "limits: {max_seats: 4}\n", nil, "lead", "worker", "would be at spawn depth 1, past max_depth 0", "", 0},
 		// The nearest valid row for each row above: a worker role with both limits set.
@@ -153,38 +152,6 @@ func TestSpawnedSeat(t *testing.T) {
 	os.WriteFile(tk.seatDir("worker-4", "brief.md"), []byte("stale\n"), 0o600)
 	if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
-	}
-}
-
-// TestSpawnCouncilSlots: a loaded synthesis council counts its chair once, so 2 advisors, an
-// aide and the chair fill max_seats 4, and max_seats 5 leaves room for one aide.
-func TestSpawnCouncilSlots(t *testing.T) {
-	const board = `name: board
-roles:
-  advisor: {harness: fake, count: 2, access: read, prompt: reviewer.md}
-  aide:    {harness: fake, count: 1, access: none, prompt: soldier.md}
-council: {mode: synthesis}
-`
-	for _, tc := range []struct {
-		max       int
-		err, seat string
-	}{
-		{4, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat S", ""},
-		{5, "", "aide-2"},
-	} {
-		t.Run(fmt.Sprint("max_seats ", tc.max), func(t *testing.T) {
-			f := newFixture(t)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
-			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board+fmt.Sprintf("limits: {max_seats: %d, max_depth: 1}\n", tc.max)), 0o600)
-			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
-				t.Fatal(err)
-			}
-			seat, err := Spawn(f.e, "t1", "aide", "", "lead")
-			want(t, err, tc.err)
-			if seat != tc.seat {
-				t.Fatalf("spawned %q, want %q", seat, tc.seat)
-			}
-		})
 	}
 }
 

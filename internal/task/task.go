@@ -220,9 +220,6 @@ func loadAt(dir, id string) (*Task, error) {
 	if err == nil {
 		t.Layout, err = layout.Parse(data)
 	}
-	if err == nil {
-		t.Layout.AddChair()
-	}
 	return t, err
 }
 
@@ -289,13 +286,13 @@ func (t *Task) CurrentRound() (Round, bool) {
 }
 
 // ReaderDone reports whether reader seat is past its turn, so the watcher no longer checks it:
-// it has a verdict or, but for the chair, is not in the open round.
+// it has a verdict or is not in the open round.
 func (t *Task) ReaderDone(seat string) bool {
 	if _, err := os.Lstat(t.seatDir(seat, "verdict")); err == nil {
 		return true
 	}
 	_, ok := t.readerRound(seat)
-	return seat != t.Layout.ChairSeat() && !ok
+	return !ok
 }
 
 // readerRound is the open round, if reader seat belongs to it.
@@ -307,24 +304,19 @@ func (t *Task) readerRound(seat string) (Round, bool) {
 func (t *Task) Readers(n int) []string {
 	var s []string
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
-		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read" && name != layout.Chair; i++ {
+		for i := 1; i <= t.Layout.Roles[name].Count && t.Layout.Roles[name].Access == "read"; i++ {
 			s = append(s, fmt.Sprintf("%s-%d.r%d", name, i, n))
 		}
 	}
 	return s
 }
 
-// seats is the recovery seat set: the layout's seats, the dynamic seats, the open round's
-// readers, and a chair the watcher spawned.
+// seats is the recovery seat set: the layout's seats, the dynamic seats and the open round's
+// readers.
 func (t *Task) seats() []string {
 	s := append(t.Layout.Seats(), slices.Sorted(maps.Keys(t.Dynamic))...)
 	if r, ok := t.CurrentRound(); ok {
 		s = append(s, t.Readers(r.N)...)
-	}
-	if c := t.Layout.ChairSeat(); c != "" {
-		if _, err := os.Lstat(t.seatDir(c, "seat.yaml")); err == nil {
-			s = append(s, c)
-		}
 	}
 	return s
 }
@@ -333,7 +325,7 @@ func (t *Task) seats() []string {
 // readers while it has no round, as convene opens one. A resume skips the live and finished ones.
 func (t *Task) Spawns() []string {
 	s := t.seats()
-	if rs, _ := t.Rounds(); len(rs) == 0 && t.Layout.Council != nil {
+	if rs, _ := t.Rounds(); len(rs) == 0 && t.Layout.Council {
 		s = append(s, t.Readers(1)...)
 	}
 	return s

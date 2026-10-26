@@ -1,6 +1,6 @@
 name: council
 roles:
   advisor: {count: 3, access: read, prompt: advisor.md}
-council: {mode: synthesis}
-limits: {max_seats: 4}
+council: true
+limits: {max_seats: 3}
 watch: {silent_after: 20m, review_timeout: 45m}

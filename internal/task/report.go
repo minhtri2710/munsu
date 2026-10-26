@@ -109,7 +109,7 @@ func NextLines(body string) []string {
 	return out
 }
 
-// LatestBody is the seat's newest hand-in, verdict or synthesis body in seats/<s>/files/.
+// LatestBody is the seat's newest hand-in or verdict body in seats/<s>/files/.
 func LatestBody(h store.Home, id, seat string) string {
 	dir := h.Path("tasks", id, "seats", seat, "files")
 	ents, _ := os.ReadDir(dir)

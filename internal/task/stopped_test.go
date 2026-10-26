@@ -30,7 +30,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"a parent with no seat", "boss", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tk := &Task{ID: "c1", Parent: tc.parent, Layout: &layout.Layout{Council: &layout.Council{Mode: "vote"}}, dir: t.TempDir()}
+			tk := &Task{ID: "c1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: t.TempDir()}
 			if err := os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}

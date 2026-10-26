@@ -219,7 +219,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   hooks do not run on resume.
   They are pure checks plus `plugin_data`, with no side effects. A pane-led task rebinds its
   lead to the caller's pane. A task with `parent:` keeps its parent.
-- **Wait.** A lead `start` of a layout with `council:` waits, on create and on resume, once the
+- **Wait.** A lead `start` of a council layout (`council: true`) waits, on create and on resume, once the
   task runs. It polls this task's lead inbox as `munsu inbox <id> --wait` does (§6 Doorbell and
   ack), holds no flock, and ends at the first unacked message, which it prints and acks.
   `--wait` makes any other layout wait the same way, `--wait=false` opts out, and `--timeout D`
@@ -249,7 +249,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - Refused before anything is written or resumed: `--wait` in a seat, where `start` is a
     request and the doorbell and `munsu inbox` carry the result; `--wait` with `--dry-run`;
     and `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout
-    without `council:` and no `--wait`, or a seat (words: §12, the start wait record); and
+    that is not a council (`council: true`) and no `--wait`, or a seat (words: §12, the start wait record); and
     `--wait` or `--timeout` on a task with a parent (words: §12, the parented start record).
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
@@ -279,8 +279,7 @@ it.
 **Hand-in.** `munsu done -m summary` writes `rw/done`, and the watcher consumes it into
 `handin/<request id>`. A `-m` body of at most 256 KiB is copied whole to
 `seats/<s>/files/<request id>.md`, and every notice that carries it holds a 2 KiB preview
-plus that path. Verdict and synthesis bodies, including a scout's report, take the same path
-and cap, and reach the lead through the `decide` or `council` notice. A body over the cap
+plus that path. Verdict bodies, including a scout's report, take the same path and cap, and reach the lead through the `decide` or `council` notice. A body over the cap
 refuses `done` with a message to shorten it or attach a file (words: pending Human approval
 of this spec).
 - A body's `## Next` section lists one action per line. `ls --json` carries the first nine
@@ -329,7 +328,7 @@ of this spec).
 4. spawns each reader as `<role>-<i>.r<n+1>`.
 
 A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
-- A read seat's first `munsu done` is final, the chair's included. It is written by `link(2)`
+- A read seat's first `munsu done` is final. It is written by `link(2)`
   of a synced temp file onto `rw/done`, so a second one is refused, with the step
   `munsu send lead`, while the first waits for the watcher or once the seat's `verdict` is
   recorded; a seat recorded absent is told so instead. A writer's `done` still replaces one the
@@ -338,9 +337,8 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
   between the watcher's consume and its record, is recorded `late` and tells its seat "your later
   verdict <V> for round N was ignored; a reader's first verdict is final", or, for a seat
   recorded absent, "your verdict <V> for round N was ignored: you were recorded absent
-  (<reason>)". Only a seat whose round is still open is told: a reader of an ended round and a
-  chair, whose round ended before it spawned, are not posted to (words: §12, the trial 5
-  council record).
+  (<reason>)". Only a seat whose round is still open is told: a reader of an ended round is
+  not posted to (words: §12, the trial 5 council record).
 - N is the number of readers, P the PASS count and F the FAIL count.
 - A reader is absent if it said BLOCKED, hit `attention_required`, or passed `review_timeout`
   (default 45m) with no verdict, whether its pane is alive, dead, unreadable or was never made.
@@ -356,7 +354,8 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
 | FAIL | F ≥ N − floor(N/2) |
 | STALLED | neither, and every reader has voted or is absent |
 
-The first outcome is written once under the flock.
+The first outcome is written once under the flock. A council's round has no early outcome: it
+ends once every advisor has a verdict or is absent (§4 council).
 - Readers are killed, late verdicts are ignored, and ended rounds never respawn.
 - A round still open when the next opens, by `munsu review` or by a hand-in on a new sha, ends
   first by this table with every reader that has no verdict counted absent. Its outcome line and
@@ -426,7 +425,7 @@ A task has one layout. Built-in layouts are embedded, and `~/.munsu/layouts/<nam
 overrides one with the same name. Layouts are parsed with `go.yaml.in/yaml/v3` and
 `KnownFields(true)`. `layout new`, `edit` and `rm` take names that match
 `^[a-z0-9][a-z0-9-]{0,39}$` (§10). Role names match
-`^[a-z][a-z0-9]{0,15}$`, and `lead`, `munsu` and `chair` are reserved.
+`^[a-z][a-z0-9]{0,15}$`, and `lead` and `munsu` are reserved.
 
 ```yaml
 name: squad
@@ -517,10 +516,10 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 role lists `<role>` in `can_spawn`.
 - `-m T` writes the seat's own `seats/<s>/brief.md`, the task brief then T. `$MUNSU_BRIEF`
   names it whenever it exists, else the task brief.
-- Recorded writers and dynamic seats, plus the summed reader counts, plus a chair, must fit
-  in `max_seats`. Reader slots stay reserved, so rounds always spawn.
+- Recorded writers and dynamic seats, plus the summed reader counts, must fit in
+  `max_seats`. Reader slots stay reserved, so rounds always spawn.
 - `max_depth` caps the spawn chain.
-- Readers, the chair and the hand-in role cannot be spawned.
+- Readers and the hand-in role cannot be spawned.
 
 *Borrowed from piggery manifests and openrig `rig grow`.*
 
@@ -534,7 +533,7 @@ role lists `<role>` in `can_spawn`.
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
   of letters, digits and `._:/@[]-`, and every harness in its list has that adapter key
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
-- `council:` appears only on writer-less layouts;
+- `council: true` appears only on writer-less layouts;
 - standing layouts use only `access: none` roles. `can_start`, `can_manage` and `children:`
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
   stop.
@@ -550,12 +549,10 @@ gives every built-in's reviewers a mix of families (words: §12, the inherit rec
   file two soldiers would touch to one of them, commits their work, then hands in. A soldier
   with its own tree gets a branch, which the sergeant merges with `--no-ff` when the general
   says so (one at a time, undone on a failed check).
-- `council`: N `advisor` readers vote on the base sha, then `stop`. It runs in one of two
-  modes:
-  - `vote`: the majority goes to the lead;
-  - `synthesis`: a chair weighs every text, does not vote, and sends one text. A chair that
-    does not start is absent, so the lead gets every advisor's text instead.
-  *Borrowed from piggery `manifests/prompts/council/chair.md`.*
+- `council`: N `advisor` readers each vote on the base sha; the round ends once every advisor
+  has a verdict or is absent, and the tally gives the §3 majority outcome; then `stop`. The lead
+  gets the `council` notice: the tally and each advisor's verdict with a preview of its text, or
+  why it is absent.
 
   The watcher runs the `stop` once the lead acks the `council` notice, so the result is read
   before the task moves to `tasks/.done`. A refused stop is logged and tried again. `munsu start`
@@ -565,11 +562,11 @@ gives every built-in's reviewers a mix of families (words: §12, the inherit rec
   for an inbox message: the path is live until the task stops, and after a stop the same file
   sits at `<rel>` under the `tasks/.done/<id>.<UTC seconds>` record that `munsu ls <id>`
   prints, so a report over 2 KiB stays reachable once the council is stopped.
-- `scout`: `council` in `vote` mode with one `scout` reader and no writer, so no hand-in and
+- `scout`: a `council` with one `scout` reader and no writer, so no hand-in and
   no new core code. Its prompt says PASS means "answered" and FAIL or BLOCKED means "could not
   answer", never approval, and the report goes in `munsu done PASS -m`. To act on it, the
   lead starts a new task with the report as the brief.
-- `advisor`: `council` in `vote` mode with one `advisor` reader, so the lead gets one go or
+- `advisor`: a `council` with one `advisor` reader, so the lead gets one go or
   no-go on a decision, PASS for "go ahead" and FAIL for "do not"
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
   *Borrowed from piggery `manifests/advisor.yaml` and `manifests/prompts/advisor/advisor.md`.*
@@ -702,8 +699,9 @@ seats first, then its live descendants depth-first.
    `rev-parse HEAD` and `fsck --connectivity-only`. `access: none` seats skip this step.
 4. Lock files older than boot are removed.
 5. Dead seats respawn. A captain's restart line tells it to run `munsu ls` first.
-6. The watcher handles leftover files, and re-delivers `done` and `stop` apply events with no
-   terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
+6. The watcher handles leftover files, tallies an open round again, so a crash between a
+   verdict and its tally does not leave the round open, and re-delivers `done` and `stop` apply
+   events with no terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
    not, before that pass's file pass; until one loads it waits (§10 *A config.yaml that does not load*).
 
 ## 6. Spawning, messaging and wakes
@@ -754,8 +752,8 @@ the file and makes no seat dir. A retired seat and a reader of an ended round ha
 they are accepted; an index never spawned (`soldier-9`) and a reader of a round not yet open
 (`reviewer-1.r2` while round 1 is open) are refused. A reader whose round is recorded but whose
 spawn has not yet written its `seat.yaml` is refused the same way until it has, and a retry
-succeeds. munsu writes no notice of its own into a reader of an ended round, the chair
-excepted, and logs it once; a message the lead sends one is still accepted. `send` also takes a bare seat name that has a `seat.yaml`, a reader of an ended round
+succeeds. munsu writes no notice of its own into a reader of an ended round, and logs it
+once; a message the lead sends one is still accepted. `send` also takes a bare seat name that has a `seat.yaml`, a reader of an ended round
 included, as it takes the qualified form (words: §12, the unspawned seat record). A name that
 is no seat of the layout is refused naming `munsu ls <id>`, and, for `<role>-<i>` of a reader
 role, saying that its readers are named `<role>-<i>.r<round>` (words: §12, the trial 5 record).
@@ -854,8 +852,7 @@ A `spawn` notice names the seat, the cause (the error text, stripped of control 
 seat's `dead_step`. It is keyed by task, seat and generation, so one attempt posts once. A reader
 that did not start is not marked absent at once: with no ident it has no pane to poll, so the
 pane pass marks it absent with `review_timeout` once its round passes it, as for any reader, or
-the lead's step ends the round first. A chair that does not start keeps its absent path and
-posts no `spawn` notice, since the council notice carries the cause. A managed `review` or
+the lead's step ends the round first. A managed `review` or
 `restart` posts one per seat that did not start, and another failure of the round, such as an old
 reader that did not close, a `close` notice of its own, which names the task and the cause and
 ends "check it with munsu ls <id>"; it is keyed by task, round number and a hash of the cause, so
@@ -868,9 +865,7 @@ Every `decide`, `stalled` and `council` notice to the lead states the tally on o
 its first sentence: the count of each verdict (PASS, FAIL, BLOCKED, ABSENT, and readers with
 no verdict), N, and the thresholds the §3 majority rule applied. The hand-in seat's `decide`
 does not carry it. A FAIL `decide` to the lead says in one clause that the hand-in seat got the
-reasons too. A synthesis council's notice that carries the chair's synthesis then lists
-each advisor's verdict with the first line of its reason, or ABSENT with its cause, and the
-chair's message carries the same tally line. A notice that would pass the 256 KiB message cap is cut, says so
+reasons too. A notice that would pass the 256 KiB message cap is cut, says so
 and points to `munsu ls <id>`.
 
 The first time an `exit`, `attention`, `silent`, `decide`, `stalled`, `council`,
@@ -1449,12 +1444,12 @@ enabled list. A plugin on both lists runs once, at its global position.
 | `munsu spawn <id> <role> [-m T]` | add a seat of a worker role, never a reader or the hand-in role; a role the layout lacks, in a layout with no worker role, is refused saying none can be spawned (words: §12, the trial 5 record) |
 | `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; words: §12, the unspawned seat record); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
 | `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (words: §12, the watcher liveness record); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true for one this call did not claim: acked before it, or by a concurrent reader (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; `0` or a negative value checks once and returns at once; exit 3 with nothing on stdout if none waits or arrives; an error prints on stdout only the messages it acked before failing, else nothing, words: §12, the trial 3 record); a lead's read or wait of an id with no live task but a `tasks/.done` record, and a `start --wait` cut short by a stop, exit 1 with `task <id> stopped (<why>, as `ls` shows it); its lead mail is in <record>/seats/lead/inbox/` (a wait adds `stopped waiting: `, and a record without a reason drops the parenthesis), where an id with neither keeps `no task <id>; start it with munsu start <id> -m TEXT`; it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
-| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in, verdict or synthesis; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in or verdict; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
 | `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
 | `munsu review <id>` | new round on the head; over a round still open, it ends that round first (§3 Review round) and prints `round n ended OUTCOME, superseded by round n+1`; JSON adds `superseded: n` only then, and both print before an error that follows the recorded round; a seat's review request that ends a round answers `managed round n ended OUTCOME, superseded by round n+1`, and one that fails after its round is recorded answers `managed` with that detail (`round n opened`, or the ended-round line), then `; <seats> did not start, and the lead has the cause and the step` (§4 Seat requests), not `refused` and not the error text (words: §12, the superseded round record) |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (words: §12, the trial 5 council record); `ls` starts nothing (words: §12, the watcher liveness record). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, and the record's path; an id with neither refuses as before. `ls <id>`, live or stopped, carries `older`, the id's other `tasks/.done` records with each one's stop time and path, newest first (`[]` when there are none, absent from a bare `ls` and from `ls <id>/<seat>`), and the TTY prints one `older <time> <path>` line for each. A dead reader of an open round reads `revive it with munsu restart <id>/<seat>, or ` and the round step. When two or more seats were asked and every one reads dead at once, the task carries `all_dead: true` and `all_dead_next` (`restart the writers with munsu restart <id>/<seat>`, and for the readers the round step) and a note says every seat reads dead at once, as when the pane server is gone: the host cannot tell a lost pane server from seats that all exited, so munsu reports what it sees and does not claim the server is gone. A council's chair whose notice is posted reads `ended`, not `dead`. A writer seat carries `tree` and `branch`, each omitted when empty (`direct` has no branch), and the TTY prints them under the seat; `ls <id>` of a stopped task shows each round's `reasons` read from the record dir, as the live view does. On a `config.yaml` that does not load, `ls` exits 0 (§10 *A config.yaml that does not load*) |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (words: §12, the trial 5 council record); `ls` starts nothing (words: §12, the watcher liveness record). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, and the record's path; an id with neither refuses as before. `ls <id>`, live or stopped, carries `older`, the id's other `tasks/.done` records with each one's stop time and path, newest first (`[]` when there are none, absent from a bare `ls` and from `ls <id>/<seat>`), and the TTY prints one `older <time> <path>` line for each. A dead reader of an open round reads `revive it with munsu restart <id>/<seat>, or ` and the round step. When two or more seats were asked and every one reads dead at once, the task carries `all_dead: true` and `all_dead_next` (`restart the writers with munsu restart <id>/<seat>`, and for the readers the round step) and a note says every seat reads dead at once, as when the pane server is gone: the host cannot tell a lost pane server from seats that all exited, so munsu reports what it sees and does not claim the server is gone. A writer seat carries `tree` and `branch`, each omitted when empty (`direct` has no branch), and the TTY prints them under the seat; `ls <id>` of a stopped task shows each round's `reasons` read from the record dir, as the live view does. On a `config.yaml` that does not load, `ls` exits 0 (§10 *A config.yaml that does not load*) |
 | `munsu attach <id>/<seat>` | take over a seat; on a host whose attach hands over the terminal (tmux) and without a terminal on stdin and stdout it refuses an alive seat, or one whose state cannot be read, naming `munsu ls <id>/<seat>` to read the screen and `munsu send <id>/<seat>` to talk to it, or for the lead pane telling to run `munsu attach <id>/lead` from a terminal, while a dead or ended seat keeps its dead-seat step even when its pane stays; herdr's attach (workspace focus, pane zoom) needs no terminal (words: §12, the trial 4 record); a bare name that is a live task's id, in `attach`, `send` or any command that takes a bare seat, is refused naming `<id>/<seat>` and `munsu ls <id>` (words: §12, the trial 5 record); in a seat it refuses with the pane-server message of §8, before any host call (words: §12, the herdr seat record) |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
@@ -2061,6 +2056,10 @@ Core:
   passing `review_timeout` in any pane state, neither written by the council nor the Human's
   words: a pane the host cannot read makes no difference either, and a council's chair follows
   the same rule (§3 Review round, §6).
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-26: "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??"`
+  (the synthesis-chair record): the Human approved the design council's changes, which include
+  D2 item 3, 3/3: the synthesis chair is deleted (§4 council). A layout with
+  `council: {mode: ...}` no longer parses; `council: true` replaces it.
 
 Plugin-owned records live in `plugins/fence-darwin.md`.
 
