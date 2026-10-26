@@ -1042,7 +1042,7 @@ func TestRounds(t *testing.T) {
 
 const isoManifest = "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [standard, strict]"
 
-// TestIsolationOptIn is the §10 quarantine pair plus the §9 level: a Human-disabled isolation
+// TestIsolationOptIn is the quarantine pair plus the §9 level: a Human-disabled isolation
 // plugin is the writers' opt-in, a quarantined one refuses, and an active one gets its level.
 func TestIsolationOptIn(t *testing.T) {
 	for _, tc := range []struct {
