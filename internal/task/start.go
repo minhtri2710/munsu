@@ -578,12 +578,13 @@ func (t *Task) optIn(e Env, role string) error {
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
-// for the role's provider and level; a pass at another version only warns.
+// for the role's provider and level; a pass at another version only warns, once per warning.
 func (t *Task) verify(e Env, fell map[string]string) error {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
 		return err
 	}
+	warned := map[string]bool{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
 			a, err := harness.Load(h, e.Home.Path("harnesses"))
@@ -602,7 +603,8 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}
-			if warn != "" {
+			if warn != "" && !warned[warn] {
+				warned[warn] = true
 				e.warn(warn)
 			}
 		}

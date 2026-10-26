@@ -227,6 +227,12 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("defaults %+v", c.Defaults)
 				}
 			}},
+		{"project flags in the project's own repository print no path note", true, "web", []string{"--project", "web", "--layout", "fleet"}, "",
+			func(t *testing.T, c *store.Config, repo string) {
+				if got := c.Projects["web"]; got.Layout != "fleet" || got.Path != repo {
+					t.Errorf("project web %+v", got)
+				}
+			}},
 		{"flags without a project write the defaults", true, "web", []string{"--layout", "fleet"}, "",
 			func(t *testing.T, c *store.Config, _ string) {
 				if c.Defaults.Layout != "fleet" || c.Projects["web"].Layout != "" {

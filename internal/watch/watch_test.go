@@ -2579,11 +2579,16 @@ func TestRunProbe(t *testing.T) {
 }
 
 // TestRunLockHeld: Run reports ran false and runs no pass while another holds watch.lock, and
-// leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the unlock.
+// leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the unlock,
+// also when it fails.
 func TestRunLockHeld(t *testing.T) {
-	for _, held := range []bool{true, false} {
+	for _, tc := range []struct{ held, fail bool }{{true, false}, {false, false}, {false, true}} {
+		held := tc.held
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
+		if tc.fail {
+			os.MkdirAll(f.e.Home.Path("watch.beat", "x"), 0o700)
+		}
 		if held {
 			lk, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 			if err != nil {
@@ -2596,10 +2601,10 @@ func TestRunLockHeld(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
 		}
 		ran, err := Run(f.e, true)
-		_, beat := os.Stat(f.e.Home.Path("watch.beat"))
+		beat, _ := os.Stat(f.e.Home.Path("watch.beat"))
 		_, pid := os.Lstat(f.e.Home.Path("watch.pid"))
-		if err != nil || ran == held || (beat == nil) == held || (pid == nil) != held {
-			t.Fatalf("held=%v: ran %v, err %v, beat %v, watch.pid %v", held, ran, err, beat, pid)
+		if (err != nil) != tc.fail || ran == held || (beat != nil && beat.Mode().IsRegular()) == (held || tc.fail) || (pid == nil) != held {
+			t.Fatalf("%+v: ran %v, err %v, beat %v, watch.pid %v", tc, ran, err, beat, pid)
 		}
 	}
 }

@@ -1,9 +1,11 @@
 package cli
 
 import (
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -61,10 +63,13 @@ func TestWatchInSeat(t *testing.T) {
 		name, seat string
 		args       []string
 		refusal    string
+		// pid is the holder's watch.pid, if any.
+		pid string
 	}{
-		{"watch in a seat", "soldier-1", []string{"watch"}, refusal},
-		{"watch once in a seat", "soldier-1", []string{"watch", "--once"}, refusal},
-		{"watch once from the lead", "", []string{"watch", "--once"}, ""},
+		{"watch in a seat", "soldier-1", []string{"watch"}, refusal, ""},
+		{"watch once in a seat", "soldier-1", []string{"watch", "--once"}, refusal, ""},
+		{"watch once from the lead", "", []string{"watch", "--once"}, "", ""},
+		{"watch once from the lead names the holder's pid", "", []string{"watch", "--once"}, "", "4242\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -85,19 +90,29 @@ func TestWatchInSeat(t *testing.T) {
 				if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 					t.Fatal(err)
 				}
+				if tc.pid != "" {
+					write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
+				}
 			}
 			code := r.run(tc.args...)
 			if tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) || tc.refusal == "" && code != 0 {
 				t.Errorf("exit %d, want refusal %q, got %s", code, tc.refusal, r.err.String())
 			}
-			if note := `"note": "another watcher holds ` + filepath.Join(root, "watch.lock") + `, so no pass ran"`; held && !strings.Contains(r.out.String(), note) {
-				t.Errorf("out %q, want %s", r.out.String(), note)
+			if held {
+				want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
+				if tc.pid != "" {
+					want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
+				}
+				var got map[string]any
+				if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
+				}
 			}
 			if ents, _ := os.ReadDir(root); !held && len(ents) != 0 {
 				t.Errorf("%s wrote %v", tc.name, ents)
 			}
-			if _, err := os.Stat(filepath.Join(root, "watch.pid")); err == nil {
-				t.Errorf("%s wrote watch.pid", tc.name)
+			if b, _ := os.ReadFile(filepath.Join(root, "watch.pid")); string(b) != tc.pid {
+				t.Errorf("%s left watch.pid %q, want %q", tc.name, b, tc.pid)
 			}
 		})
 	}

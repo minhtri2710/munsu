@@ -229,7 +229,7 @@ func TestGCDefault(t *testing.T) {
 	}
 }
 
-// TestGCOlder: --older takes hours and each refusal quotes what was typed; a dry run reports
+// TestGCOlder: --older takes a Go duration and each refusal quotes what was typed; a dry run reports
 // under would_remove and a real run under removed, never both.
 func TestGCOlder(t *testing.T) {
 	for _, tc := range []struct {
