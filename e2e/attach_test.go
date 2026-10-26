@@ -2,6 +2,7 @@ package e2e
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -44,13 +45,18 @@ func TestAttachStdin(t *testing.T) {
 
 	c := exec.Command(r.path("bin", "munsu"), "attach", "att2/soldier-1")
 	c.Env, c.Dir = r.env, r.repo
-	out, _ := c.CombinedOutput()
+	out, err := c.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("stdin /dev/null: %v, want exit 1\n%s", err, out)
+	}
 	want := "munsu attach on tmux needs a terminal; read the seat's screen with munsu ls att2/soldier-1"
-	if c.ProcessState.ExitCode() != 1 || !strings.Contains(string(out), want) || current() != first {
-		t.Fatalf("stdin /dev/null: exit %d, window %s (att1's %s), want %q in:\n%s", c.ProcessState.ExitCode(), current(), first, want, out)
+	if exit.ExitCode() != 1 || !strings.Contains(string(out), want) || current() != first {
+		t.Fatalf("stdin /dev/null: exit %d, window %s (att1's %s), want %q in:\n%s", exit.ExitCode(), current(), first, want, out)
 	}
 
-	line := fmt.Sprintf(`/bin/sh -c '{ "$0" attach "$1"; echo "munsu exit $?"; } 2>&1 | cat' %s att2/soldier-1`, r.path("bin", "munsu"))
+	bin := "'" + strings.ReplaceAll(r.path("bin", "munsu"), "'", `'\''`) + "'"
+	line := fmt.Sprintf(`/bin/sh -c '{ "$0" attach "$1"; echo "munsu exit $?"; } 2>&1 | cat' %s att2/soldier-1`, bin)
 	argv := []string{"-qec", line, "/dev/null"}
 	if runtime.GOOS == "darwin" {
 		argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}

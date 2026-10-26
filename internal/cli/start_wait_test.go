@@ -141,7 +141,8 @@ func TestStartWait(t *testing.T) {
 			if tc.vanish {
 				done := filepath.Join(r.home, ".munsu", "tasks", ".done", tc.id+".1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
-				time.AfterFunc(40*time.Millisecond, func() { os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done) })
+				// start ensures the watcher after its last write and just before it waits.
+				r.a.ensure = func(task.Env) error { return os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done) }
 			}
 			if code := r.run(append([]string{"start", tc.id, "--json"}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())
