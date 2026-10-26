@@ -76,10 +76,11 @@ func ForSeat(err error) string {
 var leadOnlySteps = []string{"munsu config edit", "munsu init", "munsu harness verify", "munsu plugin", "enable its plugin", "set worktree in config.yaml",
 	"in config.yaml", "from config.yaml", "munsu attach", "git -C", "retry it with munsu stop", "unset max_load", "install it", "install or fix",
 	"correct or clear", "real dir again", "rm -r", "--discard", "--children", "--seat S", "upgrade ", "commit or remove", "end it, then", "add it there",
-	"stop it with munsu stop"}
+	"stop it with munsu stop", "use tmux or herdr"}
 
 // LeadOnlyStep is the lead-only step in err's text for a seat, or "" when it has none. A text
-// that ends in the ask carries its reason only, so it has none.
+// that ends in the ask carries its reason only, so it has none. It is a test oracle: no code
+// path calls it.
 func LeadOnlyStep(err error) string {
 	text := ForSeat(err)
 	if strings.HasSuffix(text, askLead) {

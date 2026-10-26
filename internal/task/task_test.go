@@ -178,10 +178,13 @@ func newFixture(t *testing.T) *fixture {
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
-		if name != "fake" {
+		switch name {
+		case "fake":
+			return f.host, nil
+		case "tmux", "herdr":
 			return nil, pane.NotInstalled(name)
 		}
-		return f.host, nil
+		return pane.New(name, h.Root)
 	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }}
 	boot := time.Now()
 	probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
@@ -338,6 +341,7 @@ func TestStartRefusals(t *testing.T) {
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
 		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit"},
+		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"`},
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
 		{"provider clone", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
 		{"start hook refuses", func(f *fixture) {
@@ -456,6 +460,9 @@ func TestStartRefusals(t *testing.T) {
 				// The host's own refusal reaches the Human whole, with no prefix or second step.
 				if tc.name == "host missing" && err.Error() != wantErr {
 					t.Fatalf("err %q, want exactly %q", err, wantErr)
+				}
+				if tc.name == "host unknown" && ForSeat(err) != `unknown pane host "nope"`+askLead {
+					t.Fatalf("a seat reads %q", ForSeat(err))
 				}
 				if tc.name == "task exists" {
 					return

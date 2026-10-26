@@ -130,7 +130,7 @@ func (a *app) startCmd() *cobra.Command {
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
 			}
-			if o.DryRun || t.Parent != "" || declined || !startWaits(c, wait, t.Layout) {
+			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
 				switch {
 				case o.DryRun:
 				case t.Parent != "":
@@ -151,6 +151,9 @@ func (a *app) startCmd() *cobra.Command {
 				return nil
 			}
 			notice, _, _, ok := t.CouncilNotice(a.e)
+			if declined {
+				timeout = 0
+			}
 			if a.tty {
 				a.emit(res, line)
 			}
@@ -256,7 +259,7 @@ func (a *app) ensureLead() (declined bool, err error) {
 		ts, _ := task.List(a.e)
 		if steps := task.ExitedSteps(a.e, ts); len(steps) > 0 {
 			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead seats first: " +
-				plugin.Strip(strings.Join(steps, "; ")) + ". The watcher starts with the last restart, or with munsu inbox --wait")
+				strings.Join(steps, "; ") + ". The watcher starts with the last restart, or with munsu inbox --wait")
 			return true, nil
 		}
 	}

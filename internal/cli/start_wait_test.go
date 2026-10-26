@@ -122,8 +122,11 @@ func TestStartWait(t *testing.T) {
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_2"},
 		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_2"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
-		{name: "a council start does not wait when no watcher can start", id: "sc1", exited: true, next: true},
-		{name: "an explicit wait does not wait when no watcher can start", id: "so1", args: []string{"--wait"}, exited: true, next: true},
+		{name: "a council start checks once when no watcher can start", id: "sc1", empty: true, exited: true, code: exitTimeout, next: true,
+			err: "no message arrived within 0s; run munsu inbox sc1 --wait"},
+		{name: "an explicit wait checks once when no watcher can start", id: "so1", args: []string{"--wait"}, empty: true, exited: true, code: exitTimeout, next: true,
+			err: "no message arrived within 0s; run munsu inbox so1 --wait"},
+		{name: "a message that waits is printed when no watcher can start", id: "so1", args: []string{"--wait"}, exited: true, msgs: 1, next: true, ackName: "m1"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
@@ -138,6 +141,7 @@ func TestStartWait(t *testing.T) {
 			}
 			if tc.plain || tc.empty {
 				os.Remove(filepath.Join(lead, "inbox", "council_sc1_1"))
+				os.Remove(filepath.Join(lead, "inbox", "m1"))
 			}
 			if tc.plain {
 				write(t, filepath.Join(lead, "inbox", "q1"), []byte("from: sc1/advisor-1.r1\n\nquestion\n"))
