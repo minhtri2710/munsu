@@ -252,7 +252,8 @@ type usageError struct{ c *cobra.Command }
 
 func (e usageError) Error() string { return "usage: " + e.c.UseLine() }
 
-// fail prints err as JSON, or on a TTY styled with the next command to try.
+// fail prints err as JSON, or on a TTY styled with the next command to try: c's --help unless c
+// is nil.
 func (a *app) fail(c *cobra.Command, err error) {
 	if !a.tty {
 		writeJSON(a.err, map[string]string{"error": err.Error()})
@@ -268,7 +269,7 @@ func (a *app) fail(c *cobra.Command, err error) {
 	if usage {
 		b.WriteString(examples(c))
 	}
-	if !strings.Contains(err.Error(), "--help") {
+	if c != nil && !strings.Contains(err.Error(), "--help") {
 		fmt.Fprintf(&b, "\n  %s%s%s\n", ui.Dim("run "), ui.Good(c.CommandPath()+" --help"), ui.Dim(" for usage and examples"))
 	}
 	lipgloss.Fprintln(a.err, b.String())

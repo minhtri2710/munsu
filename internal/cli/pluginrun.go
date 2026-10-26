@@ -21,7 +21,7 @@ func (a *app) pluginRunCmd() *cobra.Command {
 		RunE: func(_ *cobra.Command, as []string) error { return plugin.RunBuiltin(as[0], as[1:], a.in, a.out) }}
 }
 
-const pluginUsage = "munsu <command> <id> [args]"
+var errPluginUsage = errors.New("usage: munsu <command> <id> [args]")
 
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
@@ -30,14 +30,14 @@ func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--jso
 // (R-89), and nothing before the id reads config.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if os.Getenv("MUNSU_SEAT") != "" {
-		return addTo(unknown, "a seat runs no plugin command; ask the lead to run it with munsu send lead")
+		return addTo(unknown, errors.New("a seat runs no plugin command; ask the lead to run it with munsu send lead"))
 	}
 	if len(as) > 0 && (as[0] == "-h" || as[0] == "--help") {
 		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s, a command of a plugin enabled for the task's project; munsu plugin list names them.\n", name, name)
 		return nil
 	}
 	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
-		return addTo(unknown, "usage: "+pluginUsage)
+		return addTo(unknown, errPluginUsage)
 	}
 	id, as := as[0], as[1:]
 	if err := a.open(); err != nil {
@@ -59,14 +59,13 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		r, err = a.e.Plugins.Command(ctx, call)
 		return err
 	})
-	interrupted := ctx.Err() != nil
 	stop()
 	again := fmt.Sprintf("munsu %s %s", name, id)
 	switch {
-	case interrupted:
+	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)
 	case err != nil && r.Plugin == "":
-		return addTo(unknown, plugin.Strip(err.Error())+"; see the plugins' commands with munsu plugin list")
+		return addTo(unknown, fmt.Errorf("%s; see the plugins' commands with munsu plugin list", plugin.Strip(err.Error())))
 	case err != nil && a.e.Config.Plugins.Pins[r.Plugin].Quarantine != "":
 		return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, r.Plugin)
 	case err != nil:
@@ -105,7 +104,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 
 // addTo puts more after the first line of cobra's unknown-command error, ahead of its
 // suggestions.
-func addTo(unknown error, more string) error {
+func addTo(unknown, more error) error {
 	head, tail, _ := strings.Cut(unknown.Error(), "\n")
-	return errors.New(head + "; " + more + strings.TrimRight("\n"+tail, "\n"))
+	return fmt.Errorf("%s; %w%s", head, more, strings.TrimRight("\n"+tail, "\n"))
 }

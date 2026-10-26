@@ -402,7 +402,9 @@ func del(l []string, s string) []string {
 
 // Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
 // else installed, or broken with its Cause, for a built-in or a dir under plugins/ that it does
-// not. Source is built-in or user. Commands are those of a manifest munsu trusts here.
+// not. Source is built-in or user. Commands are its manifest's: a built-in's always, a user
+// plugin's that config.yaml names only while the manifest matches its pin, an installed one's
+// whatever its manifest declares.
 type Status struct {
 	Name     string   `json:"name"`
 	Source   string   `json:"source"`
@@ -575,6 +577,8 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 		switch qerr := p.quarantine(name, cause, pin); {
 		case qerr == nil:
 			err = fmt.Errorf("plugin %s is quarantined: %s", name, cause)
+		case errors.Is(qerr, errPinChanged) && command:
+			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call", name)
 		case errors.Is(qerr, errPinChanged):
 			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call; munsu asks again", name)
 		default:
@@ -595,8 +599,8 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	return r
 }
 
-// exec runs the plugin once. A timeout or non-zero exit is an error; a contract violation
-// is returned as a quarantine cause.
+// exec runs the plugin once. An interrupt (ctx cancelled), a timeout or a non-zero exit is an
+// error; a contract violation is returned as a quarantine cause.
 func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
@@ -609,15 +613,18 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	if err != nil {
 		return Output{}, "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.exec, append(slices.Clone(m.argv), args...)...)
+	cmd := exec.CommandContext(run, m.exec, append(slices.Clone(m.argv), args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return Output{}, "", fmt.Errorf("plugin %s %s was interrupted: %w", name, c.Hook, err)
+	}
+	if run.Err() != nil {
 		return Output{}, "", fmt.Errorf("plugin %s %s timed out after %s", name, c.Hook, limit)
 	}
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {

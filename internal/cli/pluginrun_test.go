@@ -16,7 +16,7 @@ import (
 )
 
 // forge installs and enables plugin forge, whose command land saves its stdin to
-// $HOME/stdin.json, logs its argv to $HOME/calls.log and prints $HOME/out.json, else ok. With
+// $HOME/stdin.json, logs its argv to $HOME/calls.log, one call a line with each arg in [], and prints $HOME/out.json, else ok. With
 // $HOME/hang it starts a sleep in its group, writes its pid to $HOME/child.pid and waits.
 func (r *rig) forge(t *testing.T) {
 	t.Helper()
@@ -24,7 +24,7 @@ func (r *rig) forge(t *testing.T) {
 	write(t, filepath.Join(d, "plugin.yaml"), []byte("name: forge\nversion: 1\nexec: run\ncommands: [land]\nplatforms: [darwin, linux]\n"))
 	write(t, filepath.Join(d, "run"), []byte(`#!/bin/sh
 cat > "$HOME/stdin.json"
-echo "$*" >> "$HOME/calls.log"
+printf '[%s]' "$@" >> "$HOME/calls.log"; echo >> "$HOME/calls.log"
 if [ -f "$HOME/hang" ]; then sleep 30 & echo $! > "$HOME/child.pid"; wait; fi
 if [ -f "$HOME/out.json" ]; then cat "$HOME/out.json"; else echo '{"ok": true}'; fi
 `))
@@ -42,7 +42,8 @@ func (r *rig) calls() []string {
 }
 
 // TestPluginCommand: a plugin command runs from the lead, once, and never from a seat (R-89);
-// the rows after the pair pin its usage, lookup, output and then: stop.
+// the rows after the pair pin its usage, lookup, output, then: stop, shell completion, and on a
+// TTY the step each error ends with.
 func TestPluginCommand(t *testing.T) {
 	for _, c := range []struct {
 		name   string
@@ -55,18 +56,25 @@ func TestPluginCommand(t *testing.T) {
 		stderr string
 		stdout string
 		calls  int
+		tty    bool // stderr ends with the stderr column
 	}{
-		{"in a seat", true, false, false, []string{"land", "fix.login", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; a seat runs no plugin command; ask the lead to run it with munsu send lead`, "", 0},
-		{"from the lead", false, false, false, []string{"land", "fix.login", "--json"}, "", 0, "", `"ok": true`, 1},
-		{"no id", false, true, false, []string{"land", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; usage: munsu <command> <id> [args]`, "", 0},
-		{"help", false, true, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]", 0},
-		{"no plugin has it", false, false, false, []string{"stp", "fix.login", "--json"}, "", 1, `unknown command \"stp\" for \"munsu\"; no enabled plugin has the command \"stp\"; see the plugins' commands with munsu plugin list\n\nDid you mean this?\n\tstop`, "", 0},
-		{"plugin refuses", false, false, false, []string{"land", "fix.login", "--json"}, `{"refuse": "CI is red"}`, 1, "plugin forge refused munsu land fix.login: CI is red; fix what it names, then run munsu land fix.login again", `"refuse": "CI is red"`, 1},
-		{"then stop", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true`, 1},
-		{"then stop refused", false, false, true, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 1, "t2 has live children kid", `"stopped": false`, 1},
+		{"in a seat", true, true, false, []string{"land", "fix.login", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; a seat runs no plugin command; ask the lead to run it with munsu send lead`, "", 0, false},
+		{"from the lead", false, false, false, []string{"land", "fix.login", "--json"}, "", 0, "", `"ok": true`, 1, false},
+		{"no id", false, true, false, []string{"land", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; usage: munsu <command> <id> [args]`, "", 0, false},
+		{"help", false, true, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]", 0, false},
+		{"no plugin has it", false, false, false, []string{"stp", "fix.login", "--json"}, "", 1, `unknown command \"stp\" for \"munsu\"; no enabled plugin has the command \"stp\"; see the plugins' commands with munsu plugin list\n\nDid you mean this?\n\tstop`, "", 0, false},
+		{"plugin refuses", false, false, false, []string{"land", "fix.login", "--json"}, `{"refuse": "CI is red"}`, 1, "plugin forge refused munsu land fix.login: CI is red; fix what it names, then run munsu land fix.login again", `"refuse": "CI is red"`, 1, false},
+		{"then stop", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true`, 1, false},
+		{"then stop refused", false, false, true, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 1, "t2 has live children kid", `"stopped": false`, 1, false},
+		{"completion", false, false, false, []string{"__complete", "st"}, "", 0, "ShellCompDirectiveNoFileComp", "start\tCreate or resume a task\nstatus\tReport your seat's progress in one line\nstop\tRetire a seat or a task\n:4\n", 0, false},
+		{"completion in a seat", true, false, false, []string{"__completeNoDesc", "st"}, "", 0, "ShellCompDirectiveNoFileComp", "start\nstatus\nstop\n:4\n", 0, false},
+		{"no id on a TTY", false, false, false, []string{"land"}, "", 1, "run munsu --help for usage and examples", "", 0, true},
+		{"in a seat on a TTY", true, true, false, []string{"land", "fix.login"}, "", 1, "Did you mean this?\n\tsend", "", 0, true},
+		{"plugin refuses on a TTY", false, false, false, []string{"land", "fix.login"}, `{"refuse": "CI is red"}`, 1, "then run munsu land fix.login again", "", 1, true},
+		{"then stop refused on a TTY", false, false, true, []string{"land", "t2"}, `{"ok": true, "then": "stop"}`, 1, "or hand them to the root pane with --children reparent", "", 1, true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, false)
+			r := newRig(t, c.tty)
 			r.fixture(t)
 			r.forge(t)
 			l, err := layout.Load("solo", "")
@@ -92,10 +100,10 @@ func TestPluginCommand(t *testing.T) {
 			}
 			code := r.run(c.args...)
 			out, errs := r.out.String(), r.err.String()
-			if code != c.code || !strings.Contains(errs, c.stderr) || !strings.Contains(out, c.stdout) {
+			if code != c.code || !strings.Contains(errs, c.stderr) || !strings.Contains(out, c.stdout) || c.tty && !strings.HasSuffix(strings.TrimSpace(errs), c.stderr) {
 				t.Errorf("exit %d, want %d\nstdout %q, want %q\nstderr %q, want %q", code, c.code, out, c.stdout, errs, c.stderr)
 			}
-			if c.code == 0 && errs != "" && !c.kid {
+			if c.code == 0 && c.stderr == "" && errs != "" {
 				t.Errorf("stderr %q", errs)
 			}
 			if n := len(r.calls()); n != c.calls {
@@ -119,7 +127,7 @@ func TestPluginCommandCall(t *testing.T) {
 	if code := r.run("land", "fix.login", "--json", "-x", "a b"); code != 0 {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
-	if calls := r.calls(); !slices.Equal(calls, []string{"command land -x a b"}) {
+	if calls := r.calls(); !slices.Equal(calls, []string{"[command][land][-x][a b]"}) {
 		t.Errorf("argv %q", calls)
 	}
 	var in struct {

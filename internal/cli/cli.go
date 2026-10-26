@@ -75,9 +75,16 @@ func (a *app) run(args []string) int {
 		c = root
 	}
 	execute := root.Execute
-	// Find fails only on a first word that names no core command: a plugin command's name.
-	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && !strings.HasPrefix(rest[0], "-") {
-		execute = func() error { return a.pluginCommand(err, rest[0], rest[1:]) }
+	// Find fails on a first word that names no core command, a plugin command's name, and on
+	// cobra's completion commands, which it adds only at Execute.
+	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
+		execute = func() error {
+			perr := a.pluginCommand(err, rest[0], rest[1:])
+			if !errors.Is(perr, errPluginUsage) {
+				c = nil // the error ends with its own step, not munsu --help
+			}
+			return perr
+		}
 	}
 	if err := execute(); err != nil {
 		a.fail(c, err)

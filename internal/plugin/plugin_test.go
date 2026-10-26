@@ -433,8 +433,9 @@ func TestEnableClearsQuarantine(t *testing.T) {
 
 // TestQuarantineCompareAndSet: a quarantine is written only while config.yaml's pin is the one
 // check judged. A view older than the file (the disk pins a, the view does not) writes nothing,
-// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open. A disk
-// with no pin either quarantines. A write that fails reports the quarantine as not recorded.
+// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open, a command
+// fails without a retry. A disk with no pin either quarantines. A write that fails reports the
+// quarantine as not recorded.
 func TestQuarantineCompareAndSet(t *testing.T) {
 	for _, tc := range []struct {
 		name, hook         string
@@ -442,6 +443,7 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 		refuse, retry, bad bool
 		readOnly           bool
 	}{
+		{"older view, command", "land", true, false, false, true, false},
 		{"older view, start", "start", true, true, false, true, false},
 		{"older view, done", "done", true, false, true, true, false},
 		{"older view, tick", "tick", true, false, false, true, false},
@@ -452,10 +454,19 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			e.install("a", "hooks: [start, done, tick]")
+			e.install("a", "hooks: [start, done, tick]", "commands: [land]")
+			// Command runs only a plugin its view trusts, so that view pins a; then a's exec
+			// changes and the disk re-pins it.
+			command := tc.hook == "land"
+			if command {
+				e.enable("a", "")
+			}
 			stale, err := store.LoadConfig(e.h)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if command {
+				os.WriteFile(e.file("a", "run"), []byte(fakeScript+"\n"), 0o700)
 			}
 			if tc.diskPinned {
 				e.enable("a", "")
@@ -465,13 +476,23 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 				os.Chmod(e.h.Root, 0o500)
 				t.Cleanup(func() { os.Chmod(e.h.Root, 0o700) })
 			}
-			rs := Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			var rs []Result
+			if command {
+				r, _ := Open(e.h, stale).Command(context.Background(), Call{Hook: tc.hook})
+				rs = []Result{r}
+			} else {
+				rs = Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			}
 			after, _ := os.ReadFile(e.h.Path("config.yaml"))
 			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
 				t.Fatalf("results %+v", rs)
 			}
 			if tc.bad {
-				if !strings.Contains(rs[0].Failed.Error(), "plugin a changed in config.yaml during the call; munsu asks again") || !bytes.Equal(before, after) {
+				want := "plugin a changed in config.yaml during the call; munsu asks again"
+				if command {
+					want = "plugin a changed in config.yaml during the call"
+				}
+				if rs[0].Failed.Error() != want || !bytes.Equal(before, after) {
 					t.Fatalf("lost compare: %v; config.yaml changed: %q -> %q", rs[0].Failed, before, after)
 				}
 				return
