@@ -378,6 +378,47 @@ func TestInboxClaim(t *testing.T) {
 	}
 }
 
+// TestInboxStoppedTask: a lead read of an id with no live task but a tasks/.done record says the
+// task stopped, with its why, and where its lead mail is; an id with no record keeps the
+// no-task text. A wait says the same, and a seat's own read is unchanged.
+func TestInboxStoppedTask(t *testing.T) {
+	for _, tc := range []struct {
+		name, reason string
+		record, wait bool
+		err          string
+	}{
+		{"stopped task", "stop", true, false, "task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"stopped task, wait", "stop", true, true, "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"stopped task, no reason", "", true, false, "task t1 stopped; its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"no record", "", false, false, "no task t1; start it with munsu start t1 -m TEXT"},
+		{"no record, wait", "", false, true, "stopped waiting: no task t1; start it with munsu start t1 -m TEXT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			if tc.record {
+				done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+				os.MkdirAll(filepath.Dir(done), 0o700)
+				if err := os.Rename(tk.dir, done); err != nil {
+					t.Fatal(err)
+				}
+				if tc.reason != "" {
+					os.WriteFile(filepath.Join(done, whyFile), []byte(tc.reason+"\n"), 0o600)
+				}
+			} else {
+				os.RemoveAll(tk.dir)
+			}
+			var err error
+			if tc.wait {
+				_, err = WaitInbox(f.e, "t1", false, time.Second, time.Millisecond, nil)
+			} else {
+				_, err = Inbox(f.e, "t1", false)
+			}
+			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
+		})
+	}
+}
+
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)

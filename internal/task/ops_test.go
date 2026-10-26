@@ -46,7 +46,6 @@ func TestGC(t *testing.T) {
 		// linked: tasks/.done is a link to a dir outside the home.
 		linked bool
 	}{
-		{"negative --older", -time.Hour, false, "--older -1h0m0s is negative; pass a duration such as 720h", nil, false},
 		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, false},
 		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, false},
 		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, false},
@@ -197,6 +196,7 @@ func TestDiagnose(t *testing.T) {
 	at := func(elem ...string) func(f *fixture) string {
 		return func(f *fixture) string { return f.e.Home.Path(elem...) }
 	}
+	const restartFirst = "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then "
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
@@ -220,6 +220,15 @@ func TestDiagnose(t *testing.T) {
 			os.WriteFile(p, nil, 0o600)
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
+		{"no watcher, a seat of another task exited", pane.Dead, func(f *fixture) {
+			beaten := probe
+			probe = pane.Probe
+			f.mustStart("a0")
+			probe = beaten
+			f.host.state["a0/soldier-1"], f.host.state["t1/soldier-1"] = pane.Alive, pane.Dead
+		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
+			"no_watcher: task a0 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait",
+			"no_watcher: task t1 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait"}},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {

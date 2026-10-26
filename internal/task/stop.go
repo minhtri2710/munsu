@@ -149,7 +149,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, &leadRefusal{&refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}}
+			return nil, leadWhy(fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name))
 		}
 	}
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
@@ -194,8 +194,8 @@ func (p *stopping) childless() error {
 	for _, k := range p.kids {
 		ids = append(ids, k.ID)
 	}
-	return &leadRefusal{&refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")),
-		"stop them too with --children stop, or hand them to the root pane with --children reparent"}}
+	return leadWhy(fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")),
+		"stop them too with --children stop, or hand them to the root pane with --children reparent")
 }
 
 // run re-checks for children under the flock, since one may have started after the plan.
@@ -332,8 +332,8 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 	if len(forks) > 0 {
 		notes = "; " + strings.Join(forks, "; ")
 	}
-	return &leadRefusal{&refusal{fmt.Sprintf("%s not merged into %s%s", strings.Join(open, ", "), t.BaseBranch, notes),
-		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop " + t.ID + " --discard"}}
+	return leadWhy(fmt.Sprintf("%s not merged into %s%s", strings.Join(open, ", "), t.BaseBranch, notes),
+		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop "+t.ID+" --discard")
 }
 
 // teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,
@@ -437,16 +437,16 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 		_, err = prove(e.Home.Path("cache", t.ID, name), e.Home.Path("cache"))
 	}
 	if errors.As(err, new(store.RootError)) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err)
+		return worktree.Tree{}, leadStep(fmt.Errorf("seat %s/%s: %w; nothing deleted; make it a real dir again", t.ID, name, err))
 	}
 	if errors.Is(err, worktree.ErrNoDir) && verifyRE.MatchString(t.ID) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(t.dir))
+		return worktree.Tree{}, leadStep(fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(t.dir)))
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with munsu config edit", t.ID, name, err, t.Project)
+		return worktree.Tree{}, leadStep(fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with munsu config edit", t.ID, name, err, t.Project))
 	}
 	if err != nil {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))
+		return worktree.Tree{}, leadStep(fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml")))
 	}
 	return tree, nil
 }
@@ -529,6 +529,8 @@ func (t *Task) release(e Env, name string, s *Seat) error {
 // stepped is a refusal that already names the Human's next command.
 type stepped struct{ error }
 
+func (s stepped) Unwrap() error { return s.error }
+
 // cwdFree refuses while a process has its cwd in one of the trees, giving killed seats
 // cwdWait to exit.
 func cwdFree(trees []string, again string) error {
@@ -538,7 +540,7 @@ func cwdFree(trees []string, again string) error {
 	for end := time.Now().Add(cwdWait); ; time.Sleep(100 * time.Millisecond) {
 		out, err := exec.Command("lsof", "-n", "-d", "cwd", "-Fpn").Output()
 		if err != nil && len(out) == 0 {
-			return stepped{fmt.Errorf("lsof could not list process cwds (%v), so no tree is proven free; install or fix lsof, then run %s again", err, again)}
+			return leadStep(stepped{fmt.Errorf("lsof could not list process cwds (%v), so no tree is proven free; install or fix lsof, then run %s again", err, again)})
 		}
 		var pid string
 		var hits []string
@@ -553,7 +555,7 @@ func cwdFree(trees []string, again string) error {
 			return nil
 		}
 		if time.Now().After(end) {
-			return stepped{fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)}
+			return leadStep(stepped{fmt.Errorf("a process has its cwd in a tree (%s); end it, then run %s again", strings.Join(hits, ", "), again)})
 		}
 	}
 }
@@ -576,7 +578,7 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 	if err := store.WriteYAML(rec, p); err != nil {
 		return err
 	}
-	return fmt.Errorf("stop apply failed for %s; retry it with munsu stop %s", strings.Join(failed, ", "), t.ID)
+	return leadWhy(fmt.Sprintf("stop apply failed for %s", strings.Join(failed, ", ")), "retry it with munsu stop "+t.ID)
 }
 
 func retryApply(e Env, id string) error {
@@ -663,5 +665,8 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	return t.spawn(e, host, name, false)
+	if err := t.spawn(e, host, name, false); err != nil {
+		return &SpawnError{name, err}
+	}
+	return nil
 }

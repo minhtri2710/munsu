@@ -41,9 +41,9 @@ type StartOpts struct {
 func noProject(name string) error {
 	if name == "" {
 		cwd, _ := os.Getwd()
-		return fmt.Errorf("cwd %s is not inside any project; run munsu init there or pass --project", cwd)
+		return leadWhy(fmt.Sprintf("cwd %s is not inside any project", cwd), "run munsu init there or pass --project")
 	}
-	return fmt.Errorf("no project %q in config.yaml; pass --project with a project munsu init recorded", name)
+	return leadWhy(fmt.Sprintf("no project %q in config.yaml", name), "pass --project with a project munsu init recorded")
 }
 
 // taskExists refuses an id that names a task already, in any project. A task still being
@@ -73,6 +73,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		if o.Harness != "" || o.Layout != "" {
 			e.warn(fmt.Sprintf("task %s exists, so --harness and --layout change nothing: its layout.yaml keeps its layout and harnesses; switch one seat with munsu restart %s/<seat> --harness H", o.ID, o.ID))
 		}
+		if k, err := Load(e, o.ID); err == nil && o.Project != "" && o.Project != k.Project {
+			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
+		}
 		if !o.DryRun {
 			return resume(e, o.ID, o.Gate)
 		}
@@ -89,7 +92,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
 	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
-		return nil, cmp.Or(err, fmt.Errorf("stopped task %s has a pending apply in %s; retry it with munsu stop %s", o.ID, dir, o.ID))
+		return nil, cmp.Or(err, leadWhy(fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop "+o.ID))
 	}
 	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
 		return nil, err
@@ -174,10 +177,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
-			return nil, fmt.Errorf("role %s prompt: %w", name, err)
+			return nil, leadStep(fmt.Errorf("role %s prompt: %w", name, err))
 		}
 		if prompts[name], err = e.rolePrompt(name, prompts[name]); err != nil {
-			return nil, err
+			return nil, leadStep(err)
 		}
 	}
 	iso, _ := t.isolation(e)
@@ -334,7 +337,11 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		return resume(e, o.ID, nil)
+		c, err := resume(e, o.ID, nil)
+		if c != nil && err != nil {
+			err = fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, o.ID)
+		}
+		return c, err
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
@@ -461,7 +468,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", errors.New("no installed adapter has a live pass; run munsu harness verify <name>")
+		return "", "", leadWhy("no installed adapter has a live pass", "run munsu harness verify <name>")
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
@@ -523,10 +530,10 @@ func (t *Task) primaryFree(e Env) error {
 	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
 		return t.gone(e, err)
 	} else if err != nil {
-		return fmt.Errorf("the primary %s has a detached HEAD, so a direct task has no branch to work on; check out one with git -C %s switch <branch>, then run munsu start again", proj.Path, proj.Path)
+		return leadWhy(fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run munsu start again", proj.Path))
 	}
 	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {
-		return cmp.Or(err, fmt.Errorf("the primary %s has uncommitted or untracked files, which direct writers would share; commit or remove them (git -C %s status), then run munsu start again", proj.Path, proj.Path))
+		return cmp.Or(err, leadWhy(fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run munsu start again", proj.Path)))
 	}
 	return t.shared(e)
 }
@@ -540,7 +547,7 @@ func (t *Task) shared(e Env) error {
 	path := e.Config.Projects[t.Project].Path
 	for _, o := range ts {
 		if o.ID != t.ID && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
-			return fmt.Errorf("task %s already has a direct writer in the primary %s; stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID, path, o.ID)
+			return leadWhy(fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID))
 		}
 	}
 	return nil
@@ -567,14 +574,14 @@ func (t *Task) optIn(e Env, role string) error {
 		if r.Fence == "off" || p.FenceRoles[role] == "off" {
 			return nil
 		}
-		return fmt.Errorf("reader role %s would run unfenced with full credentials; opt in with munsu init --project %s --fence-role %s=off", role, t.Project, role)
+		return leadWhy(fmt.Sprintf("reader role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence-role %s=off", t.Project, role))
 	}
 	active, _ := t.isolation(e)
 	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, p.DisabledPlugins))
 	if p.Fence == "off" || active == "" && disabled != "" {
 		return nil
 	}
-	return fmt.Errorf("role %s would run unfenced with full credentials; opt in with munsu init --project %s --fence off", role, t.Project)
+	return leadWhy(fmt.Sprintf("role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence off", t.Project))
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
@@ -600,7 +607,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(t.Layout.Roles[name].Args)}
 			warn, err := a.Check(v, ver, k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
 			if err != nil {
-				return fmt.Errorf("role %s: %w", name, err)
+				return leadStep(fmt.Errorf("role %s: %w", name, err))
 			}
 			if warn != "" {
 				e.warn(warn)

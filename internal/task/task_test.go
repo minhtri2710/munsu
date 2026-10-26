@@ -268,6 +268,24 @@ func want(t *testing.T, err error, sub string) {
 	}
 }
 
+// leadOnlySteps are commands and edits only the lead can run; the text of a refusal for a seat
+// that asked the watcher never gives one.
+var leadOnlySteps = []string{"munsu config edit", "munsu init", "munsu harness verify", "munsu attach", "git -C", "retry it with munsu stop",
+	"unset max_load", "install it", "install or fix", "correct or clear", "real dir again", "rm -r", "--discard", "--children", "--seat S", "upgrade ", "commit or remove", "end it, then"}
+
+// seatSafe fails when err's text for a seat gives one of leadOnlySteps.
+func seatSafe(t *testing.T, err error) {
+	t.Helper()
+	if err == nil {
+		return
+	}
+	for _, step := range leadOnlySteps {
+		if got := ForSeat(err); strings.Contains(got, step) {
+			t.Fatalf("a seat reads %q in %q", step, got)
+		}
+	}
+}
+
 func TestCheckID(t *testing.T) {
 	for id, sub := range map[string]string{
 		"fix.login":                     "",
@@ -441,6 +459,7 @@ func TestStartRefusals(t *testing.T) {
 					wantErr = ""
 				}
 				want(t, err, wantErr)
+				seatSafe(t, err)
 				// The host's own refusal reaches the Human whole, with no prefix or second step.
 				if tc.name == "host missing" && err.Error() != wantErr {
 					t.Fatalf("err %q, want exactly %q", err, wantErr)
@@ -490,6 +509,7 @@ func TestReaderOptIn(t *testing.T) {
 			tk := f.mustStart("t1")
 			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
+			seatSafe(t, err)
 			if rs, _ := tk.Rounds(); (len(rs) == 0) != (tc.err != "") {
 				t.Fatalf("rounds %v after %v", rs, err)
 			}
@@ -741,6 +761,7 @@ func TestReviewNoHandin(t *testing.T) {
 			}
 			_, _, err := Review(f.e, "t1", false)
 			want(t, err, tc.err)
+			seatSafe(t, err)
 		})
 	}
 }
@@ -1182,6 +1203,16 @@ func TestStartWithoutBrief(t *testing.T) {
 	}
 	if _, err := Start(f.e, StartOpts{ID: "t1", Harness: "fake"}); err != nil || !strings.Contains(strings.Join(f.warns, "\n"), "task t1 exists, so --harness and --layout change nothing") {
 		t.Fatalf("resume with --harness warned %q: %v", f.warns, err)
+	}
+	for _, tc := range []struct{ name, project, warn string }{
+		{"no --project", "", ""},
+		{"the task's project", "p", ""},
+		{"another project", "q", "task t1 is in project p, so --project q changes nothing"},
+	} {
+		f.warns = nil
+		if _, err := Start(f.e, StartOpts{ID: "t1", Project: tc.project}); err != nil || tc.warn != "" && !strings.Contains(strings.Join(f.warns, "\n"), tc.warn) || tc.warn == "" && len(f.warns) != 0 {
+			t.Fatalf("%s: resume warned %q: %v", tc.name, f.warns, err)
+		}
 	}
 }
 

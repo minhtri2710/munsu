@@ -46,7 +46,7 @@ func (e Env) headroom(next string) error {
 	}
 	l, err := loadAvg()
 	if err != nil {
-		return fmt.Errorf("host_busy: the load average is unreadable (%v) and max_load is %g; fix it or unset max_load in config.yaml, then run %s", err, e.Config.MaxLoad, next)
+		return leadWhy(fmt.Sprintf("host_busy: the load average is unreadable (%v) and max_load is %g", err, e.Config.MaxLoad), "fix it or unset max_load in config.yaml, then run "+next)
 	}
 	if per := l / float64(runtime.NumCPU()); per > e.Config.MaxLoad {
 		return fmt.Errorf("host_busy: load %.2f per CPU is over max_load %g; wait for the host to quiet down, then run %s", per, e.Config.MaxLoad, next)
@@ -110,9 +110,6 @@ func doneName(name string) (id string, sec int64, ok bool) {
 // apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
 // and links, and returns what it removed; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
-	if older < 0 {
-		return nil, fmt.Errorf("--older %s is negative; pass a duration such as 720h", older)
-	}
 	dir := e.Home.Path("tasks", ".done")
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -436,24 +433,9 @@ func Diagnose(e Env) ([]Finding, error) {
 	for i, t := range ts {
 		ids[i] = t.ID
 	}
-	watching, live := Watcher(e.Home) != pane.Dead, map[string]bool{}
+	live, deadSeats := map[string]bool{}, false
 	for _, t := range ts {
 		live[t.ID] = true
-		start := "munsu start " + t.ID
-		if !watching {
-			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
-			fi, err := os.Stat(filepath.Join(t.dir, "round"))
-			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
-				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
-			}
-			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))
-			for _, p := range reqs {
-				var c struct{ Request, Result string }
-				if store.ReadYAML(p, 1<<20, &c) != nil || c.Result == "" {
-					add("unanswered_request", start, "request %s was consumed and has no result", p)
-				}
-			}
-		}
 		host, err := e.Host(t.Host)
 		if err != nil {
 			continue
@@ -493,12 +475,31 @@ func Diagnose(e Env) ([]Finding, error) {
 		// The rule of ls: two or more probed seats that all read dead are one finding, reported
 		// or not, since the host cannot tell a lost pane server from seats that all exited.
 		if len(dead) >= 2 && len(dead) == probed {
+			deadSeats = true
 			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
 			continue
 		}
 		for _, s := range unreported {
+			deadSeats = true
 			step, _ := t.DeadStep(s)
 			add("dead_seat", step, "seat %s exited and was never reported", t.tag(s))
+		}
+	}
+	if Watcher(e.Home) == pane.Dead {
+		for _, t := range ts {
+			start := "munsu start " + t.ID
+			add("no_watcher", WakeStep(ids, deadSeats), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
+			fi, err := os.Stat(filepath.Join(t.dir, "round"))
+			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
+				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
+			}
+			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))
+			for _, p := range reqs {
+				var c struct{ Request, Result string }
+				if store.ReadYAML(p, 1<<20, &c) != nil || c.Result == "" {
+					add("unanswered_request", start, "request %s was consumed and has no result", p)
+				}
+			}
 		}
 	}
 	ents, _ := os.ReadDir(e.Home.Path("tasks", ".done"))
@@ -552,12 +553,17 @@ func (t *Task) waitingOnWatcher() string {
 }
 
 // WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the
-// inbox of the one task, or of every live task.
-func WakeStep(ids []string) string {
+// inbox of the one task, or of every live task. A starting watcher marks a dead reader of an open
+// round absent, so with deadSeats in any live task the dead seats are restarted first.
+func WakeStep(ids []string, deadSeats bool) string {
+	step := "munsu inbox --wait"
 	if len(ids) == 1 {
-		return "munsu inbox " + ids[0] + " --wait"
+		step = "munsu inbox " + ids[0] + " --wait"
 	}
-	return "munsu inbox --wait"
+	if deadSeats {
+		return "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then " + step
+	}
+	return step
 }
 
 // Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing

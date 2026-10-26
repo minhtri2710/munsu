@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -16,17 +17,39 @@ type refusal struct{ why, step string }
 
 func (r *refusal) Error() string { return r.why + "; " + r.step }
 
-// leadRefusal is a refusal whose step only the lead can run.
-type leadRefusal struct{ *refusal }
+// leadRefusal is an error whose step only the lead can run; why is its text without that step.
+type leadRefusal struct {
+	error
+	why string
+}
 
-func (l *leadRefusal) Unwrap() error { return l.refusal }
+func (l *leadRefusal) Unwrap() error { return l.error }
+
+// leadWhy is a refusal of why that ends in step, which only the lead can run.
+func leadWhy(why, step string) error { return &leadRefusal{&refusal{why, step}, why} }
+
+// whyOf is the text of err before the step that follows its last "; ".
+func whyOf(err error) string {
+	text := err.Error()
+	if i := strings.LastIndex(text, "; "); i >= 0 {
+		return text[:i]
+	}
+	return text
+}
+
+// leadStep marks err, whose step follows its last "; ", as one only the lead can run.
+func leadStep(err error) error { return &leadRefusal{err, whyOf(err)} }
 
 // ForSeat is err's text for a seat that asked the watcher: a step only the lead can run
 // becomes asking the lead.
 func ForSeat(err error) string {
+	const ask = "; ask the lead with munsu send lead"
 	var l *leadRefusal
-	if errors.As(err, &l) {
-		return l.why + "; ask the lead with munsu send lead"
+	switch {
+	case errors.As(err, &l):
+		return l.why + ask
+	case errors.Is(err, pane.ErrNotInstalled):
+		return whyOf(err) + ask
 	}
 	return err.Error()
 }

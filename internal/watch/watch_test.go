@@ -38,6 +38,7 @@ type fakeHost struct {
 	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
+	killFail string // a tag whose kill fails
 	failMsg  string // appended to that spawn's error
 	onNeeds  func() // runs once, inside the next ReportNeeds
 }
@@ -72,6 +73,9 @@ func (h *fakeHost) Attach(string) error              { return nil }
 func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
+	if tag == h.killFail {
+		return fmt.Errorf("kill of %s failed", tag)
+	}
 	h.killed = append(h.killed, tag)
 	h.state[tag] = pane.Dead
 	return nil
@@ -423,10 +427,10 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	if n := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
-		!strings.Contains(n, ": FAIL.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
+		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
-	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") {
+	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
 		t.Fatalf("the hand-in seat's decide carries the tally: %q", n)
 	}
 	f.vote("t1", "reviewer-2.r1", "PASS")
@@ -873,6 +877,24 @@ func TestRequestRefusals(t *testing.T) {
 		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; list adapters with munsu harness list`, false, nil, ""},
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
+		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml; ask the lead with munsu send lead`, false, func(f *fixture) {
+			p := f.path("boss", "layout.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n    projects:\n        - p\n        - q\n", 1)), 0o600)
+		}, ""},
+		{"start of a direct task on a dirty primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "which direct writers would share; ask the lead with munsu send lead", false, func(f *fixture) {
+			f.e.Config.Defaults.Worktree = "direct"
+			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
+		}, ""},
+		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for clone at level off with args e3b0c44298fc; ask the lead with munsu send lead", false, func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+		}, ""},
+		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
+			d := f.e.Home.Path("tasks", ".done", "c2.1700000000")
+			os.MkdirAll(d, 0o700)
+			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
+		}, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
 			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -915,6 +937,11 @@ func TestRequestRefusals(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
+				for _, step := range []string{"munsu config edit", "munsu init", "munsu harness verify", "retry it with munsu stop", "git -C"} {
+					if strings.Contains(c.Result, step) {
+						t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
+					}
+				}
 				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
 				}
@@ -949,12 +976,14 @@ func TestManagedReviewSupersedes(t *testing.T) {
 		row    string
 		opened bool
 		fail   string
+		kill   string // a tag whose kill fails
 		want   string
 	}{
-		{"an open round", true, "", "managed round 1 ended STALLED, superseded by round 2"},
-		{"no round", false, "", "managed"},
-		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "managed round 1 ended STALLED, superseded by round 2: spawn of gk/reviewer-2.r2 failed"},
-		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "managed round 1 opened: spawn of gk/reviewer-2.r1 failed"},
+		{"an open round", true, "", "", "managed round 1 ended STALLED, superseded by round 2"},
+		{"no round", false, "", "", "managed"},
+		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.r1", "managed round 1 ended STALLED, superseded by round 2; task gk did not open its round cleanly, and the lead has the cause and the step"},
+		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "", "managed round 1 ended STALLED, superseded by round 2; gk/reviewer-2.r2 did not start, and the lead has the cause and the step"},
+		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "", "managed round 1 opened; gk/reviewer-2.r1 did not start, and the lead has the cause and the step"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -968,13 +997,29 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")
-			f.host.fail = tc.fail
+			f.host.fail, f.host.killFail = tc.fail, tc.kill
 			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
 			f.w.files()
 			f.w.files()
 			var c consumed
 			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); err != nil || c.Result != tc.want {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
+			}
+			if tc.kill != "" {
+				var got []string
+				for _, n := range f.inbox("boss", "lead") {
+					if strings.HasPrefix(n, "close_gk_") {
+						got = append(got, n)
+					}
+				}
+				if len(got) != 1 {
+					t.Fatalf("close notices %v", got)
+				}
+				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: kill of " + tc.kill + " failed", "check it with munsu ls gk"}, nil)
+			}
+			if tc.fail != "" {
+				seat := strings.TrimPrefix(tc.fail, "gk/")
+				f.notice("boss", "spawn_gk_"+seat+"_1", []string{"seat " + tc.fail + " did not start: spawn of " + tc.fail + " failed", "revive it with munsu restart " + tc.fail}, nil)
 			}
 		})
 	}
@@ -1042,7 +1087,7 @@ func TestSpawnRequest(t *testing.T) {
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "spawned boss/captain-2: ") || !strings.Contains(c.Result, "resume with munsu start boss") {
+	if c.Result != "spawned boss/captain-2; it did not start, and the lead has the cause and the step" {
 		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
 	}
 }
@@ -1050,16 +1095,56 @@ func TestSpawnRequest(t *testing.T) {
 // TestStartRequest: a child that is recorded but whose seat fails to spawn answers started
 // with the error, since its seats respawn on resume.
 func TestStartRequest(t *testing.T) {
+	const want = "started c2; it did not fully start, and the lead has the cause and the step"
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{"a new child", func(f *fixture) {}},
+		{"an existing child", func(f *fixture) {
+			f.host.fail = ""
+			f.start("c2", "")
+			var tk task.Task
+			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
+			tk.Lead, tk.Parent = "", "boss/captain-1"
+			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
+			f.host.state["c2/soldier-1"], f.host.fail = pane.Dead, "c2/soldier-1"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("boss", "stand")
+			f.host.fail = "c2/soldier-1"
+			tc.setup(f)
+			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+			f.w.files()
+			var c consumed
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
+			if c.Result != want {
+				t.Fatalf("a recorded start that failed answered %q", c.Result)
+			}
+			f.notice("boss", "spawn_c2_"+m1, []string{"child c2 did not fully start: ", "spawn of c2/soldier-1 failed"}, nil)
+			if n := f.read("boss", "seats", "lead", "inbox", "spawn_c2_"+m1); strings.Count(n, "fix it, then resume with munsu start c2") != 1 {
+				t.Fatalf("the lead's notice names its step once: %q", n)
+			}
+		})
+	}
+}
+
+// TestRestartRequest: a restart whose seat does not start after the kill is refused with no
+// cause or step in its text, and the lead gets the cause and the seat's dead step.
+func TestRestartRequest(t *testing.T) {
 	f := newFixture(t)
-	f.start("boss", "stand")
-	f.host.fail = "c2/soldier-1"
-	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+	f.child()
+	f.host.fail = "kid/soldier-1"
+	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte(validReq), 0o600)
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "started c2: ") || !strings.Contains(c.Result, "spawn of c2/soldier-1 failed") {
-		t.Fatalf("a recorded start that failed answered %q", c.Result)
+	if c.Result != "refused kid/soldier-1 did not start, and the lead has the cause and the step" {
+		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
+	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
 }
 
 // TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
@@ -1071,8 +1156,8 @@ func TestManageVerb(t *testing.T) {
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
 			f := newFixture(t)
-			f.start("t1", "")
-			_, err := f.w.manage("t1", "", manage{Verb: tc.verb})
+			t1 := f.start("t1", "")
+			_, err := f.w.manage(t1, "t1", "", manage{Verb: tc.verb})
 			_, gone := os.Stat(f.path("t1"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
 				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)

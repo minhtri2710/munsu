@@ -87,7 +87,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	} else {
 		statuses = a.e.Plugins.List()
 	}
-	parents := map[string]bool{}
+	parents, deadSeats := map[string]bool{}, false
 	for _, t := range ts {
 		if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 			parents[pid] = true
@@ -96,11 +96,16 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	for _, t := range ts {
 		v, host := a.taskView(t, statuses)
 		v.Done = v.Done && !parents[t.ID]
+		deadSeats = deadSeats || v.Exited
 		for _, sv := range v.Seats {
 			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
 		}
 		if id != "" && t.ID != id {
 			continue
+		}
+		if id != "" {
+			old, _ := task.Records(a.e, id)
+			v.Older = olderList(old)
 		}
 		if seat != "" {
 			i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
@@ -116,7 +121,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
 	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, deadSeats)
 	}
 	return s, nil
 }
@@ -136,11 +141,21 @@ func noSeat(id, seat string) error {
 	return fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
 }
 
+// olderList is rs as the older records ls shows: never nil, so an empty list still prints.
+func olderList(rs []task.DoneRecord) []dashboard.Older {
+	out := []dashboard.Older{}
+	for _, r := range rs {
+		out = append(out, dashboard.Older{At: r.At.Format(time.RFC3339), Path: r.Dir})
+	}
+	return out
+}
+
 // stoppedView is a task that is no longer live, from its newest tasks/.done record.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
 		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
-		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, Older: r.Older}}
+		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir},
+		Older:   olderList(r.Older)}
 	rs, _ := r.Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N, func(elem ...string) string { return filepath.Join(append([]string{r.Dir}, elem...)...) })})
@@ -209,6 +224,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if sv.State == "dead" || sv.State == "retired" {
 			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
 		}
+		v.Exited = v.Exited || sv.State == "dead" && asked[d.Name()]
 		v.Seats = append(v.Seats, sv)
 	}
 	// The host cannot tell a lost pane server from seats that all exited, so every seat asked

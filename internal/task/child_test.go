@@ -89,6 +89,7 @@ func TestChildRefusals(t *testing.T) {
 		{"layout listed", "children: {layouts: [post, duo]}\n", nil, "", StartOpts{}, "", false},
 		{"project not the parent's", "children: {layouts: [duo]}\n", nil, "", StartOpts{Project: "q"}, "project q is not in children.projects [p]", false},
 		{"project listed", "children: {layouts: [duo], projects: [p, q]}\n", nil, "", StartOpts{Project: "q"}, "", false},
+		{"project listed, not in config.yaml", "children: {layouts: [duo], projects: [p, q]}\n", func(f *fixture) { delete(f.e.Config.Projects, "q") }, "", StartOpts{Project: "q"}, `no project "q" in config.yaml`, false},
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
@@ -146,6 +147,7 @@ func TestChildRefusals(t *testing.T) {
 			before, n := f.live(), len(f.host.spawned)
 			k, err := Child(f.e, by, o)
 			want(t, err, tc.err)
+			seatSafe(t, err)
 			if tc.err != "" {
 				if k != nil || !slices.Equal(f.live(), before) || len(f.host.spawned) != n {
 					t.Fatalf("a refusal made task %v: live %v, spawned %v", k, f.live(), f.host.spawned[n:])
@@ -398,6 +400,20 @@ func TestResumeFleet(t *testing.T) {
 	}
 	if want := []string{"boss/captain-1", "k1/captain-1", "gk/soldier-1", "k2/soldier-1"}; !slices.Equal(f.host.spawned, want) {
 		t.Fatalf("resume spawned %v, want %v", f.host.spawned, want)
+	}
+}
+
+// TestChildResumeStep: a child that resumes but whose seat does not start names the lead's step
+// once, as a new child's failure does.
+func TestChildResumeStep(t *testing.T) {
+	f := newFixture(t)
+	f.boss("children: {layouts: [duo]}\n")
+	f.kid("boss/captain-1", "k1", "duo")
+	f.host.state["k1/soldier-1"] = pane.Dead
+	os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
+	_, err := Child(f.e, "boss/captain-1", StartOpts{ID: "k1", Layout: "duo"})
+	if err == nil || strings.Count(err.Error(), "fix it, then resume with munsu start k1") != 1 {
+		t.Fatalf("resume error %v", err)
 	}
 }
 

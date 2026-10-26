@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -296,7 +297,7 @@ func TestLsStopped(t *testing.T) {
 		args       []string
 		code       int
 		err        string
-		older      int
+		older      []int64
 		at         time.Time
 		why        string
 		outcome    string
@@ -309,12 +310,13 @@ func TestLsStopped(t *testing.T) {
 		{name: "one record", records: []rec{solo("gone.100")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a dotted id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone.x"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record of a longer id beside it", records: []rec{solo("gone.100"), solo("gone.x.900")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
-		{name: "several records", records: []rec{solo("gone.100"), solo("gone.300"), solo("gone.200")}, args: []string{"ls", "gone"}, older: 2, at: time.Unix(300, 0), outcome: "PASS"},
+		{name: "several records", records: []rec{solo("gone.100"), solo("gone.300"), solo("gone.200")}, args: []string{"ls", "gone"}, older: []int64{200, 100}, at: time.Unix(300, 0), outcome: "PASS"},
 		{name: "stopped with stop", records: []rec{because("gone.100", "stop")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop", outcome: "PASS"},
 		{name: "stopped with stop --discard", records: []rec{because("gone.100", "discard")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop --discard", outcome: "PASS"},
 		{name: "stopped by the council's watcher", records: []rec{because("gone.100", "council")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "council concluded; its notice was read", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
-		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100")}, args: []string{"ls", "fix.login"}},
+		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
+		{name: "a live task with no record", live: true, args: []string{"ls", "fix.login"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -342,18 +344,35 @@ func TestLsStopped(t *testing.T) {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
 			got := s.Tasks[0]
+			id := tc.args[1]
+			older := []dashboard.Older{}
+			for _, sec := range tc.older {
+				older = append(older, dashboard.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
+			}
 			if tc.live {
-				if got.State != "live" || got.Stopped != nil {
-					t.Errorf("a live task reads as %q with a record %+v", got.State, got.Stopped)
+				if got.State != "live" || got.Stopped != nil || !reflect.DeepEqual(got.Older, older) {
+					t.Errorf("a live task reads as %q with a record %+v and older %+v, want %+v", got.State, got.Stopped, got.Older, older)
+				}
+				if code := r.run("ls", "--json"); code != 0 || strings.Contains(r.out.String(), `"older"`) {
+					t.Errorf("bare ls: exit %d, carries older: %s", code, r.out.String())
 				}
 				return
 			}
-			id := tc.args[1]
-			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Older: tc.older, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || len(got.Seats) != 0 || len(got.Rounds) != 1 {
-				t.Errorf("got %+v %+v, want %+v", got, got.Stopped, want)
+			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || len(got.Seats) != 0 || len(got.Rounds) != 1 {
+				t.Errorf("got %+v %+v, want %+v older %+v", got, got.Stopped, want, older)
 			}
 		})
+	}
+}
+
+// TestLsLiveOlderTTY: ls <id> of a live task prints its older records as it does for a stopped one.
+func TestLsLiveOlderTTY(t *testing.T) {
+	r := newRig(t, true)
+	r.fixture(t)
+	taskDir(t, r.tasks(".done", "fix.login.100"), "fix.login", "solo", "")
+	if code := r.run("ls", "fix.login"); code != 0 || !strings.Contains(r.out.String(), "older  1970-01-01T00:01:40Z  ~/.munsu/tasks/.done/fix.login.100") {
+		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 }
 
@@ -422,6 +441,10 @@ func TestLsWatcher(t *testing.T) {
 		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
+		{name: "stopped, a seat of another task exited", state: "stopped", step: "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+			r.host.alive["fix.login/soldier-1"] = pane.Dead
+		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
@@ -468,7 +491,8 @@ func TestLsWatcher(t *testing.T) {
 				}
 				out := r.out.String()
 				if tty {
-					if has := strings.Contains(out, "no watcher runs"); has != (tc.step != "") || strings.Contains(out, tc.step) != has && tc.step != "" {
+					flat := strings.Join(strings.Fields(strings.ReplaceAll(out, "│", " ")), " ")
+					if has := strings.Contains(flat, "no watcher runs"); has != (tc.step != "") || strings.Contains(flat, tc.step) != has && tc.step != "" {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {

@@ -107,6 +107,11 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	} else {
 		var t *Task
 		t, err = Load(e, id)
+		if err != nil {
+			if r, _ := Stopped(e, id); r != nil {
+				err = r.mailNotice()
+			}
+		}
 		ts = []*Task{t}
 	}
 	if err != nil {
