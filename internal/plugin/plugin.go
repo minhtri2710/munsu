@@ -721,7 +721,6 @@ type IsolationContext struct {
 	Ancestors  []string          `json:"ancestors"`
 	SocketDirs []string          `json:"socket_dirs"`
 	WatchProbe string            `json:"watch_probe"`
-	WatcherPID int               `json:"watcher_pid"`
 	Env        map[string]string `json:"env"`
 	Level      string            `json:"level"`
 }

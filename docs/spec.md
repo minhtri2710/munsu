@@ -1362,7 +1362,7 @@ The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with can
 - the ancestors of the tree, the primary, the common dir and the home;
 - the socket dirs: the seat TMPDIR, the tmux dirs, and the dir of the spawner's
   `HERDR_SOCKET_PATH` when it is set;
-- the `watch.probe` path and the watcher pid, which may name a watcher that has since exited;
+- the `watch.probe` path;
 - the composed env;
 - the resolved level.
 
