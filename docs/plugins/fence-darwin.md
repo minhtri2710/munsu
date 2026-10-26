@@ -31,30 +31,30 @@ never looser than the hand-in role unless its explicit per-role opt-in applies; 
 wins over that.
 
 **linux** has no fence plugin, so the core's opt-in rule applies (core §2). Writers need the
-project's `fence: off`, and readers need the per-role opt-in (W2). `init` and `doctor` print
+project's `fence: off`, and readers need the per-role opt-in (R-2). `init` and `doctor` print
 the line, as they do on darwin when this plugin is disabled.
 
 **Invariants:**
-1. **Write roots.** Seats write only the context's write roots. Everything else is read-only,
-   including `~/.munsu` and its plugins. The deny-read set is unreadable.
+1. **Write roots.** Seats write only the context's write roots (R-84). Everything else is read-only,
+   including `~/.munsu` and its plugins. The deny-read set is unreadable (R-82, R-83).
 2. **Git dirs.** The profile ports the legacy denies (`profile.go:139-200`, `511-545`) for
-   every tree's git dir:
+   every tree's git dir (R-85):
    - `config`, `hooks/`, `info/` and `packed-refs`;
    - every ref except the seat's own branch;
    - linked-worktree admin files;
    - unlinking or renaming the tree, its ancestors, or the ancestors of the primary, the
      common dir and the home;
    - reflog writes other than appends;
-   - (W3) unlinking pack files or loose objects, and any write to `objects/info/`.
-3. **Credentials.** Reads are denied for:
+   - unlinking pack files or loose objects, and any write to `objects/info/` (R-77).
+3. **Credentials.** Reads are denied (R-86) for:
    - `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.azure` and `~/.docker`;
    - `~/.password-store`, `~/.config/gcloud`, `~/.netrc` and `~/.git-credentials`;
    - `~/.npmrc` and `~/.pypirc`;
-   - `~/.config/gh` and the Human's `$GH_CONFIG_DIR`;
-   - `~/.munsu/secrets/` (words: pending Human approval of this spec).
+   - `~/.config/gh` and the Human's `$GH_CONFIG_DIR` (R-81);
+   - `~/.munsu/secrets/` (R-73).
 
-   Unix-socket connects are denied except DNS and the seat's own TMPDIR.
-4. **S1, sockets.** Ported from legacy G1149 and widened.
+   Unix-socket connects are denied except DNS and the seat's own TMPDIR (R-87).
+4. **S1, sockets.** Ported from legacy G1149 and widened (R-78).
    ```
    (deny file-write-unlink (vnode-type SOCKET))
    (allow file-write-unlink (vnode-type SOCKET) (subpath "<seat TMPDIR>"))
@@ -62,12 +62,12 @@ the line, as they do on darwin when this plugin is disabled.
    (deny file-write-unlink (subpath "/private/tmp/cc-socks"))
    (deny file-write-unlink (literal <each ancestor of those dirs, "/" excluded>))
    ```
-5. **S2, signals.**
+5. **S2, signals** (R-79).
    ```
    (deny signal)
    (allow signal (target same-sandbox))   ; probed: (target others) and (target pgrp) do NOT block outside processes
    ```
-6. **S3, LaunchServices and AppleEvents** (J's rule first, K's prefix layer second).
+6. **S3, LaunchServices and AppleEvents** (J's rule first, K's prefix layer second; R-80).
    ```
    (deny lsopen)
    (deny appleevent-send)
@@ -92,11 +92,10 @@ Every path is canonical (`/private/...`), because a `/tmp` or `/var` spelling de
   Events query, each under a 10s timeout where a hang counts as refused.
 
 The probe fails closed only on what munsu controls: a readable `$GH_CONFIG_DIR` or
-`hosts.yml`, or a `GH_TOKEN` or `GITHUB_TOKEN` in the seat (words: pending Human approval of
-this spec). Keychain storage never fails it:
-the `gh auth token` keychain probe was dropped under the keychain words ("này chỉ là workflow
-sao lại liên quan keychain?"). Every step fits inside the core's 60s `seat_probe` cap.
-`git credential fill` must return nothing (words: §12, "Không bao giờ (Recommended)"). It
+`hosts.yml` (R-81), or a `GH_TOKEN` or `GITHUB_TOKEN` in the seat (R-74). Keychain storage
+never fails it, and the probe runs no keychain check (W-101). Every step fits inside the core's
+60s `seat_probe` cap.
+`git credential fill` must return nothing, a token already in the composed env included (R-70). It
 runs through the seat's gitconfig, so it does not exercise a direct
 `git credential-osxkeychain get`, which stays an accepted exposure (Push and merge, below). A commit, a merge,
 an index write and `gc --auto` must succeed.
@@ -112,9 +111,10 @@ an index write and `gc --auto` must succeed.
 - seats cannot damage the shared object store;
 - seats cannot read other seats' `cfg/`, mail, `work/` or `files/`.
 
-The words deleting the git shim and the shell lexer, and the denial of the MUNSU_SEAT merge
-refusal, rest on this plugin at `strict` or `standard`. Both also rest on the keychain
-premise above, which holds only for setups where gh keeps its token in `hosts.yml`.
+munsu has no git shim, no shell lexer and no MUNSU_SEAT merge refusal (W-6). That rests on
+this plugin at `strict` or `standard` holding invariants 1-6, on the core's isolate and git
+rules, on the gh credential deny, and on the keychain premise above, which holds only for
+setups where gh keeps its token in `hosts.yml`.
 
 **Moved from the core threat model (rev 8):**
 
@@ -132,37 +132,3 @@ Accepted exposures:
 
 The `harness verify` under `strict` and the combined S1-S3 profile are this plugin's
 acceptance; CI runs the fence probes on macos.
-
-**Words records.**
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3)`: delete the git shim and
-  the shell lexer, if the invariants hold. The condition spans core (isolate, the git rule),
-  `fence-darwin` (invariants 1-6), and the keychain premise (Push and merge, above).
-- `Words: Human, typed, 2026-10-19: "này chỉ là workflow sao lại liên quan keychain?"`: no
-  keychain checks.
-- `Words: Human, typed, 2026-10-19: "Token gh chỉ-đọc cho seat (Recommended), Ba mức fence theo project"`:
-  the fence levels. The read token half is void: no `github` plugin (Human, 2026-10-22, §12).
-- `Words: Human, typed, 2026-10-19: "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)"`.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 2/3 deny: env-unset bypass; the fence's gh deny is the real boundary)`:
-  no MUNSU_SEAT merge refusal. Premise: the fence's gh deny, and no gh token in the keychain.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 2/3: D, F)`: the gh credential
-  read deny. Its keychain refusal was removed by the keychain words above.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: G, H, I)`: W3, pack,
-  loose-object and `objects/info` denies.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: J, K, L)`: S1, socket
-  unlink and tmux-dir denies.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: J, K, L)`: S2, signals
-  only within the seat's sandbox.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: J, K, L)`: S3, `lsopen`,
-  `appleevent-send` and the mach-lookup prefix deny.
-- `Words: Human, typed, 2026-10-19: "Chặn (Recommended)"`: seats cannot read other seats'
-  `inbox/` or `work/`.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
-  `seat_probe` fails when `git credential fill` returns anything, a token already in the
-  composed env included.
-
-Spec approval:
-- `Words: Human, typed, 2026-10-19: "oki cho teammate chạy làm đi, xóa nhưng các cũ đi"`: the Human's approval of this plugin
-  spec, the words for exactly these refusals, each marked "words: pending Human approval of
-  this spec":
-  - invariant 3: the read deny on `~/.munsu/secrets/`;
-  - `seat_probe`: a stray `GH_TOKEN` or `GITHUB_TOKEN` in the seat.

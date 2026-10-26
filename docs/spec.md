@@ -37,7 +37,8 @@ Non-goals:
 - a task authority, since state is derived from git and the panes;
 - backlog awareness;
 - Windows;
-- MCP, a web UI or a daemon.
+- MCP, a web UI or a daemon;
+- headless seats over a harness's own protocol, and ACP: seats stay TUIs in panes (W-50, W-51).
 
 Install with `go install github.com/minhtri2710/munsu@latest`, which needs `GOPRIVATE` until
 M4. To uninstall, run `munsu stop` on every task, then `rm -rf ~/.munsu`.
@@ -48,7 +49,7 @@ Seats run agents on untrusted input, so the core treats every seat as untrusted.
 trusted code that runs unfenced as the Human when the watcher or the lead runs them (§9).
 
 **The core guarantees these on its own:**
-- munsu reads seat files with `O_NOFOLLOW`, refuses any that is not a regular file, and
+- munsu reads seat files with `O_NOFOLLOW`, refuses any that is not a regular file (R-3), and
   writes into seat dirs only by CreateTemp plus rename.
 - Every request is validated against `layout.yaml`. Nothing is spawned or started from a
   seat's own process.
@@ -64,17 +65,17 @@ trusted code that runs unfenced as the Human when the watcher or the lead runs t
 - **A seat never plants what runs unfenced.** munsu runs git with hooks and fsmonitor off
   (§8), never execs from a seat-writable path, never runs a seat-written file, and passes
   seat text only as data. Every plugin must uphold the same rule (§9).
-- The opt-in rules below, `off`, and the reader opt-in (W2) are enforced by the core from
+- The opt-in rules below, `off`, and the reader opt-in (R-2) are enforced by the core from
   config, never by trusting a plugin.
 
 **The core does not guarantee confinement.** Unless an isolation plugin (§9) reports
 `fenced: true` for it, a seat runs as the Human: it can read every credential, act on every
 remote, and write `~/.munsu`, plugins included. An unconfined seat therefore starts only on
-an explicit opt-in:
+an explicit opt-in (R-1):
 - writers: the project's `fence: off`, or the Human's recorded `munsu plugin disable` of the
   isolation plugin ("Tắt plugin = fence: off"). A quarantined plugin is not disabled (§9).
 - readers: always the per-role opt-in, a role's `fence: off` or the project's
-  `fence_roles: {<role>: off}`, on every platform (W2).
+  `fence_roles: {<role>: off}`, on every platform (R-2).
 
 The refusal names the command that records the opt-in: `munsu init --project <p> --fence off`
 for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
@@ -122,8 +123,7 @@ Accepted exposures:
   with the Human's own sessions, and a seat can change what the Human's harness later runs.
   The isolation contract (§9) gives no write root there, so an isolation plugin either leaves
   that config writable, and "a seat never plants what runs unfenced" does not hold for it, or
-  blocks it and breaks the harness; M5 decides (words: §12, "P1 bây giờ + P2 ACP sau
-  (Recommended)").
+  blocks it and breaks the harness; M5 decides (W-36).
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -135,19 +135,18 @@ Accepted exposures:
   (§7), so no pass shows the harness on the repo's own config.
 - **Direct writers.** In a direct task (§8) the writers share one checkout and its branch.
   munsu cannot tell which seat wrote a file; it checks only the committer identity at hand-in
-  (§3), which any seat can forge. Real write enforcement waits for `fence-darwin` (M5) (words:
-  §12, "Seat tự chia, munsu chặn tối thiểu (Recommended)").
+  (§3), which any seat can forge. Real write enforcement waits for `fence-darwin` (M5) (W-66).
 
 ## 3. Core loop
 
 Seats are addressed as `<id>/<seat>`. Inside a seat, a bare `<seat>` means its own task. From
-the lead, a bare name must be unique among live tasks, or it is refused with the candidates.
+the lead, a bare name must be unique among live tasks, or it is refused with the candidates (R-5).
 
 **Start.** `munsu start <id> (-m T | --brief F) [--layout L] [--project P] [--harness H] [--dry-run] [--wait] [--timeout D]`.
 - The id matches `^[a-z0-9][a-z0-9.-]{0,39}$`, with no `..`, `.-`, `-.` or `--`, no trailing
   `.` or `-`, and no `.lock`. It has no `_` (key separator). The refusal suggests a valid id.
   An id of the form `verify-<8 hex>` is reserved for `munsu harness verify` and refused; other
-  `verify-` ids, such as `verify-login`, are valid (words: §12, the task id records).
+  `verify-` ids, such as `verify-login`, are valid (R-7).
 - **Harness.** On creation, each role's `harness`, `model` and `effort` come from the first
   that sets it: the layout's role, `projects.<p>.roles.<role>` in `config.yaml`, then
   `defaults.roles.<role>` (§4). A role still without a harness takes the lead's harness, from
@@ -163,51 +162,46 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
 
   A role with no model or effort passes no flag for it. `layout.yaml` holds the resolved
   values, so resume, rounds and `restart` never resolve them again, and `--harness` applies
-  only when `start` creates the task (words: §12, the inherit records).
-- `start` refuses if any of these hold:
+  only when `start` creates the task (W-78, W-79, W-80, W-81).
+- `start` refuses if any of these hold (R-6):
   - the task exists;
   - a `munsu/<id>-<seat>` branch exists (a seat name is `<role>-<n>`);
-  - a stopped task with that id has a pending apply (§3 Stop) (words: pending Human approval
-    of this spec);
+  - a stopped task with that id has a pending apply (§3 Stop) (R-8);
   - the host or provider is missing;
   - the host is busy: with the global `max_load` set, its 1-minute load average per CPU is
-    over it or cannot be read (`host_busy`) (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). `spawn` of a
+    over it or cannot be read (`host_busy`) (R-9). `spawn` of a
     dynamic seat refuses the same way; resume, `restart` and a round's readers never check
     it, so rounds always spawn (§4). An unset key checks nothing, and loading `config.yaml`
-    refuses a `max_load` below 0, NaN or infinite, with a next step (words: §12, "Duyệt cả lô
-    (Recommended)");
+    refuses a `max_load` below 0, NaN or infinite, with a next step (R-10);
   - a `start` hook refuses (§9);
   - a role's harness has no live pass for the role's args fingerprint (§7 Verification); the
-    refusal names `munsu harness verify H --layout L --project P` (words: §12, the args
-    record);
+    refusal names `munsu harness verify H --layout L --project P` (R-44);
   - a role needs the lead's harness, and `start` runs under no agent, without a TTY and without
     `--harness`; the refusal names `--harness H`;
   - `--harness` names no adapter;
   - a `-m` or `--brief` that is given but empty after trimming whitespace, for an id with no
     task, which a seat's `start` request carries as `brief_given`; an existing task resumes, and the
-    refusal reaches a seat as a refused request (words: §12, the trial 5 council record);
+    refusal reaches a seat as a refused request (R-12);
   - on a TTY, no installed adapter has a live pass to pick; the refusal names
-    `munsu harness verify` (words: §12, the inherit records);
+    `munsu harness verify` (R-11);
   - for a direct task, one with a `direct` writer (§8): the primary has a detached HEAD, so
     there is no branch to work on; `git status --porcelain` prints anything, untracked files
     included; or another live task has a `direct` writer in the same primary. Any number of
     writers may share one task's checkout. These run with the base, so `--dry-run` shows them,
     and the last runs again once `task.yaml` is written, under `~/.munsu/spawn.lock` taken after
     the task flock, so two starts on one primary never both pass; that refusal removes the new
-    task dir. Resume never checks them (words: §12, "Default
-    là `direct` còn có config thì thể worktree").
+    task dir. Resume never checks them (R-13).
 - Under the task flock it writes these files:
   - `task.yaml`: a task uuid, project, base branch and base sha, lead (the caller's pane or
     `parent: <task>/<seat>`), and the enabled plugin set (§9 Snapshot). The base branch is the
     project's `base:`, else the primary's checked-out branch; a direct task always takes the
-    primary's checked-out branch and its sha (words: §12, "manager ở nhánh nào thì làm trên
-    nhánh đó, xong việc thì về nhánh main");
+    primary's checked-out branch and its sha (W-62);
   - `brief.md`: the protocol, then the task;
   - `layout.yaml`;
   - `roles/<role>.md`: the role's prompt, then, under a `## <file>` heading, each
     `config.yaml` `prompts: [{file, roles}]` file that names the role, read from
     `~/.munsu/prompts/<file>` (a plain name). A file that cannot be read refuses start
-    (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). Resume keeps the prompts written at creation.
+    (R-14). Resume keeps the prompts written at creation.
 - It acquires a tree for each writer and spawns each writer and `access: none` seat. Readers
   spawn only when a round opens. The first prompt is a constant line telling the seat to read
   `$MUNSU_BRIEF`.
@@ -238,7 +232,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
     neither. Otherwise, and after a timeout, it prints the `next` step; a FAIL outcome keeps
     it, since the hand-in seat hands in again. `--json` prints one object at the end: the
     start result, `messages`, and `next` unless the council notice or such a PASS or STALLED
-    notice was read (words: §12, the outcome next-step record). Each message carries `acked`,
+    notice was read (W-97). Each message carries `acked`,
     which is true for one this call did not claim: acked before it, or by a concurrent reader
     (§6 Doorbell and ack). Every message printed is acked.
   - Exit 0 once a message printed. After `--timeout` it exits 3 with the start result and
@@ -249,8 +243,8 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - Refused before anything is written or resumed: `--wait` in a seat, where `start` is a
     request and the doorbell and `munsu inbox` carry the result; `--wait` with `--dry-run`;
     and `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout
-    that is not a council (`council: true`) and no `--wait`, or a seat (words: §12, the start wait record); and
-    `--wait` or `--timeout` on a task with a parent (words: §12, the parented start record).
+    that is not a council (`council: true`) and no `--wait`, or a seat (R-15); and
+    `--wait` or `--timeout` on a task with a parent (R-16).
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
 - on `: munsu message waiting`, run `munsu inbox` and read any file it names;
@@ -258,8 +252,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   rewrite a commit they have handed in;
 - in a direct task only the hand-in seat commits. Every other writer edits only the files the
   hand-in seat assigned it and never runs a git command that writes (add, commit, merge,
-  stash, checkout, switch, reset, rebase) (words: §12, "sao không được writer trên cùng 1
-  nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer");
+  stash, checkout, switch, reset, rebase) (W-63);
 - readers end with `munsu done PASS|FAIL|BLOCKED -m reasons`, where BLOCKED means the
   environment failed;
 - seats report progress with `munsu status` (below);
@@ -270,7 +263,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
 **Status.** `munsu status [-m T] [--percent N]`, run in a seat, replaces that seat's
 `rw/status` whole: one line of text of at most 200 bytes and a percent from 0 to 100; with
 neither it clears the status. It refuses outside a seat, a percent outside 0..100, a text over
-200 bytes, and a text with a line break (words: §12, "nếu cái gì tốt thì cứ thêm"). The seat can
+200 bytes, and a text with a line break (R-17). The seat can
 also write the file by hand, so every reader keeps only its first line within the cap, stripped
 of control bytes, and drops a bad percent. `ls`, the `dashboard` and the herdr sidebar (§8) show
 it.
@@ -280,8 +273,7 @@ it.
 `handin/<request id>`. A `-m` body of at most 256 KiB is copied whole to
 `seats/<s>/files/<request id>.md`, and every notice that carries it holds a 2 KiB preview
 plus that path. Verdict bodies, including a scout's report, take the same path and cap, and reach the lead through the `decide` or `council` notice. A body over the cap
-refuses `done` with a message to shorten it or attach a file (words: pending Human approval
-of this spec).
+refuses `done` with a message to shorten it or attach a file (R-18).
 - A body's `## Next` section lists one action per line. `ls --json` carries the first nine
   lines of each seat's latest body, and the `dashboard` lists them under the selected seat; a
   key 1-9 puts that line in the send text area for that seat, which `ctrl+s` sends.
@@ -302,23 +294,21 @@ of this spec).
   then run munsu done again, or tell the lead with munsu send lead". The watcher refuses a
   hand-in seat's hand-in with that sha before step 1, to the seat and the lead, with no hook
   run and no round started. A worker is exempt, and a HEAD equal to the latest round's sha is
-  not refused (words: §12, the trial 5 council record).
+  not refused (R-19).
 - A writer's hand-in notifies the seat it reports to, unless it is the hand-in seat.
 - For the hand-in seat, the watcher:
   1. checks the sha is the tip of the seat's branch (§4 Branches) in the primary, importing it
-     first from a clone tree;
+     first from a clone tree (R-21);
   2. for a direct hand-in seat, refuses when a commit in
      `git log --first-parent <base sha>..<sha>` has a committer other than the hand-in seat's
      identity (§6). Commits a `git merge` brings in from another branch are off that line, so a
      worker's branch is merged with `--no-ff`, never fast-forwarded. This is the only
-     multi-writer check munsu makes (words: §12, "Seat tự chia, munsu chặn tối thiểu
-     (Recommended)");
+     multi-writer check munsu makes (R-20);
   3. runs the `done` hooks, if any. A refusal here or in step 1 or 2 goes to the seat and the
      lead, and no round starts. A `retry` backs off from 30s, doubling up to 10m, and after 1h
      the lead is told. Each attempt of a hook that fails (a non-zero exit or a timeout) and
      so retries is logged to `watch.log`: the plugin, `<id>/<seat>`, the exit status or timeout,
-     a bounded tail of its stripped stderr and the time of the next try (words: §12, the trial 5
-     record);
+     a bounded tail of its stripped stderr and the time of the next try (W-97);
   4. starts the next round on the sha.
 
 **Review round.** For round n+1, the watcher:
@@ -332,13 +322,13 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
   of a synced temp file onto `rw/done`, so a second one is refused, with the step
   `munsu send lead`, while the first waits for the watcher or once the seat's `verdict` is
   recorded; a seat recorded absent is told so instead. A writer's `done` still replaces one the
-  watcher has not consumed (words: §12, the trial 5 council record).
+  watcher has not consumed (R-22).
 - A second verdict that still reaches the watcher while the round is open, because it came
   between the watcher's consume and its record, is recorded `late` and tells its seat "your later
   verdict <V> for round N was ignored; a reader's first verdict is final", or, for a seat
   recorded absent, "your verdict <V> for round N was ignored: you were recorded absent
   (<reason>)". Only a seat whose round is still open is told: a reader of an ended round is
-  not posted to (words: §12, the trial 5 council record).
+  not posted to (W-98).
 - N is the number of readers, P the PASS count and F the FAIL count.
 - A reader is absent if it said BLOCKED, hit `attention_required`, or passed `review_timeout`
   (default 45m) with no verdict, whether its pane is alive, dead, unreadable or was never made.
@@ -346,7 +336,7 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
   `exit` notice of a writer (§6) and may `restart` it, and it is absent only by one of the three
   above, so a watcher that starts after the pane server died marks nobody absent. A reader first
   seen dead or at an attention code past `review_timeout` is absent as the code or the timeout
-  says, with no `exit` notice (words: §12, the reader-absence record).
+  says, with no `exit` notice (W-99).
 
 | Outcome | When |
 |---|---|
@@ -361,18 +351,17 @@ ends once every advisor has a verdict or is absent (§4 council).
   first by this table with every reader that has no verdict counted absent. Its outcome line and
   `n+1 sha open` are one write under the task flock; each such reader that was spawned then
   gets the verdict `ABSENT superseded by round n+1`. A late vote is ignored because its round is
-  no longer the current one. A round already ended gets no second line. The lead gets no `decide` or `stalled` for the superseded round (words: §12, the
-  superseded round record).
+  no longer the current one. A round already ended gets no second line. The lead gets no `decide` or `stalled` for the superseded round (W-97).
 - The lead gets `decide`/`stalled`. A FAIL also goes to the hand-in seat with every reason. A
   STALLED notice names the next step: a new round with `munsu review <id>`, or `munsu stop <id>`.
 
 **Integrate.** A PASS tells the lead which branch and sha passed, and to integrate them with
 its own git, gh or gh-axi: push, PR, merge. For a direct task it says the sha is already on
 the task branch in the primary. munsu itself never pushes, and the core does not check the
-branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
+branch tip at merge time (W-60).
 
 **Stop.** `munsu stop <id> [--seat S] [--discard] [--children stop|reparent]`.
-- Unmerged work needs `--discard`. Work is merged once
+- Unmerged work needs `--discard` (R-23). Work is merged once
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary, with the base branch
   ref resolved at stop time. A squash or rebase merge done by hand still needs `--discard`.
   Council and standing tasks need no `--discard`. A direct writer's work is on the task's base
@@ -382,7 +371,7 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
 - `--discard` drops only the stopped task's unmerged work, never a live child's (§4 Stopping
   with children). A child's refusal under `--children stop` names the child and its step, then
   ends with "; then run munsu stop <id> <the caller's flags> again", added once by the
-  top-level stop (words: §12, the trial 6 council record).
+  top-level stop (W-97).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
@@ -403,8 +392,7 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
   fail rather than overwrite an ignored file that home tracks. Otherwise, or when the switch
   fails, it does
   not switch, finishes the stop, and prints why plus `git -C <primary> switch <home>`. It never
-  merges, forces, stashes, resets or rewrites history (words: §12, "Duyệt (Recommended)",
-  "Đúng, chỉ chuyển nhánh (Recommended)").
+  merges, forces, stashes, resets or rewrites history (W-64, W-65).
 - A failed apply leaves a pending-apply record (plugins, `discard`, event ids) in the `.done`
   dir. `stop <id>` finds it and retries only the apply.
 - `stop` is idempotent.
@@ -412,12 +400,12 @@ branch tip at merge time (words: §12, "Anh hoặc lead (Recommended)").
 - `stop-reason` is `council` for the watcher's stop of a concluded council (§4), `parent` for a
   child stopped by its parent's `--children stop`, `request` for a lead's managed stop (§4),
   `discard` for `--discard`, else `stop`; `ls <id>` reports it.
-- `--seat` retires one dynamic seat, but never the hand-in seat. Seat indices are never
+- `--seat` retires one dynamic seat, but never the hand-in seat (R-24). Seat indices are never
   reused.
 - `munsu gc [--older D] [--dry-run]` removes each `tasks/.done/<id>.<UTC seconds>` dir
   stamped more than D ago (default 720h, 30 days) whose `task.yaml` names that id, and prints
   what it removed. It never removes one holding a pending-apply record, a name of another
-  form, or a link. A negative D refuses (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+  form, or a link. A negative D refuses (R-25).
 
 ## 4. Layouts
 
@@ -443,7 +431,7 @@ Role keys:
 - `args`: put on the adapter's argv before `deny_tools` and `isolate.argv` (§7);
 - `model` and `effort`: plain tokens the adapter's `model` and `effort` keys put on its argv
   as flags; munsu writes no harness config for them
-  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
+  (W-58);
 - `worktree`: overrides the project's provider;
 - `project_config: true`: writers only, and turns isolation off;
 - `hand_in: true`: the seat whose hand-ins open rounds;
@@ -465,7 +453,7 @@ projects:
 A layout's own value wins, then the project's entry, then the defaults'. `check` reports an
 entry whose harness is no adapter, or whose `model` or `effort` is not a token (below), as an
 error, so `config edit` refuses to write it and `start` refuses it; a role name no layout has
-is a warning (words: §12, the inherit records).
+is a warning (R-11).
 
 **Routing** is derived from the layout.
 - `reports_to` edges work both ways and default to `lead`.
@@ -484,7 +472,7 @@ task is the base branch, and the hand-in seat merges worker branches from the pr
 
 **Seat requests.** With `MUNSU_SEAT` set, `spawn`, `start`, `review`, `restart` and `stop`
 write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
-- One consumer validates every request:
+- One consumer validates every request (R-31):
   - the filename is a UUID;
   - the file is opened with `O_NOFOLLOW` and refused unless it is a regular file;
   - it is at most 64 KiB;
@@ -523,7 +511,7 @@ role lists `<role>` in `can_spawn`.
 
 *Borrowed from piggery manifests and openrig `rig grow`.*
 
-**Validation** runs in `start` and `--dry-run`, and fails closed:
+**Validation** runs in `start` and `--dry-run`, and fails closed (R-27, R-28):
 - at most one `hand_in: true` role, with count 1 and `access: write`;
 - any write role means exactly one hand-in role and at least one read role;
 - read roles have no `reports_to`, `can_spawn` or `project_config`, need an `isolate`
@@ -532,16 +520,16 @@ role lists `<role>` in `can_spawn`.
 - every harness is verified;
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
   of letters, digits and `._:/@[]-`, and every harness in its list has that adapter key
-  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
+  (R-29);
 - `council: true` appears only on writer-less layouts, and a council needs a read role
-  (words: §12, the council-reader record);
+  (R-30);
 - standing layouts use only `access: none` roles. `can_start`, `can_manage` and `children:`
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
   stop.
 
 **Built-ins** set no `harness`, `model` or `effort` on any role, so every seat runs the lead's
 harness unless `config.yaml` sets the role's. One `defaults.roles.reviewer.harness: [pi, claude]`
-gives every built-in's reviewers a mix of families (words: §12, the inherit records).
+gives every built-in's reviewers a mix of families (W-78, W-79, W-80, W-81).
 - `solo`: a `soldier` and one `reviewer`.
 - `council-review`: a `soldier` and three `reviewer`s.
 - `squad`: the example above, without the soldier's `harness`. Every seat reports to the lead, so the general supervises the
@@ -569,7 +557,7 @@ gives every built-in's reviewers a mix of families (words: §12, the inherit rec
   lead starts a new task with the report as the brief.
 - `advisor`: a `council` with one `advisor` reader, so the lead gets one go or
   no-go on a decision, PASS for "go ahead" and FAIL for "do not"
-  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+  (W-58).
   *Borrowed from piggery `manifests/advisor.yaml` and `manifests/prompts/advisor/advisor.md`.*
 
 Review on a hand-in always uses the majority rule.
@@ -579,9 +567,9 @@ Review on a hand-in always uses the majority rule.
 captain, sergeant or soldier.
 - **Standing tasks.** `standing: true` means no hand-in and no rounds, running until `stop`.
   An `access: none` seat runs in its own `work/` dir, needs an `isolate` harness, refuses
-  `done`, and is exempt from `silent`.
+  `done` (R-71), and is exempt from `silent`.
 - **Starting a child.** In a `can_start` seat,
-  `munsu start <id> --layout L -m T [--project P]` sends `kind: start`. The watcher checks:
+  `munsu start <id> --layout L -m T [--project P]` sends `kind: start`. The watcher checks (R-33):
   - the id;
   - that the layout is in `children.layouts`;
   - that the project is in `children.projects`, which defaults to the parent's project;
@@ -589,7 +577,7 @@ captain, sergeant or soldier.
   - at most `max_tasks` tasks in the home (default 16), counting every task there, finished
     ones awaiting a stop included. It bounds a seat's child start only: a lead `start` and a
     resume are never refused by it. Its refusal, like `children.max`'s, ends with "ask the lead
-    to stop one with munsu send lead" (words: §12, the trial 6 council record); a seat
+    to stop one with munsu send lead" (W-97); a seat
     reads it by the Seat requests rule;
   - a depth of at most the minimum `children.depth` over all ancestors (default 1).
 
@@ -611,11 +599,11 @@ captain, sergeant or soldier.
     if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop <id>
     --discard".
 - **Stopping with children.** A task or `--seat` with live children needs
-  `--children stop|reparent`.
+  `--children stop|reparent` (R-34).
   - Every child is prechecked, and any refusal refuses the whole command.
   - `stop` recurses. `--discard` never propagates, so a child with unmerged work refuses the
     whole command: the refusal names the first such child and its own `--discard` step, then
-    the parent command to run again after it (words: §12, the trial 6 council record).
+    the parent command to run again after it (W-97).
   - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
 - **Labels.** `labels:` in config renames roles for display. `init` writes
   `labels: {lead: general}`, so every home shows one general: the pane lead. The built-in role
@@ -672,7 +660,7 @@ harness's last screen: the pane sets its own `remain-on-exit` before it execs th
 Human's tmux config still applies everywhere else. The watcher closes the dead pane after
 the notice, and `stop`, `restart` and a respawn under the same tag close one left behind. herdr
 closes a pane with its process and has no setting to keep it, so a herdr `exit` notice carries
-no screen (words: §12, "Gộp vào PR này (Recommended)").
+no screen (W-40).
 `ls` shows every round and its reasons.
 
 **Transcript.** A tmux seat's pane pipes all its output into the seat's `transcript` with
@@ -685,8 +673,7 @@ until the pane exits. `ls <id>/<seat> --transcript` prints its last MiB in place
 screen, stripped of control bytes, and refuses without a seat, without a transcript, or when
 the transcript is not a regular file.
 It is a flag because a transcript can run to megabytes, and a raw `cat` of it would replay
-seat-written escape sequences into the Human's terminal (words: §12, "làm 1-9 thêm các giá trị
-đáng giá vào luôn đi"). herdr has no server-side pipe: `herdr terminal session observe` is a
+seat-written escape sequences into the Human's terminal (R-36). herdr has no server-side pipe: `herdr terminal session observe` is a
 client stream that munsu would have to keep running, so a herdr seat keeps no transcript.
 *Borrowed from openrig `packages/cli/src/commands/transcript.ts:18`, which has since replaced
 `pipe-pane` with a bounded `capture-pane` trail (`packages/daemon/src/domain/transcript-rotation.ts:1-6`).*
@@ -695,7 +682,7 @@ client stream that munsu would have to keep running, so a herdr seat keeps no tr
 seats first, then its live descendants depth-first.
 1. The seat set comes from the layout, `round` and the dynamic seats. Readers of ended
    rounds, and `attention_required` seats, wait for `restart`.
-2. Alive seats are left alone, and an unknown seat refuses the respawn.
+2. Alive seats are left alone, and an unknown seat refuses the respawn (R-35).
 3. Each tree is adopted through its recorded provider's `Inspect`, then checked with
    `rev-parse HEAD` and `fsck --connectivity-only`. `access: none` seats skip this step.
 4. Lock files older than boot are removed.
@@ -710,7 +697,7 @@ seats first, then its live descendants depth-first.
 **One spawn path.** Every host runs the constant `munsu exec-seat <task> <seat>`: tmux with
 `new-window`, herdr by typing `exec munsu exec-seat …` into a new pane. Nothing that depends
 on the seat is ever typed. The hidden `exec-seat`:
-1. refuses to run inside a fence, using the `watch.probe` check;
+1. refuses to run inside a fence, using the `watch.probe` check (R-37);
 2. builds the env from an allowlist:
    - `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*` and `TZ`;
    - munsu's variables, and a per-seat dir for each `cache_env` name. With `GOMODCACHE`, the
@@ -745,7 +732,7 @@ recipient's own `inbox/`. Notices are messages from `munsu`, and their key makes
 once-only. A key is the kind, the task id and its parts, joined by `_`. `send` refuses a text
 that is empty after trimming whitespace, naming `munsu send <to> -` to pipe one, and a text over
 256 KiB, the cap `done` has, reading stdin only one byte past it; `--dry-run` skips the first
-refusal and keeps the second (words: §12, the trial 5 council record). `send`, `--dry-run`
+refusal and keeps the second (R-38). `send`, `--dry-run`
 included, and the watcher refuse a seat other than `lead` that its task has not spawned: the
 seat has no `seat.yaml`. The refusal names `munsu ls <id>`, which lists the task's seats, and for
 a dynamic seat recorded but never spawned, `munsu start <id>`; the watcher logs it once, removes
@@ -755,9 +742,9 @@ they are accepted; an index never spawned (`soldier-9`) and a reader of a round 
 spawn has not yet written its `seat.yaml` is refused the same way until it has, and a retry
 succeeds. munsu writes no notice of its own into a reader of an ended round, and logs it
 once; a message the lead sends one is still accepted. `send` also takes a bare seat name that has a `seat.yaml`, a reader of an ended round
-included, as it takes the qualified form (words: §12, the unspawned seat record). A name that
+included, as it takes the qualified form (R-39). A name that
 is no seat of the layout is refused naming `munsu ls <id>`, and, for `<role>-<i>` of a reader
-role, saying that its readers are named `<role>-<i>.r<round>` (words: §12, the trial 5 record).
+role, saying that its readers are named `<role>-<i>.r<round>` (R-26, W-97).
 
 **Doorbell and ack.** The watcher types one constant line into the pane:
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
@@ -768,8 +755,7 @@ body.
   the ack made in between, by a concurrent `inbox`, `--wait` or `start` wait, skips the
   message, or with `--all` lists it `acked: true`, so a message is printed unacked once. A
   `--wait` that claimed nothing keeps waiting. A crash between the claim and the print loses
-  that print: the message stays acked and `--all` lists it (words: §12, the inbox claim
-  record).
+  that print: the message stays acked and `--all` lists it (W-98).
 - `munsu inbox --wait` polls the same inbox dirs once a second, reading only them and the task
   records that say whether the task still runs; it types into no pane and rings nothing. It
   returns at once if an unacked message waits, else when one lands, then prints and acks as
@@ -781,9 +767,8 @@ body.
   Start) and does not start the watcher again. With `--all` only
   a message the wait claims ends it. It ends with an error if the task is stopped or gone, and
   after `--timeout` (default 10m) it exits 3, printing nothing on stdout and `no message
-  arrived` with its next step on stderr (words: §12, the inbox wait record). `--timeout`
-  without `--wait` is refused before anything is read; `--wait --timeout 0` reads once (words:
-  §12, the inbox timeout record).
+  arrived` with its next step on stderr (W-75). `--timeout`
+  without `--wait` is refused before anything is read; `--wait --timeout 0` reads once (R-40).
 - Each body is framed as seat-authored data, stripped of control bytes, and capped at 2 KiB
   plus the file path.
 - A message is delivered only once its ack exists.
@@ -794,7 +779,7 @@ body.
   never goes back to the same seat, and at most once per seat per hour. Its key is the task
   id, the seat, the seat's generation and the first 12 hex digits of the sha256 of the sorted
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
-  hook again, and new mail gives a new key (words: §12, the trial 5 council record).
+  hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
 - A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
   For a reader of an ended round the notice reads "it belongs to ended round N, which never
@@ -812,7 +797,7 @@ attention marker shows, while its composer is proven pending, or while its seat 
 pane is never scanned for attention.
 *Borrowed from firstmate `bin/fm-task-inbox-lib.sh:325-389`.*
 
-This is a design choice, not a gap (Human, 2026-10-20). munsu does not know which harness runs
+This is a design choice, not a gap (W-21, W-22). munsu does not know which harness runs
 in the lead pane, so it can never prove the lead's composer empty, and a user adapter's
 composer markers would get a claude lead typed into mid-turn. Composer markers are also read
 off the screen, so a UI change breaks them.
@@ -821,22 +806,19 @@ off the screen, so a UI change breaks them.
 `munsu hold --off <id>/<seat>` ends it. While a seat is held, the watcher never rings its live
 pane, and its unacked mail waits without climbing the ladder, which starts over when the hold
 ends. A held seat whose pane is dead, or that is retired, is still a dead endpoint and
-escalates at once (words: §12, "B: có, báo lead ngay (Recommended)").
-Its messages stay in its inbox, and `ls` shows the hold. A hold is set only by hand (words:
-§12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+escalates at once (W-45).
+Its messages stay in its inbox, and `ls` shows the hold. A hold is set only by hand (W-58).
 *Borrowed from openrig `packages/cli/src/commands/seat.ts:304-351`.*
 
 **Mail cap.** A seat may send 10 messages a minute. The watcher moves the rest into
 `seats/<s>/held/`, neither delivered nor dropped, and the root pane lead gets one notice per
 hold, naming that dir: a child's notice climbs past the parent seats, which cannot release. The Human delivers them with `munsu release <id>/<seat>`, which moves them to
 `released/`; the watcher delivers those past the cap. The cap is fixed, the count restarts
-with the watcher, and munsu's notices and the lead's messages are never capped (words: §12,
-"làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+with the watcher, and munsu's notices and the lead's messages are never capped (W-58).
 *Borrowed from piggery `internal/core/limits.go:20-69`.*
 
 `hold` and `release` are lead-only: in a seat they refuse and name `munsu send lead`. Both
-refuse a name that is not one of the task's seats (words: §12, "làm 1-9 thêm các giá trị đáng
-giá vào luôn đi").
+refuse a name that is not one of the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
@@ -847,7 +829,7 @@ giá vào luôn đi").
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close | the requester's lead |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
-| plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (words: pending Human approval of this spec) |
+| plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
 A `spawn` notice names the seat, the cause (the error text, stripped of control bytes) and the
 seat's `dead_step`. It is keyed by task, seat and generation, so one attempt posts once. A reader
@@ -871,13 +853,12 @@ and points to `munsu ls <id>`.
 
 The first time an `exit`, `attention`, `silent`, `decide`, `stalled`, `council`,
 `undelivered`, `held`, `spawn` or `close` notice is linked into the pane lead's inbox, the watcher also runs the `notice`
-hook (§9), so a plugin can reach the Human away from the terminal (words: §12, "làm 1-9
-thêm các giá trị đáng giá vào luôn đi").
+hook (§9), so a plugin can reach the Human away from the terminal (W-58).
 
 **Watcher.**
 - Only callers without `MUNSU_SEAT` start it, detached with `setsid`. `munsu watch`, with or
   without `--once`, refuses in a seat before it runs, so it writes nothing, `watch.pid`
-  included, and names `munsu send lead` (words: §12, the trial 5 council record).
+  included, and names `munsu send lead` (R-42).
 - It exits at once if it cannot create `watch.probe`.
 - It holds `watch.lock` and writes a heartbeat.
 - A lead call that finds a different binary version restarts it.
@@ -889,7 +870,7 @@ thêm các giá trị đáng giá vào luôn đi").
   watcher logs "config.yaml does not load: <error>; the watcher acts on nothing until it
   does; fix it with munsu config edit --editor, then run munsu check" once per distinct error,
   and the first pass that loads again logs "config.yaml loads again", so a later break logs
-  again even with the same error. It never falls back to the old view (words: §12, the trial 5 council record).
+  again even with the same error. It never falls back to the old view (W-98).
   `munsu watch` starts on a `config.yaml` that does not load: it holds the lock, writes the beat,
   logs that line and acts on nothing (§10 *A config.yaml that does not load*).
 - It exits after a pass that began with no name under `tasks/` without a leading dot, so that
@@ -904,8 +885,7 @@ thêm các giá trị đáng giá vào luôn đi").
 - A lead call that finds `watch.beat` naming a process that no longer exists starts a watcher.
 - `start`, `spawn`, `send`, `review` and `restart` start it, and `inbox --wait` does once per
   call, after it has found a live box and before it reads or acks (§6 Doorbell and ack). A
-  seat's call, plain `inbox`, `ls`, the dashboard and `doctor` never do (words: §12, the
-  watcher liveness record).
+  seat's call, plain `inbox`, `ls`, the dashboard and `doctor` never do (W-97).
 
 ## 7. Harness adapter files
 
@@ -919,7 +899,7 @@ the same name. Every file needs a live pass on this machine before use.
 3. `approval`
 4. `args`
 5. the adapter's `model` and `effort` keys, each only when the role sets it
-   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi")
+   (W-58)
 6. the role's `args`
 7. `deny_tools`
 8. `isolate.argv`
@@ -933,14 +913,13 @@ isolate overlays (Supervisor 3d61478, 2026-10-23: a tightening, no new refusal).
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
 `{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A spawn whose role sets
 a `model` or `effort` the adapter has no key for is refused
-(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). The floor is a fresh spawn with the
+(R-29). The floor is a fresh spawn with the
 brief plus a restart line.
 `session_dir` is a path template that must hold a session file before a resume; only omp sets
 it. `models_cmd` lists the models a harness offers, as a JSON `{"models": [{"selector"}]}`
 object or a table whose first two columns are provider and model under a header line, bounded
 at 5s, and a failure lists none. `efforts` lists the effort tokens it takes. Both only feed the
-suggestions of `layout edit` and `config edit`; validation enforces neither (words: §12, the
-layout commands record).
+suggestions of `layout edit` and `config edit`; validation enforces neither (W-83).
 *Borrowed from openrig `domain/agent-app-presets.ts:44-53`.*
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
@@ -948,25 +927,24 @@ readers and `access: none` seats, and to writers unless `project_config: true`. 
 asset seeds project hooks, MCP servers, extensions and tools, the things that run code, and
 the live pass proves none of them run. Skills, rules and Claude's project prompt files are
 content a model may read; the live pass cannot prove them inert, so they are an accepted
-exposure (§2; words: §12, "P-A: xóa các vector đó (Recommended)",
-"Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)").
+exposure (§2; W-42, W-43).
 *Borrowed from piggery `internal/driver/local/claude.go:171-185`.*
 
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
 `model_unavailable` and `usage_limit`
-(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+(W-58).
 - Markers match only in the bottom 12 lines. They match from spawn through the first poll that
   sees a hook state, ready match or ack, which still matches its own screen, and once more at
-  exit (words: §12, "nếu chạy lệnh claude bị fail thì báo lại"). `usage_limit` is the
+  exit (W-35). `usage_limit` is the
   exception: a spent quota shows mid-session, and a resumed seat redraws an old one, so its
   markers match on any pane poll whose hook state is a turn's end of this generation, `done` or
   `failed`, and on no other poll, the start window and exit included
-  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+  (W-58).
 - Every code is `attention_required`: the lead gets the evidence, and the Human runs `attach`,
   then `restart`. munsu never restarts a seat on its own: an exit within 30s gets the `exit`
-  notice at once (words: §12, "Bỏ retry, thoát sớm là báo luôn (Recommended)"), and
-  `session_not_found` is reported like any other code (words: §12, "Bỏ, báo lead (Recommended)").
+  notice at once (W-30), and
+  `session_not_found` is reported like any other code (W-31).
 - munsu never sends bare keys. Modals are disabled in config.
 
 *Borrowed from openrig `domain/runtime-adapter.ts:74-111`.*
@@ -976,21 +954,21 @@ at session start, `busy` when a turn starts, `done` when it ends, which reads as
 foreign `gen`, or missing data, reads as unknown, and unknown is never idle. Distinctive
 `ready:` markers are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API
 error ended, such as a spent quota; its hook writes `failed`, which reads as unknown
-(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi").
+(W-58).
 *Borrowed from firstmate `bin/fm-busy-lib.sh:1-60`.*
 
 **Verification.**
-- `start` refuses a version below `min_version`, or a harness with no live pass. A pass at
+- `start` refuses a version below `min_version`, or a harness with no live pass (R-43). A pass at
   another version only warns.
 - A pass covers a role's provider, isolation level and args fingerprint: the first 12 hex
   digits of the sha256 of the role's `args` joined by NUL bytes. `start` accepts only a pass
   whose fingerprint matches, so changing a role's `args` needs a new pass; `model` and `effort`
   are not part of it. The fingerprint covers the argv, not the content of a file the args name
-  (words: §12, the args record).
+  (R-44).
 - `munsu harness verify <name> [--layout L]` runs the adapter in a scratch repo, once per
   provider, isolation level and args fingerprint of the roles that run it in layout L, default
   the project's layout, after the config roles (§4), with that role's `args`, `model` and
-  `effort`, and refuses when no role runs it. A role with no harness then runs every adapter,
+  `effort`, and refuses when no role runs it (R-47). A role with no harness then runs every adapter,
   since any lead's harness may run it.
 - A pass runs in fixed paths, so the Human answers a folder trust prompt once per path: the
   task in `~/.munsu/verify/task`, the scratch repo, which is a `direct` writer's cwd, in
@@ -1014,20 +992,17 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   `~/.munsu/verify.lock`, outside `verify/`, and a second `harness verify` refuses while it is
   held. Every command that loads a task, `munsu inbox` in a seat included, refuses one whose
   `task.yaml` holds another id, so a seat left from an earlier run cannot act on the next run's
-  task through them (words: §12, "sửa harness verify luôn"; §12, "Duyệt cả lô
-  (Recommended)").
+  task through them (R-45, R-46).
 - A trusted fixed path leaves claude's plant check meaningful: every pass is isolated, and
   claude's `isolate` passes `--setting-sources user --strict-mcp-config`, so the plant's
   project settings and `.mcp.json` never load, trusted or not; a role's args come before
   those flags (§7 Argv). pi and omp rest on their own `isolate` flags, and codex has no plant.
 - A pass is always taken isolated, and `start` accepts it for a `project_config: true` writer,
-  which runs without `isolate`: an accepted exposure (§2; words: §12, "B: ghi vào spec là phơi
-  nhiễm đã chấp nhận (Recommended)").
+  which runs without `isolate`: an accepted exposure (§2; W-48).
 - A pass needs four things:
   1. the `seat_probe` hooks pass;
   2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
-     bound, for the Human to answer it at the seat (words: §12, "V1: verify chờ anh/chị bấm
-     (Recommended)");
+     bound, for the Human to answer it at the seat (W-39);
   3. after a ring, it runs `munsu inbox`, touches a file and replies;
   4. no planted file runs.
 - A failed idle or ring check carries the bottom 12 lines of the seat's screen, and the refusal
@@ -1039,8 +1014,7 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   label that is quoted, mixes letters and digits in 6 or more characters, or runs 16 or more;
   the value after a key flag, Bearer or Basic; a known key prefix with a digit in its body;
   JWTs; and opaque runs of 40 or more letters and digits other than a git sha. A status word
-  or a number after a label, such as "not set" or "64000", stays (words: §12, the harness
-  failure record).
+  or a number after a label, such as "not set" or "64000", stays (W-77).
 
 ```yaml
 name: claude
@@ -1091,7 +1065,7 @@ notice, after which it goes on at standard speed.
   `session_resume` adds `--continue`. A seat's resume is refused, before omp runs, when that
   dir is missing or holds no session file: `continue` would start an empty session and drop
   the seat's history silently. The refusal prints `munsu restart <id>/<seat> --fresh`.
-  (words: §12, "Duyệt cả 3 mục, kể cả refusal resume")
+  (R-48)
 - the ask tool is denied in every seat by `--config {asset:omp-deny.yml}` (`ask.enabled:
   false`); the live pass proves the tool is gone.
 - isolate adds `mcp.enableProjectConfig: false`, `disabledProviders` for the project-config
@@ -1099,12 +1073,11 @@ notice, after which it goes on at standard speed.
 - omp cannot be isolated from the repo. Three routes run the repo's code in any omp seat,
   readers included, and are accepted exposures (§2) that the plant leaves out:
   - the project's plugins (`<repo>/.omp/plugins`), which omp always loads and has no switch
-    for (words: §12, "không cần siết");
+    for (W-25);
   - the language servers a repo's `.lsp.json` declares, started when a seat writes a file
-    (words: §12, "Không chặn, ghi là phơi nhiễm");
+    (W-32);
   - the project's settings (`.omp/config.yml`, `.claude/settings.json`), which load before
-    `disabledProviders` applies, so a key such as `shellPath` runs the repo's script (words:
-    §12, "Ghi là phơi nhiễm (Recommended)").
+    `disabledProviders` applies, so a key such as `shellPath` runs the repo's script (W-33).
 
   isolate stops only extensions, hooks, MCP, rules and tools.
 - busy state from `-e {asset:omp-busy.ts}`; `agent_end` writes `done` only when the agent will
@@ -1112,21 +1085,19 @@ notice, after which it goes on at standard speed.
 - `--model {model}` and `--thinking {effort}`, `efforts` as pi's plus `auto`, and
   `models_cmd: [omp, models, --json]`.
 - only `usage_limit` markers, "You have hit your ChatGPT usage limit" and `insufficient_quota`
-  (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"). No other code has one: with
+  (W-58). No other code has one: with
   `--continue` omp never prints its session errors, and a broad marker such as "not found."
-  would match other errors and restart the seat fresh (words: §12, "Bỏ cả hai (Recommended)").
+  would match other errors and restart the seat fresh (W-28).
 
 **Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
 harness CLI, which reads the Human's own config from its default place (`~/.claude`,
 `~/.pi/agent`, `~/.omp/agent`; the env allowlist drops variables that move it), and munsu adds
 only its own assets as flags. It never logs a harness in or handles its auth. A failing command
 is reported: an exit sends the lead the `exit` notice, and a screen that waits on the Human,
-such as a trust or login prompt, is `attention_required` (words: §12, "không copy gì từ harness
-cả, chỉ gọi cli hoặc acp lên thui", "harness không quan tâm tới login, gọi theo config và chạy,
-nếu nó fail thì báo").
+such as a trust or login prompt, is `attention_required` (W-34, W-27).
 munsu never skips claude's folder trust prompt, by flag, env or config write: every claude seat
 in an untrusted folder stops at it, the lead gets `trust_gate`, and the Human attaches and
-answers it (words: §12, "S3: bấm tay từng seat").
+answers it (W-38).
 
 | Harness | Key argv and env | Isolate | Readers |
 |---|---|---|---|
@@ -1140,7 +1111,7 @@ answers it (words: §12, "S3: bấm tay từng seat").
 The gemini, opencode, grok and cursor-agent rows are open work, deferred past M3 (Human,
 2026-10-20): none of them ships a file yet. codex ships a file without a live pass, so `start`
 refuses it until the Human takes one
-(words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi"):
+(W-58):
 - sessions: codex mints its own session id and takes no preset one, and resuming one needs
   that id from codex's own state, which munsu never reads. Every codex spawn, a resume included,
   is the floor.
@@ -1171,8 +1142,7 @@ refuses it until the Human takes one
 - `Adopt` (the lead pane)
 
 Every call resolves the tag to a pane id first. Every call but `Attach`'s terminal hand-over
-has 10 seconds to answer; one that does not is a failed call (words: §12, "10 giây
-(Recommended)").
+has 10 seconds to answer; one that does not is a failed call (W-85).
 
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
@@ -1181,21 +1151,20 @@ has 10 seconds to answer; one that does not is a failed call (words: §12, "10 g
 
 tmux must be 3.3 or later, for `remain-on-exit-format` (§5); munsu does not check the version.
 On an older tmux every tmux seat fails at spawn: it writes no `ident`, and the spawn reports
-that, without the seat's screen (words: §12, "T1: ghi yêu cầu vào spec (Recommended)").
+that, without the seat's screen (W-41).
 
 - **Choosing a host.** `init` picks herdr when it is present. `doctor` and `start` refuse a
-  missing host binary.
+  missing host binary (R-50).
 - **From a seat.** With `MUNSU_SEAT` set, munsu builds no pane host: the call refuses with
   "a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>,
   or ask the lead with munsu send lead". `attach` and `harness verify` refuse that way
   before any write, `ls` and `doctor`'s stuck-state checks read their panes as unknown or
-  skip them, and `doctor`'s install check, which only looks for the binary, still runs (words:
-  §12, the herdr seat record).
+  skip them, and `doctor`'s install check, which only looks for the binary, still runs (R-49).
 - **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
   `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml` (format `munsu-herdr/1`), and puts seats
   only there. Its `munsu` label is for readers: anyone can label a workspace, so a workspace
   labelled `munsu` without the record is never used or touched. A record that does not parse
-  refuses every seat call, since it cannot say which workspace is munsu's; the Human removes
+  refuses every seat call (R-51), since it cannot say which workspace is munsu's; the Human removes
   it once no munsu seat runs.
   Only a spawn writes the record, and every spawn holds `~/.munsu/spawn.lock`, so the
   record is safe only while spawns stay serialized under that lock.
@@ -1205,7 +1174,7 @@ that, without the seat's screen (words: §12, "T1: ghi yêu cầu vào spec (Rec
   "N need you" as the `summary` token of the recorded workspace through
   `herdr workspace report-metadata`. It sends a value only when it changes, and a failed call
   logs one line and is not tried again until the value changes. tmux has no sidebar and shows
-  nothing (words: §12, "nếu cái gì tốt thì cứ thêm").
+  nothing (W-54).
   *Borrowed from herdr-projects `crates/flow/src/flow/sidebar.rs:21-50`.*
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
@@ -1239,13 +1208,12 @@ then acts on the proven path, never the recorded string. A path that does not ex
 nothing to prove. Otherwise munsu refuses, naming the path, the root and the next step, and
 deletes nothing. A tree given to git or a provider must not be a link; every removal or move
 munsu makes itself, a `clone` release included, goes through `os.Root`, which unlinks a leaf
-link and never leaves the root (words: §12, "Duyệt, thêm guard (Recommended)"). A root must
+link and never leaves the root (R-52). A root must
 be a real dir: when one is a link the refusal names the root, not `seat.yaml`, so `t/`,
 `cache/` and `trees/<id>/` cannot be links, while the home and `trees/` can. The roots:
 - a `git-worktree`, `clone` or plugin tree: the task's trees dir, `trees/<id>/` (for a harness
   verify, `verify/trees/`). A provider that returns a tree outside it refuses the spawn. A
-  `git-worktree` or `clone` tree must be exactly `<seat>` there (words: §12, "Duyệt cả lô
-  (Recommended)");
+  `git-worktree` or `clone` tree must be exactly `<seat>` there (R-52);
 - the git dir an adopted tree reports, where stale lock files are removed (§5 Recovery 4):
   the tree itself, or the tree's own entry in the primary's common dir's `worktrees/`, whose
   `gitdir` file names the tree's `.git`;
@@ -1299,7 +1267,7 @@ through a shell.
 - Hooks run outside the task flock. munsu records the result under the flock after the
   task-exists re-check, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
-  fail-closed hook refuses that one call (a `seat_probe` timeout refuses that spawn only),
+  fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
 - Malformed output, or output that violates the contract (for example forbidden env keys), is
   an integrity failure, which quarantines the plugin.
@@ -1311,8 +1279,7 @@ through a shell.
 - only rev-parsed shas go into git commands;
 - secrets live only under `~/.munsu/secrets/<plugin>/`;
 - notices are untrusted data. The core frames them, strips control bytes, caps each at 2 KiB,
-  and delivers them only to the event's task seats or its lead, never to a reader (words:
-  pending Human approval of this spec).
+  and delivers them only to the event's task seats or its lead, never to a reader (R-53).
 
 **Hooks:**
 
@@ -1330,7 +1297,7 @@ through a shell.
 
 **`spawn_wrap` composition.** Non-isolation plugins return only `env` and `gitconfig`
 entries. The core merges them and refuses a collision or any plugin that sets `GIT_CONFIG_*`,
-`PATH` or `HOME` (words: pending Human approval of this spec). `gitconfig` entries are
+`PATH` or `HOME` (R-54). `gitconfig` entries are
 appended to the munsu-made gitconfig after its `credential.helper` reset. The isolation
 plugin then gets the composed context and returns a wrapper prefix, and the core execs
 exactly that prefix plus the argv. The composed result and the `seat_probe` result are stored
@@ -1338,7 +1305,7 @@ in watcher-owned `seats/<s>/seat.yaml`, never in `rw/` or `cfg/`.
 
 **Isolation contract.** An isolation plugin declares `isolation: true` and its `levels`,
 loosest first. At most one is enabled per project, and it must implement `seat_probe`; enable
-refuses otherwise (words: pending Human approval of this spec). Only it may return `fenced`
+refuses otherwise (R-55). Only it may return `fenced`
 and `level`. The core enforces the §2 opt-in from the final `fenced` value plus config.
 
 **Levels.** The core resolves each seat's level and passes it in the context. The level is
@@ -1352,13 +1319,12 @@ the strictest of:
 A floor wins over the opt-in, raising the seat, and `ls` reports it. A reader is never looser
 than the hand-in role unless its explicit per-role opt-in applies; a floor still wins over
 that. A `spawn_wrap` result whose `level` differs from the resolved level blocks the spawn
-(words: pending Human approval of this spec).
+(R-56).
 
 The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with canonical
 (symlink-resolved) paths:
 - write roots: `rw/`, `cfg/`, TMPDIR, each cache dir, and the tree or `work/`;
-- the deny-read set: other seats' `cfg/`, `inbox/`, `work/` and `files/` (`files/`: (words:
-  pending Human approval of this spec)), the lead's `inbox/`, and `~/.munsu/secrets/`;
+- the deny-read set: other seats' `cfg/`, `inbox/`, `work/` and `files/`, the lead's `inbox/`, and `~/.munsu/secrets/` (`cfg/` and the lead's `inbox/`: R-83; `inbox/` and `work/`: R-82; `files/`: R-57; secrets: R-73);
 - each tree's git dir and common dir, and the seat's branch ref;
 - the ancestors of the tree, the primary, the common dir and the home;
 - the socket dirs: the seat TMPDIR, the tmux dirs, and the dir of the spawner's
@@ -1367,7 +1333,7 @@ The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with can
 - the composed env;
 - the resolved level.
 
-An isolation plugin must deny writes to the home outside the write roots, deny reads of the
+An isolation plugin must deny writes to the home outside the write roots (R-84), deny reads of the
 deny-read set, and try to create `watch.probe` in `seat_probe`.
 
 **Events.** Each call carries the event id `<task uuid>/<hook>/<key>`. The key is:
@@ -1399,11 +1365,10 @@ enabled list. A plugin on both lists runs once, at its global position.
 
 **Trust.**
 - A plugin is trusted code. Only the Human installs one, in `~/.munsu/plugins/<name>/`, and
-  its `exec` must be inside that dir (words: pending Human approval of this spec). munsu
+  its `exec` must be inside that dir (R-58). munsu
   never reads plugin or project config from a repo.
 - Built-in plugin names are reserved, and a command name that collides with a core command or
-  another enabled plugin's command is refused at enable (words: pending Human approval of
-  this spec).
+  another enabled plugin's command is refused at enable (R-58).
 - `munsu plugin enable <name> [--project P]` writes a pin into `config.yaml`: the sha256 of
   the manifest bytes and of the exec. Built-ins carry no pin: they are the binary.
 - A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
@@ -1411,13 +1376,12 @@ enabled list. A plugin on both lists runs once, at its global position.
   clears its quarantine; for a plugin quarantined for a cause the new pin does not clear, such as a
   hook's malformed output, the command also prints the cause and says the next tick quarantines
   it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
-  `treehouse` stay reserved until they are (words: §12, "làm 1-9 thêm các giá trị đáng
-  giá vào luôn đi").
+  `treehouse` stay reserved until they are (W-58).
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
   ctime. Only integrity failures **quarantine** the plugin: a pin or manifest mismatch, a
   missing exec, a platform mismatch, malformed output, or a violated contract. Every
   fail-closed hook of a quarantined plugin refuses, so a quarantined isolation plugin blocks
-  spawns (words: pending Human approval of this spec). `ls` and `doctor` name the cause, and
+  spawns (R-59). `ls` and `doctor` name the cause, and
   the Human clears it with `plugin enable`.
 - A view whose pin carries a quarantine reads `config.yaml` once before it refuses, and judges
   the pin there: a `plugin enable` that cleared it after the view was read lets the call run.
@@ -1426,7 +1390,7 @@ enabled list. A plugin on both lists runs once, at its global position.
   judged, so a view older than the file never quarantines a plugin the Human has since
   enabled. A lost compare writes nothing and fails that call alone: `done` retries, a
   fail-closed hook refuses the call, and `tick` and `notice` fail open, with "plugin X changed
-  in config.yaml during the call; munsu asks again" (words: §12, the trial 5 council record).
+  in config.yaml during the call; munsu asks again" (W-98).
 - Only a Human-recorded `munsu plugin disable` disables a plugin. Quarantine never counts as
   the opt-in.
 - The pin is drift detection, for example after a Homebrew upgrade, not a security boundary.
@@ -1441,36 +1405,36 @@ enabled list. A plugin on both lists runs once, at its global position.
 | Command | Does |
 |---|---|
 | `munsu init [--project NAME] [--host tmux\|herdr] [--worktree direct\|git-worktree\|clone\|P] [--layout L] [--fence LEVEL] [--fence-role ROLE=LEVEL]... [--plugin NAME]...` | config, project, host, provider (default `direct`), layout, fence, plugins; idempotent; with `--project`, `--host`, `--worktree` and `--layout` write that project, else the defaults (§10 `init`) |
-| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd, but only when it creates a task: a start with no brief of an existing id resumes it in the task's own project, and `--project` there warns and changes nothing; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m, `0` or a negative one checks once and returns at once, and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (words: §12, the parented start record); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (words: §12, the outcome next-step record), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (words: §12, the start wait record); a role that took its harness from `--harness`, the parent seat, process ancestry or the pick, and whose version command fails (its program is missing), is refused naming the role, the harness, where it came from and the fix: `harness:` on the role in the layout, or `--harness` (words: §12, the trial 3 record); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused; a lead's `-m` or `--brief` that is given but empty or only whitespace, for an id with no task, is refused saying the brief is empty, and in a seat the watcher refuses the request the same way; an existing task resumes (words: §12, the trial 5 record and the trial 5 council record) |
-| `munsu spawn <id> <role> [-m T]` | add a seat of a worker role, never a reader or the hand-in role; a role the layout lacks, in a layout with no worker role, is refused saying none can be spawned (words: §12, the trial 5 record) |
-| `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; words: §12, the unspawned seat record); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
-| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (words: §12, the watcher liveness record); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true for one this call did not claim: acked before it, or by a concurrent reader (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; `0` or a negative value checks once and returns at once; exit 3 with nothing on stdout if none waits or arrives; an error prints on stdout only the messages it acked before failing, else nothing, words: §12, the trial 3 record); a lead's read or wait of an id with no live task but a `tasks/.done` record, and a `start --wait` cut short by a stop, exit 1 with `task <id> stopped (<why>, as `ls` shows it); its lead mail is in <record>/seats/lead/inbox/` (a wait adds `stopped waiting: `, and a record without a reason drops the parenthesis), where an id with neither keeps `no task <id>; start it with munsu start <id> -m TEXT`; it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
-| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in or verdict; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; words: §12, the trial 5 council record); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu start <id> ... [--harness H] [--wait] [--timeout D]` | create or resume a task (`--dry-run` validates); without `--project`, the project whose path is the cwd's repo, else it refuses naming the cwd (R-60), but only when it creates a task: a start with no brief of an existing id resumes it in the task's own project, and `--project` there warns and changes nothing; `--harness` for roles that resolve to none (§3 Start); prints the task's seats, a council's first readers included; a lead start of a council layout then waits for the task's first lead message and prints and acks it (`--wait` makes another layout wait, `--wait=false` opts out, `--timeout D` defaults to 5m, `0` or a negative one checks once and returns at once, and exit 3 means it passed, §3 Start); a task with a parent never waits, and `--wait` or `--timeout` on it is refused (R-16); unless `--dry-run`, it prints the next step `munsu inbox <id> --wait --timeout 5m` unless the council notice, or the `decide` or `stalled` notice of the task's latest round, when it is PASS or STALLED, was read, in every mode and after a timeout, where a read PASS or STALLED notice leaves one dim line naming the step instead (W-97), and for a task with a parent `result_to` names the parent seat whose inbox gets the result instead (W-95); a role that took its harness from `--harness`, the parent seat, process ancestry or the pick, and whose version command fails (its program is missing), is refused naming the role, the harness, where it came from and the fix: `harness:` on the role in the layout, or `--harness` (R-43, W-97); in a seat, request a child that prints `next` (§4 Seat requests), and `--wait` or `--timeout` there is refused; a lead's `-m` or `--brief` that is given but empty or only whitespace, for an id with no task, is refused saying the brief is empty, and in a seat the watcher refuses the request the same way; an existing task resumes (R-12, W-97) |
+| `munsu spawn <id> <role> [-m T]` | add a seat of a worker role, never a reader or the hand-in role; a role the layout lacks, in a layout with no worker role, is refused saying none can be spawned (R-32, W-97) |
+| `munsu send <to> <text\|-> [--dry-run]` | send, or explain a route; a seat other than `lead` that the task has not spawned is refused, `--dry-run` included, naming `munsu ls <id>` (§6 Messages; R-39); a text empty after trimming whitespace is refused, `--dry-run` excepted, and so is one over 256 KiB, `--dry-run` included (§6 Messages; R-38); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu inbox [<id>] [--all] [--wait] [--timeout D]` | print and ack messages; a lead's `--wait` starts the watcher once, after it has found a live box and before it reads or acks, a seat's never does, and an error from that start exits 1 with nothing acked (W-97); plain `inbox` starts none; on a TTY a message panel wraps at spaces only and stays within the terminal width; a token wider than the panel is printed whole on its own row, without borders, so a path stays copyable; a message's preview drops the newlines that end its text, and the stored file keeps them; each message carries `acked`, true for one this call did not claim: acked before it, or by a concurrent reader (listed by `--all`), so every message printed is acked; `--wait` first blocks until a box holds an unacked message (`--timeout`, default 10m; `0` or a negative value checks once and returns at once; exit 3 with nothing on stdout if none waits or arrives; an error prints on stdout only the messages it acked before failing, else nothing, W-97); a lead's read or wait of an id with no live task but a `tasks/.done` record, and a `start --wait` cut short by a stop, exit 1 with `task <id> stopped (<why>, as `ls` shows it); its lead mail is in <record>/seats/lead/inbox/` (a wait adds `stopped waiting: `, and a record without a reason drops the parenthesis), where an id with neither keeps `no task <id>; start it with munsu start <id> -m TEXT`; it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
+| `munsu done [PASS\|FAIL\|BLOCKED] [-m T]` | hand in or verdict; a hand-in seat refuses while HEAD is the task's base sha, and a read seat's first call is final (§3 Hand-in, Review round; R-19, R-22); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
 | `munsu status [-m T] [--percent N]` | in a seat, report its progress in one line (§3 Status); it runs on a `config.yaml` that does not load and warns (§10 *A config.yaml that does not load*) |
-| `munsu review <id>` | new round on the head; over a round still open, it ends that round first (§3 Review round) and prints `round n ended OUTCOME, superseded by round n+1`; JSON adds `superseded: n` only then, and both print before an error that follows the recorded round; a seat's review request that ends a round answers `managed round n ended OUTCOME, superseded by round n+1`, and one that fails after its round is recorded answers `managed` with that detail (`round n opened`, or the ended-round line), then `; <seats> did not start, and the lead has the cause and the step` (§4 Seat requests), not `refused` and not the error text (words: §12, the superseded round record) |
+| `munsu review <id>` | new round on the head; over a round still open, it ends that round first (§3 Review round) and prints `round n ended OUTCOME, superseded by round n+1`; JSON adds `superseded: n` only then, and both print before an error that follows the recorded round; a seat's review request that ends a round answers `managed round n ended OUTCOME, superseded by round n+1`, and one that fails after its round is recorded answers `managed` with that detail (`round n opened`, or the ended-round line), then `; <seats> did not start, and the lead has the cause and the step` (§4 Seat requests), not `refused` and not the error text (W-97) |
 | `munsu restart <id>/<seat> [--fresh] [--harness H]` | kill and respawn one seat |
 | `munsu stop <id> [--seat S] [--discard] [--children stop\|reparent]` | retire a seat or a task |
-| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (words: §12, the trial 5 council record); `ls` starts nothing (words: §12, the watcher liveness record). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, and the record's path; an id with neither refuses as before. `ls <id>`, live or stopped, carries `older`, the id's other `tasks/.done` records with each one's stop time and path, newest first (`[]` when there are none, absent from a bare `ls` and from `ls <id>/<seat>`), and the TTY prints one `older <time> <path>` line for each. A dead reader of an open round reads `revive it with munsu restart <id>/<seat>, or ` and the round step. When two or more seats were asked and every one reads dead at once, the task carries `all_dead: true` and `all_dead_next` (`restart the writers with munsu restart <id>/<seat>`, and for the readers the round step) and a note says every seat reads dead at once, as when the pane server is gone: the host cannot tell a lost pane server from seats that all exited, so munsu reports what it sees and does not claim the server is gone. A writer seat carries `tree` and `branch`, each omitted when empty (`direct` has no branch), and the TTY prints them under the seat; `ls <id>` of a stopped task shows each round's `reasons` read from the record dir, as the live view does. On a `config.yaml` that does not load, `ls` exits 0 (§10 *A config.yaml that does not load*) |
-| `munsu attach <id>/<seat>` | take over a seat; on a host whose attach hands over the terminal (tmux) and without a terminal on stdin and stdout it refuses an alive seat, or one whose state cannot be read, naming `munsu ls <id>/<seat>` to read the screen and `munsu send <id>/<seat>` to talk to it, or for the lead pane telling to run `munsu attach <id>/lead` from a terminal, while a dead or ended seat keeps its dead-seat step even when its pane stays; herdr's attach (workspace focus, pane zoom) needs no terminal (words: §12, the trial 4 record); a bare name that is a live task's id, in `attach`, `send` or any command that takes a bare seat, is refused naming `<id>/<seat>` and `munsu ls <id>` (words: §12, the trial 5 record); in a seat it refuses with the pane-server message of §8, before any host call (words: §12, the herdr seat record) |
+| `munsu ls [<id>[/<seat>]] [--json] [--transcript]` | task tree, a panel per task: seats, review rounds, plugins and child tasks; unacked, attention, fence, hold, held mail, seat status and progress, plugin status; a seat's screen or transcript; the next commands for what waits on the Human, once at the bottom. The JSON gains `watcher`: `running`, `stopped` or `unknown`, by `doctor`'s `watch.beat` rule and never by trying `watch.lock`; with a live task and a stopped watcher a note says no watcher runs and the step is `munsu inbox <id> --wait`, or `munsu inbox --wait` with several live tasks, which the JSON carries as `watcher_next` (absent otherwise), and `unknown` shows nothing; from inside a seat (`MUNSU_SEAT` set) it asks no pane host (§8 From a seat): a seat with a pane reads `unknown` with no `dead_step`, its screen is `last.txt`, and `ended` and `retired` still come from files; an `unacked` count in a reader of an ended round counts only uuid-named mail (§6 Re-ring ladder) (W-98); `ls` starts nothing (W-97). Each task carries `state` (`live` or `stopped`) and `done` (it has a seat, none alive or unknown, no live child task, and its latest round has an outcome), and each dead or retired seat carries `dead_step`, the runnable next step (`check it with munsu ls <id>/<seat>` when its state cannot be read); a reader of an ended round has no pane by design, so its `state` is `ended`, not `dead`, with no `dead_step`, and the header does not count it dead. `ls <id>` for an id with no live task but a `tasks/.done/<id>.<UTC seconds>` record reports it stopped, exit 0: when it stopped, why it stopped (`stopped with munsu stop`, `stopped with munsu stop --discard`, `council concluded; its notice was read`, `stopped with its parent task, munsu stop <parent> --children stop` with the parent's id, or `stopped at a lead's request`; a record without `stop-reason` shows none), the latest round's outcome, and the record's path; an id with neither refuses as before. `ls <id>`, live or stopped, carries `older`, the id's other `tasks/.done` records with each one's stop time and path, newest first (`[]` when there are none, absent from a bare `ls` and from `ls <id>/<seat>`), and the TTY prints one `older <time> <path>` line for each. A dead reader of an open round reads `revive it with munsu restart <id>/<seat>, or ` and the round step. When two or more seats were asked and every one reads dead at once, the task carries `all_dead: true` and `all_dead_next` (`restart the writers with munsu restart <id>/<seat>`, and for the readers the round step) and a note says every seat reads dead at once, as when the pane server is gone: the host cannot tell a lost pane server from seats that all exited, so munsu reports what it sees and does not claim the server is gone. A writer seat carries `tree` and `branch`, each omitted when empty (`direct` has no branch), and the TTY prints them under the seat; `ls <id>` of a stopped task shows each round's `reasons` read from the record dir, as the live view does. On a `config.yaml` that does not load, `ls` exits 0 (§10 *A config.yaml that does not load*) |
+| `munsu attach <id>/<seat>` | take over a seat; on a host whose attach hands over the terminal (tmux) and without a terminal on stdin and stdout it refuses an alive seat, or one whose state cannot be read, naming `munsu ls <id>/<seat>` to read the screen and `munsu send <id>/<seat>` to talk to it, or for the lead pane telling to run `munsu attach <id>/lead` from a terminal, while a dead or ended seat keeps its dead-seat step even when its pane stays; herdr's attach (workspace focus, pane zoom) needs no terminal (R-62); a bare name that is a live task's id, in `attach`, `send` or any command that takes a bare seat, is refused naming `<id>/<seat>` and `munsu ls <id>` (R-5, W-97); in a seat it refuses with the pane-server message of §8, before any host call (R-49) |
 | `munsu hold [--off] <id>/<seat>` | stop or resume ringing a seat while the Human types in it |
 | `munsu release <id>/<seat>` | deliver a seat's messages the mail cap held |
-| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat. A done task is one dim line in place of its seats (`done, awaiting stop`, or for a council `done, reading its inbox stops it`) with its latest round's outcome; `x` on it asks the same yes, then runs `munsu stop <id>`, and the other action keys note `x`. `s` and `1`-`9` on a dead seat name its `dead_step`, and say the message waits in its inbox only when that step revives the seat; on an `ended` seat they say it belongs to an ended round and will not run again, and name the step `attach` names for it; the send form shows that `ctrl+s` sends and `esc` cancels. `attach` (enter) on a seat with no pane says the seat is dead and names the step `restart` would accept: `munsu restart`, or for a reader of an ended round `munsu review <id>`, or for a council `munsu inbox <id>` or `munsu stop <id>`. Nothing is stopped for the Human (words: §12, the done line record) |
-| `munsu watch [--once]` | the watcher; it exits once no task is live, and refuses in a seat (§6 Watcher; words: §12, the trial 5 council record); it starts on a `config.yaml` that does not load (§10 *A config.yaml that does not load*) |
+| `munsu dashboard` | live `ls` view: seat tree, the selected seat's screen, events and notices panes; keys run `attach`, `send` (`s`, a multi-line text sent with `ctrl+s`; `1`-`9` fill it with the selected seat's `## Next` line), `review`, `restart` (`R`) and `stop` (`x`), each of the last two after a yes; `/` filters; `pgup` and `pgdn` scroll the screen; a click selects a seat. A done task is one dim line in place of its seats (`done, awaiting stop`, or for a council `done, reading its inbox stops it`) with its latest round's outcome; `x` on it asks the same yes, then runs `munsu stop <id>`, and the other action keys note `x`. `s` and `1`-`9` on a dead seat name its `dead_step`, and say the message waits in its inbox only when that step revives the seat; on an `ended` seat they say it belongs to an ended round and will not run again, and name the step `attach` names for it; the send form shows that `ctrl+s` sends and `esc` cancels. `attach` (enter) on a seat with no pane says the seat is dead and names the step `restart` would accept: `munsu restart`, or for a reader of an ended round `munsu review <id>`, or for a council `munsu inbox <id>` or `munsu stop <id>`. Nothing is stopped for the Human (W-91) |
+| `munsu watch [--once]` | the watcher; it exits once no task is live, and refuses in a seat (§6 Watcher; R-42); it starts on a `config.yaml` that does not load (§10 *A config.yaml that does not load*) |
 | `munsu layout list\|show\|new\|edit\|rm [--from L] [--editor] [--yaml]` | layouts; write and remove user layouts |
-| `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes; `verify` in a seat refuses with the pane-server message of §8, before it writes `verify.lock` or `verify/` (words: §12, the herdr seat record) |
-| `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins; `list` also shows a dir under `~/.munsu/plugins/` with a `plugin.yaml` that `config.yaml` names nowhere, as `installed` with the step `munsu plugin enable <name>`, or as `broken` with the error its manifest or exec gives (words: §12, the trial 5 record) |
-| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; a task with two or more probed seats, every one reading dead, is one finding `all_seats_dead` with the `ls` step, whether or not any of them was reported, and no `dead_seat`; otherwise each dead seat never reported is a `dead_seat` whose step is the one `ls` gives it (`dead_step`); on a `config.yaml` that does not load it runs the tool checks and stuck state and fails the `config` check (§10 *A config.yaml that does not load*); on one that loads it fails a `prompts` check for each `prompts` entry whose file `check` rejects; in `--json` a failed check carries `fix`, its next command, omitted when empty; `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`, and names what waits for the watcher in that task's files, by count and only when non-zero: seat hand-ins (`rw/done`), outbox messages and unconsumed requests (`rw/req`); from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (words: §12, the trial 5 council record) |
+| `munsu harness list\|show\|verify [--project P] [--layout L] [--yaml]` | adapters and live passes; `verify` in a seat refuses with the pane-server message of §8, before it writes `verify.lock` or `verify/` (R-49) |
+| `munsu plugin list\|enable\|disable\|doctor [--project P]` | plugins; `list` also shows a dir under `~/.munsu/plugins/` with a `plugin.yaml` that `config.yaml` names nowhere, as `installed` with the step `munsu plugin enable <name>`, or as `broken` with the error its manifest or exec gives (W-97) |
+| `munsu doctor` | tools, host, provider, every plugin's `doctor`, then stuck state; a task with two or more probed seats, every one reading dead, is one finding `all_seats_dead` with the `ls` step, whether or not any of them was reported, and no `dead_seat`; otherwise each dead seat never reported is a `dead_seat` whose step is the one `ls` gives it (`dead_step`); on a `config.yaml` that does not load it runs the tool checks and stuck state and fails the `config` check (§10 *A config.yaml that does not load*); on one that loads it fails a `prompts` check for each `prompts` entry whose file `check` rejects; in `--json` a failed check carries `fix`, its next command, omitted when empty; `no_watcher` names the same step as `ls`, `munsu inbox <id> --wait` or `munsu inbox --wait`, and names what waits for the watcher in that task's files, by count and only when non-zero: seat hand-ins (`rw/done`), outbox messages and unconsumed requests (`rw/req`); from inside a seat it skips `dead_seat` and `orphan_pane` with the note "pane checks skipped: a seat cannot reach munsu's pane server" and its exit does not change (W-98) |
 | `munsu check [--json]` | validate every user file in `~/.munsu` offline |
-| `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop); `D` is hours, as `720h`, and `5d` refuses with `unknown unit d; give hours, e.g. 720h`; a refusal of `--older` quotes the value as typed; the JSON lists the tasks under `would_remove` for a dry run and `removed` for a real one, never both, with `dry_run`; an error prints on stdout only the tasks removed before it, else nothing (words: §12, the trial 3 record) |
+| `munsu gc [--older D] [--dry-run]` | remove old stopped tasks (§3 Stop); `D` is hours, as `720h`, and `5d` refuses with `unknown unit d; give hours, e.g. 720h`; a refusal of `--older` quotes the value as typed; the JSON lists the tasks under `would_remove` for a dry run and `removed` for a real one, never both, with `dry_run`; an error prints on stdout only the tasks removed before it, else nothing (R-25, W-97) |
 | `munsu config show\|edit [--project P] [--editor] [--yaml]` | print `config.yaml`; edit the defaults or one project's keys, or the whole file |
 | `munsu skill` | print a SKILL.md that teaches an agent to lead munsu tasks: the workflow, the rules, the `fleet` alternative, and the command list and examples from the help; plain text, with or without a TTY or `--json`; it reads no config and writes no file |
 
 **`restart`.** `--harness` must be in the role's list and meet the isolate rule. `restart`
-refuses readers of an ended round and absent readers.
+refuses readers of an ended round and absent readers (R-61).
 
 **Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`,
 `stop`, `restart`, `review`, `hold`, `release` and `ls --transcript`, and pick it from the
-live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands. A
+live tasks or seats; in a seat, with `--json` or without a TTY the usage refusal stands (R-66). A
 lone `send` argument that resolves as an address, or is a bare seat of several live tasks
 (picked from those), is the target, never the text: `send` asks for a non-empty text, and
 with `--dry-run` asks nothing.
@@ -1484,14 +1448,14 @@ the `watch.beat` ident under the §5 identity rule and takes no lock; an unknown
 a missing one. With no host set, which is the case before `munsu init`, it reports one failed
 `host` check with the next step `munsu init`. Each failed check and each finding prints its next command, and `doctor` exits
 non-zero when any check fails or it finds any; the reader opt-in and unconfined-seat lines never
-change the exit (words: §12, "Duyệt (Recommended)", the doctor exit record).
+change the exit (W-81).
 
 **A config.yaml that does not load.** A `config.yaml` that is unreadable, does not decode or holds a
 bad value leaves `ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch` working, with
 `Env.Config` and `Env.Plugins` nil: never an empty, default or cached config. Every other command
 refuses before it writes, as `open` does; in a seat the refusal is "config.yaml does not load, so
 munsu takes no request now; tell the lead with munsu send lead", and a seat's `start`, `spawn`,
-`review`, `restart` or `stop` request is not written. `TestConfigOptionalSet` pins the set, so a
+`review`, `restart` or `stop` request is not written (R-72). `TestConfigOptionalSet` pins the set, so a
 new command is closed by default; `dashboard` refuses, and `check`, `skill`, `help` and `config
 edit --editor` need no config.
 - `send`, `status`, `done` and `inbox` warn once on stderr, the error passed through the control-byte
@@ -1522,7 +1486,7 @@ and `layout show` mark a role with no harness `lead`. It refuses:
 unless `--editor`, and `--editor` with neither `$VISUAL` nor `$EDITOR`; a write after which
 `check` reports an error it does not report now; a file that changed while it was edited; `rm`
 of a name with no user file; and `rm` while `config.yaml` names the layout and no built-in has
-its name (words: §12, the layout commands record).
+its name (R-64).
 
 **`check`** validates `config.yaml` with its `prompts` and `roles` entries, the user layouts with their
 prompt files and harnesses, the adapter files, `verified.yaml` and the plugin manifests. It
@@ -1531,10 +1495,8 @@ file and role. A file that does not parse or validate is an error, and so is
 a `roles` entry whose harness is no adapter or whose `model` or `effort` is not a token, and so
 is a project `fence` or `fence_roles` value that is not `off` or a level of the project's active
 isolation plugin, unless it is a level of a named isolation plugin that is not active for the
-project, or a named plugin's manifest cannot be read, which are warnings (words: §12, the fence
-level record); a harness with no live pass, a `model` or `effort` that the harness its role resolves to (the layout's, else the config's) has no key for, named by its config key (`start` refuses it, so a write that adds it must not fail), a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
-built-in plugin name, which munsu ignores, is a warning (words: §12, "Duyệt cả lô
-(Recommended)"). Any error exits 1.
+project, or a named plugin's manifest cannot be read, which are warnings (R-4); a harness with no live pass, a `model` or `effort` that the harness its role resolves to (the layout's, else the config's) has no key for, named by its config key (`start` refuses it, so a write that adds it must not fail), a `prompts` or `roles` role no layout has, or a dir in `~/.munsu/plugins/` with a
+built-in plugin name, which munsu ignores, is a warning (W-84). Any error exits 1.
 
 **`init`.** With `--project`, `--host`, `--worktree` and `--layout` write that project's keys,
 recording the project from the cwd repository when it is not yet, and the TTY form asks
@@ -1547,7 +1509,7 @@ They are the explicit opt-in of §2 without editing the YAML. `init`
 refuses, before it writes anything: a `--project` not recorded outside a git repository; a
 `--project` not recorded when the cwd repository is recorded under another name; a new project
 whose name records another path; `--fence` or `--fence-role` with no project, with a level the
-project does not take, or with an empty role or level (words: §12, the init records).
+project does not take, or with an empty role or level (R-65).
 
 **`config`.** `show` prints `config.yaml` as munsu reads it: on a TTY, the defaults and each
 project's effective host, provider, layout and fence, each marked `[set]` or `[default]`, and,
@@ -1563,7 +1525,7 @@ of the file in `$VISUAL` or `$EDITOR`, even when the file does not parse. Either
 `config.yaml` whole (§5 Writes) unless `check` with the new file in place reports an error it
 does not report with the current one; then it refuses with those errors and changes nothing,
 and a refused `--editor` copy is kept and named. `--editor` also refuses that way when the
-file changed since the edit began (words: §12, "Duyệt cả lô (Recommended)"). `edit` refuses
+file changed since the edit began (R-63). `edit` refuses
 without a TTY unless `--editor`, a `--project` not in the file, and `--editor` with neither
 variable set.
 
@@ -1587,13 +1549,11 @@ file path: an `errors` list in the JSON (absent when there are none, and never i
 an Errors panel on a TTY. A built-in layout shows none. `harness show` and `harness verify` of
 a name that is no adapter say to put one at `~/.munsu/harnesses/<name>.yaml`. An adapter file
 that does not load names its path in every command that loads it (`harness show` and `verify`,
-`start`, `check`), as `check` names a layout file; a built-in adapter names itself (words: §12,
-the trial 5 record).
+`start`, `check`), as `check` names a layout file; a built-in adapter names itself (W-97).
 `harness verify` shows a spinner on a TTY. When **`plugin doctor`** runs no check, it says why
 in one line on a TTY: no plugin is enabled, the named one is not, or none of them has a
 `doctor` hook. It exits non-zero on the same rule as `doctor`, over its plugin rows: a plugin's
-doctor that fails or times out, or a quarantined plugin (words: §12, "Trả mã khác 0 khi lỗi
-(Recommended)").
+doctor that fails or times out, or a quarantined plugin (W-88).
 
 **`dashboard`.** Every second it reads the `ls` snapshot, the tail of `watch.log` (events) and
 the unacked notices in each lead's inbox (notices). It acks nothing. Without a TTY it prints
@@ -1616,34 +1576,13 @@ then its hold, held mail and unacked mail.
 A command that exits non-zero prints on stdout only what this section requires of it (`check`'s and `doctor`'s report, `start`'s result at exit 3, `harness verify`'s passes) or what really happened before the error, and nothing when it refused before acting.
 
 Plugins add their own commands. `exec-seat` and
-`plugin-run` are hidden. Output is lipgloss on a TTY, and stable JSON otherwise or with
-`--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
+`plugin-run` are hidden. Output is lipgloss on a TTY, every styled surface in one theme (W-81,
+W-92), and stable JSON otherwise or with `--json`. Seat text is stripped of control bytes in all output, and every refusal prints the
 next command to run.
 
 Help groups the commands as tasks, seats, review and admin, each with examples. On a TTY a
 usage error shows the command's examples, and every error names its `--help`. `--version`
 prints the module version and VCS commit, or the linker's when the build has no VCS stamp.
-
-Dependencies: `cobra` (with its `pflag` flag types), `charm.land/lipgloss/v2` (with its
-`table`, `tree` and `list` for the info views, and help and errors),
-`charm.land/huh/v2` (the `init` and `config edit` forms on a TTY, the task and seat pickers
-when a TTY command lacks its argument, and the `dashboard`'s stop and restart confirm),
-`charm.land/bubbletea/v2` (`dashboard`), `charm.land/bubbles/v2` (the `dashboard`'s
-scrolling panes, `send` text area, filter input, spinner, timers and key help, the CLI
-spinner for `start`, `spawn`, `restart`, `review` and `harness verify`, and the seat progress
-bar of `ls` and the `dashboard`, whose `progress` brings `github.com/charmbracelet/harmonica`),
-`golang.org/x/term` and `go.yaml.in/yaml/v3`. Charm:
-`Words: Human, typed, 2026-10-19: "ngoài ra nhớ phần TUI chạy library charm nữa nha"`. Bubbles:
-`Words: Human, typed, 2026-10-20: "sao không dùng thử việc bubble của charm"`. The text area,
-spinner, timers, filter, confirm, click and `ls` table:
-`Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`.
-The info views' look, one theme for every styled surface, and the progress bar:
-`Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "sao nhìn nó xấu vậy, cần dùng thêm bubble charm vào"`,
-`Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"` (the prototype) and
-`Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm bubbles/progress"`.
-
-The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, including a new
-`refuse` path in a first-party plugin, carries a `Words:` trailer.
 
 **CI.** Until M4 the repo uses plain PRs plus CI, run on ubuntu and macos:
 - `gofmt -l .`;
@@ -1665,6 +1604,8 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
   Quarantine has its own pair: a quarantined isolation plugin refuses a writer spawn, and a
   Human-disabled one allows it as "unfenced, full credentials".
 - **Acceptance.** Each milestone is accepted on a real scratch repo.
+- **Line counts.** munsu sets no line-count limit on its packages or plugins, and no test or PR
+  rule counts lines (W-67).
 
 # Part II: Build
 
@@ -1688,443 +1629,216 @@ The Words rule goes in AGENTS.md: a commit that adds or widens a refusal, includ
 
 ## 12. Decisions
 
-**Words records.**
+**Refusals.** One row per refusal group. `decided by` names who decided the refusal; `test
+table` names the Go tests that hold its rows; `W-id` names the words that cover it. `pending` in
+`decided by` and `W-id` means no words yet: that refusal must not ship until it has them.
 
-Core:
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "những cái nào fail do harness thì chỉ cần báo lại cho người dùng, họ tự đi chỉnh lại"`
-  (the harness failure record): a verify failure the harness causes is reported with its screen,
-  redacted, and a next step that leaves the fix to the user (§7 Verification).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Cho phép '-' (Recommended)"`
-  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Chặn đúng dạng verify-<8 hex> (Recommended)"`
-  (the task id records): ids may hold `-` with no doubled or trailing separator; `start`
-  refuses an id of the `verify-<8 hex>` form, which `munsu harness verify` uses (§3 Start).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Sửa như vậy (Recommended)"`,
-  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm cờ cho init (Recommended)"`,
-  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả 5 (Recommended)"`
-  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Sửa luôn đợt này (Recommended)"`
-  (the init records): `init --project` writes that project's host, provider and layout;
-  `--fence` and `--fence-role` are the non-interactive opt-in; `init` refuses an unrecorded
-  `--project` outside a repository or in a repository recorded under another name, a new
-  project whose name records another path, and a fence flag with no project, an unknown level,
-  or an empty role or level (§10 `init`).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt, từ chối khi gõ sai (Recommended)"`
-  (the fence level record): `check` reports a `fence` or `fence_roles` value that is not `off` or
-  a level of the project's active isolation plugin as an error, so `config edit --editor`
-  refuses a new one, except the two warning cases of §2 (§10 `check`).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thêm --wait (Recommended)"`
-  (the inbox wait record): `munsu inbox --wait` blocks until a message arrives, bounded by
-  `--timeout`, and types into no pane (§6 Doorbell and ack).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Chỉ chặn khi thiếu --wait (Recommended)"`
-  (the inbox timeout record): `munsu inbox` refuses `--timeout` without `--wait`, and
-  `--wait --timeout 0` reads once and exits 3 when nothing waits (§6 Doorbell and ack).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-24: "Oki tìm hiểu rồi upgrade đi"`
-  (the start next-step record): `start` prints the task's seats, a council's first readers
-  included, and, once it starts or resumes a task, the next step `munsu inbox <id> --wait
-  --timeout 5m`, since the lead pane is never rung (§6, §10 `start`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "duyệt cả"`
-  (the start wait record, which amends the start next-step record): a lead `start` of a layout
-  with `council:` waits on that task's lead box by default, on create and on resume; `--wait`
-  makes another layout wait and `--wait=false` opts out; `--timeout D` defaults to 5m and
-  `start` exits 3 when it passes with the start result on stdout; the next step prints only
-  while the council notice has not been read. Refusals, each before anything is written or
-  resumed: `--wait` in a seat; `--wait` with `--dry-run`; `--timeout` when `start` will not
-  wait (§3 Start, §6 Doorbell and ack, §10 `start`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "oki làm A đi"`
-  (the parented start record, which amends the start wait record): a task with a parent never
-  waits, since its results go to the parent seat's inbox (§4 Starting a child); `start` prints
-  that seat as `result_to`, and resuming it with `--wait` or `--timeout` is refused (§3 Start,
-  §10 `start`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the outcome next-step record, which amends the start wait record): the Lead decided, on the
-  first self-test trial, that `start` drops `next` after a PASS or STALLED round outcome notice,
-  and that `acked` is documented as already acked before the call (§3 Start, §10 `start`,
-  `inbox`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the watcher exit record): a council of three Architects chose, unanimously, that the watcher
-  exits after a pass with no task under `tasks/`, once its notice hooks finish; it re-reads
-  `tasks/` after releasing `watch.lock` and starts a successor if a task appeared; a lead call
-  starts it again (§6 Watcher, §10 `watch`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the trial 2 record): from the second self-test trial the Lead decided that `ls` shows a
-  reader of an ended round as `ended` with no `dead_step`, that every seat request (`start`,
-  `spawn`, `review`, `restart`, `stop`) prints `next`, and that the fence opt-in errors name the `munsu init` command (§3 Start,
-  §10 `ls`, `start`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the trial 3 record): from the third self-test trial the Lead decided that a failing command
-  prints nothing on stdout when it refused before acting, and otherwise only what it did
-  (`inbox`, `gc`); that the STALLED notice names `munsu review <id>` and `munsu stop <id>`; that
-  a refused route names `munsu layout show <layout>` in place of `send --dry-run`, which prints
-  the same refusal; that a missing adapter of a fallback harness names the role, the harness,
-  its source and the fix; and that `munsu skill` teaches `spawn`'s worker roles, `hold --off
-  <id>/<seat>`, the watcher's 1s file pass and 30s pane poll, the mail cap and `release`, a new
-  round after STALLED, `check` against `doctor`, `gc`'s default and pinning the `fleet`
-  captain's harness (§3 Review round, §4 Routing, §10 `start`, `spawn`, `inbox`, `gc`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the trial 4 record): from the fourth self-test trial the Lead decided that `check` names the
-  layout file and role of an unknown harness; that the `stop --seat` refusal says when a worker's
-  branch forks from an unmerged hand-in tip; that `doctor` before `init` says to run `init`;
-  that `harness show` and `verify` of an unknown name say where an adapter file goes, and
-  `verify` ends without the own-config line when only `seat_probe` failed; that `init` names the
-  `--fence off` step only while it applies; that `attach` on tmux without a terminal names `ls` and
-  `send`; that `layout show` carries its validation errors and `layout list` and `harness list`
-  mark each entry's source; and that `munsu skill` teaches user adapters and their verify,
-  `init` before `doctor`, `attach` off a TTY, `config edit --editor` for plugin keys and the
-  harness a built-in layout's roles take (§3 Stop, §7 Verification, §10 `attach`, `check`,
-  `doctor`, `init`, `harness`, `layout`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the watcher liveness record, after the council in `studies/council-watcher-liveness-2026-10-25.md`,
-  by majority): a lead's `inbox --wait` starts the watcher once per call, after it finds a live box
-  and before it reads or acks, through the same start as the other lead calls, never from a
-  seat, with an error ending the wait before any ack and no early end when the watcher dies
-  mid-wait; `ls` and the dashboard start nothing and report `watcher` (`running`, `stopped`,
-  `unknown`) by `doctor`'s beat rule, naming `munsu inbox <id> --wait` when it is stopped with a
-  live task, which `doctor`'s `no_watcher` names too; plain `inbox` and `doctor` stay reads. Start
-  keeps its order and the backlog item on `watcher_pid` stays open (§6 Watcher, Doorbell and
-  ack, §10 `inbox`, `ls`, `dashboard`, `doctor`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the superseded round record, after the council in `studies/council-send-review-2026-10-25.md`,
-  item B, option B2, 2 votes of 3): `munsu review` over an open round is not refused; the open
-  round ends by the §3 table with its verdict-less readers absent, and the lead gets no notice
-  for it (§3 Review round, §6 notices, §10 `review`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
-  (the unspawned seat record, after the council in `studies/council-send-review-2026-10-25.md`,
-  item A, option A1, unanimous): `send` and the watcher refuse a seat other than `lead` with no
-  `seat.yaml`; a retired seat and a reader of an ended round stay accepted and escalate at once
-  as dead endpoints, and the watcher gains no undelivered path for unknown seats (§6 Messages,
-  Re-ring ladder, §10 `send`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the trial 5 record): from the fifth self-test trial the Lead decided that an adapter file
-  that does not load names its path; that `ls --json` carries `watcher_next`; that a `send` to a
-  name that is no seat names `munsu ls <id>` and a reader's round suffix; that an empty brief is
-  called empty and a bare task id names its seats; that `spawn` says when a layout has no role
-  to spawn; that a refused `manage` request names its task; that an inbox preview drops
-  trailing newlines; that each failed attempt of a `done` hook is logged to `watch.log`, with
-  no notice and no change to the retry timing; that `plugin list` shows installed plugins that
-  are not enabled; and that `munsu skill` teaches `squad`'s routes, the seat-side commands,
-  third-party plugins, the `--dry-run` hook rule and the task id form (§3 Hand-in, §4, §6
-  Messages, §7, §9, §10 `attach`, `ls`, `plugin`, `send`, `spawn`, `start`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
-  (the trial 5 council record, after the council in `studies/council-trial5-2026-10-25.md`,
-  three Architects, majority per question): A (3 of 3) the watcher reads `config.yaml` each
-  pass and replaces its config and plugin host when the bytes change, fails a file that does
-  not load as a pass that writes only the beat, and quarantines by compare-and-set on the judged
-  pin, a lost compare failing that call alone; B munsu writes no notice into a reader of an
-  ended round, only uuid-named mail counts there, the `undelivered` key comes from the seat's
-  generation and its unacked names, and an ended reader escalates at once naming its round (A1
-  of the unspawned seat record stands); C a hand-in seat's `munsu done` refuses while HEAD is
-  the task's base sha, a worker is exempt, and the watcher refuses a base-sha hand-in; D a
-  reader's first `munsu done` is final, written by link(2), a writer's replaces; E in a seat
-  `ls` and `doctor` ask no pane host and a seat with a pane reads `unknown`, with herdr seats
-  reaching the default server left to the backlog; F `send` refuses a text empty after
-  TrimSpace and one over 256 KiB, a whitespace-only `-m` or `--brief` counts as empty, and
-  `watch` refuses in a seat (§3 Hand-in, §6 Watcher, Re-ring ladder, Messages, §9 Snapshot,
-  Trust, §10 `ls`, `doctor`, `send`, `start`, `watch`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết"`
-  (the trial 6 council record, after the council in `studies/council-trial6-2026-10-25.md`,
-  three Architects, majority per question; it adds or widens no refusal, only rewords and
-  narrows): K (3 of 3) `--discard` still never propagates to children, so a child's unmerged
-  work refuses the whole `--children stop`; the top-level stop adds "; then run munsu stop <id>
-  <the caller's flags> again" once to the first refusing child's refusal, nested prefixes
-  staying, and collecting every refusing child is not adopted; L (3 of 3) the commands that
-  need no config (`ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch`) run on a
-  `config.yaml` that does not load with no config and no plugin host, never an empty or old
-  one, and keep the load error; every other command, `dashboard` included, refuses as before
-  and before it writes, and a seat's refusal names `munsu send lead`; `send`, `status`, `done`
-  and `inbox` warn once on stderr with the error stripped of control bytes, `ls` exits 0 with
-  `config_error` in its JSON and plugin rows `unknown`, `doctor` exits 1 with a failed `config`
-  check and skips the host, provider, plugin and fence checks, and `watch` starts, beats and
-  acts on nothing; M (3 of 3) `max_tasks` bounds a seat's child start only, never a lead
-  `start` or a resume, its refusal and `children.max`'s end "ask the lead to stop one with
-  munsu send lead", `config show` shows its value as "<n> (child starts)", and a warning on a
-  lead start past it is not adopted; refused by all three: dropping a child's work by a parent
-  flag, an empty, default or cached config, acting on a broken config, and a `max_tasks`
-  refusal or override for a lead (§3 Stop, §4 Starting a child, Stopping with children, §5,
-  §6 Watcher, §10 `ls`, `doctor`, `inbox`, `send`, `status`, `done`, `watch`, `config`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
-  (the inbox claim record, after the council in `studies/council-backlog-2026-10-25.md`, item G,
-  unanimous; it adds no refusal): an inbox ack is a claim made with an exclusive create after
-  the preview is read; the loser skips the message, or with `--all` lists it `acked: true`, and
-  a `--wait` that claimed nothing keeps waiting, for lead boxes, a seat's box and `start`'s wait
-  (§3 Start, §6 Doorbell and ack, §10 `inbox`).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
-  (the herdr seat record, after the council in `studies/council-backlog-2026-10-25.md`, item H,
-  three Architects, majority per question): the seat env sets `HERDR_SOCKET_PATH` to
-  `<TMPDIR>/herdr.sock` beside `TMUX_TMPDIR`, as a core key; in a seat the pane host is never
-  built, so `attach` and `harness verify` refuse before any write while `ls` and `doctor`
-  keep their seat behaviour; the isolation context's socket dirs gain the spawner's herdr
-  socket dir; an unfenced seat reaching a server the Human runs is an accepted exposure
-  (§2, §6 exec-seat, §8, §9, §10 `attach`, `harness`).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thu gọn task đã xong (Recommended)"`
-  (the done line record): the dashboard folds a task whose seats are all dead and whose
-  latest round has an outcome into one dim line with the stop key on it; nothing is stopped
-  or removed for the Human (§10 `dashboard`).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config"`,
-  `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu"`,
-  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Thừa hưởng hết (Recommended)"`
-  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"`
-  (the inherit records): built-in roles set no harness or model; a role takes config's
-  `roles`, then the lead's harness by `--harness`, the parent seat, process ancestry or a TTY
-  pick (§3 Start, §4). Refusals: `start` under no agent without a TTY or `--harness`;
-  `--harness` naming no adapter; nothing to pick; a `roles` entry with an unknown harness or a
-  bad model or effort.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Bắt verify lại khi đổi args (Recommended)"` (the args record):
-  a live pass keys on the role's args fingerprint, and `start` refuses a role whose args have
-  no pass (§3 Start, §7 Verification). Every earlier pass stops matching.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Làm (Recommended)"` (the layout commands record):
-  `munsu layout new|edit|rm` and their refusals (§10), with the adapter keys `models_cmd` and
-  `efforts` (§7).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "cái giao diện TUI sao rồi, phần --help, config và nhiều thứ khác mình không làm luôn đi"`:
-  `munsu config` and its `edit` refusals (§10): a new file with an error `check` did not report, the
-  form without a TTY, an unknown `--project`, and `--editor` with no editor set.
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sửa harness verify luôn"`:
-  `harness verify` runs in fixed paths under `verify.lock`, and refuses a held lock, a `verify` symlink, an
-  earlier run's seat it cannot check, an earlier run whose `task.yaml` holds no verify id or does not parse,
-  whose task does not load, whose host is not installed or whose teardown fails, and a task whose
-  `task.yaml` holds another id (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Duyệt, thêm guard (Recommended)"`:
-  the containment refusals (§8): a path read from state that is not clean or lies outside its
-  root, a root that is not a real dir, a tree that is a link, a branch other than the seat's, a
-  `git-worktree` common dir other than the primary's, an adopted tree's git dir outside its tree
-  and its own entry in the primary's `worktrees/`, a verify repo that is a link, a provider tree
-  outside the trees dir at acquire, and a seat outbox or requests dir that is a link.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt cả lô (Recommended)"`:
-  the narrowed containment refusals (§8): a `git-worktree` or `clone` tree other than
-  `<seat>` in the trees dir, a TMPDIR other than `t/<8 hex>`, and an adopted tree's git dir in
-  the primary's `worktrees/` that is not the tree's own entry; config load refusing a
-  `max_load` below 0, NaN or infinite (§3 Start); `munsu inbox` in a seat refusing a task
-  whose `task.yaml` holds another id (§7); the `notify` plugin refusing a token file that
-  is a symbolic link or not a regular file (`plugins/notify.md`); `config edit --editor`
-  refusing when `config.yaml` changed since the edit began, and `check` warning on a
-  `~/.munsu/plugins/` dir with a built-in plugin name (§10).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "10 giây (Recommended)"`:
-  a pane-host call that does not answer within 10 seconds fails (§8).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Không bao giờ (Recommended)"`:
-  `fence-darwin`'s `seat_probe` fails when `git credential fill` returns anything, a token
-  already in the composed env included (`plugins/fence-darwin.md`).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Giới hạn 4 KiB (Recommended)"`:
-  the `notify` plugin refusing a token file over 4096 bytes (`plugins/notify.md`).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Trả mã khác 0 khi lỗi (Recommended)"`:
-  `plugin doctor` exits non-zero when a plugin's doctor fails or is stuck (§10).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-23: "phần munsu skill chỉ cần tạo lệnh rồi hướng dẫn chạy, nó print ra text là được mà"`
-  and `"chỗ munsu skill cần tham khảo cách viết nội dung của /skill-creator"`: `munsu skill` (§10).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-23: "Duyệt (Recommended)"`, on a
-  council of three that agreed: `doctor` exits non-zero when any check fails (tool, pane host,
-  provider, a plugin's doctor that fails or times out, a quarantined plugin) or it finds stuck
-  state, and `plugin doctor` on the same rule over its plugin rows (§10).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "nếu cái gì tốt thì cứ thêm"`:
-  `munsu status` and its refusals (§3 Status), the `## Next` and `## Remember` sections (§3
-  Hand-in) and the `dashboard`'s 1-9 keys (§10), the herdr sidebar (§8), the project and seat
-  in the `notice` context (§9), and `notify`'s title, sound and `mute` (`plugins/notify.md`).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "đừng quan tâm budget lines nữa"`:
-  munsu sets no line-count limit on its packages or plugins, and no test or PR rule counts
-  lines.
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-20: "Duyệt cả 3 mục, kể cả refusal resume"`:
-  the omp adapter in §7, its resume refusal, and the `session_dir` key.
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-20: "không cần siết"`
-  (asked about omp's project plugins, which load in every seat and cannot be turned off): omp
-  runs in reader seats, with that route an accepted exposure (§2, §7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ cả hai (Recommended)"`:
-  omp has no attention markers (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Không chặn, ghi là phơi nhiễm"`:
-  a repo's `.lsp.json` language servers run in omp seats, an accepted exposure (§2, §7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Ghi là phơi nhiễm (Recommended)"`:
-  a repo's project settings apply in omp seats, an accepted exposure (§2, §7).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "harness không quan tâm tới login, gọi theo config và chạy, nếu nó fail thì báo"`,
-  with `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ cả hai (Recommended)"`
-  (the omp agent.db copy and the OAuth refresh check): munsu never handles a harness's login
-  (§7 Harness config).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "không copy gì từ harness cả, chỉ gọi cli hoặc acp lên thui"`,
-  `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "nếu chạy lệnh claude bị fail thì báo lại"`,
-  `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P1 bây giờ + P2 ACP sau (Recommended)"`
-  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Không cần, làm luôn"`:
-  no harness config dir, probe or link; harnesses run on the Human's own config (§2, §7); the
-  first poll that sees a hook state still matches markers (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ retry, thoát sớm là báo luôn (Recommended)"`:
-  an exit within 30s goes to the lead at once, with no fresh retry (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Bỏ, báo lead (Recommended)"`:
-  `session_not_found` is `attention_required`, with no fresh retry (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "S3: bấm tay từng seat"`:
-  munsu never skips claude's trust prompt; the Human answers it at the seat (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "V1: verify chờ anh/chị bấm (Recommended)"`:
-  `harness verify` waits on a `trust_gate` for the Human to answer it (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Gộp vào PR này (Recommended)"`:
-  a tmux seat's dead pane is kept until the `exit` notice has read its screen (§5).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "T1: ghi yêu cầu vào spec (Recommended)"`:
-  tmux 3.3 or later, with no version check (§8).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "P-A: xóa các vector đó (Recommended)"`:
-  the plant seeds only what runs code; skills and rules are not planted (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)"`:
-  skills, rules and project prompt files are an accepted exposure, neither blocked nor reported
-  (§2, §7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Làm nốt một PR rồi dừng (Recommended)"`:
-  the live pass proves isolation only for the planted vectors (§2).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: có, báo lead ngay (Recommended)"`:
-  a retired seat is a dead endpoint; its unacked mail escalates at once (§6).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Sửa verify chỉ thử ở role dùng harness đó (Recommended)"`:
-  `harness verify` tries a harness only in the roles that list it (§7).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "Thêm --layout cho harness verify (Recommended)"`:
-  `harness verify` takes `--layout`, default the project's layout (§7, §10).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-21: "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)"`:
-  a pass is always taken isolated, and a `project_config` writer runs on it without `isolate`,
-  an accepted exposure (§2, §7).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  a tmux seat's transcript and `ls --transcript`, with its refusals, and none on herdr (§5, §8,
-  §10); the lead-only `hold` and `release`, with their refusals, and the mail cap of 10 a minute
-  (§6, §10).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  `doctor` reports stuck state, and `check` and `gc` exist (§3 Stop, §10); `start` and
-  `spawn` refuse `host_busy` over `max_load`, `start` refuses an unreadable `prompts` file,
-  and `gc` refuses a negative `--older` (§3, §5).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  the `usage_limit` code and its match after a turn's end, the `done` and `failed` hook states
-  and omp's `usage_limit` markers (§7); the role keys `model` and `effort`, their adapter keys, argv place
-  and refusals (§4, §7); the unverified codex adapter (§7, §11); the `advisor` built-in layout
-  (§4).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule"`:
-  the `notice` hook, its kinds and event key (§6, §9), built-ins run by `plugin-run` (§9
-  Trust), and the built-in `notify` plugin with its refusals (`plugins/notify.md`).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "thế thì github có các cli lệnh như git/gh/gh-axi lo rồi mà, còn dùng tool như nào cũng theo dạng plugin"`
-  and `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Anh hoặc lead (Recommended)"`:
-  munsu ships no `github` plugin. The Human, or a lead outside the fence, pushes and merges with
-  git, gh and gh-axi; writers still commit and never push. `stop` knows work merged only by
-  `merge-base --is-ancestor`, and the `stop` hook is apply only (§3 Stop, §9). Item 7 of the 1-9
-  list, a fetch in the `github` `start` hook, is dropped.
-- ``Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "Default là `direct` còn có config thì thể worktree"``:
-  `direct` is the writer default and `git-worktree`, `clone` and plugin providers are opt-in
-  (§8, §10); a direct task's start refusals: a detached HEAD, a dirty primary, another live
-  direct task on the primary (§3 Start); readers never use `direct` (§4 Validation).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "manager ở nhánh nào thì làm trên nhánh đó, xong việc thì về nhánh main"`:
-  a direct task's base is the primary's checked-out branch, and stop switches back to home
-  (§3 Start, Stop).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-22: "sao không được writer trên cùng 1 nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer"`:
-  several direct writers share one checkout and branch, partitioned by file, and only the
-  hand-in seat commits (§3 Protocol, §4 squad).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Duyệt (Recommended)"`:
-  a direct task's stop and discard semantics (§3 Stop).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Đúng, chỉ chuyển nhánh (Recommended)"`:
-  stop only switches the primary back to home, when that is safe (§3 Stop).
-- `Words: Human, picked in manager 3d61478's dialog (paseo), 2026-10-22: "Seat tự chia, munsu chặn tối thiểu (Recommended)"`:
-  the per-seat committer identity and the first-parent hand-in refusal are munsu's only
-  multi-writer enforcement, an accepted exposure until `fence-darwin` (§2, §3 Hand-in, §6).
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "làm hết backlog luôn đi"`:
-  the §10 table shows `harness verify --project`, `spawn -m`, `plugin enable|disable --project`
-  and `init`'s flags; §4 and §5 record a spawned seat's own `brief.md`.
-- `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "vậy giữ giống openrig đi"`
-  and `Words: Human, typed in manager 3d61478's dialog (paseo), 2026-10-21: "piggery chỉ tham khảo thui"`:
-  seats stay TUIs in tmux or herdr panes, like openrig; headless seats over a harness's own
-  protocol and ACP are rejected.
-- `Words: Human, typed, 2026-10-19: "munsu dashboard bubbletea, sau lõi (Recommended)"`: the
-  `munsu dashboard` command, after the core, and its `charm.land/bubbletea/v2` dependency.
-- `Words: Human, typed, 2026-10-19: "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)"`:
-  the rank theme and the default `labels: {lead: general}`.
-- `Words: Human, typed, 2026-10-19: "General = lead, giám sát trực tiếp soldier"` and
-  `Words: Human, typed, 2026-10-19: "Chốt như vậy (Recommended)"`: the general supervises soldiers
-  directly, `captain` exists only in `fleet`, and the built-ins are `solo`, `council-review`,
-  `squad`, `council`, `scout` and `fleet`, with the roles soldier, sergeant, reviewer, advisor,
-  scout and captain.
-- `Words: Human, typed, 2026-10-19: "không quan tâm external ngoài được không nhỉ"`: the question
-  that led to the core-only spec.
-- `Words: Human, typed, 2026-10-19: "Spec chỉ lõi + giao thức plugin (Recommended)"`: this spec
-  covers only the core and the plugin protocol.
-- `Words: Human, typed, 2026-10-19: "này chỉ là cli điều khiển các harness backend còn các cli external ngoài thì chỉ là phần plugin thui mà"`:
-  the core plus plugins architecture.
-- `Words: Human, typed, 2026-10-19: "Chương trình ngoài + hook (Recommended)"`: the plugin
-  form (§9).
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: G, H, I)`: W2, readers on a
-  platform with no isolation plugin also refuse without an explicit off.
-- `Words: Human, typed, 2026-10-19: "Chấp nhận nguyên trạng"`: under `off`, seats hold full
-  credentials, with no extra mitigation.
-- `Words: Human, typed, 2026-10-19: "Mặc định strict, muốn off phải ghi rõ (Recommended)"`:
-  readers default to the strictest level and loosen only explicitly (the core's opt-in).
-- `Words: Human, typed, 2026-10-19: "đưa lại captain nhưng nó là 1 template, có thể chọn template hoặc thay đổi linh hoạt"`:
-  captains as the `fleet` template.
-- `Words: Human, typed, 2026-10-19: "Cấp được theo template (Recommended)"`: `can_manage`.
-- `Words: Human, typed, 2026-10-19: "phần này thêm concil xem" (council 3/3 keep solo, council-review, supervisor-workers, council, fleet; 2/3 add scout; 3/3 skip p2p, pair)`:
-  the built-in layouts, with `supervisor-workers` since replaced by `squad` (below).
-- `Words: Human, typed, 2026-10-19: "Không chặn"`: process environments stay readable.
-- `Words: Human, typed, 2026-10-20: "C + A"` (picked from the manager's options: the watcher
-  stops a concluded council or scout itself, as "then `stop`" in §4 says, with no new grant;
-  and the fleet captain may stop a child to free a merged writer's slot): the council `stop`
-  in §4 and `stop` in the fleet captain's `can_manage`.
-- `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-26: "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??"`
-  (the reader-absence record): the Human approved the design council's changes. The rule is the
-  council's, `studies/council-design-2026-10-26.md` D1 option (b), 3/3: a reader that exits
-  without a verdict is not absent. The lead gets the `exit` notice and may `restart` it. A
-  reader is absent only on BLOCKED, on `attention_required`, when its round passes
-  `review_timeout` with no verdict (alive, dead or never started, as the council wrote), or when
-  a newer round supersedes it. This delivery added two readings that follow from the round
-  passing `review_timeout` in any pane state, neither written by the council nor the Human's
-  words: a pane the host cannot read makes no difference either, and a council's chair follows
-  the same rule (§3 Review round, §6).
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-26: "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??"`
-  (the synthesis-chair record): the Human approved the design council's changes, which include
-  D2 item 3, 3/3: the synthesis chair is deleted (§4 council). A layout with
-  `council: {mode: ...}` no longer parses; `council: true` replaces it.
-- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
-  (the council-reader record, after the council in `studies/council-n0-2026-10-26.md`, 3/3): a
-  council layout needs a read role. Before this, a council with none opened a round of N=0 that
-  a live watcher left open and a restarted one concluded FAIL (§4 Validation).
+| R-id | refusal | § | decided by | test table | W-id |
+|---|---|---|---|---|---|
+| R-1 | a seat that would run unfenced without its explicit opt-in | §2 Threat model | Human | TestStartRefusals, TestReaderOptIn | W-9 |
+| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-{g,h,i}.md 3/3 | TestReaderOptIn | W-6 |
+| R-3 | a seat file that is not a regular file, and a task dir that is not a directory | §2 Threat model | council archive/council-fifo-{a,b,c}.md 3/3 | TestInboxRefusesNonRegular, TestLockTasksRefusesNonDirectory | W-6 |
+| R-4 | a `fence` or `fence_roles` value that is not `off` or a level of the active isolation plugin | §2 Threat model | Human | TestCheckConfigFence | W-74 |
+| R-5 | a seat address that names no seat, and a bare name that is ambiguous or names a task | §3 Core loop | Human | TestResolve, TestRefusals | W-1 |
+| R-6 | `start` of a bad id, an existing task or branch, a missing host or provider, or a `start` hook's refusal | §3 Start | Human | TestStartRefusals, TestCheckID | W-1 |
+| R-7 | `start` of an id of the form `verify-<8 hex>` | §3 Start | Human | TestCheckID | W-69 |
+| R-8 | `start` of an id whose stopped task has a pending apply | §3 Start | Human | TestStartRefusals, TestRequestRefusals | W-1 |
+| R-9 | `start` or a dynamic `spawn` on a host over `max_load` | §3 Start | Human | TestStartRefusals, TestSpawnRefusals | W-58 |
+| R-10 | a `max_load` below 0, NaN or infinite | §3 Start | Human | TestConfig, TestConfigRefusals | W-84 |
+| R-11 | a lead harness with no agent, TTY or `--harness`; a `--harness` or `roles` harness that is no adapter; nothing to pick | §3 Start | Human | TestStartRefusals, TestCheckConfigRoles | W-78, W-79, W-80, W-81 |
+| R-12 | a given `-m` or `--brief` that is empty after trimming, for an id with no task | §3 Start | council studies/council-trial5-2026-10-25.md 3/3 | TestStartBrief, TestStartEmptyBrief, TestRequestRefusals | W-98 |
+| R-13 | a direct task's start on a detached HEAD, a dirty primary, or beside another live direct task | §3 Start | Human | TestStartRefusals, TestRequestRefusals | W-61 |
+| R-14 | a `prompts` file that cannot be read | §3 Start | Human | TestStartRefusals | W-58 |
+| R-15 | `start --wait` in a seat or with `--dry-run`, and `--timeout` when `start` will not wait | §3 Start | Human | TestStartWaitRefusals | W-95 |
+| R-16 | `--wait` or `--timeout` on a task with a parent | §3 Start | Human | TestStartWaitRefusals | W-96 |
+| R-17 | `status` outside a seat, a bad percent, or a text over 200 bytes or with a line break | §3 Status | Human | TestRefusals | W-54 |
+| R-18 | a hand-in or verdict body over 256 KiB | §3 Hand-in | Human | TestHandinRefusals, internal/task.TestDone | W-1 |
+| R-19 | a hand-in seat's `done` or hand-in at the task's base sha | §3 Hand-in | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestHandinRefusals, internal/task.TestDone | W-98 |
+| R-20 | a direct hand-in whose first-parent line holds another committer's commit | §3 Hand-in | Human | TestHandinRefusals | W-66 |
+| R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
+| R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
+| R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
+| R-24 | `stop --seat` of a seat that is not dynamic | §3 Stop | Human | TestStopRefusals | W-26 |
+| R-25 | `gc --older` that is negative or not hours | §3 Stop | Human | TestGCOlder | W-58 |
+| R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
+| R-27 | a layout that breaks the hand-in, reader, graph, seat, harness or standing rules | §4 Validation | Human | TestValidateRefusals | W-1 |
+| R-28 | a malformed role: access, count, harness, edges, `project_config` or limits | §4 Validation | council archive/council-layoutval-{a,b,c}.md 3/3 and 2/3 | TestValidateRefusals | W-6 |
+| R-29 | a role `model` or `effort` that is no token, or that its harness has no key for | §4 Validation | Human | TestValidateRefusals, TestStartRefusals, TestCheckConfigRoles | W-58 |
+| R-30 | a council layout with no read role | §4 Validation | council studies/council-n0-2026-10-26.md 3/3 | TestValidateRefusals | W-98 |
+| R-31 | a seat request that fails validation or its grant | §4 Seat requests | Human | TestRequestRefusals | W-1 |
+| R-32 | `spawn` of a reader, the hand-in role or a missing role, or past `max_seats` or `max_depth` | §4 Dynamic spawning | Human | TestSpawnRefusals | W-1 |
+| R-33 | a child start that fails the `children` checks or `max_tasks` | §4 Standing tasks and child tasks | Human | TestChildRefusals | W-1 |
+| R-34 | a stop with live children and no `--children`, and any child's refusal | §4 Standing tasks and child tasks | Human | TestStopChildren, TestStopChildrenFlag | W-1 |
+| R-35 | a resume over an unknown seat or a tree that fails its checks | §5 Recovery | Human | TestResumeRefusals | W-1 |
+| R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
+| R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
+| R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
+| R-39 | a message to a seat other than `lead` that its task has not spawned | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3 | TestSendRoutes, TestEndedReaderRefusal | W-98 |
+| R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
+| R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
+| R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
+| R-43 | a harness below `min_version`, or with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-1 |
+| R-44 | a role whose args fingerprint has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82 |
+| R-45 | `harness verify` on a held lock, a `verify` link, or an earlier run it cannot read, reach or tear down | §7 Verification | Human | TestVerifyRefusals | W-56 |
+| R-46 | a task whose `task.yaml` holds another id | §7 Verification | Human | TestLoadTaskID, TestSeatInboxTaskID | W-56, W-84 |
+| R-47 | `harness verify` of a harness no role of the layout runs | §7 Verification | Human | TestVerify, TestRefusals | W-46 |
+| R-48 | an omp resume with no session file in its session dir | §7 Harness adapter files | Human | TestResumeRefusal, TestResumeRefusals, TestRestartRefusals | W-24 |
+| R-49 | a pane host call from a seat, `attach` and `harness verify` included | §8 Pane hosts and worktree providers | council studies/council-backlog-2026-10-25.md 3/3 | TestSeatPaneRefusals | W-98 |
+| R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusesMissingHost, TestRefusals | W-1 |
+| R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
+| R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
+| R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices | W-1 |
+| R-54 | a `spawn_wrap` env collision, a core key, `GIT_CONFIG_*`, `PATH` or `HOME` | §9 `spawn_wrap` composition | Human | TestWrapRefusals | W-1 |
+| R-55 | a second isolation plugin for a project, or one without `seat_probe` | §9 Isolation contract | Human | TestEnableRefusals | W-1 |
+| R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |
+| R-57 | reads of other seats' `files/` (the deny-read set) | §9 Isolation contract | Human | none | W-1 |
+| R-58 | a plugin `exec` outside its dir, a reserved name, or a command collision | §9 Trust | Human | TestEnableRefusals | W-1 |
+| R-59 | every fail-closed hook of a quarantined plugin | §9 Trust | Human | TestQuarantinePair | W-1 |
+| R-60 | `start` that creates a task with no project for the cwd | §10 `start` | Human | TestStartRefusals | W-55 |
+| R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
+| R-62 | `attach` on tmux without a terminal, for an alive or unknown seat | §10 `attach` | Lead | TestAttachTerminal | W-97 |
+| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditorKeepsRefusedEdit | W-53, W-84 |
+| R-64 | `layout new`, `edit` and `rm` refusals | §10 `layout` | Human | TestLayoutRefusals | W-83 |
+| R-65 | `init` of an unrecorded or conflicting project, or a fence flag with no project or a bad level | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73 |
+| R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |
+| R-67 | `notify` channels it cannot use safely, and token files others can read | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-58 |
+| R-68 | a `notify` token file that is a link or not a regular file | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals, TestTokenRefusalUnwraps | W-84 |
+| R-69 | a `notify` token file over 4096 bytes | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-87 |
+| R-70 | a `fence-darwin` `seat_probe` whose `git credential fill` returns anything | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-86 |
+| R-71 | `done` from an `access: none` seat | §4 Standing tasks and child tasks | Human | internal/task.TestDone | W-1 |
+| R-72 | every command outside the no-config set, and a seat's request, while `config.yaml` does not load | §10 A config.yaml that does not load | council studies/council-trial6-2026-10-25.md 3/3 | TestBrokenConfig, TestConfigOptionalSet | W-97 |
+| R-73 | a fenced seat's read of `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-74 | a fenced seat whose env holds `GH_TOKEN` or `GITHUB_TOKEN` (`seat_probe`) | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-1 |
+| R-75 | a `treehouse` slot holding any untracked or ignored file | docs/plugins/treehouse.md | pending | none | pending |
+| R-76 | a `treehouse` acquire when the `treehouse` binary is missing | docs/plugins/treehouse.md | pending | none | pending |
+| R-77 | a fenced seat's unlink of pack files or loose objects, and any write to `objects/info/` | docs/plugins/fence-darwin.md Invariants | council archive/council3-{g,h,i}.md 3/3 | none | W-6 |
+| R-78 | a fenced seat's socket unlink outside its TMPDIR, and its writes to the tmux dirs | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-79 | a fenced seat's signal to a process outside its sandbox | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-80 | at `strict`, `lsopen`, `appleevent-send` and the LaunchServices mach-lookup prefixes | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-81 | a fenced seat's read of `~/.config/gh` or the Human's `$GH_CONFIG_DIR` | docs/plugins/fence-darwin.md Invariants | council archive/council2-{d,e,f}.md 2/3 | none | W-6 |
+| R-82 | a fenced seat's read of other seats' `inbox/` or `work/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-104 |
+| R-83 | a fenced seat's read of other seats' `cfg/` or the lead's `inbox/` | §9 Isolation contract | Human | none | W-1 |
+| R-84 | a fenced seat's write outside its write roots, `~/.munsu` and its plugins included | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-85 | a fenced seat's write to a git dir's `config`, `hooks/`, `info/`, `packed-refs`, another branch's ref or worktree admin files; an unlink or rename of a tree or its ancestors; a reflog write other than an append | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-86 | a fenced seat's read of the credential files in invariant 3 other than gh's and `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules | W-1 |
 
-Plugin-owned records live in `plugins/fence-darwin.md`.
+**Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
+they approve.
 
-Spec approval:
-- `Words: Human, typed, 2026-10-19: "oki cho teammate chạy làm đi, xóa nhưng các cũ đi"`: the Human's approval of this spec,
-  the words for exactly these refusals, each marked "words: pending Human approval of this
-  spec":
-  - §3 Start: an id with a pending apply;
-  - §3 Hand-in: a body over 256 KiB;
-  - §6 and §9 Plugin rules: plugin notices never reach a reader;
-  - §9 `spawn_wrap` composition: a collision, or `GIT_CONFIG_*`, `PATH` or `HOME` set;
-  - §9 Isolation contract: a second isolation plugin, or one without `seat_probe`;
-  - §9 Levels: a `level` that differs from the resolved level;
-  - §9 Isolation contract: the deny-read on other seats' `files/`;
-  - §9 Trust: `exec` outside the plugin dir; reserved names and command collisions;
-    quarantine.
-
-**Standing rulings.**
-- **Council:**
-  - a platform with no isolation plugin is unfenced by opt-in;
-  - merge is Human-only (amended for munsu's own PRs, below, and by "Anh hoặc lead
-    (Recommended)": the Human or a lead outside the fence merges, see the `github` record);
-  - auto review runs on each new hand-in sha;
-  - the repo stays private until M4.
-- **Human:**
-  - no MVP;
-  - readers report only to the lead;
-  - no self-gating before M4;
-  - adapter files, pane and provider interfaces, and the file protocol (superseded by the
-    architecture words);
-  - per-seat caches with the GOPROXY seed;
-  - doorbell delivery;
-  - `Words: Human, typed, 2026-10-20: "Duyệt + cho tự merge sau này"`: the agent merges a
-    munsu PR itself once an independent reviewer has passed that exact head and the local lanes
-    pass. If either is missing, it asks. This amends the council's "merge is Human-only" for
-    munsu's own PRs. Spec content, new refusals and scope stay with
-    the Human, who may revoke this at any time.
-- **Lead decision 2026-10-19:** built-in plugins carry no pin. It reverses the lead's rev 7
-  pin; nothing is refused, so it needs no words.
-- **Where councils split, the safer side won:**
-  - an allowlist env;
-  - no bare keys;
-  - no herdr view;
-  - reserved reader slots;
-  - clone readers;
-  - the floor raises rather than refusing;
-  - undelivered notices climb the tree;
-  - a per-role reader opt-in on every platform;
-  - no `_` in ids;
-  - one request dir;
-  - a full `seat_probe` before each seat, not a per-spawn subset;
-  - `exec` inside the plugin dir, never absolute;
-  - `spawn_wrap` gitconfig additions as a `gitconfig` output field (P, Q), not `GIT_CONFIG_*`
-    env (R), which would collide with the core's own entries.
+| W-id | grantor, channel, date | verbatim quote | covers |
+|---|---|---|---|
+| W-1 | Human, typed, 2026-10-19 | "oki cho teammate chạy làm đi, xóa nhưng các cũ đi" | the approval of this spec, §1 to §11 |
+| W-2 | Human, typed, 2026-10-19 | "không quan tâm external ngoài được không nhỉ" | §1 Goal and non-goals |
+| W-3 | Human, typed, 2026-10-19 | "Spec chỉ lõi + giao thức plugin (Recommended)" | §1 Goal and non-goals |
+| W-4 | Human, typed, 2026-10-19 | "này chỉ là cli điều khiển các harness backend còn các cli external ngoài thì chỉ là phần plugin thui mà" | §1 Goal and non-goals |
+| W-5 | Human, typed, 2026-10-19 | "Chương trình ngoài + hook (Recommended)" | §9 Plugin protocol |
+| W-6 | Human, typed, 2026-10-19 | "hỏi concil xem" | docs/plugins/fence-darwin.md What holds only with `fence-darwin` |
+| W-7 | Human, typed, 2026-10-19 | "phần này thêm concil xem" | §4 Built-ins |
+| W-8 | Human, typed, 2026-10-19 | "Chấp nhận nguyên trạng" | §2 Threat model |
+| W-9 | Human, typed, 2026-10-19 | "Mặc định strict, muốn off phải ghi rõ (Recommended)" | §9 Levels |
+| W-10 | Human, typed, 2026-10-19 | "đưa lại captain nhưng nó là 1 template, có thể chọn template hoặc thay đổi linh hoạt" | §4 Standing tasks and child tasks |
+| W-11 | Human, typed, 2026-10-19 | "Cấp được theo template (Recommended)" | §4 Standing tasks and child tasks |
+| W-12 | Human, typed, 2026-10-19 | "Không chặn" | §2 Threat model |
+| W-13 | Human, typed, 2026-10-19 | "munsu dashboard bubbletea, sau lõi (Recommended)" | §10 `dashboard`, AGENTS.md Dependencies |
+| W-14 | Human, typed, 2026-10-19 | "nhưng nhớ là phù hợp với munsu, 1 tướng quân nha (general, captain, soilder)" | §4 Standing tasks and child tasks |
+| W-15 | Human, typed, 2026-10-19 | "General = lead, giám sát trực tiếp soldier" | §4 Built-ins |
+| W-16 | Human, typed, 2026-10-19 | "Chốt như vậy (Recommended)" | §4 Built-ins |
+| W-17 | Human, typed, 2026-10-19 | "ngoài ra nhớ phần TUI chạy library charm nữa nha" | AGENTS.md Dependencies |
+| W-18 | Human, typed, 2026-10-20 | "C + A" | §4 Built-ins, §4 Standing tasks and child tasks |
+| W-19 | Human, typed, 2026-10-20 | "Duyệt + cho tự merge sau này" | AGENTS.md Self-merge |
+| W-20 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "sao không dùng thử việc bubble của charm" | AGENTS.md Dependencies |
+| W-21 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "BỎ HẲN đường bấm chuông vào pane của lead - luôn Notify" | §6 Ring guards |
+| W-22 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "GIỮ Notify. Lead claude/pi chỉ được thông báo, không gõ vào composer" | §6 Ring guards |
+| W-23 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "munsu chỉ nhận workspace nào có BẢN GHI sở hữu của chính nó (đúng một định dạng, một writer, parser nghiêm; không đọc được thì để nguyên, không đoán), nhãn chỉ để người đọc" | §8 Pane hosts and worktree providers |
+| W-24 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-20 | "Duyệt cả 3 mục, kể cả refusal resume" | §7 Harness adapter files |
+| W-25 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-20 | "không cần siết" | §2 Threat model, §7 Harness adapter files |
+| W-26 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Sửa: --seat chỉ retire seat động (Recommended)" | none |
+| W-27 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "harness không quan tâm tới login, gọi theo config và chạy, nếu nó fail thì báo" | §7 Harness config |
+| W-28 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Bỏ cả hai (Recommended)" | §7 Harness config, §7 Harness adapter files |
+| W-29 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Bỏ" | §7 Harness config |
+| W-30 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Bỏ retry, thoát sớm là báo luôn (Recommended)" | §7 Attention codes |
+| W-31 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Bỏ, báo lead (Recommended)" | §7 Attention codes |
+| W-32 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Không chặn, ghi là phơi nhiễm" | §2 Threat model, §7 Harness adapter files |
+| W-33 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Ghi là phơi nhiễm (Recommended)" | §2 Threat model, §7 Harness adapter files |
+| W-34 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "không copy gì từ harness cả, chỉ gọi cli hoặc acp lên thui" | §2 Threat model, §7 Harness config |
+| W-35 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "nếu chạy lệnh claude bị fail thì báo lại" | §7 Attention codes, §7 Harness config |
+| W-36 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "P1 bây giờ + P2 ACP sau (Recommended)" | §2 Threat model, §7 Harness config |
+| W-37 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Không cần, làm luôn" | §7 Harness config |
+| W-38 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "S3: bấm tay từng seat" | §7 Harness config |
+| W-39 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "V1: verify chờ anh/chị bấm (Recommended)" | §7 Verification |
+| W-40 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Gộp vào PR này (Recommended)" | §5 Screens |
+| W-41 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "T1: ghi yêu cầu vào spec (Recommended)" | §8 Pane hosts and worktree providers |
+| W-42 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "P-A: xóa các vector đó (Recommended)" | §7 Isolation |
+| W-43 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Sửa spec thành phơi nhiễm đã chấp nhận (Recommended)" | §2 Threat model, §7 Isolation |
+| W-44 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Làm nốt một PR rồi dừng (Recommended)" | §2 Threat model |
+| W-45 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "B: có, báo lead ngay (Recommended)" | §6 Re-ring ladder, §6 Hold |
+| W-46 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Sửa verify chỉ thử ở role dùng harness đó (Recommended)" | §7 Verification |
+| W-47 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "Thêm --layout cho harness verify (Recommended)" | §7 Verification |
+| W-48 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-21 | "B: ghi vào spec là phơi nhiễm đã chấp nhận (Recommended)" | §2 Threat model, §7 Verification |
+| W-49 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "làm hết backlog luôn đi" | §4 Dynamic spawning, §10 CLI and testing |
+| W-50 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "vậy giữ giống openrig đi" | §1 Goal and non-goals |
+| W-51 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "piggery chỉ tham khảo thui" | §1 Goal and non-goals |
+| W-52 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-21 | "báo lỗi block là được" | §7 Attention codes |
+| W-53 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "cái giao diện TUI sao rồi, phần --help, config và nhiều thứ khác mình không làm luôn đi" | §10 CLI and testing, §10 `config` |
+| W-54 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "nếu cái gì tốt thì cứ thêm" | §3 Hand-in, §8 Pane hosts and worktree providers, §9 Hooks, §10 `dashboard`, docs/plugins/notify.md, AGENTS.md Dependencies |
+| W-55 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "kiểm tra các lệnh khác luôn nha" | none |
+| W-56 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "sửa harness verify luôn" | §7 Verification |
+| W-57 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-22 | "Duyệt, thêm guard (Recommended)" | none |
+| W-58 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "làm 1-9 thêm các giá trị đáng giá vào luôn đi, vì cũng chỉ là 1 phần nhỏ nhưng không cài gì cả nhỉ nên nếu rule" | §4 Role keys, §4 Built-ins, §5 Transcript, §6 Hold, §6 Mail cap, §6 Spawning, messaging and wakes, §7 Argv, §7 Attention codes, §7 Busy state, §7 Harness adapter files, §9 Trust, §10 `doctor`, §10 `check`, §10 `gc`, docs/plugins/notify.md |
+| W-59 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "thế thì github có các cli lệnh như git/gh/gh-axi lo rồi mà, còn dùng tool như nào cũng theo dạng plugin" | §1 Goal and non-goals, §3 Integrate, §3 Stop |
+| W-60 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-22 | "Anh hoặc lead (Recommended)" | §1 Goal and non-goals, §3 Integrate |
+| W-61 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "Default là `direct` còn có config thì thể worktree" | §8 Pane hosts and worktree providers |
+| W-62 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "manager ở nhánh nào thì làm trên nhánh đó, xong việc thì về nhánh main" | §3 Start, §3 Stop |
+| W-63 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "sao không được writer trên cùng 1 nhánh?? tự phân chia file mà làm chứ, nếu đang ghi trùng file thì gôm lại cho 1 writer" | §3 Protocol, §4 Built-ins |
+| W-64 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-22 | "Duyệt (Recommended)" | §3 Stop |
+| W-65 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-22 | "Đúng, chỉ chuyển nhánh (Recommended)" | §3 Stop |
+| W-66 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-22 | "Seat tự chia, munsu chặn tối thiểu (Recommended)" | §2 Threat model |
+| W-67 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-22 | "đừng quan tâm budget lines nữa" | §10 CLI and testing |
+| W-68 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Cho phép '-' (Recommended)" | §3 Start |
+| W-69 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Chặn đúng dạng verify-<8 hex> (Recommended)" | none |
+| W-70 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Sửa như vậy (Recommended)" | §10 `init` |
+| W-71 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Thêm cờ cho init (Recommended)" | §10 `init` |
+| W-72 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Duyệt cả 5 (Recommended)" | §10 `init` |
+| W-73 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Sửa luôn đợt này (Recommended)" | §10 `init` |
+| W-74 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Duyệt, từ chối khi gõ sai (Recommended)" | none |
+| W-75 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Thêm --wait (Recommended)" | §6 Doorbell and ack |
+| W-76 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Chỉ chặn khi thiếu --wait (Recommended)" | §6 Doorbell and ack |
+| W-77 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "những cái nào fail do harness thì chỉ cần báo lại cho người dùng, họ tự đi chỉnh lại" | §7 Verification |
+| W-78 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "hiện tại buildin thì sẽ sử dụng inherit của agent chạy munsu, nếu có config edit thêm harness và model thì theo config" | §3 Start, §4 Config roles, §4 Built-ins |
+| W-79 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "không cần để chữ inherit, nếu chạy munsu ở ngoài agent thì cho user chọn harness bắt đầu" | §3 Start |
+| W-80 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Thừa hưởng hết (Recommended)" | §3 Start, §4 Built-ins |
+| W-81 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Duyệt (Recommended)" | §3 Start, §4 Built-ins, §10 `doctor`, §10 `plugin doctor`, §10 `dashboard` |
+| W-82 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Bắt verify lại khi đổi args (Recommended)" | §7 Verification |
+| W-83 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Làm (Recommended)" | §7 Argv, §10 `layout` |
+| W-84 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Duyệt cả lô (Recommended)" | §10 `check` |
+| W-85 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "10 giây (Recommended)" | §8 Pane hosts and worktree providers |
+| W-86 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Không bao giờ (Recommended)" | none |
+| W-87 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Giới hạn 4 KiB (Recommended)" | none |
+| W-88 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Trả mã khác 0 khi lỗi (Recommended)" | §10 `plugin doctor` |
+| W-89 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "phần munsu skill chỉ cần tạo lệnh rồi hướng dẫn chạy, nó print ra text là được mà" | §10 `skill` |
+| W-90 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "chỗ munsu skill cần tham khảo cách viết nội dung của /skill-creator" | §10 `skill` |
+| W-91 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Thu gọn task đã xong (Recommended)" | §10 `dashboard` |
+| W-92 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-23 | "sao nhìn nó xấu vậy, cần dùng thêm bubble charm vào" | §10 `dashboard`, AGENTS.md Dependencies |
+| W-93 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-23 | "Thêm bubbles/progress" | AGENTS.md Dependencies |
+| W-94 | Human, typed to Lead 530286a (paseo), 2026-10-24 | "Oki tìm hiểu rồi upgrade đi" | §3 Start, §10 `start` |
+| W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
+| W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
+| W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §6 Watcher, §10 CLI and testing |
+| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
+| W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
+| W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
+| W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |
+| W-102 | Human, typed, 2026-10-19 | "Token gh chỉ-đọc cho seat (Recommended), Ba mức fence theo project" | docs/plugins/fence-darwin.md Levels |
+| W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
+| W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 
 ## 13. Open questions
 
 None. Rulings kept:
 - **Disabling the isolation plugin** by the Human counts as the writers' opt-in ("Tắt plugin
   = fence: off"), and readers still need the per-role opt-in.
-- **Rev 7.1 refusals** ship under the spec-approval words (§12).
+- **Rev 7.1 refusals** ship under the spec-approval words (W-1).
 - **Built-in plugins** run as `munsu plugin-run <name>` and carry no pin.
 - **`clone`** stays in the core, and **the `start` and `tick` hooks** stay.
