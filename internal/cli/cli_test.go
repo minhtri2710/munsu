@@ -595,6 +595,40 @@ func TestStartDefaultProject(t *testing.T) {
 	}
 }
 
+// TestResumeProjectWarning: a start without a brief resumes the task in its own project; the
+// cwd's project is not a --project, so only an explicit --project that names another warns.
+func TestResumeProjectWarning(t *testing.T) {
+	top, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		t.Skip("not in a git checkout")
+	}
+	const warning = "task sc1 is in project other, so --project app changes nothing"
+	for _, c := range []struct {
+		name string
+		args []string
+		warn bool
+	}{{"cwd in another project", nil, false}, {"--project another project", []string{"--project", "app"}, true}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
+				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}, "other": {Path: t.TempDir()}}})
+			l, err := layout.Load("scout", "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
+			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "sc1", UUID: "u3", Project: "other", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+			write(t, filepath.Join(d, "layout.yaml"), l)
+			sha := strings.Repeat("a", 40)
+			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+			if code := r.run(append([]string{"start", "sc1", "--dry-run", "--json"}, c.args...)...); code != 0 || strings.Contains(r.err.String(), warning) != c.warn {
+				t.Errorf("exit %d, want warning %v: %s%s", code, c.warn, r.out.String(), r.err.String())
+			}
+		})
+	}
+}
+
 // TestStartConcludedCouncil: a reader-only council past its round has no seats left, and start
 // prints an empty list, never null.
 func TestStartConcludedCouncil(t *testing.T) {

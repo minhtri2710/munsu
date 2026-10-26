@@ -46,7 +46,6 @@ func TestGC(t *testing.T) {
 		// linked: tasks/.done is a link to a dir outside the home.
 		linked bool
 	}{
-		{"negative --older", -time.Hour, false, "--older -1h0m0s is negative; pass a duration such as 720h", nil, false},
 		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, false},
 		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, false},
 		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, false},
@@ -259,7 +258,7 @@ func TestDiagnose(t *testing.T) {
 			Review(f.e, "t1", false)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
-			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1"}},
+			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1"}},
 		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},

@@ -102,6 +102,10 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		if id != "" && t.ID != id {
 			continue
 		}
+		if id != "" && seat == "" {
+			old, _ := task.Records(a.e, id)
+			v.Older = olderList(old)
+		}
 		if seat != "" {
 			i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
 			if i < 0 {
@@ -136,11 +140,21 @@ func noSeat(id, seat string) error {
 	return fmt.Errorf("task %s has no seat %s; list its seats with munsu ls %s", id, seat, id)
 }
 
+// olderList is rs as the older records ls shows: never nil, so an empty list still prints.
+func olderList(rs []task.DoneRecord) []dashboard.Older {
+	out := []dashboard.Older{}
+	for _, r := range rs {
+		out = append(out, dashboard.Older{At: r.At.Format(time.RFC3339), Path: r.Dir})
+	}
+	return out
+}
+
 // stoppedView is a task that is no longer live, from its newest tasks/.done record.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
 		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
-		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, Older: r.Older}}
+		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir},
+		Older:   olderList(r.Older)}
 	rs, _ := r.Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N, func(elem ...string) string { return filepath.Join(append([]string{r.Dir}, elem...)...) })})

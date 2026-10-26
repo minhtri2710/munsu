@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -543,7 +545,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
 			for _, f := range task.SpawnFailures(err) {
-				w.spawnFailed(t, f.Seat, f)
+				w.spawnFailed(t, t, f.Seat, f)
 			}
 		}
 		if n > 0 {
@@ -552,13 +554,38 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	})
 }
 
-// spawnFailed tells t's lead that seat s did not start, with the cause and the seat's dead
-// step. Its key holds the seat and generation, so one attempt posts once. A reader is not
-// marked absent: its round ends by review_timeout or the lead's step. The caller holds the flock.
-func (w *watcher) spawnFailed(t *task.Task, s string, err error) {
+// spawnFailed tells the lead of task to that seat s of t did not start, with the cause and the
+// seat's dead step. Its key holds the seat and generation, so one attempt posts once. A reader is
+// not marked absent: its round ends by review_timeout or the lead's step. The caller holds t's flock.
+func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seat(t, s)
 	step, _ := t.DeadStep(s)
-	w.toLead(t, key("spawn", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
+	w.toLead(to, key("spawn", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
+}
+
+// seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
+// start and any other failure of round n, and returns what the requester reads instead of the
+// causes and their steps. err is not nil.
+func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string {
+	fails, rest := task.SpawnFailures(err), task.Unspawned(err)
+	var seats []string
+	w.locked(id, func(t *task.Task) {
+		for _, f := range fails {
+			w.spawnFailed(by, t, f.Seat, f)
+			seats = append(seats, id+"/"+f.Seat)
+		}
+	})
+	for _, e := range rest {
+		sum := sha256.Sum256([]byte(e.Error()))
+		w.toLead(by, key("close", id, fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
+	}
+	switch {
+	case len(rest) == 0:
+		return strings.Join(seats, ", ") + " did not start, and the lead has the cause and the step"
+	case len(fails) == 0:
+		return "task " + id + " did not open its round cleanly, and the lead has the cause and the step"
+	}
+	return strings.Join(seats, ", ") + " did not start and task " + id + " did not open its round cleanly, and the lead has the causes and the steps"
 }
 
 // endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
@@ -683,8 +710,8 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			seat, err := task.Spawn(w.e, q.ID, q.Role, q.Text, s)
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
-				w.locked(q.ID, func(t *task.Task) { w.spawnFailed(t, seat, err) })
-				return "spawned", q.ID + "/" + seat + ": " + err.Error(), nil
+				w.locked(q.ID, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
+				return "spawned", q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
 			return "spawned", q.ID + "/" + seat, err
 		}, data, ""
@@ -700,7 +727,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
-				return "started", q.ID + ": " + err.Error(), nil
+				return "started", q.ID + "; " + w.seatsFailed(t, q.ID, w.rounds(q.ID), err), nil
 			}
 			return "started", q.ID, err
 		}, data, ""
@@ -732,15 +759,24 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
 	return func() (string, string, error) {
-		detail, err := w.manage(id, seat, m)
+		detail, err := w.manage(t, id, seat, m)
 		return "managed", detail, err
 	}, data, why
 }
 
-// manage runs the lead command's own code for a valid manage request. A review that ends an
-// open round says so in its detail. One that opened a round and then failed answers managed
-// with the error, since the round is recorded and its readers respawn on resume.
-func (w *watcher) manage(id, seat string, m manage) (string, error) {
+// rounds is how many rounds task id has recorded.
+func (w *watcher) rounds(id string) (n int) {
+	w.locked(id, func(t *task.Task) {
+		rs, _ := t.Rounds()
+		n = len(rs)
+	})
+	return n
+}
+
+// manage runs the lead command's own code for a valid manage request by the seat of task by. A
+// review that ends an open round says so in its detail. One that opened a round and then failed
+// answers managed, since the round is recorded and its readers respawn on resume.
+func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, error) {
 	switch m.Verb {
 	case "review":
 		n, sup, err := task.Review(w.e, id, true)
@@ -752,14 +788,18 @@ func (w *watcher) manage(id, seat string, m manage) (string, error) {
 			detail = fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)
 		}
 		if err != nil {
-			return detail + ": " + err.Error(), nil
+			return detail + "; " + w.seatsFailed(by, id, n, err), nil
 		}
 		if sup.N == 0 {
 			return "", nil
 		}
 		return detail, nil
 	case "restart":
-		return "", task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+		err := task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+		if len(task.SpawnFailures(err)) > 0 {
+			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
+		}
+		return "", err
 	case "stop":
 		return "", task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
 	}
@@ -769,7 +809,7 @@ func (w *watcher) manage(id, seat string, m manage) (string, error) {
 // answer writes the result into the consumed request and sends it to the requester.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p := w.seatPath(t, s, "req", name)
-	c := consumed{Result: strings.TrimSpace(result + " " + why)}
+	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}

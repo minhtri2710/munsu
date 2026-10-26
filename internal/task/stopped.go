@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -27,12 +28,37 @@ type Record struct {
 	*Task
 	Dir   string
 	At    time.Time
-	Older int
+	Older []DoneRecord
 	Why   string
 }
 
-// Stopped returns the newest tasks/.done record of id, with how many older ones there are, or
-// nil when id is live or has no record. The id is matched whole: a.b.<seconds> is not a's.
+// DoneRecord is a tasks/.done record of an id: when it stopped and where its state is kept.
+type DoneRecord struct {
+	At  time.Time
+	Dir string
+}
+
+// Records are the tasks/.done records of id, newest first. The id is matched whole: a.b.<seconds>
+// is not a's.
+func Records(e Env, id string) ([]DoneRecord, error) {
+	ents, err := os.ReadDir(e.Home.Path("tasks", ".done"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	} else if err != nil {
+		return nil, err
+	}
+	var out []DoneRecord
+	for _, d := range ents {
+		if rid, sec, ok := doneName(d.Name()); ok && rid == id && d.IsDir() {
+			out = append(out, DoneRecord{time.Unix(sec, 0).UTC(), e.Home.Path("tasks", ".done", d.Name())})
+		}
+	}
+	slices.SortFunc(out, func(x, y DoneRecord) int { return y.At.Compare(x.At) })
+	return out, nil
+}
+
+// Stopped returns the newest tasks/.done record of id, with the older ones, or nil when id is
+// live or has no record.
 func Stopped(e Env, id string) (*Record, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
@@ -40,31 +66,16 @@ func Stopped(e Env, id string) (*Record, error) {
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); err == nil {
 		return nil, nil
 	}
-	ents, err := os.ReadDir(e.Home.Path("tasks", ".done"))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	} else if err != nil {
+	recs, err := Records(e, id)
+	if err != nil || len(recs) == 0 {
 		return nil, err
 	}
-	var newest string
-	var at int64
-	var n int
-	for _, d := range ents {
-		if rid, sec, ok := doneName(d.Name()); ok && rid == id && d.IsDir() {
-			if n++; sec >= at {
-				newest, at = d.Name(), sec
-			}
-		}
-	}
-	if newest == "" {
-		return nil, nil
-	}
-	dir := e.Home.Path("tasks", ".done", newest)
+	dir := recs[0].Dir
 	t, err := loadAt(dir, id)
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Task: t, Dir: dir, At: time.Unix(at, 0).UTC(), Older: n - 1}
+	r := &Record{Task: t, Dir: dir, At: recs[0].At, Older: recs[1:]}
 	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 64)
 	reason := strings.TrimSpace(string(why))
 	r.Why = whys[reason]
@@ -72,6 +83,16 @@ func Stopped(e Env, id string) (*Record, error) {
 		r.Why = strings.ReplaceAll(r.Why, "<parent>", parent)
 	}
 	return r, nil
+}
+
+// mailNotice is the refusal of a lead read of a stopped task: it is not live, and its lead mail
+// stays in the record.
+func (r *Record) mailNotice() error {
+	why := ""
+	if r.Why != "" {
+		why = " (" + r.Why + ")"
+	}
+	return fmt.Errorf("task %s stopped%s; its lead mail is in %s/", r.ID, why, filepath.Join(r.Dir, "seats", "lead", "inbox"))
 }
 
 // CouncilNotice names t's council notice and the dirs it sits in and the lead acks it in: the

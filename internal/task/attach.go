@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -16,19 +17,81 @@ type refusal struct{ why, step string }
 
 func (r *refusal) Error() string { return r.why + "; " + r.step }
 
-// leadRefusal is a refusal whose step only the lead can run.
-type leadRefusal struct{ *refusal }
+// leadRefusal is an error whose step only the lead can run; why is its text without that step.
+type leadRefusal struct {
+	error
+	why string
+}
 
-func (l *leadRefusal) Unwrap() error { return l.refusal }
+func (l *leadRefusal) Unwrap() error { return l.error }
+
+// leadWhy is a refusal of why that ends in step, which only the lead can run.
+func leadWhy(why, step string) error { return &leadRefusal{&refusal{why, step}, why} }
+
+// whyOf is the text of err before the step that follows its last "; ".
+func whyOf(err error) string {
+	text := err.Error()
+	if i := strings.LastIndex(text, "; "); i >= 0 {
+		return text[:i]
+	}
+	return text
+}
+
+// leadStep marks err, whose step follows its last "; ", as one only the lead can run.
+func leadStep(err error) error { return &leadRefusal{err, whyOf(err)} }
+
+// leadStepOf is leadStep, and nil for nil.
+func leadStepOf(err error) error {
+	if err == nil {
+		return nil
+	}
+	return leadStep(err)
+}
+
+// paneHost is e.Host with its failure marked as the lead's: a host that is not installed or
+// not known is fixed by installing it or in config.yaml.
+func (e Env) paneHost(name string) (pane.Host, error) {
+	h, err := e.Host(name)
+	if err != nil {
+		why, _, _ := strings.Cut(whyOf(err), ": use ")
+		err = &leadRefusal{err, why}
+	}
+	return h, err
+}
+
+const askLead = "; ask the lead with munsu send lead"
 
 // ForSeat is err's text for a seat that asked the watcher: a step only the lead can run
 // becomes asking the lead.
 func ForSeat(err error) string {
 	var l *leadRefusal
 	if errors.As(err, &l) {
-		return l.why + "; ask the lead with munsu send lead"
+		return l.why + askLead
 	}
 	return err.Error()
+}
+
+// leadOnlySteps are commands and edits only the lead can run. A config.yaml step is told by
+// its verb, since the reason of a lead-only refusal may name the file.
+var leadOnlySteps = []string{"munsu config edit", "munsu init", "munsu harness verify", "munsu plugin", "enable its plugin", "set worktree in config.yaml",
+	"in config.yaml", "from config.yaml", "munsu attach", "git -C", "retry it with munsu stop", "unset max_load", "install it", "install or fix",
+	"correct or clear", "real dir again", "rm -r", "--discard", "--children", "--seat S", "upgrade ", "commit or remove", "end it, then", "add it there",
+	"stop it with munsu stop", "use tmux or herdr"}
+
+// LeadOnlyStep is the lead-only step in err's text for a seat, or "" when it has none. A text
+// that ends in the ask carries its reason only, so it has none. It is a test oracle: no code
+// path calls it.
+func LeadOnlyStep(err error) string {
+	text := ForSeat(err)
+	if strings.HasSuffix(text, askLead) {
+		return ""
+	}
+	for _, step := range leadOnlySteps {
+		if strings.Contains(text, step) {
+			return step
+		}
+	}
+	return ""
 }
 
 // DeadStep is the next step for a seat with no live pane: how to revive it, or, when Restart
@@ -40,12 +103,8 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 	switch {
 	case err == nil:
 		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
-		// The watcher marks a reader that exited absent, which restart then refuses.
 		if name, r, _ := t.role(seat); r.Access == "read" && name != layout.Chair {
-			if _, err := t.ident(seat); errors.Is(err, fs.ErrNotExist) {
-				return fmt.Sprintf("%s; it never started, so its round waits for review_timeout, or %s", step, t.roundStep()), true
-			}
-			step += " before the watcher records its exit; after that the reader is absent for good: " + t.roundStep()
+			step += ", or " + t.roundStep()
 		}
 		return step, true
 	case errors.As(err, &r):

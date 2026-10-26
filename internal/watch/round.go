@@ -93,7 +93,11 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if r, ok := strings.CutPrefix(rest, " "); ok {
 		rest = "\n" + r
 	}
-	lead := head + "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
+	leadHead := head
+	if out == task.RoundFail && hs != "" {
+		leadHead += " The hand-in seat " + hs + " got these reasons too."
+	}
+	lead := leadHead + "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		lead += w.remember(t, hs, req)
 	}

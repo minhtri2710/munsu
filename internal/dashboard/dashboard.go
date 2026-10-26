@@ -59,6 +59,9 @@ type Task struct {
 	Rounds  []Round  `json:"rounds"`
 	Plugins []Plugin `json:"plugins"`
 	Stopped *Stopped `json:"stopped,omitempty"`
+	// Older are the tasks/.done records of the same id stopped earlier, newest first: set, empty
+	// or not, by ls <id> only.
+	Older []Older `json:"older,omitzero"`
 	// AllDead is set when two or more seats were asked and every one reads dead at once, as
 	// when the pane server is gone; the host cannot tell the two apart. AllDeadNext is the
 	// lead's step then.
@@ -75,7 +78,12 @@ type Stopped struct {
 	Why     string `json:"why,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 	Path    string `json:"path"`
-	Older   int    `json:"older"` // records of the same id stopped earlier
+}
+
+// Older is an earlier tasks/.done record of a task id.
+type Older struct {
+	At   string `json:"at"`
+	Path string `json:"path"`
 }
 
 type Seat struct {

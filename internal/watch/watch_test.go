@@ -38,6 +38,8 @@ type fakeHost struct {
 	report   error
 	start    time.Time
 	fail     string // a tag whose spawn fails
+	killFail string // a tag whose kill fails
+	readFail string // a tag whose screen read fails
 	failMsg  string // appended to that spawn's error
 	onNeeds  func() // runs once, inside the next ReportNeeds
 }
@@ -53,9 +55,14 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 }
 func (h *fakeHost) PanePID(string) (int, error)               { return os.Getpid(), nil }
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[tag] }
-func (h *fakeHost) Read(tag string, _ int) ([]string, error)  { return h.screen[tag], nil }
-func (h *fakeHost) Ring(tag string) error                     { h.rings = append(h.rings, tag); return nil }
-func (h *fakeHost) Notify(tag, _ string) error                { h.notifies = append(h.notifies, tag); return nil }
+func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
+	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
+		return nil, errors.New("pane unreadable")
+	}
+	return h.screen[tag], nil
+}
+func (h *fakeHost) Ring(tag string) error      { h.rings = append(h.rings, tag); return nil }
+func (h *fakeHost) Notify(tag, _ string) error { h.notifies = append(h.notifies, tag); return nil }
 func (h *fakeHost) Report(tag, summary, progress string) error {
 	h.reports = append(h.reports, tag+" "+summary+"|"+progress)
 	return h.report
@@ -72,6 +79,9 @@ func (h *fakeHost) Attach(string) error              { return nil }
 func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
+	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
+		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
+	}
 	h.killed = append(h.killed, tag)
 	h.state[tag] = pane.Dead
 	return nil
@@ -423,10 +433,10 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	if n := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
-		!strings.Contains(n, ": FAIL.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
+		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
-	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") {
+	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
 		t.Fatalf("the hand-in seat's decide carries the tally: %q", n)
 	}
 	f.vote("t1", "reviewer-2.r1", "PASS")
@@ -873,11 +883,39 @@ func TestRequestRefusals(t *testing.T) {
 		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; list adapters with munsu harness list`, false, nil, ""},
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
+		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml; ask the lead with munsu send lead`, false, func(f *fixture) {
+			p := f.path("boss", "layout.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n    projects:\n        - p\n        - q\n", 1)), 0o600)
+		}, ""},
+		{"start of a direct task on a dirty primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "which direct writers would share; ask the lead with munsu send lead", false, func(f *fixture) {
+			f.e.Config.Defaults.Worktree = "direct"
+			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
+		}, ""},
+		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for clone at level off with args e3b0c44298fc; ask the lead with munsu send lead", false, func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+		}, ""},
+		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
+			d := f.e.Home.Path("tasks", ".done", "c2.1700000000")
+			os.MkdirAll(d, 0o700)
+			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
+		}, ""},
+		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing; ask the lead with munsu send lead", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
+		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
+		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.e.Home.Path("layouts", "duo.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
+		}, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
 			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 				f.t.Fatal(err)
 			}
 		}, ""},
+		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
 		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; stop the whole task with munsu stop kid", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -915,6 +953,12 @@ func TestRequestRefusals(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
+				if plugin.Strip(c.Result) != c.Result {
+					t.Fatalf("a refusal carries control bytes: %q", c.Result)
+				}
+				if step := task.LeadOnlyStep(errors.New(c.Result)); step != "" {
+					t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
+				}
 				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
 				}
@@ -949,12 +993,14 @@ func TestManagedReviewSupersedes(t *testing.T) {
 		row    string
 		opened bool
 		fail   string
+		kill   string // a tag whose kill fails
 		want   string
 	}{
-		{"an open round", true, "", "managed round 1 ended STALLED, superseded by round 2"},
-		{"no round", false, "", "managed"},
-		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "managed round 1 ended STALLED, superseded by round 2: spawn of gk/reviewer-2.r2 failed"},
-		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "managed round 1 opened: spawn of gk/reviewer-2.r1 failed"},
+		{"an open round", true, "", "", "managed round 1 ended STALLED, superseded by round 2"},
+		{"no round", false, "", "", "managed"},
+		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.", "managed round 1 ended STALLED, superseded by round 2; task gk did not open its round cleanly, and the lead has the cause and the step"},
+		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "", "managed round 1 ended STALLED, superseded by round 2; gk/reviewer-2.r2 did not start, and the lead has the cause and the step"},
+		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "", "managed round 1 opened; gk/reviewer-2.r1 did not start, and the lead has the cause and the step"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -968,13 +1014,40 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")
-			f.host.fail = tc.fail
+			f.host.fail, f.host.killFail = tc.fail, tc.kill
 			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: review\ntarget: gk\n"), 0o600)
 			f.w.files()
 			f.w.files()
 			var c consumed
 			if err := store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); err != nil || c.Result != tc.want {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
+			}
+			if tc.kill != "" {
+				closes := func() (got []string) {
+					for _, n := range f.inbox("boss", "lead") {
+						if strings.HasPrefix(n, "close_gk_") {
+							got = append(got, n)
+						}
+					}
+					return got
+				}
+				got := closes()
+				if len(got) != 1 || !strings.HasPrefix(got[0], "close_gk_r2_") {
+					t.Fatalf("close notices %v", got)
+				}
+				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: pane server down\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
+				// The same error in the next round is a notice of its own; in the same round it is one.
+				boss := f.load("boss")
+				for _, n := range []int{3, 3} {
+					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
+				}
+				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], "close_gk_r3_") || strings.TrimPrefix(got[1], "close_gk_r3_") != strings.TrimPrefix(got[0], "close_gk_r2_") {
+					t.Fatalf("close notices %v", got)
+				}
+			}
+			if tc.fail != "" {
+				seat := strings.TrimPrefix(tc.fail, "gk/")
+				f.notice("boss", "spawn_gk_"+seat+"_1", []string{"seat " + tc.fail + " did not start: spawn of " + tc.fail + " failed", "revive it with munsu restart " + tc.fail}, nil)
 			}
 		})
 	}
@@ -1042,7 +1115,7 @@ func TestSpawnRequest(t *testing.T) {
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "spawned boss/captain-2: ") || !strings.Contains(c.Result, "resume with munsu start boss") {
+	if c.Result != "spawned boss/captain-2; it did not start, and the lead has the cause and the step" {
 		t.Fatalf("a recorded spawn that failed answered %q", c.Result)
 	}
 }
@@ -1050,16 +1123,62 @@ func TestSpawnRequest(t *testing.T) {
 // TestStartRequest: a child that is recorded but whose seat fails to spawn answers started
 // with the error, since its seats respawn on resume.
 func TestStartRequest(t *testing.T) {
+	const want = "started c2; c2/soldier-1 did not start, and the lead has the cause and the step"
+	for _, tc := range []struct {
+		name  string
+		setup func(f *fixture)
+	}{
+		{"a new child", func(f *fixture) {}},
+		{"an existing child", func(f *fixture) {
+			f.host.fail = ""
+			f.start("c2", "")
+			var tk task.Task
+			store.ReadYAML(f.path("c2", "task.yaml"), 1<<20, &tk)
+			tk.Lead, tk.Parent = "", "boss/captain-1"
+			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
+			f.host.state["c2/soldier-1"], f.host.fail = pane.Dead, "c2/soldier-1"
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("boss", "stand")
+			f.host.fail, f.host.failMsg = "c2/soldier-1", ": \x1b[31mred\x1b[0m\rboom"
+			tc.setup(f)
+			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+			f.w.files()
+			var c consumed
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
+			if c.Result != want {
+				t.Fatalf("a recorded start that failed answered %q", c.Result)
+			}
+			var got []string
+			for _, n := range f.inbox("boss", "lead") {
+				if strings.HasPrefix(n, "spawn_c2_soldier-1_") {
+					got = append(got, n)
+				}
+			}
+			if len(got) != 1 {
+				t.Fatalf("spawn notices %v", got)
+			}
+			f.notice("boss", got[0], []string{"seat c2/soldier-1 did not start: spawn of c2/soldier-1 failed: redboom\n", "revive it with munsu restart c2/soldier-1"}, []string{"\x1b", "\r"})
+		})
+	}
+}
+
+// TestRestartRequest: a restart whose seat does not start after the kill is refused with no
+// cause or step in its text, and the lead gets the cause and the seat's dead step.
+func TestRestartRequest(t *testing.T) {
 	f := newFixture(t)
-	f.start("boss", "stand")
-	f.host.fail = "c2/soldier-1"
-	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+	f.child()
+	f.host.fail = "kid/soldier-1"
+	os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte(validReq), 0o600)
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if !strings.HasPrefix(c.Result, "started c2: ") || !strings.Contains(c.Result, "spawn of c2/soldier-1 failed") {
-		t.Fatalf("a recorded start that failed answered %q", c.Result)
+	if c.Result != "refused kid/soldier-1 did not start, and the lead has the cause and the step" {
+		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
+	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
 }
 
 // TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
@@ -1071,8 +1190,8 @@ func TestManageVerb(t *testing.T) {
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
 			f := newFixture(t)
-			f.start("t1", "")
-			_, err := f.w.manage("t1", "", manage{Verb: tc.verb})
+			t1 := f.start("t1", "")
+			_, err := f.w.manage(t1, "t1", "", manage{Verb: tc.verb})
 			_, gone := os.Stat(f.path("t1"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
 				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)
@@ -1973,9 +2092,10 @@ func TestBusyHold(t *testing.T) {
 	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/soldier-1"}, nil)
 }
 
-// TestPanes: attention sets seat.yaml and tells the lead; a reader at attention, past
-// review_timeout, or exited without a verdict is absent; munsu never restarts a seat on its
-// own; a quiet, non-idle seat gets silent once.
+// TestPanes: attention sets seat.yaml and tells the lead; a reader at attention or past
+// review_timeout is absent, and one that exited without a verdict gets the lead an exit notice
+// and stays a reader of its round; munsu never restarts a seat on its own; a quiet, non-idle
+// seat gets silent once.
 func TestPanes(t *testing.T) {
 	t.Run("attention", func(t *testing.T) {
 		f := newFixture(t)
@@ -2016,18 +2136,68 @@ func TestPanes(t *testing.T) {
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.w.panes()
-		if v := f.read("t1", "seats", "reviewer-2.r1", "verdict"); v != "" {
-			t.Fatalf("timed out early: %q", v)
+		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
+			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
+		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1"}, nil)
+		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+			t.Fatalf("restart of a reader that exited: %v", err)
+		}
+		f.host.state["t1/reviewer-1.r1"] = pane.Dead
 		f.clock = f.clock.Add(time.Minute)
 		f.w.panes()
-		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exited without a verdict\n" || b != "ABSENT review_timeout\n" {
+		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT review_timeout\n" || b != "ABSENT review_timeout\n" {
 			t.Fatalf("verdicts %q %q", a, b)
 		}
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), "stalled_t1_1") {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
 		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
+	})
+	t.Run("a reader past review_timeout", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			setup   func(f *fixture)
+			verdict string
+			notice  string
+			absent  string
+			young   bool
+		}{
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
+			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", true},
+			{"alive with a screen that cannot be read", func(f *fixture) { f.host.readFail = "t1/reviewer-1.r1" }, "ABSENT review_timeout\n", "", "", false},
+			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", "", false},
+			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newFixture(t)
+				f.start("t1", "")
+				f.handIn("t1")
+				f.w.files()
+				tc.setup(f)
+				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				f.clock = f.clock.Add(46 * time.Minute)
+				if tc.young {
+					f.w.poll(f.load("t1"), "reviewer-1.r1", false)
+				} else {
+					f.w.panes()
+				}
+				lead := f.inbox("t1", "lead")
+				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !slices.Contains(lead, tc.notice) || tc.absent != "" && slices.Contains(lead, tc.absent) {
+					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
+				}
+			})
+		}
+	})
+	t.Run("a pane the host cannot read", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		f.host.state["t1/soldier-1"] = pane.Unknown
+		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
+		f.w.panes()
+		if s := f.seat("t1", "soldier-1"); s.Attention != "" || len(f.inbox("t1", "lead")) != 0 {
+			t.Fatalf("seat %+v lead %v", s, f.inbox("t1", "lead"))
+		}
 	})
 	t.Run("a reader that never wrote an ident", func(t *testing.T) {
 		f := newFixture(t)
@@ -2062,11 +2232,10 @@ func TestPanes(t *testing.T) {
 				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
 			}
 			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
-			// The readers read unknown, so they do not time out and the round stays open.
-			f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Unknown, pane.Unknown
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
-			f.w.panes()
+			// The other readers stay alive and would stall the round, so only this seat is polled.
+			f.w.poll(f.load("t1"), tc.seat, true)
 			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
 				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
@@ -2278,6 +2447,8 @@ func TestNoticeHook(t *testing.T) {
 			f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "decide", Text: "x"}}}})
 		}, 5},
 		{"spawn to the pane lead runs", func() { f.w.notice(lead, key("spawn", "t1", "soldier-1", 1), "x") }, 6},
+		{"spawn of another task's seat runs", func() { f.w.notice(lead, key("spawn", "t2", "captain-1", 1), "x") }, 7},
+		{"close names no seat and runs", func() { f.w.notice(lead, key("close", "t1", "r1", "abc"), "x") }, 8},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
@@ -2292,6 +2463,8 @@ func TestNoticeHook(t *testing.T) {
 		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": key("decide", "t1", 1), "seat_text": "PASS"},
 		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": key("held", "t2", "captain-1", "m"), "seat_text": "x"},
 		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
+		6: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
+		7: {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": key("close", "t1", "r1", "abc"), "seat_text": "x"},
 	} {
 		var in struct {
 			Event   string
@@ -2940,7 +3113,13 @@ func TestCouncilSynthesis(t *testing.T) {
 				f.host.state["t1/chair-1.r1"] = pane.Dead
 				f.clock = f.clock.Add(10 * time.Second)
 				f.w.files()
-				want = []string{"chair absent: exited without a verdict", "reasons of advisor-1.r1", absent}
+				if !slices.Contains(f.inbox("t1", "lead"), "exit_t1_chair-1.r1_1") || f.read("t1", "seats", "chair-1.r1", "verdict") != "" || slices.Contains(f.inbox("t1", "lead"), "council_t1_1") {
+					t.Fatalf("a chair that exited: lead %v", f.inbox("t1", "lead"))
+				}
+				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				f.clock = f.clock.Add(46 * time.Minute)
+				f.w.panes()
+				want = []string{"chair absent: review_timeout", "reasons of advisor-1.r1", absent}
 			} else if end == "timeout" {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)

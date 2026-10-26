@@ -94,7 +94,7 @@ func (a *app) startCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			if o.Project == "" {
+			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
 				o.Project, _, _ = a.repoProject()
 			}
 			if a.prompt {

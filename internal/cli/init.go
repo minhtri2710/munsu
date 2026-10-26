@@ -292,8 +292,8 @@ type check struct {
 	Name   string `json:"name"`
 	OK     bool   `json:"ok"`
 	Detail string `json:"detail,omitempty"`
-	// Fix is the next command of a failed check, printed on a TTY.
-	Fix string `json:"-"`
+	// Fix is the next command of a failed check.
+	Fix string `json:"fix,omitempty"`
 	// group is the TTY panel; label and meta name the row in it.
 	group, label, meta string
 }
@@ -410,9 +410,11 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		unconfined = true
 	}
 	failed := 0
-	for _, ch := range cs {
+	for i, ch := range cs {
 		if !ch.OK {
 			failed++
+		} else {
+			cs[i].Fix = ""
 		}
 	}
 	if failed > 0 {

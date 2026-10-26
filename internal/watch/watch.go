@@ -443,7 +443,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
 	plugins := w.e.Plugins
 	active := plugins.Active(t.Project)
-	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered", "held", "spawn"}, kind) {
+	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
 		return
 	}
 	id, rest, _ := strings.Cut(rest, "_")
@@ -452,7 +452,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 		about, err = task.Load(w.e, id)
 	}
 	seat := ""
-	if err == nil && !slices.Contains([]string{"decide", "stalled", "council"}, kind) {
+	if err == nil && !slices.Contains([]string{"decide", "stalled", "council", "close"}, kind) {
 		seat, _, _ = strings.Cut(rest, "_")
 		_, err = about.Layout.SeatRole(seat)
 	}

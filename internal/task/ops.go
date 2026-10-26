@@ -46,7 +46,7 @@ func (e Env) headroom(next string) error {
 	}
 	l, err := loadAvg()
 	if err != nil {
-		return fmt.Errorf("host_busy: the load average is unreadable (%v) and max_load is %g; fix it or unset max_load in config.yaml, then run %s", err, e.Config.MaxLoad, next)
+		return leadWhy(fmt.Sprintf("host_busy: the load average is unreadable (%v) and max_load is %g", err, e.Config.MaxLoad), "fix it or unset max_load in config.yaml, then run "+next)
 	}
 	if per := l / float64(runtime.NumCPU()); per > e.Config.MaxLoad {
 		return fmt.Errorf("host_busy: load %.2f per CPU is over max_load %g; wait for the host to quiet down, then run %s", per, e.Config.MaxLoad, next)
@@ -110,9 +110,6 @@ func doneName(name string) (id string, sec int64, ok bool) {
 // apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
 // and links, and returns what it removed; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
-	if older < 0 {
-		return nil, fmt.Errorf("--older %s is negative; pass a duration such as 720h", older)
-	}
 	dir := e.Home.Path("tasks", ".done")
 	ents, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {

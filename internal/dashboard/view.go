@@ -161,14 +161,10 @@ func doneLine(t Task) string {
 	return ui.Dim("✓ done, " + ends + " · latest round " + t.Rounds[len(t.Rounds)-1].Outcome)
 }
 
-// stoppedLines is what ls <id> says of a task that is no longer live: when it stopped and how
-// many older records there are, then why if the record shows it and the record's path.
+// stoppedLines is what ls <id> says of a task that is no longer live: when it stopped, then why
+// if the record shows it, and the record's path.
 func stoppedLines(s *Stopped) []string {
-	head := ui.Bad("stopped") + "  " + ui.Dim(s.At)
-	if s.Older > 0 {
-		head += ui.Dim(fmt.Sprintf(" · %d older", s.Older))
-	}
-	out := []string{head}
+	out := []string{ui.Bad("stopped") + "  " + ui.Dim(s.At)}
 	if s.Why != "" {
 		out = append(out, ui.Bold("why")+"  "+s.Why)
 	}
@@ -279,6 +275,9 @@ func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) 
 				sn.Child(node(l, d+2))
 			}
 			tn.Child(sn)
+		}
+		for _, o := range t.Older {
+			tn.Child(node(ui.Bold("older")+"  "+ui.Dim(o.At)+"  "+ui.Tilde(o.Path), d+1))
 		}
 		if len(t.Seats) > 0 {
 			gn := node(ui.Bold("seats"), d+1)

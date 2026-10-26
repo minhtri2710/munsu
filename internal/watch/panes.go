@@ -69,7 +69,7 @@ func (w *watcher) young(t *task.Task, s string) {
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
-		w.unstarted(t, s)
+		w.lapsed(t, s)
 		return
 	}
 	if err != nil || st.Retired || st.Attention != "" {
@@ -91,14 +91,14 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn = &seen{since: now()}
 		w.seen[k] = sn
 	}
-	switch host.Alive(tag, id) {
-	case pane.Dead:
-		if !sn.gone {
+	if state := host.Alive(tag, id); state != pane.Alive {
+		if state == pane.Dead && !sn.gone {
 			sn.gone = true
 			w.exited(t, s, st, id, a, host)
 		}
-		return
-	case pane.Unknown:
+		if reader && full {
+			w.lapsed(t, s)
+		}
 		return
 	}
 	if !full {
@@ -106,6 +106,9 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	screen, err := host.Read(tag, 200)
 	if err != nil {
+		if reader {
+			w.lapsed(t, s)
+		}
 		return
 	}
 	if h := sha256.Sum256([]byte(strings.Join(screen, "\n"))); h != sn.hash {
@@ -120,12 +123,10 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 	}
-	fi, ferr := os.Stat(w.path(t, "round"))
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
-	case reader && ferr == nil && reviewTimedOut(t, fi):
-		w.absent(t, s, "review_timeout")
+	case reader && w.lapsed(t, s):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
 	}
@@ -137,13 +138,16 @@ func reviewTimedOut(t *task.Task, round os.FileInfo) bool {
 	return now().Sub(round.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute)
 }
 
-// unstarted applies review_timeout to a seat that never wrote an ident: it has no pane to poll,
-// so the exit and timeout checks above never see it (§3). absent ignores a seat that is not a
-// reader of the open round, or that has a verdict.
-func (w *watcher) unstarted(t *task.Task, s string) {
-	if fi, err := os.Stat(w.path(t, "round")); err == nil && reviewTimedOut(t, fi) {
-		w.absent(t, s, "review_timeout")
+// lapsed marks seat s absent when the open round has passed review_timeout, whatever its pane:
+// alive, dead or never started (§3). absent ignores a seat that is not a reader of the open
+// round, or that has a verdict.
+func (w *watcher) lapsed(t *task.Task, s string) bool {
+	fi, err := os.Stat(w.path(t, "round"))
+	if err != nil || !reviewTimedOut(t, fi) {
+		return false
 	}
+	w.absent(t, s, "review_timeout")
+	return true
 }
 
 func silentAfter(t *task.Task) time.Duration {
@@ -151,8 +155,10 @@ func silentAfter(t *task.Task) time.Duration {
 }
 
 // exited handles a seat that exited on its own (§7). It saves the screen when the pane still
-// reads, and matches the markers once more: a code goes through attention. Otherwise a
-// reader is absent and the lead gets exit. Then it closes the pane the host kept.
+// reads, and matches the markers once more: a code goes through attention. Otherwise the lead
+// gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
+// review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
+// the pane the host kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
 	defer func() {
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
@@ -170,8 +176,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		w.attention(t, s, st, code, last, true)
 		return
 	}
-	if t.Layout.Roles[st.Role].Access == "read" {
-		w.absent(t, s, "exited without a verdict")
+	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s) {
 		return
 	}
 	w.toLead(t, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
