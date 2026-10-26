@@ -827,8 +827,9 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 }
 
 // recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),
-// and stop apply events with no terminal result are re-delivered. Consumed hand-ins with no
-// result are re-delivered by the first pass.
+// an open round is tallied again, as a crash between a verdict and its tally leaves it, and
+// stop apply events with no terminal result are re-delivered. Consumed hand-ins with no result
+// are re-delivered by the first pass.
 func (w *watcher) recover() {
 	for _, t := range w.tasks() {
 		w.locked(t.ID, func(t *task.Task) {
@@ -840,6 +841,9 @@ func (w *watcher) recover() {
 						w.answer(t, s, d.Name(), "refused", "interrupted")
 					}
 				}
+			}
+			if rd, open := t.CurrentRound(); open {
+				w.tally(t, rd)
 			}
 		})
 	}

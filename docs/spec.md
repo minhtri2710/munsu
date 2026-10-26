@@ -219,7 +219,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   hooks do not run on resume.
   They are pure checks plus `plugin_data`, with no side effects. A pane-led task rebinds its
   lead to the caller's pane. A task with `parent:` keeps its parent.
-- **Wait.** A lead `start` of a layout with `council:` waits, on create and on resume, once the
+- **Wait.** A lead `start` of a council layout (`council: true`) waits, on create and on resume, once the
   task runs. It polls this task's lead inbox as `munsu inbox <id> --wait` does (§6 Doorbell and
   ack), holds no flock, and ends at the first unacked message, which it prints and acks.
   `--wait` makes any other layout wait the same way, `--wait=false` opts out, and `--timeout D`
@@ -249,7 +249,7 @@ the lead, a bare name must be unique among live tasks, or it is refused with the
   - Refused before anything is written or resumed: `--wait` in a seat, where `start` is a
     request and the doorbell and `munsu inbox` carry the result; `--wait` with `--dry-run`;
     and `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout
-    without `council:` and no `--wait`, or a seat (words: §12, the start wait record); and
+    that is not a council (`council: true`) and no `--wait`, or a seat (words: §12, the start wait record); and
     `--wait` or `--timeout` on a task with a parent (words: §12, the parented start record).
 
 **Protocol.** `start` prepends the embedded `protocol.md` to every brief:
@@ -533,7 +533,7 @@ role lists `<role>` in `can_spawn`.
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
   of letters, digits and `._:/@[]-`, and every harness in its list has that adapter key
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
-- `council:` appears only on writer-less layouts;
+- `council: true` appears only on writer-less layouts;
 - standing layouts use only `access: none` roles. `can_start`, `can_manage` and `children:`
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
   stop.
@@ -699,8 +699,9 @@ seats first, then its live descendants depth-first.
    `rev-parse HEAD` and `fsck --connectivity-only`. `access: none` seats skip this step.
 4. Lock files older than boot are removed.
 5. Dead seats respawn. A captain's restart line tells it to run `munsu ls` first.
-6. The watcher handles leftover files, and re-delivers `done` and `stop` apply events with no
-   terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
+6. The watcher handles leftover files, tallies an open round again, so a crash between a
+   verdict and its tally does not leave the round open, and re-delivers `done` and `stop` apply
+   events with no terminal result (§9). It does so on the first pass whose `config.yaml` loads, beat pass or
    not, before that pass's file pass; until one loads it waits (§10 *A config.yaml that does not load*).
 
 ## 6. Spawning, messaging and wakes

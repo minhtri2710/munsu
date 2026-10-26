@@ -89,7 +89,7 @@ func Done(e Env, verdict string, body []byte) error {
 	if errors.Is(err, fs.ErrExist) {
 		var pending Handin
 		store.ReadYAML(t.seatDir(e.Seat, "rw", "done"), 1<<20, &pending)
-		return fmt.Errorf("your verdict %s waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead", pending.Verdict)
+		return fmt.Errorf("your %s waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead", strings.TrimSpace("verdict "+pending.Verdict))
 	}
 	return err
 }

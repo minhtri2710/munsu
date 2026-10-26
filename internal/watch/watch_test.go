@@ -2903,34 +2903,77 @@ func TestEnsure(t *testing.T) {
 }
 
 // TestCouncilVote: a council's round stays open past its majority until every advisor is in,
-// then the lead gets council with the majority outcome, every reason and the stop line.
+// by a vote or an absence, then the lead gets council with the majority outcome, every reason
+// and the stop line. A watcher that starts after a crash between the last verdict and its tally
+// concludes the round.
 func TestCouncilVote(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		third func(f *fixture)
+		want  []string
+	}{
+		{"a third vote", func(f *fixture) {
+			f.vote("t1", "advisor-3.r1", "FAIL")
+			f.w.files()
+		}, []string{"tally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3", "advisor-3.r1: FAIL\n[t1/advisor-3.r1's text", "reasons of advisor-3.r1\n[whole text: "}},
+		{"a third advisor absent", func(f *fixture) {
+			f.w.absent(f.load("t1"), "advisor-3.r1", "review_timeout")
+			f.w.files()
+		}, []string{"tally: PASS 2, FAIL 0, BLOCKED 0, ABSENT 1 of N=3", "advisor-3.r1: ABSENT review_timeout"}},
+		{"a crash between the last verdict and its tally", func(f *fixture) {
+			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "files", "req3.md"), []byte("reasons of advisor-3.r1"), 0o600)
+			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "verdict"), []byte("FAIL req3\n"), 0o600)
+			f.w.recover()
+		}, []string{"tally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3", "advisor-3.r1: FAIL\n[t1/advisor-3.r1's text", "reasons of advisor-3.r1\n[whole text: "}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "poll")
+			base := git(t, f.primary, "rev-parse", "main")
+			f.vote("t1", "advisor-1.r1", "PASS")
+			f.vote("t1", "advisor-2.r1", "PASS")
+			f.w.files()
+			if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 || slices.Contains(f.host.killed, "t1/advisor-3.r1") {
+				t.Fatalf("2 PASS of 3: round %q, lead inbox %v, killed %v", r, f.inbox("t1", "lead"), f.host.killed)
+			}
+			tc.third(f)
+			if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" {
+				t.Fatalf("round %q", r)
+			}
+			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
+			want := append(tc.want, ": PASS.\ntally: ", " of N=3; PASS needs 2 of 3, FAIL needs 2")
+			for _, seat := range []string{"advisor-1.r1", "advisor-2.r1"} {
+				want = append(want, seat+": PASS\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
+			}
+			for _, s := range want {
+				if !strings.Contains(n, s) {
+					t.Fatalf("council notice lacks %q: %q", s, n)
+				}
+			}
+			if !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "decide") }) {
+				t.Fatalf("council notice %q, lead inbox %v", n, f.inbox("t1", "lead"))
+			}
+		})
+	}
+}
+
+// TestCouncilNoticeCap: a council notice whose advisors' previews and Remember sections pass the
+// message cap is cut to it, keeping the stop line.
+func TestCouncilNoticeCap(t *testing.T) {
 	f := newFixture(t)
-	f.start("t1", "poll")
-	base := git(t, f.primary, "rev-parse", "main")
-	f.vote("t1", "advisor-1.r1", "PASS")
-	f.vote("t1", "advisor-2.r1", "PASS")
-	f.w.files()
-	if r := f.read("t1", "round"); r != "1 "+base+" open\n" || len(f.inbox("t1", "lead")) != 0 || slices.Contains(f.host.killed, "t1/advisor-3.r1") {
-		t.Fatalf("2 PASS of 3: round %q, lead inbox %v, killed %v", r, f.inbox("t1", "lead"), f.host.killed)
-	}
-	f.vote("t1", "advisor-3.r1", "FAIL")
-	f.w.files()
-	if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" {
-		t.Fatalf("round %q", r)
-	}
-	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
-	want := []string{": PASS.\ntally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3; PASS needs 2 of 3, FAIL needs 2"}
-	for seat, v := range map[string]string{"advisor-1.r1": "PASS", "advisor-2.r1": "PASS", "advisor-3.r1": "FAIL"} {
-		want = append(want, seat+": "+v+"\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
-	}
-	for _, s := range want {
-		if !strings.Contains(n, s) {
-			t.Fatalf("council notice lacks %q: %q", s, n)
+	os.WriteFile(f.e.Home.Path("layouts", "crowd.yaml"), []byte(strings.Replace(poll, "count: 3", "count: 64", 1)), 0o600)
+	tk := f.start("t1", "crowd")
+	body := []byte(strings.Repeat("r", 3<<10) + "\n## Remember\n" + strings.Repeat("m", 3<<10))
+	for _, s := range tk.Readers(1) {
+		if err := task.Done(f.seatEnv("t1", s), "PASS", body); err != nil {
+			t.Fatal(err)
 		}
 	}
-	if !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") || slices.ContainsFunc(f.inbox("t1", "lead"), func(s string) bool { return strings.HasPrefix(s, "decide") }) {
-		t.Fatalf("council notice %q, lead inbox %v", n, f.inbox("t1", "lead"))
+	f.w.files()
+	data, err := os.ReadFile(f.path("t1", "seats", "lead", "inbox", "council_t1_1"))
+	_, n, _ := strings.Cut(string(data), "\n\n")
+	if err != nil || len(strings.TrimSuffix(n, "\n")) > task.MaxBody || !strings.Contains(n, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") {
+		t.Fatalf("council notice of %d bytes: %v; ends %q", len(n), err, n[max(0, len(n)-300):])
 	}
 }
 

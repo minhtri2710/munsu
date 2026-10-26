@@ -977,6 +977,11 @@ func TestDone(t *testing.T) {
 			"your verdict PASS waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
 		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", "PASS req1\n"),
 			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+		{"reader's verdict while a hand-written done without one waits", "reviewer-1.r1", "FAIL", 10, func(t *testing.T, f *fixture, _ string) {
+			if err := store.WriteYAML(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "rw", "done"), Handin{Body: "one"}); err != nil {
+				t.Fatal(err)
+			}
+		}, "your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
 		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", "ABSENT superseded by round 2\n"),
 			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead"},
 	} {

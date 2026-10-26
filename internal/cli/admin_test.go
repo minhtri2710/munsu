@@ -36,6 +36,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80},
 		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120},
 		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80},
+		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80},
 		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80},
 		{"admin-layout-list-120.tty.golden", []string{"layout", "list"}, 0, false, 120},
 		{"admin-harness-list-80.tty.golden", []string{"harness", "list"}, 0, false, 80},
