@@ -512,12 +512,14 @@ func DeadReaderSteps(e Env, ts []*Task) []string {
 	return steps
 }
 
-// openReaders are the seats among seats that read a round that is still open.
+// openReaders are the seats among seats that still owe a verdict, a reader of the open round or
+// the chair, and have not voted: a rw/done not yet consumed is a vote the watcher records before
+// it looks at panes.
 func (t *Task) openReaders(seats []string) []string {
 	return slices.DeleteFunc(slices.Clone(seats), func(s string) bool {
-		name, r, err := t.role(s)
 		_, open := t.readerRound(s)
-		return err != nil || r.Access != "read" || name == layout.Chair || !open
+		_, voting := os.Lstat(t.seatDir(s, "rw", "done"))
+		return !(open || s == t.Layout.ChairSeat()) || voting == nil
 	})
 }
 

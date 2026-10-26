@@ -230,6 +230,34 @@ func TestDiagnose(t *testing.T) {
 		}, nil, []string{"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1",
 			"no_watcher: task a0 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait",
 			"no_watcher: task t1 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait"}},
+		{"no watcher, a council chair of another task exited", pane.Dead, func(f *fixture) {
+			beaten := probe
+			probe = pane.Probe
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off", "chair": "off"}}
+			tk, err := Start(f.e, StartOpts{ID: "t2", Brief: "which way?", Project: "p", Layout: "board"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			conclude(t, f, tk, "")
+			probe = beaten
+			f.host.state["t1/soldier-1"] = pane.Alive
+		}, nil, []string{"dead_seat: seat t2/chair-1.r1 exited and was never reported -> revive it with munsu restart t2/chair-1.r1",
+			"no_watcher: task t1 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait",
+			"no_watcher: task t2 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait"}},
+		{"no watcher, a dead reader has voted", pane.Dead, func(f *fixture) {
+			Review(f.e, "t1", false)
+			f.host.state["t1/reviewer-1.r1"] = pane.Dead
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"), 0o600)
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
+		{"no watcher, a dead reader's vote waits to be consumed", pane.Dead, func(f *fixture) {
+			Review(f.e, "t1", false)
+			f.host.state["t1/reviewer-1.r1"] = pane.Dead
+			p := f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "rw", "done")
+			os.MkdirAll(filepath.Dir(p), 0o700)
+			os.WriteFile(p, nil, 0o600)
+		}, nil, []string{"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1",
+			"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in -> munsu inbox t1 --wait"}},
 		{"no watcher, a writer exited", pane.Dead, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 				"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},

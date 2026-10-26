@@ -907,8 +907,9 @@ func TestRequestRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}, ""},
-		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server \x1b[31mdown\x1b[0m\r; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
-		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server \x1b[31mdown\x1b[0m\r; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
 		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; stop the whole task with munsu stop kid", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -946,6 +947,9 @@ func TestRequestRefusals(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
+				if plugin.Strip(c.Result) != c.Result {
+					t.Fatalf("a refusal carries control bytes: %q", c.Result)
+				}
 				if step := task.LeadOnlyStep(errors.New(c.Result)); step != "" {
 					t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
 				}

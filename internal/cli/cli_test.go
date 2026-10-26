@@ -842,6 +842,21 @@ func (r *rig) deadReader(t *testing.T) {
 	r.host.alive["fix.login/reviewer-1.r1"] = pane.Dead
 }
 
+// deadChair stops the watcher and adds fix.board, a synthesis council whose advisors are tallied
+// and whose chair reads dead before it wrote its synthesis.
+func (r *rig) deadChair(t *testing.T) {
+	t.Helper()
+	os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+	d := filepath.Join(r.home, ".munsu", "tasks", "fix.board")
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "fix.board", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+	write(t, filepath.Join(d, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: claude, count: 2, access: read, prompt: reviewer.md}\ncouncil: {mode: synthesis}\n"))
+	sha := strings.Repeat("a", 40)
+	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
+	write(t, filepath.Join(d, "seats", "chair-1.r1", "seat.yaml"), task.Seat{Role: "chair", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
+	write(t, filepath.Join(d, "seats", "chair-1.r1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
+	r.host.alive["fix.board/chair-1.r1"] = pane.Dead
+}
+
 func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
 	const note = "no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead readers first: " +
 		"revive it with munsu restart fix.login/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: " +
@@ -858,6 +873,16 @@ func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
 		{name: "lead send", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1},
 		{name: "seat send", seat: true, args: []string{"send", "lead", "hi"}},
 		{name: "lead send, no watcher, a reader of an open round exited", setup: func(t *testing.T, r *rig) { r.deadReader(t) }, args: []string{"send", "fix.login/soldier-1", "hi"}, note: note},
+		{name: "lead send, no watcher, a council chair exited", setup: func(t *testing.T, r *rig) { r.deadChair(t) }, args: []string{"send", "fix.login/soldier-1", "hi"},
+			note: "restart the dead readers first: revive it with munsu restart fix.board/chair-1.r1. The watcher starts"},
+		{name: "lead send, no watcher, a dead reader has voted", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			r.deadReader(t)
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
+		}},
+		{name: "lead send, no watcher, a dead reader's vote waits to be consumed", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			r.deadReader(t)
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "reviewer-1.r1", "rw", "done"), []byte{})
+		}},
 		{name: "lead send, no watcher, the reader's exit is reported", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
 			r.deadReader(t)
 			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_reviewer-1.r1_0"), []byte{})

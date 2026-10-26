@@ -809,7 +809,7 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 // answer writes the result into the consumed request and sends it to the requester.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p := w.seatPath(t, s, "req", name)
-	c := consumed{Result: strings.TrimSpace(result + " " + why)}
+	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}

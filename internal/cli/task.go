@@ -105,10 +105,10 @@ func (a *app) startCmd() *cobra.Command {
 				t, err = task.Start(a.e, o)
 				return err
 			})
-			var declined bool
+			var dead []string
 			if t != nil && !o.DryRun {
 				var werr error
-				declined, werr = a.ensureLead()
+				dead, werr = a.ensureLead()
 				err = cmp.Or(err, werr)
 			}
 			if err != nil {
@@ -129,6 +129,11 @@ func (a *app) startCmd() *cobra.Command {
 			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
+			}
+			declined := len(dead) > 0
+			if declined {
+				next = "restart the dead readers first: " + strings.Join(dead, "; ")
+				nextLine = func(w io.Writer) { fmt.Fprintln(w, ui.Dim(next)) }
 			}
 			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
 				switch {
@@ -187,6 +192,9 @@ func (a *app) startCmd() *cobra.Command {
 				}
 			})
 			if timedOut {
+				if declined {
+					return exitError{fmt.Errorf("no message yet; %s", next), exitTimeout}
+				}
 				return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox %s --wait to keep waiting", dur(timeout), t.ID), exitTimeout}
 			}
 			return err
@@ -253,17 +261,17 @@ func (a *app) startWatcher() error {
 // ensureLead is startWatcher after a lead command succeeded, except that while no watcher runs
 // and a reader of an open round reads dead it starts none and says what to restart first: a
 // starting watcher marks that reader absent for good (§5 Recovery). It asks the host only when no watcher runs.
-// declined reports that it started none for that reason.
-func (a *app) ensureLead() (declined bool, err error) {
+// steps are the restart steps of the dead readers when it started none for that reason.
+func (a *app) ensureLead() (steps []string, err error) {
 	if a.e.Seat == "" && task.Watcher(a.e.Home) == pane.Dead {
 		ts, _ := task.List(a.e)
 		if steps := task.DeadReaderSteps(a.e, ts); len(steps) > 0 {
 			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead readers first: " +
 				strings.Join(steps, "; ") + ". The watcher starts with the last restart, or with munsu inbox --wait")
-			return true, nil
+			return steps, nil
 		}
 	}
-	return false, a.startWatcher()
+	return nil, a.startWatcher()
 }
 
 // request writes a seat request for the watcher to validate and act on (§4 Seat requests).

@@ -123,9 +123,9 @@ func TestStartWait(t *testing.T) {
 		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_2"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
 		{name: "a council start checks once when no watcher can start", id: "sc1", empty: true, exited: true, code: exitTimeout, next: true,
-			err: "no message arrived within 0s; run munsu inbox sc1 --wait"},
+			err: "no message yet; restart the dead readers first: revive it with munsu restart fix.login/reviewer-1.r1"},
 		{name: "an explicit wait checks once when no watcher can start", id: "so1", args: []string{"--wait"}, empty: true, exited: true, code: exitTimeout, next: true,
-			err: "no message arrived within 0s; run munsu inbox so1 --wait"},
+			err: "no message yet; restart the dead readers first: revive it with munsu restart fix.login/reviewer-1.r1"},
 		{name: "a message that waits is printed when no watcher can start", id: "so1", args: []string{"--wait"}, exited: true, msgs: 1, next: true, ackName: "m1"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
@@ -181,6 +181,9 @@ func TestStartWait(t *testing.T) {
 			}
 			if tc.id != "pc1" && r.ensured != map[bool]int{true: 0, false: 1}[tc.exited] {
 				t.Fatalf("start ensured the watcher %d times (no watcher can start: %v)", r.ensured, tc.exited)
+			}
+			if tc.exited && (!strings.HasPrefix(res.Next, "restart the dead readers first: revive it with munsu restart fix.login/reviewer-1.r1") || strings.Contains(res.Next, "munsu inbox") || strings.Contains(r.err.String(), "within")) {
+				t.Fatalf("next %q, stderr %q", res.Next, r.err.String())
 			}
 			if tc.exited && !strings.Contains(r.err.String(), "no watcher started") {
 				t.Fatalf("no warning: %q", r.err.String())
