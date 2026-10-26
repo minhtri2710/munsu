@@ -11,18 +11,12 @@ It provides the `treehouse` worktree provider through the `worktree` hook.
   <munsu-owned dir>`, `--worktree-path <dest>`, which lies under the task's trees dir (core §8
   Containment), and `--include-file <empty file>`, so repo config cannot place or seed slots,
   then `git <git_argv> switch -c <branch> <sha>`.
-- **Clean slots only:** a slot holding any untracked or ignored file is returned and refused.
+- **Clean slots only:** a slot holding any untracked or ignored file is returned and refused (R-75).
 - **Release:** `treehouse return`.
 - **Writers only:** the core gives readers only core providers.
-- **No fallback:** a missing `treehouse` fails closed.
+- **No fallback:** a missing `treehouse` fails closed (R-76).
 - **`doctor`:** checks `treehouse --version` and `status --json`.
 
 A slot an unfenced holder tampered with is not checked; the home-taint rule (core §2) covers it.
 `harness verify` checks that a returned slot comes back clean.
 *Borrowed from firstmate `docs/configuration.md`.*
-
-Spec approval:
-- `Words: Human, typed, <date>: "<verbatim approval>"`: the Human's approval of this plugin
-  spec, the words for exactly these refusals, each marked "words: pending Human approval of
-  this spec":
-  - none so far

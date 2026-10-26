@@ -567,7 +567,7 @@ Review on a hand-in always uses the majority rule.
 captain, sergeant or soldier.
 - **Standing tasks.** `standing: true` means no hand-in and no rounds, running until `stop`.
   An `access: none` seat runs in its own `work/` dir, needs an `isolate` harness, refuses
-  `done`, and is exempt from `silent`.
+  `done` (R-71), and is exempt from `silent`.
 - **Starting a child.** In a `can_start` seat,
   `munsu start <id> --layout L -m T [--project P]` sends `kind: start`. The watcher checks (R-33):
   - the id;
@@ -1267,7 +1267,7 @@ through a shell.
 - Hooks run outside the task flock. munsu records the result under the flock after the
   task-exists re-check, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
-  fail-closed hook refuses that one call (a `seat_probe` timeout refuses that spawn only),
+  fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
 - Malformed output, or output that violates the contract (for example forbidden env keys), is
   an integrity failure, which quarantines the plugin.
@@ -1324,7 +1324,7 @@ that. A `spawn_wrap` result whose `level` differs from the resolved level blocks
 The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with canonical
 (symlink-resolved) paths:
 - write roots: `rw/`, `cfg/`, TMPDIR, each cache dir, and the tree or `work/`;
-- the deny-read set: other seats' `cfg/`, `inbox/`, `work/` and `files/` (`files/`: R-57), the lead's `inbox/`, and `~/.munsu/secrets/`;
+- the deny-read set: other seats' `cfg/`, `inbox/`, `work/` and `files/`, the lead's `inbox/`, and `~/.munsu/secrets/` (`cfg/` and the lead's `inbox/`: R-83; `inbox/` and `work/`: R-82; `files/`: R-57; secrets: R-73);
 - each tree's git dir and common dir, and the seat's branch ref;
 - the ancestors of the tree, the primary, the common dir and the home;
 - the socket dirs: the seat TMPDIR, the tmux dirs, and the dir of the spawner's
@@ -1333,7 +1333,7 @@ The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with can
 - the composed env;
 - the resolved level.
 
-An isolation plugin must deny writes to the home outside the write roots, deny reads of the
+An isolation plugin must deny writes to the home outside the write roots (R-84), deny reads of the
 deny-read set, and try to create `watch.probe` in `seat_probe`.
 
 **Events.** Each call carries the event id `<task uuid>/<hook>/<key>`. The key is:
@@ -1455,7 +1455,7 @@ bad value leaves `ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch` w
 `Env.Config` and `Env.Plugins` nil: never an empty, default or cached config. Every other command
 refuses before it writes, as `open` does; in a seat the refusal is "config.yaml does not load, so
 munsu takes no request now; tell the lead with munsu send lead", and a seat's `start`, `spawn`,
-`review`, `restart` or `stop` request is not written. `TestConfigOptionalSet` pins the set, so a
+`review`, `restart` or `stop` request is not written (R-72). `TestConfigOptionalSet` pins the set, so a
 new command is closed by default; `dashboard` refuses, and `check`, `skill`, `help` and `config
 edit --editor` need no config.
 - `send`, `status`, `done` and `inbox` warn once on stderr, the error passed through the control-byte
@@ -1635,8 +1635,8 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-id | refusal | § | decided by | test table | W-id |
 |---|---|---|---|---|---|
 | R-1 | a seat that would run unfenced without its explicit opt-in | §2 Threat model | Human | TestStartRefusals, TestReaderOptIn | W-9 |
-| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-brief.md | TestReaderOptIn | W-6 |
-| R-3 | a seat file that is not a regular file, and a task dir that is not a directory | §2 Threat model | council archive/council-fifo-brief.md | TestInboxRefusesNonRegular, TestLockTasksRefusesNonDirectory | W-6 |
+| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-{g,h,i}.md 3/3 | TestReaderOptIn | W-6 |
+| R-3 | a seat file that is not a regular file, and a task dir that is not a directory | §2 Threat model | council archive/council-fifo-{a,b,c}.md 3/3 | TestInboxRefusesNonRegular, TestLockTasksRefusesNonDirectory | W-6 |
 | R-4 | a `fence` or `fence_roles` value that is not `off` or a level of the active isolation plugin | §2 Threat model | Human | TestCheckConfigFence | W-74 |
 | R-5 | a seat address that names no seat, and a bare name that is ambiguous or names a task | §3 Core loop | Human | TestResolve, TestRefusals | W-1 |
 | R-6 | `start` of a bad id, an existing task or branch, a missing host or provider, or a `start` hook's refusal | §3 Start | Human | TestStartRefusals, TestCheckID | W-1 |
@@ -1645,25 +1645,25 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-9 | `start` or a dynamic `spawn` on a host over `max_load` | §3 Start | Human | TestStartRefusals, TestSpawnRefusals | W-58 |
 | R-10 | a `max_load` below 0, NaN or infinite | §3 Start | Human | TestConfig, TestConfigRefusals | W-84 |
 | R-11 | a lead harness with no agent, TTY or `--harness`; a `--harness` or `roles` harness that is no adapter; nothing to pick | §3 Start | Human | TestStartRefusals, TestCheckConfigRoles | W-78, W-79, W-80, W-81 |
-| R-12 | a given `-m` or `--brief` that is empty after trimming, for an id with no task | §3 Start | council studies/council-trial5-2026-10-25.md | TestStartBrief, TestStartEmptyBrief, TestRequestRefusals | W-98 |
+| R-12 | a given `-m` or `--brief` that is empty after trimming, for an id with no task | §3 Start | council studies/council-trial5-2026-10-25.md 3/3 | TestStartBrief, TestStartEmptyBrief, TestRequestRefusals | W-98 |
 | R-13 | a direct task's start on a detached HEAD, a dirty primary, or beside another live direct task | §3 Start | Human | TestStartRefusals, TestRequestRefusals | W-61 |
 | R-14 | a `prompts` file that cannot be read | §3 Start | Human | TestStartRefusals | W-58 |
 | R-15 | `start --wait` in a seat or with `--dry-run`, and `--timeout` when `start` will not wait | §3 Start | Human | TestStartWaitRefusals | W-95 |
 | R-16 | `--wait` or `--timeout` on a task with a parent | §3 Start | Human | TestStartWaitRefusals | W-96 |
 | R-17 | `status` outside a seat, a bad percent, or a text over 200 bytes or with a line break | §3 Status | Human | TestRefusals | W-54 |
 | R-18 | a hand-in or verdict body over 256 KiB | §3 Hand-in | Human | TestHandinRefusals, internal/task.TestDone | W-1 |
-| R-19 | a hand-in seat's `done` or hand-in at the task's base sha | §3 Hand-in | council studies/council-trial5-2026-10-25.md | TestHandinRefusals, internal/task.TestDone | W-98 |
+| R-19 | a hand-in seat's `done` or hand-in at the task's base sha | §3 Hand-in | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestHandinRefusals, internal/task.TestDone | W-98 |
 | R-20 | a direct hand-in whose first-parent line holds another committer's commit | §3 Hand-in | Human | TestHandinRefusals | W-66 |
 | R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
-| R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md | internal/task.TestDone | W-98 |
+| R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
 | R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
 | R-24 | `stop --seat` of a seat that is not dynamic | §3 Stop | Human | TestStopRefusals | W-26 |
 | R-25 | `gc --older` that is negative or not hours | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
 | R-27 | a layout that breaks the hand-in, reader, graph, seat, harness or standing rules | §4 Validation | Human | TestValidateRefusals | W-1 |
-| R-28 | a malformed role: access, count, harness, edges, `project_config` or limits | §4 Validation | council archive/council-layoutval-brief.md | TestValidateRefusals | W-6 |
+| R-28 | a malformed role: access, count, harness, edges, `project_config` or limits | §4 Validation | council archive/council-layoutval-{a,b,c}.md 3/3 and 2/3 | TestValidateRefusals | W-6 |
 | R-29 | a role `model` or `effort` that is no token, or that its harness has no key for | §4 Validation | Human | TestValidateRefusals, TestStartRefusals, TestCheckConfigRoles | W-58 |
-| R-30 | a council layout with no read role | §4 Validation | council studies/council-n0-2026-10-26.md | TestValidateRefusals | W-98 |
+| R-30 | a council layout with no read role | §4 Validation | council studies/council-n0-2026-10-26.md 3/3 | TestValidateRefusals | W-98 |
 | R-31 | a seat request that fails validation or its grant | §4 Seat requests | Human | TestRequestRefusals | W-1 |
 | R-32 | `spawn` of a reader, the hand-in role or a missing role, or past `max_seats` or `max_depth` | §4 Dynamic spawning | Human | TestSpawnRefusals | W-1 |
 | R-33 | a child start that fails the `children` checks or `max_tasks` | §4 Standing tasks and child tasks | Human | TestChildRefusals | W-1 |
@@ -1671,18 +1671,18 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-35 | a resume over an unknown seat or a tree that fails its checks | §5 Recovery | Human | TestResumeRefusals | W-1 |
 | R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
 | R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
-| R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md | TestSendText, TestSendStdin | W-98 |
-| R-39 | a message to a seat other than `lead` that its task has not spawned | §6 Messages | council studies/council-send-review-2026-10-25.md | TestSendRoutes, TestEndedReaderRefusal | W-98 |
+| R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
+| R-39 | a message to a seat other than `lead` that its task has not spawned | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3 | TestSendRoutes, TestEndedReaderRefusal | W-98 |
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
-| R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md | TestWatchInSeat | W-98 |
+| R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
 | R-43 | a harness below `min_version`, or with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-1 |
 | R-44 | a role whose args fingerprint has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82 |
 | R-45 | `harness verify` on a held lock, a `verify` link, or an earlier run it cannot read, reach or tear down | §7 Verification | Human | TestVerifyRefusals | W-56 |
 | R-46 | a task whose `task.yaml` holds another id | §7 Verification | Human | TestLoadTaskID, TestSeatInboxTaskID | W-56, W-84 |
 | R-47 | `harness verify` of a harness no role of the layout runs | §7 Verification | Human | TestVerify, TestRefusals | W-46 |
 | R-48 | an omp resume with no session file in its session dir | §7 Harness adapter files | Human | TestResumeRefusal, TestResumeRefusals, TestRestartRefusals | W-24 |
-| R-49 | a pane host call from a seat, `attach` and `harness verify` included | §8 Pane hosts and worktree providers | council studies/council-backlog-2026-10-25.md | TestSeatPaneRefusals | W-98 |
+| R-49 | a pane host call from a seat, `attach` and `harness verify` included | §8 Pane hosts and worktree providers | council studies/council-backlog-2026-10-25.md 3/3 | TestSeatPaneRefusals | W-98 |
 | R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusesMissingHost, TestRefusals | W-1 |
 | R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
@@ -1703,7 +1703,25 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-67 | `notify` channels it cannot use safely, and token files others can read | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-58 |
 | R-68 | a `notify` token file that is a link or not a regular file | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals, TestTokenRefusalUnwraps | W-84 |
 | R-69 | a `notify` token file over 4096 bytes | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-87 |
-| R-70 | a `fence-darwin` `seat_probe` whose `git credential fill` returns anything | docs/plugins/fence-darwin.md | Human | none | W-86 |
+| R-70 | a `fence-darwin` `seat_probe` whose `git credential fill` returns anything | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-86 |
+| R-71 | `done` from an `access: none` seat | §4 Standing tasks and child tasks | Human | internal/task.TestDone | W-1 |
+| R-72 | every command outside the no-config set, and a seat's request, while `config.yaml` does not load | §10 A config.yaml that does not load | council studies/council-trial6-2026-10-25.md 3/3 | TestBrokenConfig, TestConfigOptionalSet | W-97 |
+| R-73 | a fenced seat's read of `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-74 | a fenced seat whose env holds `GH_TOKEN` or `GITHUB_TOKEN` (`seat_probe`) | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-1 |
+| R-75 | a `treehouse` slot holding any untracked or ignored file | docs/plugins/treehouse.md | pending | none | pending |
+| R-76 | a `treehouse` acquire when the `treehouse` binary is missing | docs/plugins/treehouse.md | pending | none | pending |
+| R-77 | a fenced seat's unlink of pack files or loose objects, and any write to `objects/info/` | docs/plugins/fence-darwin.md Invariants | council archive/council3-{g,h,i}.md 3/3 | none | W-6 |
+| R-78 | a fenced seat's socket unlink outside its TMPDIR, and its writes to the tmux dirs | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-79 | a fenced seat's signal to a process outside its sandbox | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-80 | at `strict`, `lsopen`, `appleevent-send` and the LaunchServices mach-lookup prefixes | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
+| R-81 | a fenced seat's read of `~/.config/gh` or the Human's `$GH_CONFIG_DIR` | docs/plugins/fence-darwin.md Invariants | council archive/council2-{d,e,f}.md 2/3 | none | W-6 |
+| R-82 | a fenced seat's read of other seats' `inbox/` or `work/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-104 |
+| R-83 | a fenced seat's read of other seats' `cfg/` or the lead's `inbox/` | §9 Isolation contract | Human | none | W-1 |
+| R-84 | a fenced seat's write outside its write roots, `~/.munsu` and its plugins included | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-85 | a fenced seat's write to a git dir's `config`, `hooks/`, `info/`, `packed-refs`, another branch's ref or worktree admin files; an unlink or rename of a tree or its ancestors; a reflog write other than an append | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-86 | a fenced seat's read of the credential files in invariant 3 other than gh's and `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
+| R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules | W-1 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1715,7 +1733,7 @@ they approve.
 | W-3 | Human, typed, 2026-10-19 | "Spec chỉ lõi + giao thức plugin (Recommended)" | §1 Goal and non-goals |
 | W-4 | Human, typed, 2026-10-19 | "này chỉ là cli điều khiển các harness backend còn các cli external ngoài thì chỉ là phần plugin thui mà" | §1 Goal and non-goals |
 | W-5 | Human, typed, 2026-10-19 | "Chương trình ngoài + hook (Recommended)" | §9 Plugin protocol |
-| W-6 | Human, typed, 2026-10-19 | "hỏi concil xem" | none |
+| W-6 | Human, typed, 2026-10-19 | "hỏi concil xem" | docs/plugins/fence-darwin.md What holds only with `fence-darwin` |
 | W-7 | Human, typed, 2026-10-19 | "phần này thêm concil xem" | §4 Built-ins |
 | W-8 | Human, typed, 2026-10-19 | "Chấp nhận nguyên trạng" | §2 Threat model |
 | W-9 | Human, typed, 2026-10-19 | "Mặc định strict, muốn off phải ghi rõ (Recommended)" | §9 Levels |
@@ -1810,14 +1828,16 @@ they approve.
 | W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
-
-Plugin-owned records live in `plugins/fence-darwin.md`.
+| W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |
+| W-102 | Human, typed, 2026-10-19 | "Token gh chỉ-đọc cho seat (Recommended), Ba mức fence theo project" | docs/plugins/fence-darwin.md Levels |
+| W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
+| W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 
 ## 13. Open questions
 
 None. Rulings kept:
 - **Disabling the isolation plugin** by the Human counts as the writers' opt-in ("Tắt plugin
   = fence: off"), and readers still need the per-role opt-in.
-- **Rev 7.1 refusals** ship under the spec-approval words (§12).
+- **Rev 7.1 refusals** ship under the spec-approval words (W-1).
 - **Built-in plugins** run as `munsu plugin-run <name>` and carry no pin.
 - **`clone`** stays in the core, and **the `start` and `tick` hooks** stay.
