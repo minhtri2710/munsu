@@ -1,14 +1,14 @@
  munsu  plugin list   5 plugins                                                 
 
-╭───────────────────────────────────────────────╮
-│ PLUGIN  SOURCE    SCOPE         STATE         │
-├───────────────────────────────────────────────┤
-│ p1      user      all projects  ✕ quarantined │
-│ p2      user      project app   · disabled    │
-│ p3      user      -             ✕ broken      │
-│ p4      user      -             · installed   │
-│ notify  built-in  -             · installed   │
-╰───────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────╮
+│ PLUGIN  SOURCE    SCOPE         STATE          COMMANDS  │
+├──────────────────────────────────────────────────────────┤
+│ p1      user      all projects  ✕ quarantined  -         │
+│ p2      user      project app   · disabled     -         │
+│ p3      user      -             ✕ broken       -         │
+│ p4      user      -             · installed    land sync │
+│ notify  built-in  -             · installed    -         │
+╰──────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! p1: no pin                                                                 │
 │ ! p3: plugin p3: exec ~/.munsu/plugins/p3/run does not exist                 │

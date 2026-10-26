@@ -5,12 +5,13 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/spf13/cobra"
 )
 
-// TestCoreCommands: the names a plugin command may not take are exactly the root's commands
-// (§9 Trust, R-58).
+// TestCoreCommands: the names a plugin command may not take are exactly the root's commands,
+// with the two completion commands cobra adds at Execute (§9 Trust, R-58).
 func TestCoreCommands(t *testing.T) {
-	var names []string
+	names := []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd}
 	for _, c := range (&app{}).root().Commands() {
 		names = append(names, c.Name())
 	}

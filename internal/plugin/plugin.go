@@ -45,7 +45,7 @@ var self = os.Executable
 // CoreCommands are munsu's top-level commands, cobra's help and completion included.
 var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "status", "review", "restart",
 	"stop", "ls", "dashboard", "attach", "watch", "layout", "harness", "plugin", "doctor", "check", "gc",
-	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion"}
+	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion", "__complete", "__completeNoDesc"}
 
 // failClosed hooks refuse the call on a failure; done retries, the rest fail open.
 var failClosed = []string{"start", "spawn_wrap", "seat_probe", "worktree"}
@@ -260,8 +260,8 @@ func (p *Host) Unfixed(name string) string {
 
 // quarantine records cause in config.yaml, but only while the pin there is still judged, the
 // one check read, so a view older than the file never quarantines a plugin the Human has since
-// re-enabled. It reports whether the pin was still judged.
-func (p *Host) quarantine(name, cause string, judged store.Pin) bool {
+// re-enabled. It returns errPinChanged when the pin was not still judged, or the write's error.
+func (p *Host) quarantine(name, cause string, judged store.Pin) error {
 	set := func(c *store.Config) {
 		if c.Plugins.Pins == nil {
 			c.Plugins.Pins = map[string]store.Pin{}
@@ -273,20 +273,19 @@ func (p *Host) quarantine(name, cause string, judged store.Pin) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if judged.Quarantine != "" {
-		return true
+		return nil
 	}
-	_, err := store.UpdateConfig(p.h, func(c *store.Config) error {
+	if _, err := store.UpdateConfig(p.h, func(c *store.Config) error {
 		if c.Plugins.Pins[name] != judged {
 			return errPinChanged
 		}
 		set(c)
 		return nil
-	})
-	if errors.Is(err, errPinChanged) {
-		return false
+	}); err != nil {
+		return err
 	}
 	set(p.c)
-	return true
+	return nil
 }
 
 // Enable checks the manifest and the enable refusals of §9, then records the plugin and a
@@ -319,7 +318,7 @@ func (p *Host) Enable(name, project string) error {
 		if s == "" {
 			scope, where = "", "all projects"
 		}
-		if slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
+		if s != project && slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
 			continue
 		}
 		for _, o := range p.Active(s) {
@@ -403,13 +402,16 @@ func del(l []string, s string) []string {
 
 // Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
 // else installed, or broken with its Cause, for a built-in or a dir under plugins/ that it does
-// not. Source is built-in or user.
+// not. Source is built-in or user. Commands are its manifest's: a built-in's always, a user
+// plugin's that config.yaml names only while the manifest matches its pin, an installed one's
+// whatever its manifest declares.
 type Status struct {
-	Name    string `json:"name"`
-	Source  string `json:"source"`
-	Project string `json:"project"`
-	State   string `json:"state"`
-	Cause   string `json:"cause,omitempty"`
+	Name     string   `json:"name"`
+	Source   string   `json:"source"`
+	Project  string   `json:"project"`
+	State    string   `json:"state"`
+	Cause    string   `json:"cause,omitempty"`
+	Commands []string `json:"commands,omitempty"`
 }
 
 func (p *Host) List() []Status {
@@ -417,8 +419,12 @@ func (p *Host) List() []Status {
 	list := func(project string, names []string, state string) {
 		for _, n := range names {
 			s := Status{Name: n, Source: source(n), Project: project, State: state}
-			if _, cause, _ := p.check(n); state == "enabled" && cause != "" {
+			m, cause, _ := p.check(n)
+			if state == "enabled" && cause != "" {
 				s.State, s.Cause = "quarantined", cause
+			}
+			if m != nil {
+				s.Commands = m.Commands
 			}
 			out = append(out, s)
 		}
@@ -437,14 +443,18 @@ func (p *Host) List() []Status {
 			continue
 		}
 		s := Status{Name: n, Source: "user", State: "installed"}
-		if _, err := p.load(n); err != nil {
+		m, err := p.load(n)
+		if err != nil {
 			s.State, s.Cause = "broken", err.Error()
+		} else {
+			s.Commands = m.Commands
 		}
 		out = append(out, s)
 	}
 	for _, n := range slices.Sorted(maps.Keys(builtins)) {
 		if !listed(n) {
-			out = append(out, Status{Name: n, Source: "built-in", State: "installed"})
+			m, _ := p.load(n)
+			out = append(out, Status{Name: n, Source: "built-in", State: "installed", Commands: m.Commands})
 		}
 	}
 	return out
@@ -541,14 +551,20 @@ func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 	return b.main(args, in, out)
 }
 
+// Command runs c.Hook on the first active plugin that declares it. A plugin whose manifest
+// munsu does not trust may declare it too, so a miss names each such plugin and its cause.
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
+	miss := []string{fmt.Sprintf("no enabled plugin has the command %q", c.Hook)}
 	for _, name := range p.Active(c.Project) {
-		if m, cause, pin := p.check(name); m != nil && slices.Contains(m.Commands, c.Hook) {
+		m, cause, pin := p.check(name)
+		if m == nil {
+			miss = append(miss, "plugin "+name+" was skipped: "+cause)
+		} else if slices.Contains(m.Commands, c.Hook) {
 			r := p.invoke(ctx, name, m, cause, pin, c, true)
 			return r, r.Failed
 		}
 	}
-	return Result{}, fmt.Errorf("no enabled plugin has the command %q", c.Hook)
+	return Result{}, errors.New(strings.Join(miss, "; "))
 }
 
 func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin store.Pin, c Call, command bool) Result {
@@ -558,10 +574,15 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 		r.Output, cause, err = p.exec(ctx, name, m, c, command)
 	}
 	if cause != "" {
-		if p.quarantine(name, cause, pin) {
+		switch qerr := p.quarantine(name, cause, pin); {
+		case qerr == nil:
 			err = fmt.Errorf("plugin %s is quarantined: %s", name, cause)
-		} else {
+		case errors.Is(qerr, errPinChanged) && command:
+			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call", name)
+		case errors.Is(qerr, errPinChanged):
 			cause, err = "", fmt.Errorf("plugin %s changed in config.yaml during the call; munsu asks again", name)
+		default:
+			err = fmt.Errorf("plugin %s failed: %s; its quarantine was not recorded: %w", name, cause, qerr)
 		}
 	}
 	if err == nil {
@@ -578,8 +599,8 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	return r
 }
 
-// exec runs the plugin once. A timeout or non-zero exit is an error; a contract violation
-// is returned as a quarantine cause.
+// exec runs the plugin once. An interrupt (ctx cancelled), a timeout or a non-zero exit is an
+// error; a contract violation is returned as a quarantine cause.
 func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
@@ -592,15 +613,18 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	if err != nil {
 		return Output{}, "", err
 	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
+	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, m.exec, append(slices.Clone(m.argv), args...)...)
+	cmd := exec.CommandContext(run, m.exec, append(slices.Clone(m.argv), args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return Output{}, "", fmt.Errorf("plugin %s %s was interrupted: %w", name, c.Hook, err)
+	}
+	if run.Err() != nil {
 		return Output{}, "", fmt.Errorf("plugin %s %s timed out after %s", name, c.Hook, limit)
 	}
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {

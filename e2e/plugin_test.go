@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -20,19 +21,22 @@ import (
 var fakeHooks = []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "stop", "doctor"}
 
 // fakePlugin is the e2e plugin, run by TestMain when munsu calls this binary as
-// "<exec> hook <name>". Its name is its dir's. It logs each call to the shared
-// plugins/calls.log as "<hook> <event> <plugin>" and answers ok. Its done pushes the
-// hand-in to the remote in its config. Files in its dir change one call:
-//   - fail.<hook> exits 1, and fail.<hook>.once does so once;
+// "<exec> hook <name>" or "<exec> command <name>". Its name is its dir's. It logs each call
+// to the shared plugins/calls.log as "<name> <event> <plugin>", a command's followed by its
+// context as JSON, and answers ok. Its done pushes the hand-in to the remote in its config.
+// Its land command fast-forwards the base branch in the primary to the last PASS round's
+// sha and answers then: stop. Files in its dir change one call:
+//   - fail.<name> exits 1, and fail.<name>.once does so once;
+//   - nomerge makes land answer without merging;
 //   - retry.done.once answers retry once;
 //   - env.<KEY> adds KEY to the spawn_wrap env;
 //   - kill-watcher-at-done kills the watcher once, before done answers.
 func fakePlugin() int {
 	var in struct {
-		Hook, Event string
-		Context     map[string]any
-		Config      map[string]string
-		GitArgv     []string `json:"git_argv"`
+		Hook, Command, Event string
+		Context              map[string]any
+		Config               map[string]string
+		GitArgv              []string `json:"git_argv"`
 	}
 	dir, err := os.Getwd()
 	if err == nil {
@@ -46,11 +50,15 @@ func fakePlugin() int {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	name := filepath.Base(dir)
-	fmt.Fprintf(f, "%s %s %s\n", in.Hook, in.Event, name)
+	name, call, line := filepath.Base(dir), in.Hook, ""
+	if in.Command != "" {
+		data, _ := json.Marshal(in.Context)
+		call, line = in.Command, " "+string(data)
+	}
+	fmt.Fprintf(f, "%s %s %s%s\n", call, in.Event, name, line)
 	f.Close()
-	if _, err := os.Lstat("fail." + in.Hook); err == nil || os.Remove("fail."+in.Hook+".once") == nil {
-		fmt.Fprintln(os.Stderr, "fail."+in.Hook)
+	if _, err := os.Lstat("fail." + call); err == nil || os.Remove("fail."+call+".once") == nil {
+		fmt.Fprintln(os.Stderr, "fail."+call)
 		return 1
 	}
 	git := func(args ...string) error {
@@ -61,7 +69,7 @@ func fakePlugin() int {
 		return nil
 	}
 	out := map[string]any{"ok": true}
-	switch in.Hook {
+	switch call {
 	case "start":
 		out["plugin_data"] = map[string]any{name: in.Context["task"]}
 	case "spawn_wrap":
@@ -95,6 +103,29 @@ func fakePlugin() int {
 		out["status"] = name + " ok"
 	case "doctor":
 		out["checks"] = []string{name + " ok"}
+	case "land":
+		data, _ := json.Marshal(in.Context)
+		var c struct {
+			Primary string
+			Rounds  []struct{ Sha, Outcome string }
+		}
+		if err := json.Unmarshal(data, &c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		sha := ""
+		for _, rd := range c.Rounds {
+			if rd.Outcome == "PASS" {
+				sha = rd.Sha
+			}
+		}
+		if _, err := os.Lstat("nomerge"); err != nil {
+			if err := git("-C", c.Primary, "merge", "-q", "--ff-only", sha); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				return 1
+			}
+		}
+		out["then"] = "stop"
 	}
 	json.NewEncoder(os.Stdout).Encode(out)
 	return 0
@@ -126,7 +157,8 @@ func killWatcher(home string) error {
 	return err
 }
 
-// install puts the fake plugin, a copy of this test binary, in plugins/<name>/.
+// install puts the fake plugin, a copy of this test binary, in plugins/<name>/. Only the
+// one named fake declares land, so fake and fake2 enable side by side without a collision.
 func (r *rig) install(name string) {
 	r.t.Helper()
 	self, err := os.Executable()
@@ -138,8 +170,12 @@ func (r *rig) install(name string) {
 		r.t.Fatal(err)
 	}
 	defer src.Close()
-	r.write("h/.munsu/plugins/"+name+"/plugin.yaml", fmt.Sprintf("name: %s\nversion: 1\nexec: fake\nhooks: [%s]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
-		name, strings.Join(fakeHooks, ", ")))
+	manifest := fmt.Sprintf("name: %s\nversion: 1\nexec: fake\nhooks: [%s]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
+		name, strings.Join(fakeHooks, ", "))
+	if name == "fake" {
+		manifest += "commands: [land]\n"
+	}
+	r.write("h/.munsu/plugins/"+name+"/plugin.yaml", manifest)
 	dst, err := os.OpenFile(r.path("h", ".munsu", "plugins", name, "fake"), os.O_CREATE|os.O_WRONLY, 0o755)
 	if err == nil {
 		_, err = io.Copy(dst, src)
@@ -210,6 +246,86 @@ func TestFullLoop(t *testing.T) {
 			if !strings.Contains(calls, want) {
 				t.Errorf("no plugin call %q in:\n%s", want, calls)
 			}
+		}
+	})
+}
+
+// TestPluginCommand runs the fake plugin's land command on a task whose round 1 passed. land
+// answers ok with then: stop; the stop keeps its own refusal while the round is not on main,
+// and stops the task once land has merged it. Each run is a new event.
+func TestPluginCommand(t *testing.T) {
+	hosts(t, func(t *testing.T, r *rig) {
+		r.plugin()
+		r.must("start", "pc1", "-m", strings.Join([]string{
+			"soldier: printf 'pc\\n' > pc.txt && git add pc.txt && git commit -qm pc && munsu done -m pc",
+			"reviewer: munsu done PASS -m pc",
+		}, "\n"))
+		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("pc1", 1); return o != "" })
+		const branch = "munsu/pc1-soldier-1"
+		o, sha := r.outcome("pc1", 1)
+		if o != "PASS" {
+			t.Fatalf("round 1 %s\n%s", o, r.evidence())
+		}
+		uuid := r.uuid("pc1")
+		key := regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
+		var events []string
+		for _, tc := range []struct {
+			name  string
+			merge bool
+		}{
+			{"stop refuses while land leaves the round off main", false},
+			{"land merges the round and the task stops", true},
+		} {
+			nomerge := r.path("h", ".munsu", "plugins", "fake", "nomerge")
+			if tc.merge {
+				if err := os.Remove(nomerge); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				r.write("h/.munsu/plugins/fake/nomerge", "")
+			}
+			out, err := r.munsu("land", "pc1")
+			var res struct {
+				Plugin, Command, Task, Event string
+				OK, Stopped                  bool
+			}
+			if jerr := json.Unmarshal([]byte(out), &res); jerr != nil || !res.OK || res.Plugin != "fake" || res.Command != "land" ||
+				res.Task != "pc1" || res.Stopped != tc.merge {
+				t.Fatalf("%s: stdout %q (%v), err %v", tc.name, out, jerr, err)
+			}
+			if tc.merge && err != nil || !tc.merge && (err == nil || !strings.Contains(err.Error(), "exit status 1") || !strings.Contains(err.Error(), "munsu stop pc1 --discard")) {
+				t.Fatalf("%s: %v", tc.name, err)
+			}
+			calls := r.calls("land " + uuid + "/land/")
+			if len(calls) != len(events)+1 {
+				t.Fatalf("%s: land calls %q", tc.name, calls)
+			}
+			f := strings.SplitN(calls[len(calls)-1], " ", 4)
+			var ctx struct {
+				Branch string
+				Rounds []struct {
+					N            int
+					Sha, Outcome string
+				}
+			}
+			if len(f) != 4 || f[1] != res.Event || f[2] != "fake" || !key.MatchString(strings.TrimPrefix(f[1], uuid+"/land/")) || slices.Contains(events, f[1]) {
+				t.Fatalf("%s: land call %q after events %q, munsu reported %q", tc.name, calls[len(calls)-1], events, res.Event)
+			}
+			events = append(events, f[1])
+			if err := json.Unmarshal([]byte(f[3]), &ctx); err != nil || ctx.Branch != branch || len(ctx.Rounds) != 1 ||
+				ctx.Rounds[0].N != 1 || ctx.Rounds[0].Sha != sha || ctx.Rounds[0].Outcome != "PASS" {
+				t.Fatalf("%s: land context %s: %v", tc.name, f[3], err)
+			}
+			if main := r.git(r.repo, "rev-parse", "main"); (main == sha) != tc.merge {
+				t.Fatalf("%s: main at %s, round 1 at %s", tc.name, main, sha)
+			}
+			if _, live := r.task("pc1"); live == tc.merge {
+				t.Fatalf("%s: pc1 live %v", tc.name, live)
+			}
+		}
+		why, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", "pc1.*", "stop-reason"))
+		if len(why) != 1 || strings.TrimSpace(read(why[0])) != "stop" {
+			t.Fatalf("stop-reason files %v", why)
 		}
 	})
 }

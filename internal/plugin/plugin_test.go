@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -130,11 +131,17 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "core command collision refused", broken: true, plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
 		{name: "dashboard command collision refused", broken: true, plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
 		{name: "status command collision refused", broken: true, plugin: "a", manifest: "commands: [status]", refuse: `command "status" collides with a core command`},
+		{name: "cobra completion command collision refused", broken: true, plugin: "a", manifest: "commands: [__complete]", refuse: `command "__complete" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x; disable it first with munsu plugin disable x --project q, or rename the command in a's plugin.yaml`, step: true,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
 		{name: "distinct plugin command allowed", plugin: "a", manifest: "commands: [land]",
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
+		{name: "re-enable for a project that disabled it with a colliding command refused", plugin: "a", manifest: "commands: [merge]", project: "p", step: true,
+			refuse: `command "merge" collides with plugin x; disable it first with munsu plugin disable x --project p`,
+			setup:  func(e *env) { e.p.Disable("a", "p"); e.install("x", "commands: [merge]"); e.enable("x", "p") }},
+		{name: "re-enable for a project that disabled it with a distinct command allowed", plugin: "a", manifest: "commands: [land]", project: "p",
+			setup: func(e *env) { e.p.Disable("a", "p"); e.install("x", "commands: [merge]"); e.enable("x", "p") }},
 		{name: "second isolation plugin refused", plugin: "a", manifest: iso, project: "p", refuse: `isolation plugin f is already enabled for project "p"; disable it first with munsu plugin disable f --project p`, step: true,
 			setup: func(e *env) { e.install("f", iso); e.enable("f", "p") }},
 		{name: "second isolation plugin globally refused", plugin: "a", manifest: iso, refuse: `isolation plugin f is already enabled for project "p"; disable it first with munsu plugin disable f --project p`, step: true,
@@ -255,11 +262,17 @@ func TestWrapRefusals(t *testing.T) {
 }
 
 func TestQuarantinePair(t *testing.T) {
+	quarantine := func(e *env) {
+		e.out("f", "{")
+		e.p.Probe(context.Background(), "p", "U/seat_probe/soldier-1.1", []string{"f"}, IsolationContext{Level: "strict"})
+		e.out("f", `{"ok":true}`)
+	}
 	for _, tc := range []struct {
-		name   string
-		act    func(e *env)
-		refuse string
-		fenced bool
+		name    string
+		act     func(e *env)
+		refuse  string
+		fenced  bool
+		command bool
 	}{
 		{name: "quarantined isolation plugin refuses the spawn", refuse: "plugin f is quarantined: exec does not match its pin",
 			act: func(e *env) { os.WriteFile(e.file("f", "run"), []byte(fakeScript+"#\n"), 0o700) }},
@@ -270,13 +283,23 @@ func TestQuarantinePair(t *testing.T) {
 				os.WriteFile(e.file("f", "plugin.yaml"), []byte("name: f\nexec: run\nplatforms: [darwin, linux]\nhooks: []\n"), 0o600)
 			}},
 		{name: "intact isolation plugin spawns fenced", act: func(e *env) {}, fenced: true},
+		{name: "quarantined plugin's command refuses unrun", command: true, act: quarantine, refuse: "plugin f is quarantined: malformed output"},
+		{name: "re-enabled plugin's command runs", command: true, act: func(e *env) { quarantine(e); e.enable("f", "") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			e.install("f", iso)
+			e.install("f", iso, "commands: [land]")
 			e.enable("f", "")
 			e.out("f", `{"ok":true,"prefix":["w"],"fenced":true,"level":"strict"}`)
 			tc.act(e)
+			if tc.command {
+				_, err := e.p.Command(context.Background(), Call{Hook: "land", Event: "U/land/C", Project: "p", Args: []string{"fix.login"}})
+				contains(t, err, tc.refuse)
+				if ran := strings.Contains(e.read("f", "run.args"), "command land"); ran != (tc.refuse == "") {
+					t.Fatalf("command ran %v after err %v", ran, err)
+				}
+				return
+			}
 			w, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", e.p.Active("p"), IsolationContext{Level: "strict"})
 			contains(t, err, tc.refuse)
 			if tc.refuse == "" && (w.Fenced != tc.fenced || (w.Prefix != nil) != tc.fenced || slices.Contains(e.p.Active("p"), "f") != tc.fenced) {
@@ -410,40 +433,73 @@ func TestEnableClearsQuarantine(t *testing.T) {
 
 // TestQuarantineCompareAndSet: a quarantine is written only while config.yaml's pin is the one
 // check judged. A view older than the file (the disk pins a, the view does not) writes nothing,
-// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open. A disk
-// with no pin either quarantines.
+// and the call fails alone: a fail-closed hook refuses, done retries, tick fails open, a command
+// fails without a retry. A disk with no pin either quarantines. A write that fails reports the
+// quarantine as not recorded.
 func TestQuarantineCompareAndSet(t *testing.T) {
 	for _, tc := range []struct {
 		name, hook         string
 		diskPinned         bool
 		refuse, retry, bad bool
+		readOnly           bool
 	}{
-		{"older view, start", "start", true, true, false, true},
-		{"older view, done", "done", true, false, true, true},
-		{"older view, tick", "tick", true, false, false, true},
-		{"unpinned disk, start", "start", false, true, false, false},
-		{"unpinned disk, done", "done", false, true, false, false},
-		{"unpinned disk, tick", "tick", false, false, false, false},
+		{"older view, command", "land", true, false, false, true, false},
+		{"older view, start", "start", true, true, false, true, false},
+		{"older view, done", "done", true, false, true, true, false},
+		{"older view, tick", "tick", true, false, false, true, false},
+		{"unpinned disk, start", "start", false, true, false, false, false},
+		{"unpinned disk, done", "done", false, true, false, false, false},
+		{"unpinned disk, tick", "tick", false, false, false, false, false},
+		{"unwritable home, start", "start", false, true, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv(t)
-			e.install("a", "hooks: [start, done, tick]")
+			e.install("a", "hooks: [start, done, tick]", "commands: [land]")
+			// Command runs only a plugin its view trusts, so that view pins a; then a's exec
+			// changes and the disk re-pins it.
+			command := tc.hook == "land"
+			if command {
+				e.enable("a", "")
+			}
 			stale, err := store.LoadConfig(e.h)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if command {
+				os.WriteFile(e.file("a", "run"), []byte(fakeScript+"\n"), 0o700)
 			}
 			if tc.diskPinned {
 				e.enable("a", "")
 			}
 			before, _ := os.ReadFile(e.h.Path("config.yaml"))
-			rs := Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			if tc.readOnly {
+				os.Chmod(e.h.Root, 0o500)
+				t.Cleanup(func() { os.Chmod(e.h.Root, 0o700) })
+			}
+			var rs []Result
+			if command {
+				r, _ := Open(e.h, stale).Command(context.Background(), Call{Hook: tc.hook})
+				rs = []Result{r}
+			} else {
+				rs = Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+			}
 			after, _ := os.ReadFile(e.h.Path("config.yaml"))
 			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
 				t.Fatalf("results %+v", rs)
 			}
 			if tc.bad {
-				if !strings.Contains(rs[0].Failed.Error(), "plugin a changed in config.yaml during the call; munsu asks again") || !bytes.Equal(before, after) {
+				want := "plugin a changed in config.yaml during the call; munsu asks again"
+				if command {
+					want = "plugin a changed in config.yaml during the call"
+				}
+				if rs[0].Failed.Error() != want || !bytes.Equal(before, after) {
 					t.Fatalf("lost compare: %v; config.yaml changed: %q -> %q", rs[0].Failed, before, after)
+				}
+				return
+			}
+			if tc.readOnly {
+				if !strings.Contains(rs[0].Refuse, "plugin a failed: no pin; its quarantine was not recorded: ") || strings.Contains(rs[0].Refuse, "is quarantined") || !bytes.Equal(before, after) {
+					t.Fatalf("unrecorded quarantine: %q; config.yaml changed: %q -> %q", rs[0].Refuse, before, after)
 				}
 				return
 			}
@@ -701,9 +757,9 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 		t.Fatalf("global disable: %+v %v", e.c.Plugins, err)
 	}
 	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
-	want := []Status{{"b", "user", "", "enabled", ""}, {"a", "user", "", "disabled", ""}, {"c", "user", "p", "enabled", ""}, {"a", "user", "p", "enabled", ""},
-		{"b", "user", "p", "enabled", ""}, {"d", "user", "q", "enabled", ""}, {"notify", "built-in", "", "installed", ""}}
-	if got := e.p.List(); !slices.Equal(got, want) {
+	want := []Status{{"b", "user", "", "enabled", "", nil}, {"a", "user", "", "disabled", "", nil}, {"c", "user", "p", "enabled", "", nil}, {"a", "user", "p", "enabled", "", nil},
+		{"b", "user", "p", "enabled", "", nil}, {"d", "user", "q", "enabled", "", nil}, {"notify", "built-in", "", "installed", "", nil}}
+	if got := e.p.List(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("list %+v", got)
 	}
 }
@@ -711,12 +767,12 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 // TestListInstalled: a dir under plugins/ with a plugin.yaml that config.yaml does not name
 // lists as installed, or as broken with the error that stops its manifest or exec; a name the
 // config has, a built-in name, a dir with no manifest and a plain file list nothing more. A
-// built-in lists as installed until config.yaml names it.
+// built-in lists as installed until config.yaml names it. Each lists its manifest's commands.
 func TestListInstalled(t *testing.T) {
 	e := newEnv(t)
-	e.install("cfg")
+	e.install("cfg", "commands: [land]")
 	e.enable("cfg", "")
-	e.install("idle")
+	e.install("idle", "commands: [merge]")
 	e.install("sub")
 	e.install("noexec")
 	os.Remove(e.file("noexec", "run"))
@@ -724,15 +780,16 @@ func TestListInstalled(t *testing.T) {
 	os.MkdirAll(e.h.Path("plugins", "empty"), 0o700)
 	os.WriteFile(e.h.Path("plugins", "afile"), nil, 0o600)
 	got := e.p.List()
-	if len(got) != 5 || got[0] != (Status{Name: "cfg", Source: "user", State: "enabled"}) || got[1] != (Status{Name: "idle", Source: "user", State: "installed"}) ||
+	if len(got) != 5 || !reflect.DeepEqual(got[0], Status{Name: "cfg", Source: "user", State: "enabled", Commands: []string{"land"}}) ||
+		!reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", State: "installed", Commands: []string{"merge"}}) ||
 		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
-		got[3] != (Status{Name: "sub", Source: "user", State: "installed"}) || got[4] != (Status{Name: "notify", Source: "built-in", State: "installed"}) {
+		!reflect.DeepEqual(got[3], Status{Name: "sub", Source: "user", State: "installed"}) || !reflect.DeepEqual(got[4], Status{Name: "notify", Source: "built-in", State: "installed"}) {
 		t.Fatalf("list %+v", got)
 	}
 	e.enable("idle", "p")
 	e.enable("notify", "p")
-	if got := e.p.List(); len(got) != 5 || got[1] != (Status{Name: "idle", Source: "user", Project: "p", State: "enabled"}) ||
-		got[2] != (Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
+	if got := e.p.List(); len(got) != 5 || !reflect.DeepEqual(got[1], Status{Name: "idle", Source: "user", Project: "p", State: "enabled", Commands: []string{"merge"}}) ||
+		!reflect.DeepEqual(got[2], Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
 		t.Fatalf("list after enable %+v", got)
 	}
 }
@@ -1008,5 +1065,16 @@ func TestCommand(t *testing.T) {
 		t.Fatalf("command %+v, %v", r, err)
 	}
 	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
-	contains(t, err, `no enabled plugin has the command "merge"`)
+	if err == nil || err.Error() != `no enabled plugin has the command "merge"` {
+		t.Fatalf("no plugin: %v", err)
+	}
+	e.install("other", "commands: [land]")
+	e.enable("other", "q")
+	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n#\n"), 0o600)
+	e.enable("forge", "q")
+	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n"), 0o600)
+	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
+	if err == nil || err.Error() != `no enabled plugin has the command "merge"; plugin forge was skipped: manifest does not match its pin` {
+		t.Fatalf("skipped plugin: %v", err)
+	}
 }
