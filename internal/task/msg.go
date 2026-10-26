@@ -249,7 +249,7 @@ func List(e Env) ([]*Task, error) {
 	}
 	var ts []*Task
 	for _, d := range ents {
-		if _, err := os.Lstat(e.Home.Path("tasks", d.Name(), "task.yaml")); strings.HasPrefix(d.Name(), ".") || errors.Is(err, fs.ErrNotExist) {
+		if !IsTask(e.Home, d.Name()) {
 			continue
 		}
 		t, err := Load(e, d.Name())

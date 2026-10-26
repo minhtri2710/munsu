@@ -69,7 +69,7 @@ func (w *watcher) young(t *task.Task, s string) {
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
-		w.lapsed(t, s)
+		w.lapsed(t, s, "review_timeout")
 		return
 	}
 	if err != nil || st.Retired || st.Attention != "" {
@@ -97,7 +97,11 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 			w.exited(t, s, st, id, a, host)
 		}
 		if reader && full {
-			w.lapsed(t, s)
+			why := "review_timeout"
+			if state == pane.Dead {
+				why = "exit"
+			}
+			w.lapsed(t, s, why)
 		}
 		return
 	}
@@ -107,7 +111,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	screen, err := host.Read(tag, 200)
 	if err != nil {
 		if reader {
-			w.lapsed(t, s)
+			w.lapsed(t, s, "review_timeout")
 		}
 		return
 	}
@@ -126,27 +130,27 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
-	case reader && w.lapsed(t, s):
+	case reader && w.lapsed(t, s, "review_timeout"):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
 	}
 }
 
-// reviewTimedOut reports that the round file, whose mtime is the round's start, is older than
-// review_timeout.
-func reviewTimedOut(t *task.Task, round os.FileInfo) bool {
-	return now().Sub(round.ModTime()) >= cmp.Or(t.Layout.Watch.ReviewTimeout, 45*time.Minute)
+// timesOut is when the round whose file this is passes review_timeout: the file's mtime is the
+// round's start.
+func timesOut(t *task.Task, round os.FileInfo) time.Time {
+	return round.ModTime().Add(t.Layout.Watch.ReviewTimeout)
 }
 
-// lapsed marks seat s absent when the open round has passed review_timeout, whatever its pane:
-// alive, dead or never started (§3). absent ignores a seat that is not a reader of the open
+// lapsed marks seat s absent for why when the open round has passed review_timeout, whatever its
+// pane: alive, dead or never started (§3). absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
-func (w *watcher) lapsed(t *task.Task, s string) bool {
+func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	fi, err := os.Stat(w.path(t, "round"))
-	if err != nil || !reviewTimedOut(t, fi) {
+	if err != nil || now().Before(timesOut(t, fi)) {
 		return false
 	}
-	w.absent(t, s, "review_timeout")
+	w.absent(t, s, why)
 	return true
 }
 
@@ -176,10 +180,16 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		w.attention(t, s, st, code, last, true)
 		return
 	}
-	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s) {
+	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
 		return
 	}
-	w.toLead(t, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
+	text := fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s)
+	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
+		if fi, err := os.Stat(w.path(t, "round")); err == nil {
+			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
+		}
+	}
+	w.toLead(t, key("exit", t.ID, s, st.Gen), text)
 }
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
@@ -204,6 +214,9 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	read := t.Layout.Roles[st.Role].Access == "read"
 	if read {
 		next = s + " is now absent, and absence is final."
+	}
+	if read && code == "trust_gate" {
+		next += fmt.Sprintf(" To pass the trust gate, run %s once in %s and accept, then munsu review %s.", st.Harness, w.e.Config.Projects[t.Project].Path, t.ID)
 	}
 	w.toLead(t, key("attention", t.ID, s, st.Gen), head+"\n"+task.Evidence(screen)+"\n"+next)
 	if read {

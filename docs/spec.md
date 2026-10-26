@@ -67,7 +67,10 @@ an explicit opt-in (R-1):
 - writers: the project's `fence: off`, or the Human's recorded `munsu plugin disable` of the
   isolation plugin (W-1). A quarantined plugin is not disabled (§9).
 - readers: always the per-role opt-in, a role's `fence: off` or the project's
-  `fence_roles: {<role>: off}`, on every platform (R-2).
+  `fence_roles: {<role>: off}`, on every platform (R-2). `start`, a dry run included, checks
+  every read role of the layout before it writes anything. A round whose reader lost its
+  opt-in after start does not open: its hand-in waits, the lead gets one `close` notice, and
+  the round opens on the first pass after the opt-in.
 
 The refusal names the command that records the opt-in: `munsu init --project <p> --fence off`
 for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
@@ -251,7 +254,9 @@ verdict of PASS, FAIL or BLOCKED and its reasons.
   with no verdict, whatever its pane's state. Absence is final. A reader that exits without a
   verdict is not absent: the lead gets its `exit` notice (§6) and may `restart` it, so a
   watcher that starts after the pane server died marks nobody absent. A reader first seen dead
-  or at an attention code past `review_timeout` is absent with no `exit` notice (W-99).
+  or at an attention code past `review_timeout` is absent with no `exit` notice (W-99). A
+  reader whose pane is dead when it is marked absent is recorded absent for its exit, not for
+  the timeout.
 
 With N readers, P PASS verdicts and F FAIL verdicts:
 
@@ -470,6 +475,10 @@ code path knows the words general, captain, sergeant or soldier.
   seats/lead/                  the lead's outbox/, inbox/, ack/
 ```
 
+**Task entries.** A task is a name in `tasks/` without a leading dot that is a real dir, not a
+link, holding `task.yaml`. Every reader of `tasks/` skips any other entry, a stray; `doctor`
+reports each stray, and munsu never removes one.
+
 **Writes.** Each task has one writer at a time, under its flock.
 - The watcher re-checks that the task exists, so a racing `stop` wins.
 - Ancestor flocks are taken before descendant ones. Inbox links take no flock.
@@ -620,7 +629,7 @@ the task's seats (R-41).
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
-| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close | the requester's lead |
+| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open for a reader's opt-in (§2) | the requester's lead |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
@@ -651,10 +660,15 @@ terminal (W-58).
   file that does not load makes the pass write only the beat and run the idle exit, and is
   logged once per distinct error. It never falls back to the old view (W-98), and it starts on
   such a file (§10 *A config.yaml that does not load*).
-- It exits after a pass that began with no name under `tasks/` without a leading dot, once
-  its `notice` hooks finish and `tasks/` is still idle. The names are counted raw, so a task
-  dir still being written or one that fails to load keeps it up, and so does a `tasks/` it
-  cannot read. It frees `watch.lock` and never deletes it.
+- It exits after a pass that began with no task (§5 Task entries) and no dir without
+  `task.yaml` whose flock a start holds, once its `notice` hooks finish and `tasks/` is still
+  idle. So a task still being written or one that fails to load keeps it up, and so does a
+  `tasks/` it cannot read; a stray never does. It frees `watch.lock` and never deletes it.
+- On each pane poll it hashes its own executable. A hash that differs from the version it
+  started with on two polls in a row makes it hand over: it waits for its `notice` hooks,
+  frees `watch.lock`, starts a successor as the idle exit does, and exits. So an install moves
+  it without a lead call, and so does a downgrade. `watch.log` records each start with its
+  version, and each handover or lead restart with the old and new versions.
 - After it frees `watch.lock` it reads `tasks/` once more and, if a task appeared, starts a
   successor the way a lead call does. A task dir is made before its lead call probes the lock:
   the probe either saw the lock held, so the re-read sees the dir, or saw it free, so the call
@@ -834,8 +848,8 @@ only `clone` or `git-worktree`.
 | Provider | Acquire | Notes |
 |---|---|---|
 | `direct` (writer default) | nothing: the tree is the primary itself | Release does nothing; writers share the primary's branch (§4 Branches) |
-| `git-worktree` (opt-in) | `git worktree add` | shares the primary's common dir |
-| `clone` (reader default) | `git clone --shared --no-checkout` (never hardlinked), then munsu checks out the round sha | reads the primary through alternates and writes only its own store. Writer branches reach the primary by a watcher fetch plus a tip check |
+| `git-worktree` (reader default) | `git worktree add` | shares the primary's common dir, so a harness that keys folder trust to the repo root reads the primary's |
+| `clone` (opt-in) | `git clone --shared --no-checkout` (never hardlinked), then munsu checks out the round sha | reads the primary through alternates and writes only its own store. Writer branches reach the primary by a watcher fetch plus a tip check |
 
 - munsu runs git as `git -c core.hooksPath=/dev/null -c core.fsmonitor=false`, without cache
   variables, and only in the primary, in writer trees, and in a reader clone it has just made
@@ -1117,8 +1131,9 @@ It reads only and starts nothing, the watcher included, which it judges by `doct
 rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none. When every asked seat reads dead at
-once it never claims the pane server is gone, since the host cannot tell. A stopped id reports its
-newest `.done` record, exit 0. R-36.
+once it never claims the pane server is gone, since the host cannot tell. It shows the watcher's
+binary version and says when it is not its own. A stopped id reports its newest `.done` record,
+exit 0. R-36.
 
 ### `attach`
 
@@ -1160,9 +1175,10 @@ plugin is quarantined (W-88). R-55, R-58.
 
 Checks the tools, host, provider and every plugin's `doctor`, then stuck state; it changes nothing
 and only reads the pane hosts. Stuck state is an unreported exit, a pane of a stopped task or
-retired seat, a pending-apply record, and, with no watcher, each live task, request with no result
-and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process identity
-and takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in line once,
+retired seat, a pending-apply record, a watcher whose binary version is not its own, each stray
+in `tasks/` (§5 Task entries), and, with no watcher, each live task, request with no result and
+round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process identity and
+takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in line once,
 naming every project with no active isolation plugin (§2) and the writers' `--fence off` step only
 while one of those projects has not set `fence: off`, and the unconfined-seat line; neither, nor a
 seat's skipped pane checks, changes the exit (W-81, W-98). R-50.
@@ -1224,7 +1240,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-id | refusal | § | decided by | test table | W-id |
 |---|---|---|---|---|---|
 | R-1 | a seat that would run unfenced without its explicit opt-in | §2 Threat model | Human | TestStartRefusals, TestReaderOptIn | W-9 |
-| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-{g,h,i}.md 3/3 | TestReaderOptIn | W-6 |
+| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-{g,h,i}.md 3/3, council studies/council-trial9-2026-10-26.md 3/3 | TestReaderOptIn | W-6, W-98 |
 | R-3 | a seat file that is not a regular file, and a task dir that is not a directory | §2 Threat model | council archive/council-fifo-{a,b,c}.md 3/3 | TestInboxRefusesNonRegular, TestLockTasksRefusesNonDirectory | W-6 |
 | R-4 | a `fence` or `fence_roles` value that is not `off` or a level of the active isolation plugin | §2 Threat model | Human | TestCheckConfigFence | W-74 |
 | R-5 | a seat address that names no seat, and a bare name that is ambiguous or names a task | §3 Core loop | Human | TestResolve, TestRefusals | W-1 |
@@ -1414,7 +1430,7 @@ they approve.
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
 | W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §6 Watcher, §10 CLI and testing |
-| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
+| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
 | W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |

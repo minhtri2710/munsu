@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -183,7 +184,7 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		v = &harness.Verified{}
 	}
 	e, ldir, hdir := Env{Home: h, Config: c}, h.Path("layouts"), h.Path("harnesses")
-	roles, harnesses := map[string]bool{}, map[string]bool{}
+	roles, harnesses, loaded := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}
 	names := layout.List(ldir)
 	for n := range over {
 		if !slices.Contains(names, n) {
@@ -209,6 +210,7 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		if l == nil {
 			continue
 		}
+		loaded[n] = l
 		for rn := range l.Roles {
 			roles[rn] = true
 		}
@@ -313,6 +315,21 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is not one of %s; it cannot be checked until the manifest of %s can be read: install or fix it", at, p, k, l, strings.Join(levels, ", "), strings.Join(unreadable, ", ")))
 			default:
 				bad(at, fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with munsu config edit --project %s", p, k, l, strings.Join(levels, ", "), p))
+			}
+		}
+	}
+	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
+		ln := cmp.Or(c.Projects[p].Layout, c.Defaults.Layout)
+		if iso, _ := host.Isolation(host.Active(p)); iso != "" || loaded[ln] == nil {
+			continue
+		}
+		t := &Task{Project: p, Layout: loaded[ln]}
+		for _, s := range t.Readers(1) {
+			role, _, _ := t.role(s)
+			if err := t.optIn(e, role); err != nil {
+				if w := fmt.Sprintf("%s: project %s, layout %s: %v", h.Path("config.yaml"), p, ln, err); !slices.Contains(warns, w) {
+					warns = append(warns, w)
+				}
 			}
 		}
 	}
@@ -429,7 +446,18 @@ func Diagnose(e Env) ([]Finding, error) {
 	for i, t := range ts {
 		ids[i] = t.ID
 	}
-	watching, live := Watcher(e.Home) != pane.Dead, map[string]bool{}
+	w, live := Watcher(e.Home), map[string]bool{}
+	watching := w != pane.Dead
+	if b, err := ReadBeat(e.Home); w == pane.Alive && err == nil && b.Version != BinaryVersion() && len(ids) > 0 {
+		add("watcher_version", WakeStep(ids), "the watcher (pid %d) runs munsu version %s and this munsu is version %s", b.Ident.PID, b.Version, BinaryVersion())
+	}
+	strays, err := Strays(e.Home)
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range strays {
+		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Path("tasks", n))
+	}
 	for _, t := range ts {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
@@ -556,12 +584,8 @@ func WakeStep(ids []string) string {
 // Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
 // beat or a process that is gone or another reads as dead, an unreadable one as unknown.
 func Watcher(h store.Home) pane.State {
-	var b struct {
-		Ident   pane.Ident
-		Version string
-		Time    time.Time
-	}
-	if err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b); errors.Is(err, fs.ErrNotExist) {
+	b, err := ReadBeat(h)
+	if errors.Is(err, fs.ErrNotExist) {
 		return pane.Dead
 	} else if err != nil {
 		return pane.Unknown

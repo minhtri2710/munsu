@@ -106,10 +106,11 @@ func (a *app) startCmd() *cobra.Command {
 				t, err = task.Start(a.e, o)
 				return err
 			})
-			if t != nil && !o.DryRun {
+			live := t != nil && !o.DryRun
+			if live {
 				err = cmp.Or(err, a.ensureLead())
 			}
-			if err != nil {
+			if err != nil && !live {
 				return err
 			}
 			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
@@ -123,6 +124,11 @@ func (a *app) startCmd() *cobra.Command {
 			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
 			line := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
+			}
+			if err != nil {
+				// The task runs, so stdout says what started and stderr what did not.
+				a.emit(res, line)
+				return err
 			}
 			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
 			nextLine := func(w io.Writer) {

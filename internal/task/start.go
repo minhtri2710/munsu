@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
@@ -67,6 +68,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		o.Brief = ""
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
+		if !IsTask(e.Home, o.ID) {
+			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}
+		}
 		if o.Brief != "" {
 			return nil, taskExists(e, o.ID)
 		}
@@ -182,11 +186,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	iso, _ := t.isolation(e)
-	seats := t.Layout.Seats()
-	if t.Layout.Council {
-		seats = append(seats, t.Readers(1)...)
-	}
-	for _, s := range seats {
+	for _, s := range append(t.Layout.Seats(), t.Readers(1)...) {
 		role, _, _ := t.role(s)
 		if err := t.optIn(e, role); iso == "" && err != nil {
 			return nil, err
@@ -238,9 +238,25 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
 	}
 	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
-		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
+		return t, t.unstarted(err)
 	}
 	return t, nil
+}
+
+// unstarted is the error of a written task whose seats did not all start: each such seat with
+// its cause and, for a reader of the open round, when that round counts it absent.
+func (t *Task) unstarted(err error) error {
+	r, open := t.CurrentRound()
+	fi, ferr := os.Stat(filepath.Join(t.dir, "round"))
+	var errs []error
+	for _, f := range SpawnFailures(err) {
+		at := ""
+		if open && ferr == nil && slices.Contains(t.Readers(r.N), f.Seat) {
+			at = fmt.Sprintf("; round %d counts it absent at %s", r.N, fi.ModTime().Add(t.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339))
+		}
+		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
+	}
+	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(errs, Unspawned(err)...)...), t.ID)
 }
 
 // written writes a new task and removes its dir on failure. A direct one writes, re-checks the
@@ -311,7 +327,11 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	for _, s := range t.seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, true)))
 	}
-	errs = append(errs, t.convene(e))
+	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
+		errs = []error{t.unstarted(err)}
+	} else {
+		errs = nil
+	}
 	if t.Layout.Standing {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
@@ -497,7 +517,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 func (t *Task) defaultProvider(e Env, role string) string {
 	r := t.Layout.Roles[role]
 	if r.Access == "read" {
-		return cmp.Or(r.Worktree, "clone")
+		return cmp.Or(r.Worktree, "git-worktree")
 	}
 	return cmp.Or(r.Worktree, e.Config.Projects[t.Project].Worktree, e.Config.Defaults.Worktree, "direct")
 }

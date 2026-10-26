@@ -6,11 +6,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -39,7 +36,8 @@ var (
 	now      = time.Now
 	sleep    = time.Sleep
 	probe    = pane.Probe
-	version  = sync.OnceValue(binaryVersion)
+	version  = sync.OnceValue(task.BinaryVersion)
+	fresh    = task.BinaryVersion
 	detach   = startDetached
 	released = func() {}
 )
@@ -70,19 +68,13 @@ func newWatcher(e task.Env) *watcher {
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{}}
 }
 
-// beat is watch.beat: the watcher's identity, binary version and last heartbeat.
-type beat struct {
-	Ident   pane.Ident
-	Version string
-	Time    time.Time
-}
-
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
 // and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
 // false when another watcher holds watch.lock. Otherwise it returns after the first pass that
-// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle. Every return
-// after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
-// removed.
+// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle, or after the
+// pass whose beat found its executable at one new version for the second beat in a row, once
+// its notice hooks are done; then a successor starts when a task is live. Every return after it
+// writes watch.pid removes it before it frees watch.lock, so a successor's pid is never removed.
 func Run(e task.Env, once bool) (ran bool, err error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
@@ -111,6 +103,9 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 		return true, err
 	}
 	w := newWatcher(e)
+	start := version()
+	exe, _ := os.Executable()
+	w.log(fmt.Sprintf("watcher pid %d version %s started (%s)", id.PID, start, exe))
 	ours := true
 	unpid := func() {
 		if ours {
@@ -122,16 +117,22 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 	}
 	defer unpid()
 	var next time.Time
+	var moved, over string
 	for first := true; ; sleep(filePoll) {
 		quiet := idle(h)
 		loaded := w.reload()
 		t := now()
 		beating := !t.Before(next)
 		if beating {
-			if err := store.WriteYAML(h.Path("watch.beat"), beat{id, version(), t}); err != nil {
+			if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: t}); err != nil {
 				return true, err
 			}
 			next = t.Add(panePoll)
+			v := fresh()
+			if v != "" && v != start && v == moved {
+				over = v
+			}
+			moved = v
 		}
 		if loaded {
 			if first {
@@ -147,22 +148,28 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 			w.hooks.Wait()
 			return true, nil
 		}
-		if quiet {
+		switch {
+		case over != "":
+			w.log(fmt.Sprintf("%s changed: version %s -> %s; watcher pid %d hands over", exe, start, over, id.PID))
+			w.hooks.Wait()
+		case quiet:
 			w.hooks.Wait()
 			if !idle(h) {
 				continue
 			}
 			w.log(fmt.Sprintf("watcher pid %d exits: no task is live", id.PID))
-			unpid()
-			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
-				return true, err
-			}
-			released()
-			if idle(h) {
-				return true, nil
-			}
-			return true, detach(h)
+		default:
+			continue
 		}
+		unpid()
+		if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
+			return true, err
+		}
+		released()
+		if idle(h) {
+			return true, nil
+		}
+		return true, detach(h)
 	}
 }
 
@@ -204,15 +211,17 @@ func (w *watcher) unloaded(err error) bool {
 	return false
 }
 
-// idle reports that tasks/ holds no name without a leading dot. It counts raw names, so a
-// task still being written or one that fails to load keeps the watcher up, and any read error
-// but a missing dir counts as live.
+// idle reports that tasks/ holds no task and no dir a start holds while it writes its task.
+// A task that fails to load keeps the watcher up, a stray does not, and any read error but a
+// missing dir counts as live.
 func idle(h store.Home) bool {
 	ents, err := os.ReadDir(h.Path("tasks"))
 	if err != nil {
 		return errors.Is(err, fs.ErrNotExist)
 	}
-	return !slices.ContainsFunc(ents, func(d fs.DirEntry) bool { return !strings.HasPrefix(d.Name(), ".") })
+	return !slices.ContainsFunc(ents, func(d fs.DirEntry) bool {
+		return task.IsTask(h, d.Name()) || !strings.HasPrefix(d.Name(), ".") && task.Starting(h, d.Name())
+	})
 }
 
 // Ensure starts the watcher detached when none runs, and restarts one running another binary
@@ -226,8 +235,8 @@ func Ensure(e task.Env) error {
 		return err
 	}
 	if running(h) {
-		var b beat
-		if err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b); err != nil || b.Version == version() {
+		b, err := task.ReadBeat(h)
+		if err != nil || b.Version == version() {
 			return nil
 		}
 		got, err := probe(b.Ident.PID)
@@ -236,6 +245,9 @@ func Ensure(e task.Env) error {
 		}
 		if err != nil || !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program {
 			return fmt.Errorf("a watcher of another version holds %s, but pid %d does not match its identity; not signalled", h.Path("watch.lock"), b.Ident.PID)
+		}
+		if err := logTo(h, fmt.Sprintf("watcher pid %d replaced: version %s -> %s", b.Ident.PID, b.Version, version())); err != nil {
+			return err
 		}
 		if err := syscall.Kill(b.Ident.PID, syscall.SIGTERM); err != nil {
 			return err
@@ -263,7 +275,7 @@ func startDetached(h store.Home) error {
 	if err != nil {
 		return err
 	}
-	out, err := os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+	out, err := openLog(h)
 	if err != nil {
 		return err
 	}
@@ -276,20 +288,18 @@ func startDetached(h store.Home) error {
 	return c.Process.Release()
 }
 
-// binaryVersion is a hash of the running executable, so any rebuild reads as a new version.
-func binaryVersion() string {
-	bin, err := os.Executable()
+func openLog(h store.Home) (*os.File, error) {
+	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
+}
+
+// logTo appends a line to watch.log in the watcher's own log format.
+func logTo(h store.Home, line string) error {
+	out, err := openLog(h)
 	if err != nil {
-		return ""
+		return err
 	}
-	f, err := os.Open(bin)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sum := sha256.New()
-	io.Copy(sum, f)
-	return hex.EncodeToString(sum.Sum(nil)[:8])
+	log.New(out, "", log.LstdFlags).Print(line)
+	return out.Close()
 }
 
 // once logs a refusal the first time it is seen, not on every poll.
@@ -300,12 +310,13 @@ func (w *watcher) once(key, msg string) {
 	}
 }
 
-// tasks loads every live task; one that fails to load is logged once and skipped.
+// tasks loads every live task; one that fails to load is logged once and skipped, and a
+// stray is skipped silently.
 func (w *watcher) tasks() []*task.Task {
 	ents, _ := os.ReadDir(w.e.Home.Path("tasks"))
 	var ts []*task.Task
 	for _, d := range ents {
-		if strings.HasPrefix(d.Name(), ".") {
+		if !task.IsTask(w.e.Home, d.Name()) {
 			continue
 		}
 		t, err := task.Load(w.e, d.Name())

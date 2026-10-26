@@ -174,7 +174,7 @@ func (t *Task) convene(e Env) error {
 }
 
 // OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, kills
-// the previous readers and releases their clones, and spawns each reader in a fresh clone.
+// the previous readers and releases their trees, and spawns each reader in a fresh tree.
 // A latest round still open ends first, by the §3 table with its verdict-less readers absent;
 // its outcome line and the new round's open line are one write, then each of those readers
 // gets an ABSENT verdict, and no notice goes out for it. That round is returned as superseded.

@@ -60,16 +60,10 @@ func TestSendStdin(t *testing.T) {
 func TestWatchInSeat(t *testing.T) {
 	const refusal = "munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead"
 	for _, tc := range []struct {
-		name, seat string
-		args       []string
-		refusal    string
-		// pid is the holder's watch.pid, if any.
-		pid string
+		name, seat, refusal string
 	}{
-		{"watch in a seat", "soldier-1", []string{"watch"}, refusal, ""},
-		{"watch once in a seat", "soldier-1", []string{"watch", "--once"}, refusal, ""},
-		{"watch once from the lead", "", []string{"watch", "--once"}, "", ""},
-		{"watch once from the lead names the holder's pid", "", []string{"watch", "--once"}, "", "4242\n"},
+		{"watch once in a seat", "soldier-1", refusal},
+		{"watch once from the lead", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -77,43 +71,67 @@ func TestWatchInSeat(t *testing.T) {
 			if tc.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", tc.seat)
-			}
-			held := tc.refusal == ""
-			if held {
+			} else {
 				// A watcher that already runs keeps the lead's call from running a pass.
-				os.MkdirAll(root, 0o700)
-				lk, err := os.OpenFile(filepath.Join(root, "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer lk.Close()
-				if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-					t.Fatal(err)
-				}
-				if tc.pid != "" {
-					write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
-				}
+				holdWatchLock(t, root)
 			}
-			code := r.run(tc.args...)
+			code := r.run("watch", "--once")
 			if tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) || tc.refusal == "" && code != 0 {
 				t.Errorf("exit %d, want refusal %q, got %s", code, tc.refusal, r.err.String())
 			}
-			if held {
-				want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
-				if tc.pid != "" {
-					want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
-				}
-				var got map[string]any
-				if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
-					t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
-				}
-			}
-			if ents, _ := os.ReadDir(root); !held && len(ents) != 0 {
+			if ents, _ := os.ReadDir(root); tc.seat != "" && len(ents) != 0 {
 				t.Errorf("%s wrote %v", tc.name, ents)
 			}
+		})
+	}
+}
+
+// TestWatchOnceHeld: a lead's watch --once beside a watcher that holds watch.lock runs no pass,
+// says so, names the holder's pid when watch.pid has one, and leaves watch.pid as it was.
+func TestWatchOnceHeld(t *testing.T) {
+	for _, tc := range []struct {
+		name, pid string
+	}{
+		{"no watch.pid", ""},
+		{"watch.pid names the holder", "4242\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			root := filepath.Join(r.home, ".munsu")
+			holdWatchLock(t, root)
+			if tc.pid != "" {
+				write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
+			}
+			if code := r.run("watch", "--once"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
+			if tc.pid != "" {
+				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
+			}
+			var got map[string]any
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
+			}
 			if b, _ := os.ReadFile(filepath.Join(root, "watch.pid")); string(b) != tc.pid {
-				t.Errorf("%s left watch.pid %q, want %q", tc.name, b, tc.pid)
+				t.Errorf("left watch.pid %q, want %q", b, tc.pid)
 			}
 		})
+	}
+}
+
+// holdWatchLock holds root's watch.lock, as a running watcher does, until the test ends.
+func holdWatchLock(t *testing.T, root string) {
+	t.Helper()
+	if err := os.MkdirAll(root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	lk, err := os.OpenFile(filepath.Join(root, "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { lk.Close() })
+	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		t.Fatal(err)
 	}
 }

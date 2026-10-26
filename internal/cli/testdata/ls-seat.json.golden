@@ -55,6 +55,7 @@
   ],
   "unconfined": true,
   "watcher": "running",
+  "watcher_version": "$VERSION",
   "screen": [
     "working red",
     "done"
