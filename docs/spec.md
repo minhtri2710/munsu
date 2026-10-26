@@ -506,7 +506,7 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   and --children are the lead's (never manageable); ask the lead with munsu send lead", with no
   YAML or Go text.
 - Every `refused` result a seat's request gets reaches the seat as its reason, the first line
-  of its text before that line's last `; `, then `; ask the lead with munsu send lead`, never a
+  of its text before its first `; `, then `; ask the lead with munsu send lead`, never a
   step. The lead's own commands and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed`, and a `restart` answers `refused`, with the seats that did not start and "the lead
@@ -591,8 +591,8 @@ captain, sergeant or soldier.
   - at most `max_tasks` tasks in the home (default 16), counting every task there, finished
     ones awaiting a stop included. It bounds a seat's child start only: a lead `start` and a
     resume are never refused by it. Its refusal, like `children.max`'s, ends with "ask the lead
-    to stop one with munsu send lead" (words: §12, the trial 6 council record), which a seat
-    reads as Seat requests gives;
+    to stop one with munsu send lead" (words: §12, the trial 6 council record); a seat
+    reads it by the Seat requests rule;
   - a depth of at most the minimum `children.depth` over all ancestors (default 1).
 
   An existing id that descends from the requester is resumed, not refused. Children on one

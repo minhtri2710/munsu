@@ -852,7 +852,12 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
 		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
 		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; nothing stopped or deleted; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link, not a regular file; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.path("kid", "seats", "soldier-1", "ident")
+			os.Rename(p, p+".real")
+			os.Symlink(p+".real", p)
+		}, ""},
 		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
 		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of task gk is still ", false, nil, ""},

@@ -811,16 +811,15 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 }
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal
-// reaches the seat as its reason, the first line of its text before that line's last "; ",
-// and asks the lead; the lead's log keeps the whole text.
+// reaches the seat as its reason, the first line of its text before its first "; ", since
+// every step munsu gives, a wrapped one too, follows a "; ". It then asks the lead; the lead's
+// log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p := w.seatPath(t, s, "req", name)
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
-		if i := strings.LastIndex(why, "; "); i >= 0 {
-			why = why[:i]
-		}
+		why, _, _ = strings.Cut(why, "; ")
 		why += "; ask the lead with munsu send lead"
 	}
 	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
