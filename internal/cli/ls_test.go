@@ -445,6 +445,11 @@ func TestLsWatcher(t *testing.T) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 			r.host.alive["fix.login/soldier-1"] = pane.Dead
 		}},
+		{name: "stopped, a seat exited and its exit notice is in the lead inbox", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+			r.host.alive["fix.login/soldier-1"] = pane.Dead
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-1_0"), []byte{})
+		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},

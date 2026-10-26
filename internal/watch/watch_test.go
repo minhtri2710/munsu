@@ -73,8 +73,8 @@ func (h *fakeHost) Attach(string) error              { return nil }
 func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
-	if tag == h.killFail {
-		return fmt.Errorf("kill of %s failed", tag)
+	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
+		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
 	}
 	h.killed = append(h.killed, tag)
 	h.state[tag] = pane.Dead
@@ -895,6 +895,13 @@ func TestRequestRefusals(t *testing.T) {
 			os.MkdirAll(d, 0o700)
 			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
 		}, ""},
+		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing; ask the lead with munsu send lead", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
+		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
+		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.e.Home.Path("layouts", "duo.yaml")
+			data, _ := os.ReadFile(p)
+			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
+		}, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
 			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -937,10 +944,8 @@ func TestRequestRefusals(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			if tc.why != "" {
 				kind = "refused"
-				for _, step := range []string{"munsu config edit", "munsu init", "munsu harness verify", "retry it with munsu stop", "git -C"} {
-					if strings.Contains(c.Result, step) {
-						t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
-					}
+				if step := task.LeadOnlyStep(errors.New(c.Result)); step != "" {
+					t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
@@ -981,7 +986,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 	}{
 		{"an open round", true, "", "", "managed round 1 ended STALLED, superseded by round 2"},
 		{"no round", false, "", "", "managed"},
-		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.r1", "managed round 1 ended STALLED, superseded by round 2; task gk did not open its round cleanly, and the lead has the cause and the step"},
+		{"an open round, an old reader does not close", true, "", "gk/reviewer-1.", "managed round 1 ended STALLED, superseded by round 2; task gk did not open its round cleanly, and the lead has the cause and the step"},
 		{"an open round, a reader fails to spawn", true, "gk/reviewer-2.r2", "", "managed round 1 ended STALLED, superseded by round 2; gk/reviewer-2.r2 did not start, and the lead has the cause and the step"},
 		{"no round, a reader fails to spawn", false, "gk/reviewer-2.r1", "", "managed round 1 opened; gk/reviewer-2.r1 did not start, and the lead has the cause and the step"},
 	} {
@@ -1006,16 +1011,27 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				t.Fatalf("result %q, %v; want %q", c.Result, err, tc.want)
 			}
 			if tc.kill != "" {
-				var got []string
-				for _, n := range f.inbox("boss", "lead") {
-					if strings.HasPrefix(n, "close_gk_") {
-						got = append(got, n)
+				closes := func() (got []string) {
+					for _, n := range f.inbox("boss", "lead") {
+						if strings.HasPrefix(n, "close_gk_") {
+							got = append(got, n)
+						}
 					}
+					return got
 				}
-				if len(got) != 1 {
+				got := closes()
+				if len(got) != 1 || !strings.HasPrefix(got[0], "close_gk_r2_") {
 					t.Fatalf("close notices %v", got)
 				}
-				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: kill of " + tc.kill + " failed", "check it with munsu ls gk"}, nil)
+				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: pane server down\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
+				// The same error in the next round is a notice of its own; in the same round it is one.
+				boss := f.load("boss")
+				for _, n := range []int{3, 3} {
+					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
+				}
+				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], "close_gk_r3_") || strings.TrimPrefix(got[1], "close_gk_r3_") != strings.TrimPrefix(got[0], "close_gk_r2_") {
+					t.Fatalf("close notices %v", got)
+				}
 			}
 			if tc.fail != "" {
 				seat := strings.TrimPrefix(tc.fail, "gk/")
@@ -1095,7 +1111,7 @@ func TestSpawnRequest(t *testing.T) {
 // TestStartRequest: a child that is recorded but whose seat fails to spawn answers started
 // with the error, since its seats respawn on resume.
 func TestStartRequest(t *testing.T) {
-	const want = "started c2; it did not fully start, and the lead has the cause and the step"
+	const want = "started c2; c2/soldier-1 did not start, and the lead has the cause and the step"
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture)
@@ -1114,7 +1130,7 @@ func TestStartRequest(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.start("boss", "stand")
-			f.host.fail = "c2/soldier-1"
+			f.host.fail, f.host.failMsg = "c2/soldier-1", ": \x1b[31mred\x1b[0m\rboom"
 			tc.setup(f)
 			os.WriteFile(filepath.Join(f.path("boss", "seats", "captain-1", "rw", "req"), m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			f.w.files()
@@ -1123,10 +1139,16 @@ func TestStartRequest(t *testing.T) {
 			if c.Result != want {
 				t.Fatalf("a recorded start that failed answered %q", c.Result)
 			}
-			f.notice("boss", "spawn_c2_"+m1, []string{"child c2 did not fully start: ", "spawn of c2/soldier-1 failed"}, nil)
-			if n := f.read("boss", "seats", "lead", "inbox", "spawn_c2_"+m1); strings.Count(n, "fix it, then resume with munsu start c2") != 1 {
-				t.Fatalf("the lead's notice names its step once: %q", n)
+			var got []string
+			for _, n := range f.inbox("boss", "lead") {
+				if strings.HasPrefix(n, "spawn_c2_soldier-1_") {
+					got = append(got, n)
+				}
 			}
+			if len(got) != 1 {
+				t.Fatalf("spawn notices %v", got)
+			}
+			f.notice("boss", got[0], []string{"seat c2/soldier-1 did not start: spawn of c2/soldier-1 failed: redboom\n", "revive it with munsu restart c2/soldier-1"}, []string{"\x1b", "\r"})
 		})
 	}
 }
@@ -2363,6 +2385,8 @@ func TestNoticeHook(t *testing.T) {
 			f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "decide", Text: "x"}}}})
 		}, 5},
 		{"spawn to the pane lead runs", func() { f.w.notice(lead, key("spawn", "t1", "soldier-1", 1), "x") }, 6},
+		{"spawn of another task's seat runs", func() { f.w.notice(lead, key("spawn", "t2", "captain-1", 1), "x") }, 7},
+		{"close names no seat and runs", func() { f.w.notice(lead, key("close", "t1", "r1", "abc"), "x") }, 8},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
@@ -2377,6 +2401,8 @@ func TestNoticeHook(t *testing.T) {
 		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": key("decide", "t1", 1), "seat_text": "PASS"},
 		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": key("held", "t2", "captain-1", "m"), "seat_text": "x"},
 		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
+		6: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
+		7: {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": key("close", "t1", "r1", "abc"), "seat_text": "x"},
 	} {
 		var in struct {
 			Event   string

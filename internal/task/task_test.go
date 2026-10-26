@@ -268,20 +268,13 @@ func want(t *testing.T, err error, sub string) {
 	}
 }
 
-// leadOnlySteps are commands and edits only the lead can run; the text of a refusal for a seat
-// that asked the watcher never gives one.
-var leadOnlySteps = []string{"munsu config edit", "munsu init", "munsu harness verify", "munsu attach", "git -C", "retry it with munsu stop",
-	"unset max_load", "install it", "install or fix", "correct or clear", "real dir again", "rm -r", "--discard", "--children", "--seat S", "upgrade ", "commit or remove", "end it, then"}
-
-// seatSafe fails when err's text for a seat gives one of leadOnlySteps.
+// seatSafe fails when err's text for a seat that asked the watcher gives a step only the lead
+// can run.
 func seatSafe(t *testing.T, err error) {
 	t.Helper()
-	if err == nil {
-		return
-	}
-	for _, step := range leadOnlySteps {
-		if got := ForSeat(err); strings.Contains(got, step) {
-			t.Fatalf("a seat reads %q in %q", step, got)
+	if err != nil {
+		if step := LeadOnlyStep(err); step != "" {
+			t.Fatalf("a seat reads %q in %q", step, ForSeat(err))
 		}
 	}
 }

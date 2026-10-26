@@ -105,8 +105,11 @@ func (a *app) startCmd() *cobra.Command {
 				t, err = task.Start(a.e, o)
 				return err
 			})
+			var declined bool
 			if t != nil && !o.DryRun {
-				err = cmp.Or(err, a.ensureLead())
+				var werr error
+				declined, werr = a.ensureLead()
+				err = cmp.Or(err, werr)
 			}
 			if err != nil {
 				return err
@@ -127,7 +130,7 @@ func (a *app) startCmd() *cobra.Command {
 			nextLine := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s\n", ui.Dim("results land in your inbox, never in your pane; wait with"), next)
 			}
-			if o.DryRun || t.Parent != "" || !startWaits(c, wait, t.Layout) {
+			if o.DryRun || t.Parent != "" || declined || !startWaits(c, wait, t.Layout) {
 				switch {
 				case o.DryRun:
 				case t.Parent != "":
@@ -236,12 +239,28 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// ensureLead starts the watcher after a lead command succeeded; seats never start it (§6).
-func (a *app) ensureLead() error {
+// startWatcher starts the watcher for a lead command; seats never start it (§6).
+func (a *app) startWatcher() error {
 	if a.e.Seat != "" {
 		return nil
 	}
 	return a.ensure(a.e)
+}
+
+// ensureLead is startWatcher after a lead command succeeded, except that while no watcher runs
+// and a seat reads dead it starts none and says what to restart first: a starting watcher marks
+// a dead reader of an open round absent (§5 Recovery). It asks the host only when no watcher runs.
+// declined reports that it started none for that reason.
+func (a *app) ensureLead() (declined bool, err error) {
+	if a.e.Seat == "" && task.Watcher(a.e.Home) == pane.Dead {
+		ts, _ := task.List(a.e)
+		if steps := task.ExitedSteps(a.e, ts); len(steps) > 0 {
+			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead seats first: " +
+				plugin.Strip(strings.Join(steps, "; ")) + ". The watcher starts with the last restart, or with munsu inbox --wait")
+			return true, nil
+		}
+	}
+	return false, a.startWatcher()
 }
 
 // request writes a seat request for the watcher to validate and act on (§4 Seat requests).
@@ -279,7 +298,8 @@ func (a *app) spawnCmd() *cobra.Command {
 				return err
 			})
 			if seat != "" {
-				err = cmp.Or(err, a.ensureLead())
+				_, werr := a.ensureLead()
+				err = cmp.Or(err, werr)
 			}
 			if err != nil {
 				return err
@@ -334,7 +354,7 @@ func (a *app) sendCmd() *cobra.Command {
 			}
 			why, err := task.Send(a.e, as[0], body, dry)
 			if err == nil && !dry {
-				err = a.ensureLead()
+				_, err = a.ensureLead()
 			}
 			if err != nil {
 				return err
@@ -377,7 +397,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.startWatcher)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
 				}
@@ -484,7 +504,8 @@ func (a *app) reviewCmd() *cobra.Command {
 				return err
 			})
 			if n > 0 {
-				err = cmp.Or(err, a.ensureLead())
+				_, werr := a.ensureLead()
+				err = cmp.Or(err, werr)
 			}
 			if err != nil && n == 0 {
 				return err
@@ -520,7 +541,7 @@ func (a *app) restartCmd() *cobra.Command {
 				return err
 			}
 			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn) }); err == nil {
-				err = a.ensureLead()
+				_, err = a.ensureLead()
 			}
 			if err != nil {
 				return err

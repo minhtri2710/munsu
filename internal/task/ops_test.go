@@ -253,6 +253,13 @@ func TestDiagnose(t *testing.T) {
 				f.host.state[tag] = pane.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
+		{"no watcher, every seat dead at once", pane.Dead, func(f *fixture) {
+			Review(f.e, "t1", false)
+			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				f.host.state[tag] = pane.Dead
+			}
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1",
+			"no_watcher: task t1 is live and no watcher runs -> " + restartFirst + "munsu inbox t1 --wait"}},
 		{"two seats, one still alive", pane.Alive, func(f *fixture) {
 			Review(f.e, "t1", false)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive

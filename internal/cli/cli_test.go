@@ -438,7 +438,8 @@ func (h spawnHost) Spawn(tag, _, _ string, _ []string) error {
 	id, seat, _ := strings.Cut(tag, "/")
 	return store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
 }
-func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
+func (spawnHost) PanePID(string) (int, error)         { return os.Getpid(), nil }
+func (spawnHost) Alive(string, pane.Ident) pane.State { return pane.Alive }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check and reaches the round's reader opt-in.
@@ -830,15 +831,29 @@ func TestInitPluginIdempotent(t *testing.T) {
 }
 
 func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
+	stopped := func(t *testing.T, r *rig) {
+		os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+		r.host.alive["fix.login/soldier-1"] = pane.Dead
+	}
 	for _, c := range []struct {
-		name string
-		seat bool
-		args []string
-		want int
+		name  string
+		seat  bool
+		setup func(t *testing.T, r *rig)
+		args  []string
+		want  int
+		note  string // in stderr
 	}{
-		{"refused start", false, []string{"start", "Bad_ID", "-m", "hi"}, 0},
-		{"lead send", false, []string{"send", "fix.login/soldier-1", "hi"}, 1},
-		{"seat send", true, []string{"send", "lead", "hi"}, 0},
+		{name: "refused start", args: []string{"start", "Bad_ID", "-m", "hi"}},
+		{name: "lead send", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1},
+		{name: "seat send", seat: true, args: []string{"send", "lead", "hi"}},
+		{name: "lead send, no watcher, a seat exited", setup: stopped, args: []string{"send", "fix.login/soldier-1", "hi"},
+			note: "no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead seats first: revive it with munsu restart fix.login/soldier-1. The watcher starts with the last restart, or with munsu inbox --wait"},
+		{name: "lead send, no watcher, the exit is reported", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			stopped(t, r)
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-1_0"), []byte{})
+		}},
+		{name: "lead send, a watcher runs, a seat exited", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1,
+			setup: func(t *testing.T, r *rig) { r.host.alive["fix.login/soldier-1"] = pane.Dead }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -847,9 +862,15 @@ func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
 				t.Setenv("MUNSU_TASK", "fix.login")
 				t.Setenv("MUNSU_SEAT", "soldier-1")
 			}
+			if c.setup != nil {
+				c.setup(t, r)
+			}
 			r.run(c.args...)
-			if r.ensured != c.want {
-				t.Errorf("ensured %d times, want %d: %s", r.ensured, c.want, r.err.String())
+			if r.ensured != c.want || c.note == "" && strings.Contains(r.err.String(), "no watcher started") || !strings.Contains(r.err.String(), c.note) {
+				t.Errorf("ensured %d times, want %d; stderr %q, want %q", r.ensured, c.want, r.err.String(), c.note)
+			}
+			if len(r.host.asked) != 0 && strings.Contains(c.name, "a watcher runs") {
+				t.Errorf("a running watcher cost host calls: %v", r.host.asked)
 			}
 		})
 	}

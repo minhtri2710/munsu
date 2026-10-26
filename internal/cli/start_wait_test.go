@@ -102,6 +102,7 @@ func TestStartWait(t *testing.T) {
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		empty    bool   // no message waits
 		vanish   bool
+		exited   bool // no watcher runs and a seat of another task exited, so none starts
 		code     int
 		msgs     int
 		next     bool
@@ -121,6 +122,8 @@ func TestStartWait(t *testing.T) {
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_2"},
 		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_2"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
+		{name: "a council start does not wait when no watcher can start", id: "sc1", exited: true, next: true},
+		{name: "an explicit wait does not wait when no watcher can start", id: "so1", args: []string{"--wait"}, exited: true, next: true},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting"},
@@ -129,6 +132,10 @@ func TestStartWait(t *testing.T) {
 			r := newRig(t, false)
 			r.waiters(t)
 			lead := filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead")
+			if tc.exited {
+				os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+				r.host.alive["fix.login/soldier-1"] = pane.Dead
+			}
 			if tc.plain || tc.empty {
 				os.Remove(filepath.Join(lead, "inbox", "council_sc1_1"))
 			}
@@ -169,8 +176,11 @@ func TestStartWait(t *testing.T) {
 			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_1")) {
 				t.Fatal("start acked a message it was not meant to read")
 			}
-			if tc.id != "pc1" && r.ensured != 1 {
-				t.Fatalf("start ensured the watcher %d times, want once", r.ensured)
+			if tc.id != "pc1" && r.ensured != map[bool]int{true: 0, false: 1}[tc.exited] {
+				t.Fatalf("start ensured the watcher %d times (no watcher can start: %v)", r.ensured, tc.exited)
+			}
+			if tc.exited && !strings.Contains(r.err.String(), "no watcher started") {
+				t.Fatalf("no warning: %q", r.err.String())
 			}
 		})
 	}

@@ -50,8 +50,7 @@
           "state": "not in config",
           "drift": "not active now; the snapshot still runs it"
         }
-      ],
-      "older": []
+      ]
     }
   ],
   "unconfined": true,

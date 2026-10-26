@@ -67,9 +67,6 @@ type Task struct {
 	// lead's step then.
 	AllDead     bool   `json:"all_dead,omitempty"`
 	AllDeadNext string `json:"all_dead_next,omitempty"`
-	// Exited is not in ls --json: a seat that started reads dead, which a starting watcher
-	// acts on.
-	Exited bool `json:"-"`
 	// NoticeUnacked is not in ls --json: a council's notice sits unread, and reading it makes the
 	// watcher stop the task.
 	NoticeUnacked bool `json:"-"`

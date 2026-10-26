@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -85,6 +86,7 @@ func TestInboxWaitEnsure(t *testing.T) {
 		args        []string
 		seat, fail  bool
 		noTask      bool
+		exited      bool // no watcher runs and a seat exited unreported
 		code        int
 		ensured     int
 		stillUnread bool
@@ -92,6 +94,7 @@ func TestInboxWaitEnsure(t *testing.T) {
 		{name: "lead wait", args: []string{"--wait", "--timeout", "0"}, ensured: 1},
 		{name: "lead wait of one task", args: []string{"fix.login", "--wait", "--timeout", "0"}, ensured: 1},
 		{name: "lead wait, ensure fails", args: []string{"--wait", "--timeout", "0"}, fail: true, code: 1, ensured: 1, stillUnread: true},
+		{name: "lead wait, no watcher, a seat exited", args: []string{"--wait", "--timeout", "0"}, exited: true, ensured: 1},
 		{name: "seat wait", args: []string{"--wait", "--timeout", "0"}, seat: true},
 		{name: "plain inbox", args: nil},
 		{name: "lead wait with no live task", args: []string{"--wait", "--timeout", "0"}, noTask: true, code: 1},
@@ -99,6 +102,10 @@ func TestInboxWaitEnsure(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			if tc.exited {
+				os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+				r.host.alive["fix.login/soldier-1"] = pane.Dead
+			}
 			if tc.noTask {
 				os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
 			}

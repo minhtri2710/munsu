@@ -287,6 +287,10 @@ func TestStopContainment(t *testing.T) {
 			}
 			err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
+			seatSafe(t, err)
+			if err != nil && strings.Contains(tc.err, "nothing deleted") && !strings.Contains(ForSeat(err), "; nothing deleted") {
+				t.Fatalf("a seat loses the reason in %q", ForSeat(err))
+			}
 			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
 					t.Fatalf("%s lost: %v", p, err)

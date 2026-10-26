@@ -440,46 +440,13 @@ func Diagnose(e Env) ([]Finding, error) {
 		if err != nil {
 			continue
 		}
-		inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
-		if t.Parent != "" {
-			inbox = ""
-			if pid, ps, ok := t.ParentSeat(); ok {
-				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
-			}
-		}
-		var dead, unreported []string
-		probed := 0
-		for _, s := range t.seats() {
-			st, err := t.seat(s)
-			if err == nil && st.Retired {
-				orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired")
-			}
-			id, ierr := t.ident(s)
-			_, verr := os.Lstat(t.seatDir(s, "verdict"))
-			nerr := os.ErrNotExist
-			if inbox != "" {
-				_, nerr = os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
-			}
-			if err != nil || ierr != nil || st.Retired {
-				continue
-			}
-			probed++
-			if host.Alive(t.tag(s), id) != pane.Dead {
-				continue
-			}
-			dead = append(dead, s)
-			if st.Attention == "" && verr != nil && nerr != nil {
-				unreported = append(unreported, s)
-			}
-		}
-		// The rule of ls: two or more probed seats that all read dead are one finding, reported
-		// or not, since the host cannot tell a lost pane server from seats that all exited.
-		if len(dead) >= 2 && len(dead) == probed {
+		exited, all := t.exited(e, host, func(s string) { orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired") })
+		if all {
 			deadSeats = true
-			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
+			add("all_seats_dead", t.AllDeadStep(exited), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
 			continue
 		}
-		for _, s := range unreported {
+		for _, s := range exited {
 			deadSeats = true
 			step, _ := t.DeadStep(s)
 			add("dead_seat", step, "seat %s exited and was never reported", t.tag(s))
@@ -524,6 +491,77 @@ func Diagnose(e Env) ([]Finding, error) {
 		}
 	}
 	return fs, nil
+}
+
+// Exited are the seats of t that doctor reports and a starting watcher acts on: all the probed
+// seats when two or more of them read dead at once (all is true), else each dead seat never
+// reported. It asks the host and is empty when none can be built.
+func (t *Task) Exited(e Env) (seats []string, all bool) {
+	host, err := e.Host(t.Host)
+	if err != nil {
+		return nil, false
+	}
+	return t.exited(e, host, nil)
+}
+
+// ExitedSteps are the lead's steps for the seats of ts that Exited reports, one per task for a
+// task whose seats all read dead and one per seat otherwise; none means a watcher may start.
+func ExitedSteps(e Env, ts []*Task) []string {
+	var steps []string
+	for _, t := range ts {
+		seats, all := t.Exited(e)
+		if all {
+			steps = append(steps, t.AllDeadStep(seats))
+			continue
+		}
+		for _, s := range seats {
+			step, _ := t.DeadStep(s)
+			steps = append(steps, step)
+		}
+	}
+	return steps
+}
+
+// exited is Exited on host; retired, when not nil, is called for each retired seat.
+func (t *Task) exited(e Env, host pane.Host, retired func(seat string)) (seats []string, all bool) {
+	inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
+	if t.Parent != "" {
+		inbox = ""
+		if pid, ps, ok := t.ParentSeat(); ok {
+			inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
+		}
+	}
+	var dead, unreported []string
+	probed := 0
+	for _, s := range t.seats() {
+		st, err := t.seat(s)
+		if err == nil && st.Retired && retired != nil {
+			retired(s)
+		}
+		id, ierr := t.ident(s)
+		_, verr := os.Lstat(t.seatDir(s, "verdict"))
+		nerr := os.ErrNotExist
+		if inbox != "" {
+			_, nerr = os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
+		}
+		if err != nil || ierr != nil || st.Retired {
+			continue
+		}
+		probed++
+		if host.Alive(t.tag(s), id) != pane.Dead {
+			continue
+		}
+		dead = append(dead, s)
+		if st.Attention == "" && verr != nil && nerr != nil {
+			unreported = append(unreported, s)
+		}
+	}
+	// The rule of ls: two or more probed seats that all read dead are one finding, reported
+	// or not, since the host cannot tell a lost pane server from seats that all exited.
+	if len(dead) >= 2 && len(dead) == probed {
+		return dead, true
+	}
+	return unreported, false
 }
 
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, outbox messages and

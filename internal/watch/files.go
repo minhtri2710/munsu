@@ -564,13 +564,10 @@ func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 }
 
 // seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
-// start and any other failure of the round, and returns what the requester reads instead of the
-// causes and their steps.
-func (w *watcher) seatsFailed(by *task.Task, id string, err error) string {
-	fails, rest := task.SpawnFailures(err), otherErrors(err)
-	if len(fails) == 0 && len(rest) == 0 {
-		return task.ForSeat(err)
-	}
+// start and any other failure of round n, and returns what the requester reads instead of the
+// causes and their steps. err is not nil.
+func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string {
+	fails, rest := task.SpawnFailures(err), task.Unspawned(err)
 	var seats []string
 	w.locked(id, func(t *task.Task) {
 		for _, f := range fails {
@@ -580,7 +577,7 @@ func (w *watcher) seatsFailed(by *task.Task, id string, err error) string {
 	})
 	for _, e := range rest {
 		sum := sha256.Sum256([]byte(e.Error()))
-		w.toLead(by, key("close", id, hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
+		w.toLead(by, key("close", id, fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
 	}
 	switch {
 	case len(rest) == 0:
@@ -589,21 +586,6 @@ func (w *watcher) seatsFailed(by *task.Task, id string, err error) string {
 		return "task " + id + " did not open its round cleanly, and the lead has the cause and the step"
 	}
 	return strings.Join(seats, ", ") + " did not start and task " + id + " did not open its round cleanly, and the lead has the causes and the steps"
-}
-
-// otherErrors lists the errors in err that are not a seat's failed spawn.
-func otherErrors(err error) []error {
-	if j, ok := err.(interface{ Unwrap() []error }); ok {
-		var out []error
-		for _, e := range j.Unwrap() {
-			out = append(out, otherErrors(e)...)
-		}
-		return out
-	}
-	if errors.As(err, new(*task.SpawnError)) {
-		return nil
-	}
-	return []error{err}
 }
 
 // endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
@@ -745,10 +727,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
-				w.locked(t.ID, func(by *task.Task) {
-					w.toLead(by, key("spawn", q.ID, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("child %s did not fully start: %s", q.ID, plugin.Strip(err.Error())))
-				})
-				return "started", q.ID + "; it did not fully start, and the lead has the cause and the step", nil
+				return "started", q.ID + "; " + w.seatsFailed(t, q.ID, w.rounds(q.ID), err), nil
 			}
 			return "started", q.ID, err
 		}, data, ""
@@ -785,6 +764,15 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	}, data, why
 }
 
+// rounds is how many rounds task id has recorded.
+func (w *watcher) rounds(id string) (n int) {
+	w.locked(id, func(t *task.Task) {
+		rs, _ := t.Rounds()
+		n = len(rs)
+	})
+	return n
+}
+
 // manage runs the lead command's own code for a valid manage request by the seat of task by. A
 // review that ends an open round says so in its detail. One that opened a round and then failed
 // answers managed, since the round is recorded and its readers respawn on resume.
@@ -800,7 +788,7 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 			detail = fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)
 		}
 		if err != nil {
-			return detail + "; " + w.seatsFailed(by, id, err), nil
+			return detail + "; " + w.seatsFailed(by, id, n, err), nil
 		}
 		if sup.N == 0 {
 			return "", nil
@@ -809,7 +797,7 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 	case "restart":
 		err := task.Restart(w.e, id, seat, m.Fresh, m.Harness)
 		if len(task.SpawnFailures(err)) > 0 {
-			return "", errors.New(w.seatsFailed(by, id, err))
+			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
 		}
 		return "", err
 	case "stop":

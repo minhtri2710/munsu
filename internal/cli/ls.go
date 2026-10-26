@@ -87,7 +87,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	} else {
 		statuses = a.e.Plugins.List()
 	}
-	parents, deadSeats := map[string]bool{}, false
+	parents := map[string]bool{}
 	for _, t := range ts {
 		if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 			parents[pid] = true
@@ -96,14 +96,13 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	for _, t := range ts {
 		v, host := a.taskView(t, statuses)
 		v.Done = v.Done && !parents[t.ID]
-		deadSeats = deadSeats || v.Exited
 		for _, sv := range v.Seats {
 			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
 		}
 		if id != "" && t.ID != id {
 			continue
 		}
-		if id != "" {
+		if id != "" && seat == "" {
 			old, _ := task.Records(a.e, id)
 			v.Older = olderList(old)
 		}
@@ -121,7 +120,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
 	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, deadSeats)
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, len(task.ExitedSteps(a.e, ts)) > 0)
 	}
 	return s, nil
 }
@@ -224,7 +223,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if sv.State == "dead" || sv.State == "retired" {
 			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
 		}
-		v.Exited = v.Exited || sv.State == "dead" && asked[d.Name()]
+
 		v.Seats = append(v.Seats, sv)
 	}
 	// The host cannot tell a lost pane server from seats that all exited, so every seat asked

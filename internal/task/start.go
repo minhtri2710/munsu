@@ -103,7 +103,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
 		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
-	host, err := e.Host(t.Host)
+	host, err := e.paneHost(t.Host)
 	if err != nil {
 		return nil, configHost(err)
 	}
@@ -163,7 +163,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if err := t.Layout.Validate(facts{e}); err != nil {
-		return nil, err
+		return nil, &leadRefusal{err, "layout " + t.Layout.Name + " does not validate"}
 	}
 	// layout.yaml never holds the chair: Load adds it in memory, and verify gates it too.
 	ly, err := yaml.Marshal(t.Layout)
@@ -240,7 +240,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	var errs []error
 	for _, s := range t.Layout.Seats() {
-		errs = append(errs, t.spawn(e, host, s, false))
+		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
 	}
 	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
 		return t, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, t.ID)
@@ -300,7 +300,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.paneHost(t.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -314,7 +314,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	}
 	var errs []error
 	for _, s := range t.seats() {
-		errs = append(errs, t.spawn(e, host, s, true))
+		errs = append(errs, spawnErr(s, t.spawn(e, host, s, true)))
 	}
 	errs = append(errs, t.convene(e))
 	if t.Layout.Standing {
@@ -337,11 +337,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		c, err := resume(e, o.ID, nil)
-		if c != nil && err != nil {
-			err = fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, o.ID)
-		}
-		return c, err
+		return resume(e, o.ID, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
@@ -498,7 +494,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {
 		return name, p, nil
 	}
-	return name, nil, fmt.Errorf("worktree provider %s is missing; enable its plugin or set worktree in config.yaml", name)
+	return name, nil, leadWhy(fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml")
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {

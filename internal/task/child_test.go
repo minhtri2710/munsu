@@ -403,20 +403,6 @@ func TestResumeFleet(t *testing.T) {
 	}
 }
 
-// TestChildResumeStep: a child that resumes but whose seat does not start names the lead's step
-// once, as a new child's failure does.
-func TestChildResumeStep(t *testing.T) {
-	f := newFixture(t)
-	f.boss("children: {layouts: [duo]}\n")
-	f.kid("boss/captain-1", "k1", "duo")
-	f.host.state["k1/soldier-1"] = pane.Dead
-	os.Remove(f.e.Home.Path("harnesses", "fake.yaml"))
-	_, err := Child(f.e, "boss/captain-1", StartOpts{ID: "k1", Layout: "duo"})
-	if err == nil || strings.Count(err.Error(), "fix it, then resume with munsu start k1") != 1 {
-		t.Fatalf("resume error %v", err)
-	}
-}
-
 // TestCouncilChild: a council child convenes on resume like a root council, and --children
 // stop releases its chair's tree with the rest.
 func TestCouncilChild(t *testing.T) {

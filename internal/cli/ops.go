@@ -3,7 +3,7 @@ package cli
 import (
 	"fmt"
 	"io"
-	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -85,23 +85,41 @@ func (a *app) gcCmd() *cobra.Command {
 			})
 			return err
 		}}
-	c.Flags().StringVar(&typed, "older", "720h", "remove tasks stopped longer ago than this, in hours")
+	c.Flags().StringVar(&typed, "older", "720h", "remove tasks stopped longer ago than this `duration`, in hours")
 	c.Flags().BoolVar(&dry, "dry-run", false, "print what would be removed, remove nothing")
 	return c
 }
 
-var unknownUnit = regexp.MustCompile(`unknown unit "([^"]*)"`)
+// badUnit is the first unit in the duration text s that time.ParseDuration does not know, or empty.
+func badUnit(s string) string {
+	s = strings.TrimLeft(s, "+-")
+	for s != "" {
+		num := len(s)
+		if s = strings.TrimLeft(s, "0123456789."); len(s) == num {
+			return ""
+		}
+		i := strings.IndexAny(s, "0123456789.")
+		if i < 0 {
+			i = len(s)
+		}
+		if u := s[:i]; u != "" && !slices.Contains([]string{"ns", "us", "µs", "μs", "ms", "s", "m", "h"}, u) {
+			return u
+		}
+		s = s[i:]
+	}
+	return ""
+}
 
 // olderFlag parses --older as typed, and quotes the typed text in each refusal.
 func olderFlag(typed string) (time.Duration, error) {
 	d, err := time.ParseDuration(typed)
-	switch m := unknownUnit.FindStringSubmatch(fmt.Sprint(err)); {
-	case m != nil:
-		return 0, fmt.Errorf("--older %s: unknown unit %s; give hours, e.g. 720h", typed, m[1])
+	switch u := badUnit(typed); {
+	case err != nil && u != "":
+		return 0, fmt.Errorf("--older %q: unknown unit %s; give hours, e.g. 720h", typed, u)
 	case err != nil:
-		return 0, fmt.Errorf("--older %s is not a duration; give hours, e.g. 720h", typed)
+		return 0, fmt.Errorf("--older %q is not a duration; give hours, e.g. 720h", typed)
 	case d < 0:
-		return 0, fmt.Errorf("--older %s is negative; pass a duration such as 720h", typed)
+		return 0, fmt.Errorf("--older %q is negative; pass a duration such as 720h", typed)
 	}
 	return d, nil
 }

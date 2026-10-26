@@ -119,7 +119,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.paneHost(t.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -651,7 +651,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 			return t.resumeErr(name, err)
 		}
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.paneHost(t.Host)
 	if err != nil {
 		return err
 	}
@@ -665,8 +665,5 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	if err := t.spawn(e, host, name, false); err != nil {
-		return &SpawnError{name, err}
-	}
-	return nil
+	return spawnErr(name, t.spawn(e, host, name, false))
 }

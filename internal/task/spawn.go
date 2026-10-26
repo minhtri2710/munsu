@@ -79,7 +79,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	if err := e.headroom("munsu spawn " + id + " " + role); err != nil {
 		return "", err
 	}
-	host, err := e.Host(t.Host)
+	host, err := e.paneHost(t.Host)
 	if err != nil {
 		return "", err
 	}
@@ -494,20 +494,47 @@ type SpawnError struct {
 func (e *SpawnError) Error() string { return e.Err.Error() }
 func (e *SpawnError) Unwrap() error { return e.Err }
 
-// SpawnFailures lists the seat spawns that err, from OpenRound, joins.
+func spawnErr(seat string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &SpawnError{seat, err}
+}
+
+// SpawnFailures lists the seat spawns inside err, however it joins or wraps them.
 func SpawnFailures(err error) []*SpawnError {
-	if j, ok := err.(interface{ Unwrap() []error }); ok {
+	switch e := err.(type) {
+	case *SpawnError:
+		return []*SpawnError{e}
+	case interface{ Unwrap() []error }:
 		var out []*SpawnError
-		for _, e := range j.Unwrap() {
-			out = append(out, SpawnFailures(e)...)
+		for _, c := range e.Unwrap() {
+			out = append(out, SpawnFailures(c)...)
 		}
 		return out
-	}
-	var s *SpawnError
-	if errors.As(err, &s) {
-		return []*SpawnError{s}
+	case interface{ Unwrap() error }:
+		return SpawnFailures(e.Unwrap())
 	}
 	return nil
+}
+
+// Unspawned lists the errors in err that are not a seat's failed spawn, each whole.
+func Unspawned(err error) []error {
+	switch e := err.(type) {
+	case nil, *SpawnError:
+		return nil
+	case interface{ Unwrap() []error }:
+		var out []error
+		for _, c := range e.Unwrap() {
+			out = append(out, Unspawned(c)...)
+		}
+		return out
+	case interface{ Unwrap() error }:
+		if len(SpawnFailures(e.Unwrap())) > 0 {
+			return Unspawned(e.Unwrap())
+		}
+	}
+	return []error{err}
 }
 
 // awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
@@ -603,7 +630,7 @@ func (t *Task) Kill(e Env, host pane.Host, name string) error {
 	switch state {
 	case pane.Dead:
 		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
-			return err
+			return leadStepOf(err)
 		}
 		cmd, err := host.AttachCmd(t.tag(name))
 		if err != nil {
@@ -617,5 +644,5 @@ func (t *Task) Kill(e Env, host pane.Host, name string) error {
 	if lines, err := host.Read(t.tag(name), 200); err == nil {
 		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	}
-	return host.Kill(t.tag(name), id)
+	return leadStepOf(host.Kill(t.tag(name), id))
 }

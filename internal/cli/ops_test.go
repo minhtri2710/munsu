@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -237,9 +238,11 @@ func TestGCOlder(t *testing.T) {
 		err  string
 		key  string
 	}{
-		{"days", []string{"gc", "--older", "5d"}, "--older 5d: unknown unit d; give hours, e.g. 720h", ""},
-		{"negative", []string{"gc", "--older", "-1h"}, "--older -1h is negative; pass a duration such as 720h", ""},
-		{"not a duration", []string{"gc", "--older", "abc"}, "--older abc is not a duration; give hours, e.g. 720h", ""},
+		{"days", []string{"gc", "--older", "5d"}, `--older "5d": unknown unit d; give hours, e.g. 720h`, ""},
+		{"unit with a quote", []string{"gc", "--older", `5"x`}, `--older "5\"x": unknown unit "x; give hours, e.g. 720h`, ""},
+		{"negative", []string{"gc", "--older", "-1h"}, `--older "-1h" is negative; pass a duration such as 720h`, ""},
+		{"not a duration", []string{"gc", "--older", "abc"}, `--older "abc" is not a duration; give hours, e.g. 720h`, ""},
+		{"empty", []string{"gc", "--older", ""}, `--older "" is not a duration; give hours, e.g. 720h`, ""},
 		{"hours", []string{"gc", "--older", "120h"}, "", `"removed": [`},
 		{"hours, dry run", []string{"gc", "--older", "120h", "--dry-run"}, "", `"would_remove": [`},
 	} {
@@ -249,7 +252,9 @@ func TestGCOlder(t *testing.T) {
 			code := r.run(tc.args...)
 			out := r.out.String()
 			other := map[string]string{`"removed": [`: `"would_remove"`, `"would_remove": [`: `"removed"`}[tc.key]
-			if tc.err != "" && (code != 1 || !strings.Contains(r.err.String(), tc.err) || out != "") ||
+			var e map[string]string
+			json.Unmarshal(r.err.Bytes(), &e)
+			if tc.err != "" && (code != 1 || e["error"] == "" || !strings.Contains(e["error"], tc.err) || out != "") ||
 				tc.err == "" && (code != 0 || !strings.Contains(out, tc.key) || strings.Contains(out, other)) {
 				t.Errorf("exit %d; stdout %q, stderr %q; want error %q or key %q", code, out, r.err.String(), tc.err, tc.key)
 			}

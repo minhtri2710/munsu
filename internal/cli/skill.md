@@ -73,7 +73,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `restart` and a lead's `inbox --wait` all start a stopped watcher, and `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher unless a seat has exited, and a lead's `inbox --wait` always does, and `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -119,7 +119,7 @@ nothing reaches the remote or your session unless you act.
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
    with `munsu review <id>`, and send again any mail meant for the old reader, because it stays
    in that reader's inbox.
-   After a lost watcher and pane server, restart the dead seats before anything that starts the watcher: a starting watcher marks a dead reader of an open round absent, and `munsu doctor` and `munsu ls` list the dead seats first.
+   After a lost watcher and pane server, restart the dead seats one by one: a starting watcher marks a dead reader of an open round absent, so `start`, `send`, `spawn`, `review` and `restart` start none while a seat has exited and warn with the steps (a `start` then skips its wait and exits 0), and the restart that leaves none starts it; `munsu inbox --wait` always starts it. `munsu doctor` and `munsu ls` list the dead seats first.
    `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
