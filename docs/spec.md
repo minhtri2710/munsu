@@ -533,7 +533,8 @@ role lists `<role>` in `can_spawn`.
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
   of letters, digits and `._:/@[]-`, and every harness in its list has that adapter key
   (words: §12, "làm 1-9 thêm các giá trị đáng giá vào luôn đi");
-- `council: true` appears only on writer-less layouts;
+- `council: true` appears only on writer-less layouts, and a council needs a read role
+  (words: §12, the council-reader record);
 - standing layouts use only `access: none` roles. `can_start`, `can_manage` and `children:`
   appear only there, and `can_manage` needs `can_start` and holds only review, restart and
   stop.
@@ -2060,6 +2061,10 @@ Core:
   (the synthesis-chair record): the Human approved the design council's changes, which include
   D2 item 3, 3/3: the synthesis chair is deleted (§4 council). A layout with
   `council: {mode: ...}` no longer parses; `council: true` replaces it.
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-25: "Đã kêu gì khó thì hỏi concil mà"`
+  (the council-reader record, after the council in `studies/council-n0-2026-10-26.md`, 3/3): a
+  council layout needs a read role. Before this, a council with none opened a round of N=0 that
+  a live watcher left open and a restarted one concluded FAIL (§4 Validation).
 
 Plugin-owned records live in `plugins/fence-darwin.md`.
 
