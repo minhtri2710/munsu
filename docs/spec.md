@@ -2063,12 +2063,13 @@ Core:
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
 - `Words: Human, typed to Lead 530286a (paseo), 2026-10-26: "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??"`
   (the reader-absence record): the Human approved the design council's changes. The rule is the
-  council's, `studies/council-design-2026-10-26.md` D1 option (b), 3/3, and the details are its
-  readings, not the Human's words: a reader that exits without a verdict is not absent. The lead
-  gets the `exit` notice and may `restart` it. A reader is absent only on BLOCKED, on
-  `attention_required`, when its round passes `review_timeout` with no verdict (whatever its
-  pane: alive, dead, unreadable or never started), or when a newer round supersedes it. A
-  council's chair follows the same rule (§3 Review round, §6).
+  council's, `studies/council-design-2026-10-26.md` D1 option (b), 3/3: a reader that exits
+  without a verdict is not absent. The lead gets the `exit` notice and may `restart` it. A
+  reader is absent only on BLOCKED, on `attention_required`, when its round passes
+  `review_timeout` with no verdict, or when a newer round supersedes it. This delivery added
+  two readings that follow from the round passing `review_timeout` in any pane state, neither
+  written by the council nor the Human's words: a pane that is alive, dead, unreadable or never
+  started makes no difference, and a council's chair follows the same rule (§3 Review round, §6).
 
 Plugin-owned records live in `plugins/fence-darwin.md`.
 
