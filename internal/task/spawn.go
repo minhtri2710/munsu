@@ -240,9 +240,6 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if s.Branch != "" {
 		ic.Branch = "refs/heads/" + s.Branch
 	}
-	if pid, err := os.ReadFile(e.Home.Path("watch.pid")); err == nil {
-		ic.WatcherPID, _ = strconv.Atoi(strings.TrimSpace(string(pid)))
-	}
 	ev := fmt.Sprintf("%s/%%s/%s.%d", t.UUID, name, s.Gen)
 	if s.Wrap, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic); err != nil {
 		return err
