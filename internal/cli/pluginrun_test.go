@@ -17,7 +17,8 @@ import (
 
 // forge installs and enables plugin forge, whose command land saves its stdin to
 // $HOME/stdin.json, logs its argv to $HOME/calls.log, one call a line with each arg in [], and prints $HOME/out.json, else ok. With
-// $HOME/hang it starts a sleep in its group, writes its pid to $HOME/child.pid and waits.
+// $HOME/hang it starts a sleep in its group, writes its pid to $HOME/child.pid and waits; given
+// the arg fail it exits 1.
 func (r *rig) forge(t *testing.T) {
 	t.Helper()
 	d := filepath.Join(r.home, ".munsu", "plugins", "forge")
@@ -25,6 +26,7 @@ func (r *rig) forge(t *testing.T) {
 	write(t, filepath.Join(d, "run"), []byte(`#!/bin/sh
 cat > "$HOME/stdin.json"
 printf '[%s]' "$@" >> "$HOME/calls.log"; echo >> "$HOME/calls.log"
+if [ "$3" = fail ]; then echo 'CI is down' >&2; exit 1; fi
 if [ -f "$HOME/hang" ]; then sleep 30 & echo $! > "$HOME/child.pid"; wait; fi
 if [ -f "$HOME/out.json" ]; then cat "$HOME/out.json"; else echo '{"ok": true}'; fi
 `))
@@ -72,6 +74,10 @@ func TestPluginCommand(t *testing.T) {
 		{"in a seat on a TTY", true, true, false, []string{"land", "fix.login"}, "", 1, "Did you mean this?\n\tsend", "", 0, true},
 		{"plugin refuses on a TTY", false, false, false, []string{"land", "fix.login"}, `{"refuse": "CI is red"}`, 1, "then run munsu land fix.login again", "", 1, true},
 		{"then stop refused on a TTY", false, false, true, []string{"land", "t2"}, `{"ok": true, "then": "stop"}`, 1, "or hand them to the root pane with --children reparent", "", 1, true},
+		{"quarantined on a TTY", false, false, false, []string{"land", "fix.login"}, "{", 1, "fix it, then run munsu plugin enable forge", "", 1, true},
+		{"plugin fails on a TTY", false, false, false, []string{"land", "fix.login", "fail"}, "", 1, "CI is down; run munsu land fix.login again", "", 1, true},
+		{"rounds unreadable on a TTY", false, false, false, []string{"land", "t3"}, "", 1, "is a directory; run munsu land t3 again", "", 0, true},
+		{"empty first word", false, false, false, []string{"", "x", "--json"}, "", 1, `"error": "unknown command \"x\" for \"munsu\"`, "", 0, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
@@ -84,6 +90,11 @@ func TestPluginCommand(t *testing.T) {
 			tasks := filepath.Join(r.home, ".munsu", "tasks")
 			write(t, filepath.Join(tasks, "t2", "task.yaml"), task.Task{ID: "t2", UUID: "u2", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
 			write(t, filepath.Join(tasks, "t2", "layout.yaml"), l)
+			write(t, filepath.Join(tasks, "t3", "task.yaml"), task.Task{ID: "t3", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+			write(t, filepath.Join(tasks, "t3", "layout.yaml"), l)
+			if err := os.Mkdir(filepath.Join(tasks, "t3", "round"), 0o700); err != nil {
+				t.Fatal(err)
+			}
 			if c.kid {
 				write(t, filepath.Join(tasks, "kid", "task.yaml"), task.Task{ID: "kid", UUID: "u3", Project: "app", Host: "tmux", Parent: "t2/soldier-1"})
 				write(t, filepath.Join(tasks, "kid", "layout.yaml"), l)

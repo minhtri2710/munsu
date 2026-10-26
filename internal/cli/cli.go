@@ -77,7 +77,7 @@ func (a *app) run(args []string) int {
 	execute := root.Execute
 	// Find fails on a first word that names no core command, a plugin command's name, and on
 	// cobra's completion commands, which it adds only at Execute.
-	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
+	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
 		execute = func() error {
 			perr := a.pluginCommand(err, rest[0], rest[1:])
 			if !errors.Is(perr, errPluginUsage) {
@@ -141,6 +141,10 @@ func (a *app) open() error {
 	if err != nil {
 		return err
 	}
+	return a.openAt(h)
+}
+
+func (a *app) openAt(h store.Home) error {
 	c, err := store.LoadConfig(h)
 	switch {
 	case err != nil && os.Getenv("MUNSU_SEAT") != "":

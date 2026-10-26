@@ -11,6 +11,7 @@ import (
 	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -40,7 +41,12 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		return addTo(unknown, errPluginUsage)
 	}
 	id, as := as[0], as[1:]
-	if err := a.open(); err != nil {
+	again := fmt.Sprintf("munsu %s %s", name, id)
+	h, err := store.Open()
+	if err != nil {
+		return fmt.Errorf("%w; run %s again", err, again)
+	}
+	if err := a.openAt(h); err != nil {
 		return err
 	}
 	t, err := task.Load(a.e, id)
@@ -49,7 +55,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	}
 	tc, err := t.CommandContext(a.e)
 	if err != nil {
-		return err
+		return fmt.Errorf("%w; run %s again", err, again)
 	}
 	// The plugin runs in its own process group, which a Ctrl-C does not reach: this kills it.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -60,7 +66,6 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		return err
 	})
 	stop()
-	again := fmt.Sprintf("munsu %s %s", name, id)
 	switch {
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)
