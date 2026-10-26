@@ -147,7 +147,6 @@ func TestChildRefusals(t *testing.T) {
 			before, n := f.live(), len(f.host.spawned)
 			k, err := Child(f.e, by, o)
 			want(t, err, tc.err)
-			seatSafe(t, err)
 			if tc.err != "" {
 				if k != nil || !slices.Equal(f.live(), before) || len(f.host.spawned) != n {
 					t.Fatalf("a refusal made task %v: live %v, spawned %v", k, f.live(), f.host.spawned[n:])

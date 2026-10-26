@@ -41,9 +41,9 @@ type StartOpts struct {
 func noProject(name string) error {
 	if name == "" {
 		cwd, _ := os.Getwd()
-		return leadWhy(fmt.Sprintf("cwd %s is not inside any project", cwd), "run munsu init there or pass --project")
+		return &refusal{fmt.Sprintf("cwd %s is not inside any project", cwd), "run munsu init there or pass --project"}
 	}
-	return leadWhy(fmt.Sprintf("no project %q in config.yaml", name), "pass --project with a project munsu init recorded")
+	return &refusal{fmt.Sprintf("no project %q in config.yaml", name), "pass --project with a project munsu init recorded"}
 }
 
 // taskExists refuses an id that names a task already, in any project. A task still being
@@ -92,7 +92,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
 	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
-		return nil, cmp.Or(err, leadWhy(fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop "+o.ID))
+		return nil, cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop " + o.ID})
 	}
 	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
 		return nil, err
@@ -103,7 +103,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
 		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
-	host, err := e.paneHost(t.Host)
+	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, configHost(err)
 	}
@@ -163,7 +163,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if err := t.Layout.Validate(facts{e}); err != nil {
-		return nil, &leadRefusal{err, "layout " + t.Layout.Name + " does not validate"}
+		return nil, fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err)
 	}
 	// layout.yaml never holds the chair: Load adds it in memory, and verify gates it too.
 	ly, err := yaml.Marshal(t.Layout)
@@ -177,10 +177,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	prompts := map[string][]byte{}
 	for name, r := range t.Layout.Roles {
 		if prompts[name], err = layout.Prompt(r.Prompt, e.Home.Path("layouts")); err != nil {
-			return nil, leadStep(fmt.Errorf("role %s prompt: %w", name, err))
+			return nil, fmt.Errorf("role %s prompt: %w", name, err)
 		}
 		if prompts[name], err = e.rolePrompt(name, prompts[name]); err != nil {
-			return nil, leadStep(err)
+			return nil, err
 		}
 	}
 	iso, _ := t.isolation(e)
@@ -300,7 +300,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	host, err := e.paneHost(t.Host)
+	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, err
 	}
@@ -464,7 +464,7 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 		}
 	}
 	if len(choices) == 0 {
-		return "", "", leadWhy("no installed adapter has a live pass", "run munsu harness verify <name>")
+		return "", "", &refusal{"no installed adapter has a live pass", "run munsu harness verify <name>"}
 	}
 	h, err := o.Pick(choices)
 	return h, "your pick", err
@@ -494,7 +494,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {
 		return name, p, nil
 	}
-	return name, nil, leadWhy(fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml")
+	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {
@@ -526,10 +526,10 @@ func (t *Task) primaryFree(e Env) error {
 	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
 		return t.gone(e, err)
 	} else if err != nil {
-		return leadWhy(fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run munsu start again", proj.Path))
+		return &refusal{fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run munsu start again", proj.Path)}
 	}
 	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {
-		return cmp.Or(err, leadWhy(fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run munsu start again", proj.Path)))
+		return cmp.Or[error](err, &refusal{fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run munsu start again", proj.Path)})
 	}
 	return t.shared(e)
 }
@@ -543,7 +543,7 @@ func (t *Task) shared(e Env) error {
 	path := e.Config.Projects[t.Project].Path
 	for _, o := range ts {
 		if o.ID != t.ID && filepath.Clean(e.Config.Projects[o.Project].Path) == filepath.Clean(path) && o.direct(e) {
-			return leadWhy(fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID))
+			return &refusal{fmt.Sprintf("task %s already has a direct writer in the primary %s", o.ID, path), fmt.Sprintf("stop it with munsu stop %s, or give this task's writers their own trees with worktree: git-worktree", o.ID)}
 		}
 	}
 	return nil
@@ -570,14 +570,14 @@ func (t *Task) optIn(e Env, role string) error {
 		if r.Fence == "off" || p.FenceRoles[role] == "off" {
 			return nil
 		}
-		return leadWhy(fmt.Sprintf("reader role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence-role %s=off", t.Project, role))
+		return &refusal{fmt.Sprintf("reader role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence-role %s=off", t.Project, role)}
 	}
 	active, _ := t.isolation(e)
 	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, p.DisabledPlugins))
 	if p.Fence == "off" || active == "" && disabled != "" {
 		return nil
 	}
-	return leadWhy(fmt.Sprintf("role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence off", t.Project))
+	return &refusal{fmt.Sprintf("role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence off", t.Project)}
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
@@ -603,7 +603,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(t.Layout.Roles[name].Args)}
 			warn, err := a.Check(v, ver, k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
 			if err != nil {
-				return leadStep(fmt.Errorf("role %s: %w", name, err))
+				return fmt.Errorf("role %s: %w", name, err)
 			}
 			if warn != "" {
 				e.warn(warn)

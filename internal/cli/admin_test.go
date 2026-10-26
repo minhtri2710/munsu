@@ -100,15 +100,7 @@ func TestAdminGolden(t *testing.T) {
 			if code := r.run(c.args...); code != c.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, c.code, r.out.String(), r.err.String())
 			}
-			resolved, err := filepath.EvalSymlinks(r.home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			got := strings.ReplaceAll(strings.ReplaceAll(r.out.String()+r.err.String(), resolved, "$HOME"), r.home, "$HOME")
-			// A resolved path with $HOME inside it, as /private/var on macOS, reads /private~ once tilded.
-			if prefix := strings.TrimSuffix(resolved, r.home); prefix != "" {
-				got = strings.ReplaceAll(got, prefix+"~", "~")
-			}
+			got := strings.ReplaceAll(r.out.String()+r.err.String(), r.home, "$HOME")
 			if strings.Contains(got, "\x1b") {
 				t.Errorf("output carries control bytes: %q", got)
 			}
@@ -451,15 +443,7 @@ func TestAdminErrors(t *testing.T) {
 			if c.want != "" {
 				json.Unmarshal(r.err.Bytes(), &got)
 			}
-			resolved, err := filepath.EvalSymlinks(r.home)
-			if err != nil {
-				t.Fatal(err)
-			}
-			// The plugin dir is resolved, so its paths carry the resolved home.
 			want := strings.ReplaceAll(c.want, "$HOME", r.home)
-			if strings.Contains(c.want, "/plugins/") {
-				want = strings.ReplaceAll(c.want, "$HOME", resolved)
-			}
 			if code != map[bool]int{true: 0, false: 1}[c.want == ""] || got.Error != want {
 				t.Errorf("exit %d, error %q, want %q\n%s", code, got.Error, want, r.err.String())
 			}

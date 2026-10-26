@@ -4,6 +4,7 @@ package ui
 import (
 	"image/color"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -107,10 +108,11 @@ func Mark(k Kind, word string) string {
 	return lipgloss.NewStyle().Foreground(k.Color()).Render(strings.TrimSpace(k.Glyph() + " " + word))
 }
 
-// Tilde writes the paths under $HOME in s as ~.
+// Tilde writes the paths under $HOME in s as ~. $HOME/ counts only where it starts a path, so
+// a resolved path such as /private$HOME/x keeps it.
 func Tilde(s string) string {
 	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		return strings.ReplaceAll(s, home+"/", "~/")
+		return regexp.MustCompile(`(^|[^\w./~-])`+regexp.QuoteMeta(home)+`/`).ReplaceAllString(s, "${1}~/")
 	}
 	return s
 }

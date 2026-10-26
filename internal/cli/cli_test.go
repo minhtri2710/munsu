@@ -62,7 +62,12 @@ type rig struct {
 
 func newRig(t *testing.T, tty bool) *rig {
 	t.Helper()
-	r := &rig{home: t.TempDir()}
+	// Resolved, so a path munsu resolves reads the same as $HOME on every platform.
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := &rig{home: home}
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
 	t.Setenv("MUNSU_SEAT", "")

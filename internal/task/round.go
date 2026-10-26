@@ -175,7 +175,7 @@ func (t *Task) convene(e Env) error {
 
 // OpenChair spawns a synthesis council's chair. The caller holds the task flock.
 func (t *Task) OpenChair(e Env) error {
-	host, err := e.paneHost(t.Host)
+	host, err := e.Host(t.Host)
 	if err != nil {
 		return err
 	}
@@ -189,7 +189,7 @@ func (t *Task) OpenChair(e Env) error {
 // gets an ABSENT verdict, and no notice goes out for it. That round is returned as superseded.
 // The caller holds the task flock.
 func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error) {
-	host, err := e.paneHost(t.Host)
+	host, err := e.Host(t.Host)
 	if err != nil {
 		return 0, Round{}, err
 	}

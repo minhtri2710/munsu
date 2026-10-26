@@ -83,7 +83,7 @@ func (t *Task) primary(e Env) (string, error) {
 // gone names the project whose configured path no longer exists, and the fix.
 func (t *Task) gone(e Env, err error) error {
 	if errors.Is(err, worktree.ErrNoDir) {
-		return leadWhy(fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), "fix it with munsu config edit, then run the command again")
+		return &refusal{fmt.Sprintf("path %s of project %s does not exist", e.Config.Projects[t.Project].Path, t.Project), "fix it with munsu config edit, then run the command again"}
 	}
 	return err
 }
@@ -152,7 +152,7 @@ func checkID(id string) error {
 	if idRE.MatchString(id) && !badID.MatchString(id) {
 		return nil
 	}
-	return fmt.Errorf("task id %q is not valid: use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example %s", id, suggest(id))
+	return fmt.Errorf("task id %q is not valid; use 1-40 lowercase letters, digits, dots and hyphens, starting with a letter or digit, with no doubled, trailing or .lock separators, for example %s", id, suggest(id))
 }
 
 // ParentSeat splits t.Parent into the parent task id and seat. ok is false for a task with no

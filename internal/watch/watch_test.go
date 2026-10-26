@@ -833,7 +833,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"non-UUID name", captain, "restart.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name without .yaml", captain, strings.TrimSuffix(name, ".yaml"), validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name", captain, name, validReq, "", false, nil, ""},
-		{"symlink", captain, name, validReq, name + " is a symbolic link, not a regular file; replace it with a regular file", true, nil, ""},
+		{"symlink", captain, name, validReq, name + " is a symbolic link, not a regular file; ask the lead with munsu send lead", true, nil, ""},
 		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
 		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
@@ -852,10 +852,15 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
 		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
 		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; nothing stopped or deleted; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link, not a regular file; ask the lead with munsu send lead", false, func(f *fixture) {
+			p := f.path("kid", "seats", "soldier-1", "ident")
+			os.Rename(p, p+".real")
+			os.Symlink(p+".real", p)
+		}, ""},
 		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
-		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "a managed review runs only after STALLED or a new hand-in commit", false, nil, ""},
+		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of task gk is still ", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
@@ -868,7 +873,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
-		{"start of a new child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "the brief for task c2 is empty; give it text with munsu start c2 -m TEXT", false, nil, ""},
+		{"start of a new child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "the brief for task c2 is empty; ask the lead with munsu send lead", false, nil, ""},
 		{"start of an existing child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "", false, func(f *fixture) {
 			f.start("c2", "")
 			var tk task.Task
@@ -880,7 +885,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
-		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; list adapters with munsu harness list`, false, nil, ""},
+		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; ask the lead with munsu send lead`, false, nil, ""},
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
 		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml; ask the lead with munsu send lead`, false, func(f *fixture) {
@@ -916,7 +921,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
-		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; stop the whole task with munsu stop kid", false, nil, ""},
+		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; ask the lead with munsu send lead", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -956,8 +961,8 @@ func TestRequestRefusals(t *testing.T) {
 				if plugin.Strip(c.Result) != c.Result {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
-				if step := task.LeadOnlyStep(errors.New(c.Result)); step != "" {
-					t.Fatalf("a refusal gives a seat the lead's step %q: %q", step, c.Result)
+				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead") {
+					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
@@ -1175,7 +1180,7 @@ func TestRestartRequest(t *testing.T) {
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if c.Result != "refused kid/soldier-1 did not start, and the lead has the cause and the step" {
+	if c.Result != "refused kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead" {
 		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
 	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
@@ -1211,7 +1216,7 @@ func TestRequestInterrupted(t *testing.T) {
 	f.w.recover()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c)
-	if c.Result != "refused interrupted" || c.Request != validReq {
+	if c.Result != "refused interrupted; ask the lead with munsu send lead" || c.Request != validReq {
 		t.Fatalf("consumed %+v", c)
 	}
 	if n := f.inbox("boss", "captain-1"); len(n) != 1 {
@@ -1789,7 +1794,6 @@ func TestEndedReaderMail(t *testing.T) {
 func TestGC(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
-	git(t, f.primary, "config", "gc.autoPackLimit", "1")
 	git(t, f.primary, "config", "gc.autoDetach", "false")
 	packs := func() []string {
 		p, _ := filepath.Glob(filepath.Join(f.primary, ".git", "objects", "pack", "*.pack"))
@@ -1801,6 +1805,8 @@ func TestGC(t *testing.T) {
 		git(t, f.primary, "commit", "-q", "-m", "g")
 		git(t, f.primary, "repack", "-q")
 	}
+	// Set after the commits, whose auto maintenance would otherwise consolidate the packs.
+	git(t, f.primary, "config", "gc.autoPackLimit", "1")
 	if len(packs()) < 2 {
 		t.Fatalf("setup packs %v", packs())
 	}
