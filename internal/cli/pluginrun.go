@@ -11,7 +11,6 @@ import (
 	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -42,11 +41,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	}
 	id, as := as[0], as[1:]
 	again := fmt.Sprintf("munsu %s %s", name, id)
-	h, err := store.Open()
-	if err != nil {
-		return fmt.Errorf("%w; run %s again", err, again)
-	}
-	if err := a.openAt(h); err != nil {
+	if err := a.open(); err != nil {
 		return err
 	}
 	t, err := task.Load(a.e, id)

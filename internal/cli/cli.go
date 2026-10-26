@@ -141,10 +141,6 @@ func (a *app) open() error {
 	if err != nil {
 		return err
 	}
-	return a.openAt(h)
-}
-
-func (a *app) openAt(h store.Home) error {
 	c, err := store.LoadConfig(h)
 	switch {
 	case err != nil && os.Getenv("MUNSU_SEAT") != "":
