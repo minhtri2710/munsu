@@ -433,21 +433,21 @@ func Diagnose(e Env) ([]Finding, error) {
 	for i, t := range ts {
 		ids[i] = t.ID
 	}
-	live, deadSeats := map[string]bool{}, false
+	live, deadReaders := map[string]bool{}, false
 	for _, t := range ts {
 		live[t.ID] = true
 		host, err := e.Host(t.Host)
 		if err != nil {
 			continue
 		}
-		exited, all := t.exited(e, host, func(s string) { orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired") })
+		p := t.probeSeats(e, host, func(s string) { orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired") })
+		deadReaders = deadReaders || len(t.openReaders(p.unreported)) > 0
+		exited, all := p.exited()
 		if all {
-			deadSeats = true
 			add("all_seats_dead", t.AllDeadStep(exited), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
 			continue
 		}
 		for _, s := range exited {
-			deadSeats = true
 			step, _ := t.DeadStep(s)
 			add("dead_seat", step, "seat %s exited and was never reported", t.tag(s))
 		}
@@ -455,7 +455,7 @@ func Diagnose(e Env) ([]Finding, error) {
 	if Watcher(e.Home) == pane.Dead {
 		for _, t := range ts {
 			start := "munsu start " + t.ID
-			add("no_watcher", WakeStep(ids, deadSeats), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
+			add("no_watcher", WakeStep(ids, deadReaders), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -493,28 +493,18 @@ func Diagnose(e Env) ([]Finding, error) {
 	return fs, nil
 }
 
-// Exited are the seats of t that doctor reports and a starting watcher acts on: all the probed
-// seats when two or more of them read dead at once (all is true), else each dead seat never
-// reported. It asks the host and is empty when none can be built.
-func (t *Task) Exited(e Env) (seats []string, all bool) {
-	host, err := e.Host(t.Host)
-	if err != nil {
-		return nil, false
-	}
-	return t.exited(e, host, nil)
-}
-
-// ExitedSteps are the lead's steps for the seats of ts that Exited reports, one per task for a
-// task whose seats all read dead and one per seat otherwise; none means a watcher may start.
-func ExitedSteps(e Env, ts []*Task) []string {
+// DeadReaderSteps are the lead's steps for the dead readers of ts that a starting watcher would
+// mark absent for good: a reader of an open round that reads dead with no verdict, attention
+// code or exit notice. A dead writer is not one, since its exit is noticed and it can still be
+// restarted. It asks the hosts, and none means a watcher may start.
+func DeadReaderSteps(e Env, ts []*Task) []string {
 	var steps []string
 	for _, t := range ts {
-		seats, all := t.Exited(e)
-		if all {
-			steps = append(steps, t.AllDeadStep(seats))
+		host, err := e.Host(t.Host)
+		if err != nil {
 			continue
 		}
-		for _, s := range seats {
+		for _, s := range t.openReaders(t.probeSeats(e, host, nil).unreported) {
 			step, _ := t.DeadStep(s)
 			steps = append(steps, step)
 		}
@@ -522,8 +512,35 @@ func ExitedSteps(e Env, ts []*Task) []string {
 	return steps
 }
 
-// exited is Exited on host; retired, when not nil, is called for each retired seat.
-func (t *Task) exited(e Env, host pane.Host, retired func(seat string)) (seats []string, all bool) {
+// openReaders are the seats among seats that read a round that is still open.
+func (t *Task) openReaders(seats []string) []string {
+	return slices.DeleteFunc(slices.Clone(seats), func(s string) bool {
+		name, r, err := t.role(s)
+		_, open := t.readerRound(s)
+		return err != nil || r.Access != "read" || name == layout.Chair || !open
+	})
+}
+
+// seatProbe is what the host says of t's seats: the probed ones that read dead, the dead ones
+// never reported (no verdict, attention code or exit notice), and how many were probed.
+type seatProbe struct {
+	dead, unreported []string
+	probed           int
+}
+
+// exited are the seats doctor reports: all the probed seats when two or more of them read dead at
+// once (all is true), else each dead seat never reported.
+func (p seatProbe) exited() (seats []string, all bool) {
+	// The rule of ls: two or more probed seats that all read dead are one finding, reported
+	// or not, since the host cannot tell a lost pane server from seats that all exited.
+	if len(p.dead) >= 2 && len(p.dead) == p.probed {
+		return p.dead, true
+	}
+	return p.unreported, false
+}
+
+// probeSeats asks host about each seat of t; retired, when not nil, is called for each retired seat.
+func (t *Task) probeSeats(e Env, host pane.Host, retired func(seat string)) seatProbe {
 	inbox := filepath.Join(t.dir, "seats", "lead", "inbox")
 	if t.Parent != "" {
 		inbox = ""
@@ -531,8 +548,7 @@ func (t *Task) exited(e Env, host pane.Host, retired func(seat string)) (seats [
 			inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
 		}
 	}
-	var dead, unreported []string
-	probed := 0
+	var p seatProbe
 	for _, s := range t.seats() {
 		st, err := t.seat(s)
 		if err == nil && st.Retired && retired != nil {
@@ -547,21 +563,16 @@ func (t *Task) exited(e Env, host pane.Host, retired func(seat string)) (seats [
 		if err != nil || ierr != nil || st.Retired {
 			continue
 		}
-		probed++
+		p.probed++
 		if host.Alive(t.tag(s), id) != pane.Dead {
 			continue
 		}
-		dead = append(dead, s)
+		p.dead = append(p.dead, s)
 		if st.Attention == "" && verr != nil && nerr != nil {
-			unreported = append(unreported, s)
+			p.unreported = append(p.unreported, s)
 		}
 	}
-	// The rule of ls: two or more probed seats that all read dead are one finding, reported
-	// or not, since the host cannot tell a lost pane server from seats that all exited.
-	if len(dead) >= 2 && len(dead) == probed {
-		return dead, true
-	}
-	return unreported, false
+	return p
 }
 
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, outbox messages and
@@ -592,14 +603,14 @@ func (t *Task) waitingOnWatcher() string {
 
 // WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the
 // inbox of the one task, or of every live task. A starting watcher marks a dead reader of an open
-// round absent, so with deadSeats in any live task the dead seats are restarted first.
-func WakeStep(ids []string, deadSeats bool) string {
+// round absent, so with deadReaders in any live task those are restarted first.
+func WakeStep(ids []string, deadReaders bool) string {
 	step := "munsu inbox --wait"
 	if len(ids) == 1 {
 		step = "munsu inbox " + ids[0] + " --wait"
 	}
-	if deadSeats {
-		return "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then " + step
+	if deadReaders {
+		return "restart the dead readers first (a starting watcher marks a dead reader of an open round absent), then " + step
 	}
 	return step
 }

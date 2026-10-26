@@ -120,7 +120,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
 	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, len(task.ExitedSteps(a.e, ts)) > 0)
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live, len(task.DeadReaderSteps(a.e, ts)) > 0)
 	}
 	return s, nil
 }

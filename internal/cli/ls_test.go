@@ -441,14 +441,16 @@ func TestLsWatcher(t *testing.T) {
 		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
-		{name: "stopped, a seat of another task exited", state: "stopped", step: "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
-			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-			r.host.alive["fix.login/soldier-1"] = pane.Dead
+		{name: "stopped, a reader of an open round of another task exited", state: "stopped", step: "restart the dead readers first (a starting watcher marks a dead reader of an open round absent), then munsu inbox --wait", second: true, beat: func(t *testing.T, r *rig) {
+			r.deadReader(t)
 		}},
-		{name: "stopped, a seat exited and its exit notice is in the lead inbox", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
+		{name: "stopped, a reader exited and its exit notice is in the lead inbox", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
+			r.deadReader(t)
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_reviewer-1.r1_0"), []byte{})
+		}},
+		{name: "stopped, a writer exited", state: "stopped", step: "munsu inbox fix.login --wait", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 			r.host.alive["fix.login/soldier-1"] = pane.Dead
-			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-1_0"), []byte{})
 		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))

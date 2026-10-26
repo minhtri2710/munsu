@@ -830,11 +830,22 @@ func TestInitPluginIdempotent(t *testing.T) {
 	}
 }
 
+// deadReader stops the watcher and makes fix.login's reviewer-1.r1 a reader of an open round that
+// reads dead with no verdict, which a starting watcher would mark absent for good.
+func (r *rig) deadReader(t *testing.T) {
+	t.Helper()
+	d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
+	os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+	write(t, filepath.Join(d, "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"))
+	os.Remove(filepath.Join(d, "seats", "reviewer-1.r1", "verdict"))
+	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "pi"})
+	r.host.alive["fix.login/reviewer-1.r1"] = pane.Dead
+}
+
 func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
-	stopped := func(t *testing.T, r *rig) {
-		os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-		r.host.alive["fix.login/soldier-1"] = pane.Dead
-	}
+	const note = "no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead readers first: " +
+		"revive it with munsu restart fix.login/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: " +
+		"open a new round with munsu review fix.login. The watcher starts with the last restart, or with munsu inbox --wait"
 	for _, c := range []struct {
 		name  string
 		seat  bool
@@ -846,14 +857,19 @@ func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
 		{name: "refused start", args: []string{"start", "Bad_ID", "-m", "hi"}},
 		{name: "lead send", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1},
 		{name: "seat send", seat: true, args: []string{"send", "lead", "hi"}},
-		{name: "lead send, no watcher, a seat exited", setup: stopped, args: []string{"send", "fix.login/soldier-1", "hi"},
-			note: "no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead seats first: revive it with munsu restart fix.login/soldier-1. The watcher starts with the last restart, or with munsu inbox --wait"},
-		{name: "lead send, no watcher, the exit is reported", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
-			stopped(t, r)
-			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-1_0"), []byte{})
+		{name: "lead send, no watcher, a reader of an open round exited", setup: func(t *testing.T, r *rig) { r.deadReader(t) }, args: []string{"send", "fix.login/soldier-1", "hi"}, note: note},
+		{name: "lead send, no watcher, the reader's exit is reported", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			r.deadReader(t)
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_reviewer-1.r1_0"), []byte{})
 		}},
-		{name: "lead send, a watcher runs, a seat exited", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1,
-			setup: func(t *testing.T, r *rig) { r.host.alive["fix.login/soldier-1"] = pane.Dead }},
+		{name: "lead send, no watcher, a writer exited", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
+			r.host.alive["fix.login/soldier-1"] = pane.Dead
+		}},
+		{name: "lead send, a watcher runs, a reader exited", args: []string{"send", "fix.login/soldier-1", "hi"}, want: 1, setup: func(t *testing.T, r *rig) {
+			r.deadReader(t)
+			r.watcher(t)
+		}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)

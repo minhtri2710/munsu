@@ -251,14 +251,14 @@ func (a *app) startWatcher() error {
 }
 
 // ensureLead is startWatcher after a lead command succeeded, except that while no watcher runs
-// and a seat reads dead it starts none and says what to restart first: a starting watcher marks
-// a dead reader of an open round absent (§5 Recovery). It asks the host only when no watcher runs.
+// and a reader of an open round reads dead it starts none and says what to restart first: a
+// starting watcher marks that reader absent for good (§5 Recovery). It asks the host only when no watcher runs.
 // declined reports that it started none for that reason.
 func (a *app) ensureLead() (declined bool, err error) {
 	if a.e.Seat == "" && task.Watcher(a.e.Home) == pane.Dead {
 		ts, _ := task.List(a.e)
-		if steps := task.ExitedSteps(a.e, ts); len(steps) > 0 {
-			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead seats first: " +
+		if steps := task.DeadReaderSteps(a.e, ts); len(steps) > 0 {
+			a.warn("no watcher started, since a starting watcher marks a dead reader of an open round absent; restart the dead readers first: " +
 				strings.Join(steps, "; ") + ". The watcher starts with the last restart, or with munsu inbox --wait")
 			return true, nil
 		}

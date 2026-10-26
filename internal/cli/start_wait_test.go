@@ -102,7 +102,7 @@ func TestStartWait(t *testing.T) {
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		empty    bool   // no message waits
 		vanish   bool
-		exited   bool // no watcher runs and a seat of another task exited, so none starts
+		exited   bool // no watcher runs and a reader of an open round of another task exited, so none starts
 		code     int
 		msgs     int
 		next     bool
@@ -136,8 +136,7 @@ func TestStartWait(t *testing.T) {
 			r.waiters(t)
 			lead := filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead")
 			if tc.exited {
-				os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-				r.host.alive["fix.login/soldier-1"] = pane.Dead
+				r.deadReader(t)
 			}
 			if tc.plain || tc.empty {
 				os.Remove(filepath.Join(lead, "inbox", "council_sc1_1"))

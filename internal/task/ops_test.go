@@ -196,7 +196,7 @@ func TestDiagnose(t *testing.T) {
 	at := func(elem ...string) func(f *fixture) string {
 		return func(f *fixture) string { return f.e.Home.Path(elem...) }
 	}
-	const restartFirst = "restart the dead seats first (a starting watcher marks a dead reader of an open round absent), then "
+	const restartFirst = "restart the dead readers first (a starting watcher marks a dead reader of an open round absent), then "
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
@@ -220,15 +220,19 @@ func TestDiagnose(t *testing.T) {
 			os.WriteFile(p, nil, 0o600)
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
-		{"no watcher, a seat of another task exited", pane.Dead, func(f *fixture) {
+		{"no watcher, a reader of an open round of another task exited", pane.Dead, func(f *fixture) {
 			beaten := probe
 			probe = pane.Probe
 			f.mustStart("a0")
 			probe = beaten
-			f.host.state["a0/soldier-1"], f.host.state["t1/soldier-1"] = pane.Alive, pane.Dead
-		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
+			Review(f.e, "t1", false)
+			f.host.state["a0/soldier-1"], f.host.state["t1/reviewer-1.r1"] = pane.Alive, pane.Dead
+		}, nil, []string{"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1 before the watcher records its exit; after that the reader is absent for good: open a new round with munsu review t1",
 			"no_watcher: task a0 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait",
 			"no_watcher: task t1 is live and no watcher runs -> " + restartFirst + "munsu inbox --wait"}},
+		{"no watcher, a writer exited", pane.Dead, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
+			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
+				"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
