@@ -39,6 +39,7 @@ type fakeHost struct {
 	start    time.Time
 	fail     string // a tag whose spawn fails
 	killFail string // a tag whose kill fails
+	readFail string // a tag whose screen read fails
 	failMsg  string // appended to that spawn's error
 	onNeeds  func() // runs once, inside the next ReportNeeds
 }
@@ -54,9 +55,14 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 }
 func (h *fakeHost) PanePID(string) (int, error)               { return os.Getpid(), nil }
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[tag] }
-func (h *fakeHost) Read(tag string, _ int) ([]string, error)  { return h.screen[tag], nil }
-func (h *fakeHost) Ring(tag string) error                     { h.rings = append(h.rings, tag); return nil }
-func (h *fakeHost) Notify(tag, _ string) error                { h.notifies = append(h.notifies, tag); return nil }
+func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
+	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
+		return nil, errors.New("pane unreadable")
+	}
+	return h.screen[tag], nil
+}
+func (h *fakeHost) Ring(tag string) error      { h.rings = append(h.rings, tag); return nil }
+func (h *fakeHost) Notify(tag, _ string) error { h.notifies = append(h.notifies, tag); return nil }
 func (h *fakeHost) Report(tag, summary, progress string) error {
 	h.reports = append(h.reports, tag+" "+summary+"|"+progress)
 	return h.report
@@ -2155,10 +2161,13 @@ func TestPanes(t *testing.T) {
 			verdict string
 			notice  string
 			absent  string
+			young   bool
 		}{
-			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1"},
-			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", ""},
-			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1"},
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
+			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", true},
+			{"alive with a screen that cannot be read", func(f *fixture) { f.host.readFail = "t1/reviewer-1.r1" }, "ABSENT review_timeout\n", "", "", false},
+			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", "", false},
+			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				f := newFixture(t)
@@ -2168,12 +2177,26 @@ func TestPanes(t *testing.T) {
 				tc.setup(f)
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
-				f.w.panes()
+				if tc.young {
+					f.w.poll(f.load("t1"), "reviewer-1.r1", false)
+				} else {
+					f.w.panes()
+				}
 				lead := f.inbox("t1", "lead")
 				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !slices.Contains(lead, tc.notice) || tc.absent != "" && slices.Contains(lead, tc.absent) {
 					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
 				}
 			})
+		}
+	})
+	t.Run("a pane the host cannot read", func(t *testing.T) {
+		f := newFixture(t)
+		f.start("t1", "")
+		f.host.state["t1/soldier-1"] = pane.Unknown
+		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
+		f.w.panes()
+		if s := f.seat("t1", "soldier-1"); s.Attention != "" || len(f.inbox("t1", "lead")) != 0 {
+			t.Fatalf("seat %+v lead %v", s, f.inbox("t1", "lead"))
 		}
 	})
 	t.Run("a reader that never wrote an ident", func(t *testing.T) {
@@ -2211,9 +2234,10 @@ func TestPanes(t *testing.T) {
 			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
-			f.w.panes()
-			if v := f.read("t1", "seats", tc.seat, "verdict"); v != tc.verdict {
-				t.Fatalf("%s: verdict %q, want %q", tc.name, v, tc.verdict)
+			// The other readers stay alive and would stall the round, so only this seat is polled.
+			f.w.poll(f.load("t1"), tc.seat, true)
+			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
+				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
 		}
 	})

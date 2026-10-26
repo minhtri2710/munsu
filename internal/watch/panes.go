@@ -106,6 +106,9 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	screen, err := host.Read(tag, 200)
 	if err != nil {
+		if reader {
+			w.lapsed(t, s)
+		}
 		return
 	}
 	if h := sha256.Sum256([]byte(strings.Join(screen, "\n"))); h != sn.hash {
