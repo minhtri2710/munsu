@@ -82,7 +82,9 @@ nothing reaches the remote or your session unless you act.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
    respawns a stuck seat. On tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell
-   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. To type in
+   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. Leave an
+   attach with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat
+   running; from inside tmux, press the prefix twice, then `d`. To type in
    a seat's pane yourself, hold it first, because the watcher rings unheld seats by typing a
    line into their pane and would land in the middle of your text.
    ```sh
@@ -125,7 +127,8 @@ nothing reaches the remote or your session unless you act.
    `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
-   `--older D` takes hours, such as `720h`, never days; preview with `munsu gc --dry-run --older D`.
+   `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. Preview with
+   `munsu gc --dry-run --older D`.
 
 ## Rules
 
@@ -164,16 +167,22 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
   seat asks you with `munsu send lead`. `can_spawn` is a role's power to add seats in its own
   task; `can_manage` is a captain's power over its child tasks, in a standing layout only.
+- A refused request reaches the seat as its first clause only; the whole reason, with its
+  step, is the `request ... refused:` line in `~/.munsu/watch.log`.
 
 ## Many tasks at once
 
 Start a standing `fleet` task instead of leading each task yourself. Its captain seat starts
 child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
-with `munsu send lead`. You talk to the captain, and `munsu ls` shows the whole tree. Stopping
-a task with live children needs `--children stop` or `--children reparent`. Only a role with
+with `munsu send lead`. A child start names its layout with `--layout`, one of the parent
+layout's `children.layouts` (`munsu layout show fleet`); without it the start is refused.
+You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task with live children needs `--children stop` or `--children reparent`. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
-refused. `max_tasks` caps only those child starts, never your own `munsu start`; a captain it
-refuses asks you with `munsu send lead`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
+refused. `max_tasks` (default 16) caps only those child starts, never your own `munsu start`,
+and counts every task in `~/.munsu/tasks`, finished ones not yet stopped included; a captain it
+refuses asks you with `munsu send lead`. `max_load`, unset by default, is a 1-minute load
+average per CPU over which every `start` of a new task and every `spawn`, yours included,
+refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
 `captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.

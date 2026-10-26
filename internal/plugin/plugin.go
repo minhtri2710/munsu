@@ -402,9 +402,11 @@ func del(l []string, s string) []string {
 }
 
 // Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
-// else installed, or broken with its Cause, for a dir under plugins/ that it does not.
+// else installed, or broken with its Cause, for a built-in or a dir under plugins/ that it does
+// not. Source is built-in or user.
 type Status struct {
 	Name    string `json:"name"`
+	Source  string `json:"source"`
 	Project string `json:"project"`
 	State   string `json:"state"`
 	Cause   string `json:"cause,omitempty"`
@@ -414,7 +416,7 @@ func (p *Host) List() []Status {
 	var out []Status
 	list := func(project string, names []string, state string) {
 		for _, n := range names {
-			s := Status{Name: n, Project: project, State: state}
+			s := Status{Name: n, Source: source(n), Project: project, State: state}
 			if _, cause, _ := p.check(n); state == "enabled" && cause != "" {
 				s.State, s.Cause = "quarantined", cause
 			}
@@ -434,13 +436,25 @@ func (p *Host) List() []Status {
 		if _, err := os.Stat(p.h.Path("plugins", n, "plugin.yaml")); err != nil || Reserved(n) || n[0] == '.' || listed(n) {
 			continue
 		}
-		s := Status{Name: n, State: "installed"}
+		s := Status{Name: n, Source: "user", State: "installed"}
 		if _, err := p.load(n); err != nil {
 			s.State, s.Cause = "broken", err.Error()
 		}
 		out = append(out, s)
 	}
+	for _, n := range slices.Sorted(maps.Keys(builtins)) {
+		if !listed(n) {
+			out = append(out, Status{Name: n, Source: "built-in", State: "installed"})
+		}
+	}
 	return out
+}
+
+func source(name string) string {
+	if _, ok := builtins[name]; ok {
+		return "built-in"
+	}
+	return "user"
 }
 
 // Active is the global list, then the project's, each plugin once at its first position,

@@ -80,7 +80,8 @@ type beat struct {
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
 // and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
 // false when another watcher holds watch.lock. Otherwise it returns after the first pass that
-// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle.
+// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle. Either way it
+// removes watch.pid before it frees watch.lock, so a successor's pid is never removed.
 func Run(e task.Env, once bool) (ran bool, err error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
@@ -133,12 +134,19 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 		}
 		if once {
 			w.hooks.Wait()
+			if err := os.Remove(h.Path("watch.pid")); err != nil {
+				w.log(err.Error())
+			}
 			return true, nil
 		}
 		if quiet {
 			w.hooks.Wait()
 			if !idle(h) {
 				continue
+			}
+			w.log(fmt.Sprintf("watcher pid %d exits: no task is live", id.PID))
+			if err := os.Remove(h.Path("watch.pid")); err != nil {
+				w.log(err.Error())
 			}
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
 				return true, err

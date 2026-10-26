@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -111,17 +112,25 @@ func TestAdminGolden(t *testing.T) {
 }
 
 // TestPluginListInstalled: plugin list shows a plugin dir that config.yaml does not name as
-// installed, with the step that enables it, in text and in JSON; a home with no plugin dir lists none.
+// installed, in JSON; a fresh home with no plugin dir lists only the built-in notify.
 func TestPluginListInstalled(t *testing.T) {
 	r := newRig(t, false)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
-	if code := r.run("plugin", "list"); code != 0 || strings.TrimSpace(r.out.String()) != "[]" {
-		t.Fatalf("no plugin dir: exit %d: %s%s", code, r.out.String(), r.err.String())
-	}
-	r.plugin(t)
-	r.out.Reset()
-	if code := r.run("plugin", "list"); code != 0 || strings.TrimSpace(r.out.String()) != "[\n  {\n    \"name\": \"p1\",\n    \"project\": \"\",\n    \"state\": \"installed\"\n  }\n]" {
-		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
+	notify := `{"name": "notify", "source": "built-in", "project": "", "state": "installed"}`
+	for _, c := range []struct {
+		name, want string
+	}{
+		{"fresh home", "[" + notify + "]"},
+		{"plugin dir", `[{"name": "p1", "source": "user", "project": "", "state": "installed"}, ` + notify + "]"},
+	} {
+		if c.name == "plugin dir" {
+			r.plugin(t)
+		}
+		var got, want any
+		code := r.run("plugin", "list")
+		if err := cmp.Or(json.Unmarshal(r.out.Bytes(), &got), json.Unmarshal([]byte(c.want), &want)); code != 0 || err != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: exit %d %v: %s%s", c.name, code, err, r.out.String(), r.err.String())
+		}
 	}
 }
 

@@ -679,6 +679,19 @@ func TestStartEmptyBrief(t *testing.T) {
 	}
 }
 
+// TestStartWarnsOnce: soldier and reviewer run the same harness, which passed only at another
+// version, so the start gate raises one warning twice; the command prints it once.
+func TestStartWarnsOnce(t *testing.T) {
+	r := newRig(t, false)
+	startable(t, r)
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
+	if n := strings.Count(r.err.String(), "fake 1.0 has no live pass; it passed at another version"); code != 0 || n != 1 {
+		t.Errorf("exit %d, warning printed %d times: %s%s", code, n, r.out.String(), r.err.String())
+	}
+}
+
 // startable writes a config whose project app is a clean git repo and whose roles run a verified
 // fake harness, so a dry-run start of a new task validates.
 func startable(t *testing.T, r *rig) {

@@ -264,7 +264,7 @@ func (l *Layout) Validate(f Facts) error {
 		bad("council needs a layout with no write role")
 	}
 	if l.Council && readers == 0 {
-		bad("a council needs a read role")
+		bad("a council needs a read role; give a role access: read")
 	}
 	if l.Limits.MaxSeats < 0 || l.Limits.MaxDepth < 0 {
 		bad("max_seats and max_depth must not be negative")

@@ -701,7 +701,8 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 		t.Fatalf("global disable: %+v %v", e.c.Plugins, err)
 	}
 	contains(t, e.p.Disable("a", "nope"), `no project "nope" in config.yaml; list them with munsu config show`)
-	want := []Status{{"b", "", "enabled", ""}, {"a", "", "disabled", ""}, {"c", "p", "enabled", ""}, {"a", "p", "enabled", ""}, {"b", "p", "enabled", ""}, {"d", "q", "enabled", ""}}
+	want := []Status{{"b", "user", "", "enabled", ""}, {"a", "user", "", "disabled", ""}, {"c", "user", "p", "enabled", ""}, {"a", "user", "p", "enabled", ""},
+		{"b", "user", "p", "enabled", ""}, {"d", "user", "q", "enabled", ""}, {"notify", "built-in", "", "installed", ""}}
 	if got := e.p.List(); !slices.Equal(got, want) {
 		t.Fatalf("list %+v", got)
 	}
@@ -709,7 +710,8 @@ func TestOrderingAndSeveralPlugins(t *testing.T) {
 
 // TestListInstalled: a dir under plugins/ with a plugin.yaml that config.yaml does not name
 // lists as installed, or as broken with the error that stops its manifest or exec; a name the
-// config has, a built-in name, a dir with no manifest and a plain file list nothing more.
+// config has, a built-in name, a dir with no manifest and a plain file list nothing more. A
+// built-in lists as installed until config.yaml names it.
 func TestListInstalled(t *testing.T) {
 	e := newEnv(t)
 	e.install("cfg")
@@ -722,13 +724,15 @@ func TestListInstalled(t *testing.T) {
 	os.MkdirAll(e.h.Path("plugins", "empty"), 0o700)
 	os.WriteFile(e.h.Path("plugins", "afile"), nil, 0o600)
 	got := e.p.List()
-	if len(got) != 4 || got[0] != (Status{Name: "cfg", State: "enabled"}) || got[1] != (Status{Name: "idle", State: "installed"}) ||
+	if len(got) != 5 || got[0] != (Status{Name: "cfg", Source: "user", State: "enabled"}) || got[1] != (Status{Name: "idle", Source: "user", State: "installed"}) ||
 		got[2].Name != "noexec" || got[2].State != "broken" || !strings.HasPrefix(got[2].Cause, "plugin noexec: exec ") || !strings.HasSuffix(got[2].Cause, "/noexec/run does not exist") ||
-		got[3] != (Status{Name: "sub", State: "installed"}) {
+		got[3] != (Status{Name: "sub", Source: "user", State: "installed"}) || got[4] != (Status{Name: "notify", Source: "built-in", State: "installed"}) {
 		t.Fatalf("list %+v", got)
 	}
 	e.enable("idle", "p")
-	if got := e.p.List(); len(got) != 4 || got[1] != (Status{Name: "idle", Project: "p", State: "enabled"}) {
+	e.enable("notify", "p")
+	if got := e.p.List(); len(got) != 5 || got[1] != (Status{Name: "idle", Source: "user", Project: "p", State: "enabled"}) ||
+		got[2] != (Status{Name: "notify", Source: "built-in", Project: "p", State: "enabled"}) {
 		t.Fatalf("list after enable %+v", got)
 	}
 }

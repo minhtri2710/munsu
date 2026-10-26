@@ -366,6 +366,8 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		projects = []string{p.Project}
 	}
 	switch {
+	case o.Layout == "":
+		return nil, fmt.Errorf("start needs --layout naming one of layout %s's children.layouts %v", p.Layout.Name, ch.Layouts)
 	case !slices.Contains(ch.Layouts, o.Layout):
 		return nil, fmt.Errorf("layout %q is not in layout %s's children.layouts %v; start one of those", o.Layout, p.Layout.Name, ch.Layouts)
 	case !slices.Contains(projects, o.Project):

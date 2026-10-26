@@ -886,6 +886,7 @@ func TestRequestRefusals(t *testing.T) {
 			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
 			f.host.state["c2/soldier-1"] = pane.Dead
 		}, ""},
+		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "refused start needs --layout naming one of layout stand's children.layouts [duo]; ask the lead with munsu send lead", false, nil, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
@@ -2577,7 +2578,8 @@ func TestRunProbe(t *testing.T) {
 	}
 }
 
-// TestRunLockHeld: Run reports ran false and runs no pass while another holds watch.lock.
+// TestRunLockHeld: Run reports ran false and runs no pass while another holds watch.lock, and
+// leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the unlock.
 func TestRunLockHeld(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		f := newFixture(t)
@@ -2591,19 +2593,21 @@ func TestRunLockHeld(t *testing.T) {
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)
 			}
+			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
 		}
 		ran, err := Run(f.e, true)
 		_, beat := os.Stat(f.e.Home.Path("watch.beat"))
-		if err != nil || ran == held || (beat == nil) == held {
-			t.Fatalf("held=%v: ran %v, err %v, beat %v", held, ran, err, beat)
+		_, pid := os.Lstat(f.e.Home.Path("watch.pid"))
+		if err != nil || ran == held || (beat == nil) == held || (pid == nil) != held {
+			t.Fatalf("held=%v: ran %v, err %v, beat %v, watch.pid %v", held, ran, err, beat, pid)
 		}
 	}
 }
 
 // TestRunIdle: after a pass the watcher exits when tasks/ holds no name without a leading dot,
-// counted raw (a dir that fails to load, or a tasks/ it cannot read, keeps it up). It frees
-// watch.lock, keeps watch.pid and watch.beat, and when a task appears between the unlock and
-// its re-read it starts a successor.
+// counted raw (a dir that fails to load, or a tasks/ it cannot read, keeps it up). It logs one
+// exit line, removes watch.pid, frees watch.lock, keeps watch.beat, and when a task appears
+// between the unlock and its re-read it starts a successor.
 func TestRunIdle(t *testing.T) {
 	mk := func(names ...string) func(store.Home) {
 		return func(h store.Home) {
@@ -2658,10 +2662,16 @@ func TestRunIdle(t *testing.T) {
 				detached++
 				return nil
 			}
+			var logs strings.Builder
+			log.SetOutput(&logs)
+			t.Cleanup(func() { log.SetOutput(os.Stderr) })
 			released = func() {
 				released_++
 				if running(h) {
 					t.Fatal("watch.lock is held at the re-read")
+				}
+				if _, err := os.Lstat(h.Path("watch.pid")); err == nil {
+					t.Fatal("watch.pid is left at the unlock")
 				}
 				if tc.appear {
 					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
@@ -2675,10 +2685,13 @@ func TestRunIdle(t *testing.T) {
 			if running(h) {
 				t.Fatal("watch.lock is held after Run returned")
 			}
-			for _, n := range []string{"watch.lock", "watch.pid", "watch.beat"} {
+			for _, n := range []string{"watch.lock", "watch.beat"} {
 				if _, err := os.Stat(h.Path(n)); err != nil {
 					t.Fatal(err)
 				}
+			}
+			if want := fmt.Sprintf("watcher pid %d exits: no task is live\n", os.Getpid()); !strings.HasSuffix(logs.String(), want) || strings.Count(logs.String(), "exits") != 1 {
+				t.Fatalf("watch.log %q, want one exit line, last: %q", logs.String(), want)
 			}
 		})
 	}

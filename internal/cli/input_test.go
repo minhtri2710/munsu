@@ -90,6 +90,9 @@ func TestWatchInSeat(t *testing.T) {
 			if tc.refusal != "" && (code != 1 || !strings.Contains(r.err.String(), tc.refusal)) || tc.refusal == "" && code != 0 {
 				t.Errorf("exit %d, want refusal %q, got %s", code, tc.refusal, r.err.String())
 			}
+			if note := `"note": "another watcher holds ` + filepath.Join(root, "watch.lock") + `, so no pass ran"`; held && !strings.Contains(r.out.String(), note) {
+				t.Errorf("out %q, want %s", r.out.String(), note)
+			}
 			if ents, _ := os.ReadDir(root); !held && len(ents) != 0 {
 				t.Errorf("%s wrote %v", tc.name, ents)
 			}

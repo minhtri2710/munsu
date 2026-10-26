@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -641,6 +642,17 @@ func (a *app) watchCmd() *cobra.Command {
 				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
 			}
 			ran, err := watch.Run(a.e, once)
+			if err == nil && once && !ran {
+				holder, res := "another watcher", map[string]any{"ran": false}
+				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
+				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
+					holder, res["pid"] = fmt.Sprintf("watcher pid %d", pid), pid
+				}
+				note := holder + " holds " + a.e.Home.Path("watch.lock") + ", so no pass ran"
+				res["note"] = note
+				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
+				return nil
+			}
 			if err != nil || !a.tty {
 				return err
 			}

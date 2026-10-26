@@ -1,1 +1,1 @@
-[38;2;107;114;153ma watcher already runs for $HOME/.munsu[m
+[38;2;107;114;153mwatcher pid 4242 holds $HOME/.munsu/watch.lock, so no pass ran[m

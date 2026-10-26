@@ -182,7 +182,14 @@ func (a *app) configStep() string {
 }
 
 func (a *app) env(h store.Home, c *store.Config) error {
-	a.e = task.Env{Home: h, Config: c, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+	warned := map[string]bool{}
+	warn := func(s string) {
+		if !warned[s] {
+			warned[s] = true
+			a.warn(s)
+		}
+	}
+	a.e = task.Env{Home: h, Config: c, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: warn}
 	if c != nil {
 		a.e.Plugins = plugin.Open(h, c)
 	}
