@@ -15,8 +15,8 @@ context (core §9). `exec-seat` stays in the core.
 - `standard` drops S3.
 - `off`, or the Human's recorded `munsu plugin disable fence-darwin [--project P]` (the
   writers' opt-in), means no fence. Readers still need their opt-in. A quarantined plugin is
-  not disabled: it blocks spawns. An unfenced seat holds full credentials, is shown as
-  "unfenced, full credentials", and taints the home (core §2).
+  not disabled: it blocks spawns. An unfenced seat holds full credentials, munsu warns at its
+  spawn that it runs unfenced, and it taints the home (core §2).
 
 A seat's effective level is the strictest of:
 - the project's `fence:`;
@@ -122,7 +122,7 @@ reachable by Human ruling, and gh's default `gh auth login` stores its token the
 git's `osxkeychain` helper. The property holds only while gh keeps its token in
 `~/.config/gh/hosts.yml`, which the fence denies; one default `gh auth login` voids it. munsu
 never reads the keychain; when `gh auth status` shows the token stored there, `doctor` and
-`ls` report "push/merge protection void: gh token in keychain" as information, not a refusal.
+`ls` report that the push and merge protection is void, as information, not a refusal.
 
 Accepted exposures:
 - **The login keychain.** Seats can reach it because harnesses need it, and munsu does not

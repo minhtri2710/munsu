@@ -22,7 +22,14 @@ go install github.com/minhtri2710/munsu@latest
 
 The repo is private until M4, so set `GOPRIVATE=github.com/minhtri2710/munsu` first.
 
-To uninstall, run `munsu stop` on every task, then `rm -rf ~/.munsu`.
+To uninstall, run `munsu stop` on every task, then remove munsu's home and the binary
+`go install` placed:
+
+```sh
+rm -rf ~/.munsu
+rm "$(go env GOBIN)/munsu"   # when GOBIN is set
+rm ~/go/bin/munsu            # when GOBIN is unset
+```
 
 `munsu --version` prints the module version and commit from Go's VCS stamp. A build without one
 (`-buildvcs=false`, a source tarball) takes them from the linker:
