@@ -29,7 +29,7 @@ const runs = "/tmp/munsu-v2-e2e"
 var built, herdrEnv string
 
 func TestMain(m *testing.M) {
-	if len(os.Args) > 2 && os.Args[1] == "hook" {
+	if len(os.Args) > 2 && (os.Args[1] == "hook" || os.Args[1] == "command") {
 		os.Exit(fakePlugin())
 	}
 	herdrEnv = os.Getenv("HERDR_ENV")

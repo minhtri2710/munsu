@@ -74,7 +74,12 @@ func (a *app) run(args []string) int {
 	if err != nil {
 		c = root
 	}
-	if err := root.Execute(); err != nil {
+	execute := root.Execute
+	// Find fails only on a first word that names no core command: a plugin command's name.
+	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && !strings.HasPrefix(rest[0], "-") {
+		execute = func() error { return a.pluginCommand(err, rest[0], rest[1:]) }
+	}
+	if err := execute(); err != nil {
 		a.fail(c, err)
 		var x exitError
 		if errors.As(err, &x) {
@@ -87,6 +92,7 @@ func (a *app) run(args []string) int {
 
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
+		Long:    "Drive coding-agent harnesses in terminal panes. Plugin commands run as munsu <name> <id>; munsu plugin list names them.",
 		Version: version(), SilenceErrors: true, SilenceUsage: true,
 		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
 			if how, ok := c.Annotations[configOptional]; ok {
@@ -105,6 +111,9 @@ func (a *app) root() *cobra.Command {
 	// cobra adds these at Execute; adding them here lets describe and the help table see them.
 	root.InitDefaultHelpCmd()
 	root.InitDefaultCompletionCmd()
+	// help reads no config, so a config.yaml that does not load never stops it.
+	h, _, _ := root.Find([]string{"help"})
+	h.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
 	describe(root)
 	return root
 }

@@ -192,5 +192,6 @@ yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harne
 Run `munsu <command> --help` for flags and more examples. Off a TTY the commands that report
 state (`ls`, `inbox`, `start`, `doctor` and the like) print JSON; pass `--json` to be explicit.
 Exit codes: 0 ok, 1 refused or failed, 3 a `--timeout` passed.
+Plugin commands run as `munsu <name> <id>`; `munsu plugin list` names them.
 
 {{commands}}

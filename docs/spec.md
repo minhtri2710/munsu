@@ -439,7 +439,7 @@ code path knows the words general, captain, sergeant or soldier.
   - Flags are closed: `restart` takes `--fresh` and `--harness`, and `stop` takes `--seat`.
   - The watcher runs the lead command's own code, including the rules of §10 `restart`.
   - `review` runs only after STALLED, or after the head has moved.
-  - `--discard`, `--children` and plugin subcommands are never manageable.
+  - `--discard` and `--children` are never manageable.
 - **Stopping with children.** A task or `--seat` with live children needs
   `--children stop|reparent` (R-34).
   - Every child is prechecked, and any refusal refuses the whole command.
@@ -899,12 +899,15 @@ through a shell.
   - Seat-authored text appears only under `seat_text`, which plugins pass by file, never in
     argv or a shell.
   - `git_argv` holds the core git prefix (§8).
-  - Commands also get the round rows (n, sha, outcome) and the hand-in seat's branch.
+  - A command names a live task by id. Its context is the task, its project, the primary,
+    the base branch, the hand-in seat's branch when there is one, and the round rows (n,
+    sha, outcome; an unended round reads open).
 - It reads one JSON object from stdout: `ok` or `refuse` with a reason, plus hook-specific
   fields.
 - Optional output fields: `notices`, `plugin_data` (`start` only, written once into the
   task), `status` (`tick` only, one line of at most 200 bytes shown by `ls`), and
-  `then: stop` (commands only).
+  `then: stop` (commands only). With `ok` it stops the task as a plain lead `stop`, never
+  discarding; a refused stop keeps its own refusal.
 - Each plugin runs in its own process group. Timeouts are declared per hook in the manifest
   and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
   whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
@@ -916,7 +919,8 @@ through a shell.
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
 - Malformed output, or output that violates the contract (for example forbidden env keys), is
   an integrity failure, which quarantines the plugin.
-- When a seat runs a plugin command, the plugin runs inside that seat's fence.
+- Only the lead runs a plugin command. In a seat it is refused before munsu reads config or
+  any plugin (R-89).
 
 **Plugin rules.** Every plugin must uphold "a seat never plants what runs unfenced" (§2):
 - every git call uses `git_argv` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`,
@@ -993,7 +997,8 @@ event id.
 - munsu records only terminal results (`ok`, `refuse`) in the consumed request or task file.
   A `retry` or per-call failure is not recorded, and the call is re-asked with the same id.
 - After a watcher restart, munsu re-delivers `done` and `stop` apply events with no terminal
-  result. It never replays `tick`, `start`, `notice` or `doctor`.
+  result. It never replays `tick`, `start`, `notice` or `doctor`. A command is never
+  recorded, replayed or retried.
 - Plugins need idempotent effects, not stored results. For example, a forge plugin's
   re-delivered `done` re-pushes the same sha and finds the PR it created.
 
@@ -1025,8 +1030,8 @@ enabled list. A plugin on both lists runs once, at its global position.
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
   ctime. Only integrity failures **quarantine** the plugin: a pin or manifest mismatch, a
   missing exec, a platform mismatch, malformed output, or a violated contract. Every
-  fail-closed hook of a quarantined plugin refuses, so a quarantined isolation plugin blocks
-  spawns (R-59). `ls` and `doctor` name the cause, and
+  fail-closed hook and every command of a quarantined plugin refuses, so a quarantined
+  isolation plugin blocks spawns (R-59). `ls` and `doctor` name the cause, and
   the Human clears it with `plugin enable`.
 - A view whose pin carries a quarantine reads `config.yaml` once before it refuses, and judges
   the pin there: a `plugin enable` that cleared it after the view was read lets the call run.
@@ -1051,7 +1056,9 @@ control bytes in all output, and every refusal prints the next command to run. A
 exits non-zero prints on stdout only what its entry requires of it (`check`'s and `doctor`'s
 report, `start`'s result at exit 3, `harness verify`'s passes) or what really happened before
 the error, and nothing when it refused before acting. Exit 3 means only that a wait timed
-out. Plugins add their own commands. `exec-seat` and `plugin-run` are hidden.
+out. A plugin command runs as `munsu <name> <id>` on that task, from the plugins active for
+its project (§9 Invocation); help and `skill` name no plugin's command. `exec-seat` and
+`plugin-run` are hidden.
 
 **Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`, `stop`,
 `restart`, `review`, `hold`, `release` and `ls --transcript` and pick it; in a seat, with `--json`
@@ -1274,7 +1281,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |
 | R-57 | reads of other seats' `files/` (the deny-read set) | §9 Isolation contract | Human | TestReviewRounds | W-1 |
 | R-58 | a plugin `exec` outside its dir, a reserved name, or a command collision | §9 Trust | Human | TestEnableRefusals | W-1 |
-| R-59 | every fail-closed hook of a quarantined plugin | §9 Trust | Human | TestQuarantinePair | W-1 |
+| R-59 | every fail-closed hook and every command of a quarantined plugin | §9 Trust | Human, council studies/council-pcmd-wire-2026-10-26.md 2/3 | TestQuarantinePair | W-1, W-105 |
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
@@ -1303,6 +1310,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-86 | a fenced seat's read of the credential files in invariant 3 other than gh's and `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
+| R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1413,3 +1421,4 @@ they approve.
 | W-102 | Human, typed, 2026-10-19 | "Token gh chỉ-đọc cho seat (Recommended), Ba mức fence theo project" | docs/plugins/fence-darwin.md Levels |
 | W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
+| W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |

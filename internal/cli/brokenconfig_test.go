@@ -56,12 +56,18 @@ func TestBrokenConfig(t *testing.T) {
 		{"plugin loads", "", false, []string{"plugin", "list", "--json"}, 0, "", "", ""},
 		{"config show", "", true, []string{"config", "show", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
 		{"config show loads", "", false, []string{"config", "show", "--json"}, 0, "", "", ""},
+		{"plugin command", "", true, []string{"land", "fix.login", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"plugin command loads", "", false, []string{"land", "fix.login", "--json"}, 0, "", `"ok": true`, ""},
+		{"help", "", true, []string{"help", "start"}, 0, "", "Create or resume a task", ""},
 		{"start in a seat", "fix.login/soldier-1", true, []string{"start", "kid", "-m", "t", "--json"}, 1, seatWords, "", ""},
 		{"start in a seat loads", "fix.login/soldier-1", false, []string{"start", "kid", "-m", "t", "--json"}, 0, "", `"request"`, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			if c.args[0] == "land" {
+				r.forge(t)
+			}
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
 			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{}})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
@@ -84,6 +90,9 @@ func TestBrokenConfig(t *testing.T) {
 			}
 			if !strings.Contains(out, c.stdout) {
 				t.Errorf("stdout %q, want %q", out, c.stdout)
+			}
+			if c.args[0] == "land" && (len(r.calls()) == 1) == c.broken {
+				t.Errorf("forge ran %d times", len(r.calls()))
 			}
 			if c.broken && strings.Contains(c.name, "start in a seat") {
 				if ents, _ := os.ReadDir(filepath.Join(d, "seats", "soldier-1", "rw", "req")); len(ents) != 0 {

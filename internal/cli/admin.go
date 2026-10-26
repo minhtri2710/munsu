@@ -738,8 +738,8 @@ func (a *app) pluginCmd() *cobra.Command {
 		}})
 }
 
-// pluginTable is each plugin's source, scope and state; a quarantined plugin's cause and next
-// step go in the footer, and so does the enable step of an installed user plugin.
+// pluginTable is each plugin's source, scope, state and commands; a quarantined plugin's cause
+// and next step go in the footer, and so does the enable step of an installed user plugin.
 func (a *app) pluginTable(l []plugin.Status) string {
 	r := a.r()
 	head := r.Header("plugin list", count(len(l), "plugin"))
@@ -762,7 +762,11 @@ func (a *app) pluginTable(l []plugin.Status) string {
 			notes = append(notes, n+": "+ui.Tilde(plugin.Strip(s.Cause)))
 			steps = append(steps, "fix "+n+", then run munsu plugin enable "+n)
 		}
-		rows = append(rows, []string{ui.Bold(n), s.Source, scope, state})
+		cmds := "-"
+		if len(s.Commands) > 0 {
+			cmds = plugin.Strip(strings.Join(s.Commands, " "))
+		}
+		rows = append(rows, []string{ui.Bold(n), s.Source, scope, state, cmds})
 	}
-	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SOURCE", "SCOPE", "STATE"}, rows), r.Footer(notes, steps)}, "\n")
+	return strings.Join([]string{head, "", r.Table([]string{"PLUGIN", "SOURCE", "SCOPE", "STATE", "COMMANDS"}, rows), r.Footer(notes, steps)}, "\n")
 }

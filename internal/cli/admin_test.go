@@ -22,7 +22,7 @@ import (
 // to pi, so it needs claude on direct/off and pi on clone/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review. p3 has a manifest but no exec, and p4 is installed and in no config. bare drops the enabled plugin from
+// council-review. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
@@ -97,7 +97,7 @@ func TestAdminGolden(t *testing.T) {
 				"- {harness: pi, version: \"0.9.0\", provider: clone, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
-			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "run"), []byte("#!/bin/sh\n"))
 			if code := r.run(c.args...); code != c.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, c.code, r.out.String(), r.err.String())

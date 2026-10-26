@@ -1,5 +1,6 @@
 
-  Drive coding-agent harnesses in terminal panes
+  Drive coding-agent harnesses in terminal panes. Plugin commands run as munsu
+  <name> <id>; munsu plugin list names them.
 
   USAGE
     munsu [command] [--flags]

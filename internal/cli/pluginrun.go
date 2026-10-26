@@ -1,11 +1,111 @@
 package cli
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
 )
 
 func (a *app) pluginRunCmd() *cobra.Command {
 	return &cobra.Command{Use: "plugin-run <name> <args>...", Hidden: true, DisableFlagParsing: true, Args: args(1, 1<<10),
 		RunE: func(_ *cobra.Command, as []string) error { return plugin.RunBuiltin(as[0], as[1:], a.in, a.out) }}
+}
+
+const pluginUsage = "munsu <command> <id> [args]"
+
+func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
+
+// pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
+// task's project (§9 Invocation); unknown is cobra's error for the name. A seat runs none
+// (R-89), and nothing before the id reads config.
+func (a *app) pluginCommand(unknown error, name string, as []string) error {
+	if os.Getenv("MUNSU_SEAT") != "" {
+		return addTo(unknown, "a seat runs no plugin command; ask the lead to run it with munsu send lead")
+	}
+	if len(as) > 0 && (as[0] == "-h" || as[0] == "--help") {
+		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s, a command of a plugin enabled for the task's project; munsu plugin list names them.\n", name, name)
+		return nil
+	}
+	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
+		return addTo(unknown, "usage: "+pluginUsage)
+	}
+	id, as := as[0], as[1:]
+	if err := a.open(); err != nil {
+		return err
+	}
+	t, err := task.Load(a.e, id)
+	if err != nil {
+		return err
+	}
+	tc, err := t.CommandContext(a.e)
+	if err != nil {
+		return err
+	}
+	// The plugin runs in its own process group, which a Ctrl-C does not reach: this kills it.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	call := plugin.Call{Hook: name, Event: t.UUID + "/" + name + "/" + task.NewUUID(), Project: t.Project, Args: as, Context: tc}
+	var r plugin.Result
+	err = a.spin("running "+name+" on "+id, func() (err error) {
+		r, err = a.e.Plugins.Command(ctx, call)
+		return err
+	})
+	interrupted := ctx.Err() != nil
+	stop()
+	again := fmt.Sprintf("munsu %s %s", name, id)
+	switch {
+	case interrupted:
+		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)
+	case err != nil && r.Plugin == "":
+		return addTo(unknown, plugin.Strip(err.Error())+"; see the plugins' commands with munsu plugin list")
+	case err != nil && a.e.Config.Plugins.Pins[r.Plugin].Quarantine != "":
+		return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, r.Plugin)
+	case err != nil:
+		return fmt.Errorf("%w; run %s again", err, again)
+	}
+	var stopErr error
+	if r.OK && r.Then == "stop" {
+		stopErr = a.spin("stopping "+id, func() error { return task.Stop(a.e, id, task.StopOpts{}) })
+	}
+	stopped := r.OK && r.Then == "stop" && stopErr == nil
+	notices := []plugin.Notice{}
+	for _, n := range r.Notices {
+		notices = append(notices, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text})
+	}
+	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped}
+	if r.OK {
+		res["ok"] = true
+	} else {
+		res["refuse"] = plugin.Strip(r.Refuse)
+	}
+	a.emit(res, func(w io.Writer) {
+		what := map[bool]string{true: ui.Good("ok"), false: ui.Bad("refused")}[r.OK]
+		fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(id), name, what, ui.Dim("(plugin "+r.Plugin+")"))
+		for _, n := range notices {
+			fmt.Fprintf(w, "%s\n", n.Text)
+		}
+		if stopped {
+			fmt.Fprintf(w, "%s %s\n", ui.Bold(id), ui.Good("stopped"))
+		}
+	})
+	if !r.OK {
+		return fmt.Errorf("plugin %s refused %s: %s; fix what it names, then run %s again", r.Plugin, again, plugin.Strip(r.Refuse), again)
+	}
+	return stopErr
+}
+
+// addTo puts more after the first line of cobra's unknown-command error, ahead of its
+// suggestions.
+func addTo(unknown error, more string) error {
+	head, tail, _ := strings.Cut(unknown.Error(), "\n")
+	return errors.New(head + "; " + more + strings.TrimRight("\n"+tail, "\n"))
 }
