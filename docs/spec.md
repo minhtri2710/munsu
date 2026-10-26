@@ -343,10 +343,12 @@ A reader ends with `munsu done PASS|FAIL|BLOCKED -m reasons`.
   council record).
 - N is the number of readers, P the PASS count and F the FAIL count.
 - A reader is absent if it said BLOCKED, hit `attention_required`, or passed `review_timeout`
-  (default 45m) with no verdict, whether its pane is alive, dead or was never made. Absence is
-  final. A reader that exits without a verdict is not absent: the lead gets the `exit` notice
-  of a writer (§6) and may `restart` it, and it is absent only by one of the three above, so a
-  watcher that starts after the pane server died marks nobody absent.
+  (default 45m) with no verdict, whether its pane is alive, dead, unreadable or was never made.
+  Absence is final. A reader that exits without a verdict is not absent: the lead gets the
+  `exit` notice of a writer (§6) and may `restart` it, and it is absent only by one of the three
+  above, so a watcher that starts after the pane server died marks nobody absent. A reader first
+  seen dead or at an attention code past `review_timeout` is absent as the code or the timeout
+  says, with no `exit` notice (words: §12, the reader-absence record).
 
 | Outcome | When |
 |---|---|
@@ -2059,6 +2061,13 @@ Core:
   and the fleet captain may stop a child to free a merged writer's slot): the council `stop`
   in §4 and `stop` in the fleet captain's `can_manage`.
 - `Words: Human, typed, 2026-10-19: "hỏi concil xem" (council 3/3: SHIP-REFUSAL, non-regular seat files are refused)`
+- `Words: Human, typed to Lead 530286a (paseo), 2026-10-26: "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??"`
+  (the reader-absence record, after the design council in `studies/council-design-2026-10-26.md`,
+  D1 option (b), 3/3): a reader that exits without a verdict is not absent. The lead gets the
+  `exit` notice and may `restart` it. A reader is absent only on BLOCKED, on `attention_required`,
+  when its round passes `review_timeout` with no verdict (alive, dead, unreadable or never
+  started), or when a newer round supersedes it. The same holds for a council's chair (§3
+  Review round, §6).
 
 Plugin-owned records live in `plugins/fence-darwin.md`.
 

@@ -2148,6 +2148,34 @@ func TestPanes(t *testing.T) {
 		}
 		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
 	})
+	t.Run("a reader past review_timeout", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			setup   func(f *fixture)
+			verdict string
+			notice  string
+			absent  string
+		}{
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1"},
+			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", ""},
+			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				f := newFixture(t)
+				f.start("t1", "")
+				f.handIn("t1")
+				f.w.files()
+				tc.setup(f)
+				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
+				f.clock = f.clock.Add(46 * time.Minute)
+				f.w.panes()
+				lead := f.inbox("t1", "lead")
+				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !slices.Contains(lead, tc.notice) || tc.absent != "" && slices.Contains(lead, tc.absent) {
+					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
+				}
+			})
+		}
+	})
 	t.Run("a reader that never wrote an ident", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")
@@ -2181,13 +2209,11 @@ func TestPanes(t *testing.T) {
 				os.WriteFile(f.path("t1", "seats", tc.seat, "verdict"), []byte(tc.verdict), 0o600)
 			}
 			os.Remove(f.path("t1", "seats", tc.seat, "ident"))
-			// The readers read unknown, so they do not time out and the round stays open.
-			f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Unknown, pane.Unknown
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
 			f.w.panes()
-			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
-				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
+			if v := f.read("t1", "seats", tc.seat, "verdict"); v != tc.verdict {
+				t.Fatalf("%s: verdict %q, want %q", tc.name, v, tc.verdict)
 			}
 		}
 	})

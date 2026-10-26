@@ -91,18 +91,17 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn = &seen{since: now()}
 		w.seen[k] = sn
 	}
-	state := host.Alive(tag, id)
-	if state == pane.Unknown {
+	if state := host.Alive(tag, id); state != pane.Alive {
+		if state == pane.Dead && !sn.gone {
+			sn.gone = true
+			w.exited(t, s, st, id, a, host)
+		}
+		if reader && full {
+			w.lapsed(t, s)
+		}
 		return
 	}
-	if state == pane.Dead && !sn.gone {
-		sn.gone = true
-		w.exited(t, s, st, id, a, host)
-	}
-	if reader && full && w.lapsed(t, s) {
-		return
-	}
-	if state == pane.Dead || !full {
+	if !full {
 		return
 	}
 	screen, err := host.Read(tag, 200)
@@ -124,6 +123,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
 		w.attention(t, s, st, code, screen, false)
+	case reader && w.lapsed(t, s):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
 	}
@@ -153,8 +153,9 @@ func silentAfter(t *task.Task) time.Duration {
 
 // exited handles a seat that exited on its own (§7). It saves the screen when the pane still
 // reads, and matches the markers once more: a code goes through attention. Otherwise the lead
-// gets exit, for a reader as for a writer, and restarts it. Then it closes the pane the host
-// kept.
+// gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
+// review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
+// the pane the host kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
 	defer func() {
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
@@ -170,6 +171,9 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
 		w.attention(t, s, st, code, last, true)
+		return
+	}
+	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s) {
 		return
 	}
 	w.toLead(t, key("exit", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s))
