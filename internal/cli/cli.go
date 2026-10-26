@@ -29,10 +29,12 @@ type app struct {
 	in       io.Reader
 	// tty selects styled output; without it every command prints one JSON value.
 	tty bool
-	// prompt lets init ask on a TTY; accessible runs huh line by line (tests).
-	prompt, accessible bool
-	// terminal is whether stdin and stdout are terminals; attach needs both, and the dashboard
-	// runs it with tty and prompt off.
+	// prompt lets a command ask, through a form or a picker: stdin and stdout are terminals.
+	prompt bool
+	// accessible runs huh line by line (tests).
+	accessible bool
+	// terminal is whether stdin is a terminal, all a terminal-taking attach needs; the dashboard
+	// runs attach with tty and prompt off.
 	terminal bool
 	// width wraps help; 0 when the terminal reports none.
 	width  int
@@ -50,8 +52,8 @@ type app struct {
 func Execute() int {
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
-	both := tty && term.IsTerminal(int(os.Stdin.Fd()))
-	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: both, terminal: both,
+	stdin := term.IsTerminal(int(os.Stdin.Fd()))
+	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && stdin, terminal: stdin,
 		width: w, host: pane.New, ensure: watch.Ensure}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)

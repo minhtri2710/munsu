@@ -220,7 +220,7 @@ func parsePS(pid int, out []byte) (Ident, error) {
 }
 
 // SameProgram matches the recorded program against the first command token, or the second
-// when an interpreter runs a script (node <script>). Borrowed from piggery recover.go.
+// when an interpreter runs a script (node <script>).
 func SameProgram(command, recorded string) bool {
 	name := filepath.Base(recorded)
 	tok := strings.Fields(command)

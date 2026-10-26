@@ -687,7 +687,8 @@ func TestReviewRounds(t *testing.T) {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
-	// The first reader of a round denies reads of its sibling, spawned after it.
+	// The first reader of a round denies reads of every other seat, its sibling spawned after it
+	// included, and of the home's secrets; never of its own seat.
 	all, _ := os.ReadFile(filepath.Join(dir, "spawn_wrap.all"))
 	var first plugin.IsolationContext
 	for _, line := range strings.Split(string(all), "\n") {
@@ -697,8 +698,28 @@ func TestReviewRounds(t *testing.T) {
 			break
 		}
 	}
-	if !slices.Contains(first.DenyRead, tk.seatDir("reviewer-2.r1", "cfg")) || slices.Contains(first.DenyRead, tk.seatDir("reviewer-1.r1", "cfg")) {
-		t.Fatalf("reviewer-1.r1 deny_read %v", first.DenyRead)
+	deny := []string{f.e.Home.Path("secrets")}
+	for _, tc := range []struct {
+		seat   string
+		denied bool
+	}{
+		{"lead", true},
+		{"soldier-1", true},
+		{"reviewer-2.r1", true},
+		{"reviewer-1.r1", false},
+	} {
+		for _, d := range []string{"cfg", "inbox", "work", "files"} {
+			p := tk.seatDir(tc.seat, d)
+			if slices.Contains(first.DenyRead, p) != tc.denied {
+				t.Fatalf("reviewer-1.r1 deny_read %v: %s denied %v", first.DenyRead, p, !tc.denied)
+			}
+			if tc.denied {
+				deny = append(deny, p)
+			}
+		}
+	}
+	if !slices.Equal(slices.Sorted(slices.Values(first.DenyRead)), slices.Sorted(slices.Values(deny))) {
+		t.Fatalf("reviewer-1.r1 deny_read %v, want %v", first.DenyRead, deny)
 	}
 	rs, _ := tk.Rounds()
 	if len(rs) != 2 || rs[0] != (Round{1, sha, "STALLED"}) || rs[1] != (Round{2, sha, ""}) {

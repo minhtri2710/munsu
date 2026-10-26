@@ -322,7 +322,8 @@ func (f *fixture) gitRepo(dir string) string {
 // TestSpawnContainment holds one blocking row and its nearest valid row per containment
 // refusal outside stop (§8 Containment): a provider's tree at acquire, a writer tree at
 // adoption, and a clone writer's branch fetched into the primary. A direct tree is always
-// the primary, whatever seat.yaml says.
+// the primary, whatever seat.yaml says. A worktree plugin's failed acquire refuses the spawn,
+// with no core provider in its place (§9 Hooks).
 func TestSpawnContainment(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -340,6 +341,20 @@ func TestSpawnContainment(t *testing.T) {
 			_, err := f.start("t1")
 			return err
 		}, ""},
+		{"plugin acquire exits non-zero", func(f *fixture, out string) error {
+			f.treePlugin(f.e.Home.Path("trees", "t1", "soldier-1"))
+			os.WriteFile(f.e.Home.Path("plugins", "tree", "run"), []byte("#!/bin/sh\ncat >/dev/null\nexit 1\n"), 0o700)
+			if err := f.e.Plugins.Enable("tree", ""); err != nil {
+				return err
+			}
+			_, err := f.start("t1")
+			trees, _ := os.ReadDir(f.e.Home.Path("trees", "t1"))
+			_, serr := os.Lstat(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"))
+			if wt := git(f.t, f.primary, "worktree", "list"); len(trees) != 0 || serr == nil || len(f.host.spawned) != 0 || strings.Contains(wt, "\n") {
+				return fmt.Errorf("failed acquire left trees %v, seat.yaml %v, panes %v, worktrees %q", trees, serr, f.host.spawned, wt)
+			}
+			return err
+		}, "plugin tree worktree acquire: plugin tree worktree: exit status 1"},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(f.e, "t1", "soldier-1", false, "")

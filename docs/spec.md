@@ -1115,7 +1115,7 @@ newest `.done` record, exit 0. R-36.
 
 ### `attach`
 
-Hands a seat's pane to the Human. On tmux, without a terminal on stdin and stdout, it refuses an
+Hands a seat's pane to the Human. On tmux, when stdin is not a terminal, it refuses an
 alive seat, one whose state cannot be read, and the lead pane; a dead or ended seat keeps its
 dead-seat step, and herdr's attach needs no terminal (R-62). R-5, R-49.
 
@@ -1212,8 +1212,7 @@ Each milestone is accepted on a real scratch repo.
 ## 12. Decisions
 
 **Refusals.** One row per refusal group. `decided by` names who decided the refusal; `test
-table` names the Go tests that hold its rows; `W-id` names the words that cover it. `pending` in
-`decided by` and `W-id` means no words yet: that refusal must not ship until it has them.
+table` names the Go tests that hold its rows; `W-id` names the words that cover it.
 
 | R-id | refusal | § | decided by | test table | W-id |
 |---|---|---|---|---|---|
@@ -1273,12 +1272,12 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-54 | a `spawn_wrap` env collision, a core key, `GIT_CONFIG_*`, `PATH` or `HOME` | §9 `spawn_wrap` composition | Human | TestWrapRefusals | W-1 |
 | R-55 | a second isolation plugin for a project, or one without `seat_probe` | §9 Isolation contract | Human | TestEnableRefusals | W-1 |
 | R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |
-| R-57 | reads of other seats' `files/` (the deny-read set) | §9 Isolation contract | Human | none | W-1 |
+| R-57 | reads of other seats' `files/` (the deny-read set) | §9 Isolation contract | Human | TestReviewRounds | W-1 |
 | R-58 | a plugin `exec` outside its dir, a reserved name, or a command collision | §9 Trust | Human | TestEnableRefusals | W-1 |
 | R-59 | every fail-closed hook of a quarantined plugin | §9 Trust | Human | TestQuarantinePair | W-1 |
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
-| R-62 | `attach` on tmux without a terminal, for an alive or unknown seat | §10 `attach` | Lead | TestAttachTerminal | W-97 |
+| R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
 | R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditorKeepsRefusedEdit | W-53, W-84 |
 | R-64 | `layout new`, `edit` and `rm` refusals | §10 `layout` | Human | TestLayoutRefusals | W-83 |
 | R-65 | `init` of an unrecorded or conflicting project, or a fence flag with no project or a bad level | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73 |
@@ -1291,20 +1290,19 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-72 | every command outside the no-config set, and a seat's request, while `config.yaml` does not load | §10 A config.yaml that does not load | council studies/council-trial6-2026-10-25.md 3/3 | TestBrokenConfig, TestConfigOptionalSet | W-97 |
 | R-73 | a fenced seat's read of `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-74 | a fenced seat whose env holds `GH_TOKEN` or `GITHUB_TOKEN` (`seat_probe`) | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-1 |
-| R-75 | a `treehouse` slot holding any untracked or ignored file | docs/plugins/treehouse.md | pending | none | pending |
-| R-76 | a `treehouse` acquire when the `treehouse` binary is missing | docs/plugins/treehouse.md | pending | none | pending |
+| R-75 | a `treehouse` slot whose `git status --porcelain` prints anything after the switch | docs/plugins/treehouse.md | council studies/council-r62-treehouse-2026-10-26.md 2/3 | none | W-98 |
 | R-77 | a fenced seat's unlink of pack files or loose objects, and any write to `objects/info/` | docs/plugins/fence-darwin.md Invariants | council archive/council3-{g,h,i}.md 3/3 | none | W-6 |
 | R-78 | a fenced seat's socket unlink outside its TMPDIR, and its writes to the tmux dirs | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
 | R-79 | a fenced seat's signal to a process outside its sandbox | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
 | R-80 | at `strict`, `lsopen`, `appleevent-send` and the LaunchServices mach-lookup prefixes | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
 | R-81 | a fenced seat's read of `~/.config/gh` or the Human's `$GH_CONFIG_DIR` | docs/plugins/fence-darwin.md Invariants | council archive/council2-{d,e,f}.md 2/3 | none | W-6 |
 | R-82 | a fenced seat's read of other seats' `inbox/` or `work/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-104 |
-| R-83 | a fenced seat's read of other seats' `cfg/` or the lead's `inbox/` | §9 Isolation contract | Human | none | W-1 |
+| R-83 | a fenced seat's read of other seats' `cfg/` or the lead's `inbox/` | §9 Isolation contract | Human | TestReviewRounds | W-1 |
 | R-84 | a fenced seat's write outside its write roots, `~/.munsu` and its plugins included | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-85 | a fenced seat's write to a git dir's `config`, `hooks/`, `info/`, `packed-refs`, another branch's ref or worktree admin files; an unlink or rename of a tree or its ancestors; a reflog write other than an append | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-86 | a fenced seat's read of the credential files in invariant 3 other than gh's and `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules | W-1 |
+| R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.

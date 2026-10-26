@@ -1,0 +1,98 @@
+package e2e
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+)
+
+// TestAttachStdin: on tmux, attach refuses when stdin is no terminal (R-62), before it selects
+// the seat's window, and attaches when stdin is a pty and stdout a pipe.
+func TestAttachStdin(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	r := newRig(t, "tmux")
+	for _, id := range []string{"att1", "att2"} {
+		r.must("start", id, "-m", "a seat to attach to")
+		r.waitFor(id+"/soldier-1 alive", 30*time.Second, func() bool {
+			tk, _ := r.task(id)
+			return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
+		})
+	}
+	// Seats spawn with new-window -d, so att1's window stays current until something selects att2's.
+	windowOf := func(tag string) string {
+		for _, l := range strings.Split(r.tmux("-L", "munsu", "list-panes", "-a", "-F", "#{window_id} #{@munsu_seat}"), "\n") {
+			if w, label, _ := strings.Cut(l, " "); label == tag {
+				return w
+			}
+		}
+		t.Fatalf("no window for %s\n%s", tag, r.evidence())
+		return ""
+	}
+	current := func() string {
+		return strings.TrimSpace(r.tmux("-L", "munsu", "display-message", "-p", "-t", "munsu:", "#{window_id}"))
+	}
+	first, target := windowOf("att1/soldier-1"), windowOf("att2/soldier-1")
+	if current() != first {
+		t.Fatalf("current window %s, want att1's %s", current(), first)
+	}
+
+	c := exec.Command(r.path("bin", "munsu"), "attach", "att2/soldier-1")
+	c.Env, c.Dir = r.env, r.repo
+	out, err := c.CombinedOutput()
+	var exit *exec.ExitError
+	if !errors.As(err, &exit) {
+		t.Fatalf("stdin /dev/null: %v, want exit 1\n%s", err, out)
+	}
+	want := "munsu attach on tmux needs a terminal; read the seat's screen with munsu ls att2/soldier-1"
+	if exit.ExitCode() != 1 || !strings.Contains(string(out), want) || current() != first {
+		t.Fatalf("stdin /dev/null: exit %d, window %s (att1's %s), want %q in:\n%s", exit.ExitCode(), current(), first, want, out)
+	}
+
+	bin := "'" + strings.ReplaceAll(r.path("bin", "munsu"), "'", `'\''`) + "'"
+	line := fmt.Sprintf(`/bin/sh -c '{ "$0" attach "$1"; echo "munsu exit $?"; } 2>&1 | cat' %s att2/soldier-1`, bin)
+	argv := []string{"-qec", line, "/dev/null"}
+	if runtime.GOOS == "darwin" {
+		argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}
+	}
+	c = exec.Command("script", argv...)
+	c.Env, c.Dir = r.env, r.repo
+	// An open, silent stdin: an EOF would reach the attached seat as a keystroke.
+	in, hold, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Close()
+	var pty bytes.Buffer
+	c.Stdin, c.Stdout, c.Stderr = in, &pty, &pty
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	in.Close()
+	exited := make(chan error, 1)
+	go func() { exited <- c.Wait() }()
+	t.Cleanup(func() { c.Process.Kill() })
+	var client string
+	r.waitFor("a client on the seat server", 10*time.Second, func() bool {
+		client = strings.TrimSpace(r.tmux("-L", "munsu", "list-clients", "-F", "#{client_name}"))
+		return client != ""
+	})
+	if current() != target {
+		t.Fatalf("attached, window %s, want att2's %s", current(), target)
+	}
+	r.tmux("-L", "munsu", "detach-client", "-t", client)
+	select {
+	case err := <-exited:
+		if err != nil || !strings.Contains(pty.String(), "munsu exit 0") {
+			t.Fatalf("stdin a pty, stdout a pipe: script %v, want munsu exit 0 in:\n%s", err, pty.String())
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("munsu attach did not exit within 10s of detach-client")
+	}
+}
