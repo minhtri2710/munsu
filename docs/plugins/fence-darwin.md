@@ -93,9 +93,9 @@ Every path is canonical (`/private/...`), because a `/tmp` or `/var` spelling de
 
 The probe fails closed only on what munsu controls: a readable `$GH_CONFIG_DIR` or
 `hosts.yml` (R-81), or a `GH_TOKEN` or `GITHUB_TOKEN` in the seat (R-74). Keychain storage
-never fails it, and munsu runs no keychain check (W-101). Every step fits inside the core's
+never fails it, and the probe runs no keychain check (W-101). Every step fits inside the core's
 60s `seat_probe` cap.
-`git credential fill` must return nothing (R-70). It
+`git credential fill` must return nothing, a token already in the composed env included (R-70). It
 runs through the seat's gitconfig, so it does not exercise a direct
 `git credential-osxkeychain get`, which stays an accepted exposure (Push and merge, below). A commit, a merge,
 an index write and `gc --auto` must succeed.

@@ -1630,7 +1630,8 @@ prints the module version and VCS commit, or the linker's when the build has no 
 ## 12. Decisions
 
 **Refusals.** One row per refusal group. `decided by` names who decided the refusal; `test
-table` names the Go tests that hold its rows; `W-id` names the words that cover it.
+table` names the Go tests that hold its rows; `W-id` names the words that cover it. `pending` in
+`decided by` and `W-id` means no words yet: that refusal must not ship until it has them.
 
 | R-id | refusal | § | decided by | test table | W-id |
 |---|---|---|---|---|---|
