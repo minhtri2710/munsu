@@ -487,7 +487,7 @@ func (t *Task) owned(e Env, name string, s *Seat) (worktree.Tree, error) {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; end its seats if they still run, then rm -r %s", t.ID, name, err, filepath.Dir(t.dir))
 	}
 	if errors.Is(err, worktree.ErrNoDir) {
-		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with munsu config edit", t.ID, name, err, t.Project)
+		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; fix the path of project %s with %s", t.ID, name, err, t.Project, EditConfig)
 	}
 	if err != nil {
 		return worktree.Tree{}, fmt.Errorf("seat %s/%s: %w; nothing deleted; correct or clear it in %s", t.ID, name, err, t.seatDir(name, "seat.yaml"))

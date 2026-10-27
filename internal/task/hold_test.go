@@ -8,9 +8,9 @@ func TestLeadOnly(t *testing.T) {
 		name, seat, err string
 		run             func(e Env) error
 	}{
-		{"hold in a seat", "soldier-1", "munsu hold runs only from the lead, never in a seat; ask the lead with munsu send lead", func(e Env) error { return Hold(e, "t1/soldier-1", true) }},
+		{"hold in a seat", "soldier-1", "munsu hold runs only from the lead, never in a seat; ask the lead with munsu send lead TEXT", func(e Env) error { return Hold(e, "t1/soldier-1", true) }},
 		{"hold from the lead", "", "", func(e Env) error { return Hold(e, "t1/soldier-1", true) }},
-		{"release in a seat", "soldier-1", "munsu release runs only from the lead, never in a seat; ask the lead with munsu send lead", func(e Env) error {
+		{"release in a seat", "soldier-1", "munsu release runs only from the lead, never in a seat; ask the lead with munsu send lead TEXT", func(e Env) error {
 			_, err := Release(e, "t1/soldier-1")
 			return err
 		}},

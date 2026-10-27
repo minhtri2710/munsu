@@ -102,6 +102,8 @@ func TestInitProjectRefusals(t *testing.T) {
 			`--layout \"nosuch\" names no built-in or user layout in`, ""},
 		{"defaults layout that names no layout", true, "", "", nil, []string{"--layout", "nosuch"}, `--layout \"nosuch\" names no built-in or user layout in`, ""},
 		{"project layout a built-in", true, "", "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
+		{"project layout a user layout", true, "", "", nil, []string{"--project", "web", "--layout", "mine"}, "", ""},
+		{"defaults layout a user layout", true, "", "", nil, []string{"--layout", "mine"}, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.typed != "")
@@ -122,6 +124,7 @@ func TestInitProjectRefusals(t *testing.T) {
 			}
 			path := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, path, cfg)
+			write(t, filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"), []byte(mineYAML))
 			before, _ := os.ReadFile(path)
 			if c.typed != "" {
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.typed)), true, true

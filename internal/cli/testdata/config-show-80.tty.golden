@@ -34,6 +34,7 @@
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
 │ → munsu config show --yaml                                                   │
-│ → set fence: off with munsu config edit --project app, or enable an          │
-│   isolation plugin                                                           │
+│ → set projects.app.fence: off with munsu config edit --file PATH, PATH       │
+│   holding the whole new file, or with munsu config edit --editor; or enable  │
+│   an isolation plugin                                                        │
 ╰──────────────────────────────────────────────────────────────────────────────╯

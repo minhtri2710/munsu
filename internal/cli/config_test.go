@@ -45,10 +45,10 @@ func TestConfigRefusals(t *testing.T) {
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"editor for a known project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "app"}, "", "max_tasks: 3", ""},
 		{"editor adds an error check reports", "", "", prompts, nil, []string{"--editor"},
-			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit", "", ""},
+			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", "", ""},
 		{"editor keeps an error check already reports", prompts, "", prompts + "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", ""},
 		{"editor names no layout", "", "", "defaults: {layout: nosuch}\n", nil, []string{"--editor"},
-			`config.yaml not written; munsu check would report new errors:\n$HOME/.munsu/config.yaml: defaults.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit`, "", ""},
+			`config.yaml not written; munsu check would report new errors:\n$HOME/.munsu/config.yaml: defaults.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor`, "", ""},
 		{"editor names a built-in layout", "", "", "defaults: {layout: squad}\n", nil, []string{"--editor"}, "", "layout: squad", ""},
 		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", "2\n2\n6\n", "",
 			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", ""},
@@ -78,7 +78,7 @@ func TestConfigRefusals(t *testing.T) {
 		{"file from stdin", "", "max_tasks: 3\n", "", nil, []string{"--file", "-"}, "", "max_tasks: 3", ""},
 		{"file fixes a config that does not parse", "projects: [\n", "", "", map[string]string{"../cand.yaml": "max_tasks: 3\n"}, []string{"--file", "$HOME/cand.yaml"}, "", "max_tasks: 3", ""},
 		{"file adds an error check reports", "", "", "", map[string]string{"../cand.yaml": prompts}, []string{"--file", "$HOME/cand.yaml"},
-			"rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit\\nyour edit is kept in $HOME/.munsu/edits/config-", "", ""},
+			"rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor\\nyour edit is kept in $HOME/.munsu/edits/config-", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -384,8 +384,9 @@ func TestConfigEditEditsDir(t *testing.T) {
 	}
 }
 
-// TestConfigWritersWaitForLock: the form, init and --editor wait while another config.yaml
-// writer holds the home dir's flock, then keep that writer's change.
+// TestConfigWritersWaitForLock: the form, init, --editor and --file wait while another
+// config.yaml writer holds the home dir's flock, then keep that writer's change. --file checks
+// its file under the lock, so a layout removed meanwhile, as layout rm does, refuses it.
 func TestConfigWritersWaitForLock(t *testing.T) {
 	const other = "max_tasks: 2\nlabels: {lead: other}\n"
 	for _, c := range []struct {
@@ -394,17 +395,25 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 		in   string
 		code int
 		want string
+		// layout, when set, is what the other writer does to the user layout the --file names,
+		// "removed" or "kept", in place of changing config.yaml.
+		layout string
 	}{
 		// Accessible huh: host 2 = tmux, provider 1 = direct, layout 6 = solo.
-		{"form", []string{"config", "edit"}, "2\n1\n6\n", 0, "host: tmux"},
-		{"init", []string{"init"}, "2\n1\n6\n", 0, "host: tmux"},
-		{"editor", []string{"config", "edit", "--editor"}, "", 1, ""},
+		{"form", []string{"config", "edit"}, "2\n1\n6\n", 0, "host: tmux", ""},
+		{"init", []string{"init"}, "2\n1\n6\n", 0, "host: tmux", ""},
+		{"editor", []string{"config", "edit", "--editor"}, "", 1, "", ""},
+		{"file naming a layout removed meanwhile", []string{"config", "edit", "--file", "c.yaml"}, "", 1, "", "removed"},
+		{"file naming a layout kept meanwhile", []string{"config", "edit", "--file", "c.yaml"}, "", 0, "", "kept"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			t.Chdir(t.TempDir())
 			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, cfg, []byte("max_tasks: 2\n"))
+			mine := filepath.Join(r.home, ".munsu", "layouts", "mine.yaml")
+			write(t, mine, []byte(mineYAML))
+			write(t, "c.yaml", []byte("max_tasks: 2\ndefaults: {layout: mine}\n"))
 			if c.in != "" {
 				r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader(c.in)), true, true
 			} else {
@@ -425,11 +434,20 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 				t.Fatalf("exit %d while another writer held the lock: %s", code, r.err.String())
 			case <-time.After(300 * time.Millisecond):
 			}
-			write(t, cfg, []byte(other))
+			kept := "lead: other"
+			switch c.layout {
+			case "removed":
+				os.Remove(mine)
+				kept = "max_tasks: 2\n"
+			case "kept":
+				kept = "layout: mine"
+			default:
+				write(t, cfg, []byte(other))
+			}
 			lk.Close()
 			code := <-done
 			got, _ := os.ReadFile(cfg)
-			if code != c.code || !strings.Contains(string(got), "lead: other") || !strings.Contains(string(got), c.want) {
+			if code != c.code || !strings.Contains(string(got), kept) || !strings.Contains(string(got), c.want) || c.layout == "removed" && string(got) != kept {
 				t.Fatalf("exit %d, want %d and %q in config.yaml:\n%s\n%s", code, c.code, c.want, got, r.err.String())
 			}
 		})

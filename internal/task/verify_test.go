@@ -495,7 +495,7 @@ func TestVerifyRefusals(t *testing.T) {
 			os.WriteFile(p, []byte(strings.Replace(string(data), "host: fake", "host: gone", 1)), 0o600)
 		}, "an earlier harness verify in HOME/verify: pane host gone is not installed; install it, then run munsu harness verify fake --project p, or end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"the project's host is not installed", func(t *testing.T, f *fixture, _ string) { f.e.Config.Defaults.Host = "tmux" },
-			"pane host tmux is not installed; install it, or set host with munsu config edit", false},
+			"pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

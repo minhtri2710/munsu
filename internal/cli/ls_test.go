@@ -588,7 +588,7 @@ func TestLsEndedReaderUnacked(t *testing.T) {
 // built and before verify.lock or ~/.munsu/verify exist; the lead reaches the host. Doctor's
 // host check builds a host from a seat all the same, so its exit does not change.
 func TestSeatPaneRefusals(t *testing.T) {
-	const seatRefusal = "a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead"
+	const seatRefusal = "a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead TEXT"
 	for _, c := range []struct {
 		name, seat, host string
 		args             []string
