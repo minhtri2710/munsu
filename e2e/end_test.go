@@ -42,12 +42,13 @@ func TestHostVerdict(t *testing.T) {
 }
 
 // TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
-// recorded and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
+// recorded, with the rest of the seat's process group, and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
 // is unreadable, in another format or missing a field proves nothing, so all of it stays. A
 // recorded pid that now belongs to another process, by start time or program, is not killed.
 func TestEndProvesOwnership(t *testing.T) {
-	sleep := func() (*exec.Cmd, chan error) {
+	sleep := func(attr *syscall.SysProcAttr) (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
+		c.SysProcAttr = attr
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -95,11 +96,11 @@ func TestEndProvesOwnership(t *testing.T) {
 	if tmuxErr != nil {
 		t.Log("UNVERIFIED: tmux is not on PATH, so no row checks the tmux session")
 	}
-	gone, exited := sleep()
+	gone, exited := sleep(nil)
 	goneRec := rec(gone.Process.Pid)
 	gone.Process.Kill()
 	<-exited
-	alive, _ := sleep()
+	alive, _ := sleep(nil)
 	laterStart := func(id pane.Ident) pane.Ident { id.Start = id.Start.Add(time.Second); return id }
 	otherProgram := func(id pane.Ident) pane.Ident { id.Program = "other"; return id }
 
@@ -133,9 +134,10 @@ func TestEndProvesOwnership(t *testing.T) {
 			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
 				tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")}
 		}
-		srv, srvExited := sleep()
-		watcher, watcherExited := sleep()
-		seat, seatExited := sleep()
+		srv, srvExited := sleep(nil)
+		watcher, watcherExited := sleep(nil)
+		seat, seatExited := sleep(&syscall.SysProcAttr{Setpgid: true})
+		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
 		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
 		recordAt(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, tc.recycle)
 		recordAt(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, tc.recycle)
@@ -160,7 +162,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		for _, p := range []struct {
 			what   string
 			exited chan error
-		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}} {
+		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}, {"a process in the seat's group", memberExited}} {
 			killed := false
 			select {
 			case <-p.exited:

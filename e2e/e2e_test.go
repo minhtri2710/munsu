@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -217,9 +218,10 @@ func owned(root string) error {
 	return nil
 }
 
-// end ends a root only once owned proves it. It ends the root's tmux sessions first, then,
-// whether or not that worked, kills each recorded process that still runs (the pane server, the
-// watcher, the seats) and waits until each is gone, reading the records again since a dying
+// end ends a root only once owned proves it. It reads which recorded processes still run (the
+// pane server, the watcher, the seats), ends the root's tmux sessions, then, whether or not that
+// worked, kills each of those processes with its process group, which holds what a seat runs,
+// and waits until the process and its group are gone. It reads the records again since a dying
 // process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
 // record after the rest, so a removal that fails partway leaves a root a later end can still
 // end. Anything unproven is left alone and returned as an error.
@@ -227,30 +229,25 @@ func end(root string) error {
 	if err := owned(root); err != nil {
 		return err
 	}
+	// Read before endTmux: closing a seat's pane ends the seat but not the rest of its group.
+	live := alive(root)
 	tmuxErr := endTmux(root)
-	for round := 0; ; round++ {
-		var live []pane.Ident
-		for _, id := range recorded(root) {
-			if state(id) == pane.Alive {
-				live = append(live, id)
-			}
-		}
-		if len(live) == 0 {
-			break
-		}
+	for round := 0; len(live) > 0; round++ {
 		if round == 3 {
 			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
 		}
 		for _, id := range live {
 			syscall.Kill(id.PID, syscall.SIGKILL)
+			syscall.Kill(-id.PID, syscall.SIGKILL)
 		}
 		for _, id := range live {
-			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
+			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive || grouped(id.PID); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
-					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d did not exit", root, id.PID))
+					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, id.PID))
 				}
 			}
 		}
+		live = alive(root)
 	}
 	if tmuxErr != nil {
 		return tmuxErr
@@ -270,6 +267,31 @@ func end(root string) error {
 		return err
 	}
 	return os.RemoveAll(root)
+}
+
+func alive(root string) []pane.Ident {
+	var live []pane.Ident
+	for _, id := range recorded(root) {
+		if state(id) == pane.Alive {
+			live = append(live, id)
+		}
+	}
+	return live
+}
+
+// grouped says whether process group pgid still holds a process that is not a zombie; an
+// unreaped zombie writes nothing. A failed read counts as held.
+func grouped(pgid int) bool {
+	out, err := exec.Command("ps", "-A", "-o", "pgid=,stat=").Output()
+	if err != nil {
+		return true
+	}
+	for l := range strings.Lines(string(out)) {
+		if f := strings.Fields(l); len(f) == 2 && f[0] == strconv.Itoa(pgid) && !strings.HasPrefix(f[1], "Z") {
+			return true
+		}
+	}
+	return false
 }
 
 // recorded reads every process identity root records: the pane server, the watcher and the
@@ -477,12 +499,9 @@ func (r *rig) server() {
 	if err := record(r.path("server"), c.Process.Pid); err != nil {
 		r.t.Fatal(err)
 	}
-	r.waitFor("the herdr server socket", 10*time.Second, func() bool {
-		_, err := os.Stat(r.path("h", ".config", "herdr", "herdr.sock"))
-		return err == nil
-	})
+	// The socket exists before the server accepts on it, so only an answer proves it ready.
 	var ws struct{ Workspaces []json.RawMessage }
-	r.herdr(&ws, "workspace", "list")
+	r.waitFor("an answer from the herdr server", 10*time.Second, func() bool { return r.call(&ws, "workspace", "list") == nil })
 	if len(ws.Workspaces) != 0 {
 		r.t.Fatalf("the herdr CLI reached a server with %d workspaces, not the private one", len(ws.Workspaces))
 	}
@@ -497,6 +516,13 @@ func (r *rig) server() {
 
 func (r *rig) herdr(v any, args ...string) {
 	r.t.Helper()
+	if err := r.call(v, args...); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// call runs the rig's herdr and decodes its result into v.
+func (r *rig) call(v any, args ...string) error {
 	c := exec.Command(r.path("bin", "herdr"), args...)
 	c.Env = r.env
 	out, err := c.CombinedOutput()
@@ -508,8 +534,9 @@ func (r *rig) herdr(v any, args ...string) {
 		err = json.Unmarshal(res.Result, v)
 	}
 	if err != nil {
-		r.t.Fatalf("herdr %s: %v\n%s", strings.Join(args, " "), err, out)
+		return fmt.Errorf("herdr %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
+	return nil
 }
 
 // paneOf returns the pane labelled tag, or "".
