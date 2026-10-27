@@ -268,9 +268,10 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 }
 
 // TestEndSignals: end signals a recorded process's group only when that process, above pid 1,
-// leads it, and it kills a watcher that records itself while the root's tmux ends. The rows
-// read the signals through kill and pass on only those to the test's own processes, so none
-// reaches pid 1 or another group.
+// leads it, and keeps the root when it cannot read the groups or a recorded process. It kills
+// a watcher that records itself while the root's tmux ends. The rows read the signals through
+// kill and pass on only those to the test's own processes, so none reaches pid 1 or another
+// group.
 func TestEndSignals(t *testing.T) {
 	var sent, ours []int
 	kill = func(pid int, sig syscall.Signal) error {
@@ -319,15 +320,29 @@ func TestEndSignals(t *testing.T) {
 	loner := sleep(nil)
 	leader := sleep(&syscall.SysProcAttr{Setpgid: true})
 	watcher := sleep(nil)
+	unread := sleep(&syscall.SysProcAttr{Setpgid: true})
+	unprobed := sleep(nil)
+	// psFails puts first on PATH a ps that fails on the argument arg and passes every other call
+	// to /bin/ps: -A fails the groups read, a pid fails that pid's probe.
+	psFails := func(arg string) {
+		dir := t.TempDir()
+		write(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nfor a; do [ \"$a\" = "+arg+" ] && { echo ps: injected >&2; exit 1; }; done\nexec /bin/ps \"$@\"\n"))
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	}
+	path := os.Getenv("PATH")
 	for _, tc := range []struct {
 		name       string
 		ours, want []int
+		kept       bool
+		failPS     string
 		setup      func(root string)
 	}{
-		{"a seat recorded as pid 1", nil, []int{1}, func(root string) { seat(root, ident(1, "")) }},
-		{"a seat that leads no group", []int{loner}, []int{loner}, func(root string) { seat(root, ident(loner, "sleep")) }},
-		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, func(root string) { seat(root, ident(leader, "sleep")) }},
-		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, func(root string) {
+		{"a seat recorded as pid 1", nil, []int{1}, true, "", func(root string) { seat(root, ident(1, "")) }},
+		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", func(root string) { seat(root, ident(loner, "sleep")) }},
+		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", func(root string) { seat(root, ident(leader, "sleep")) }},
+		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "-A", func(root string) { seat(root, ident(unread, "sleep")) }},
+		{"a seat whose probe fails", []int{unprobed}, nil, true, strconv.Itoa(unprobed), func(root string) { seat(root, ident(unprobed, "sleep")) }},
+		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
 			id, err := pane.Probe(watcher)
 			beat, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
 			if err == nil {
@@ -355,9 +370,33 @@ func TestEndSignals(t *testing.T) {
 		}
 		tc.setup(root)
 		sent, ours = nil, tc.ours
-		end(root)
-		if !slices.Equal(sent, tc.want) {
-			t.Errorf("%s: end sent SIGKILL to %v; want %v", tc.name, sent, tc.want)
+		if tc.failPS != "" {
+			psFails(tc.failPS)
+		}
+		err = end(root)
+		t.Setenv("PATH", path)
+		if _, lerr := os.Lstat(root); !slices.Equal(sent, tc.want) || (lerr == nil) != tc.kept {
+			t.Errorf("%s: end sent SIGKILL to %v and kept the root %v (%v); want %v and %v", tc.name, sent, lerr == nil, err, tc.want, tc.kept)
+		}
+	}
+}
+
+// TestEndMerge: the records read after the root's tmux ends add each process end does not hold
+// yet, by pid and start time, so a reused pid is still killed.
+func TestEndMerge(t *testing.T) {
+	at := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	p := proc{pane.Ident{PID: 4242, Start: at, Program: "sleep"}, false}
+	reused := proc{pane.Ident{PID: 4242, Start: at.Add(time.Second), Program: "sleep"}, false}
+	for _, tc := range []struct {
+		name string
+		more []proc
+		want []proc
+	}{
+		{"a reused pid", []proc{reused}, []proc{p, reused}},
+		{"the same process", []proc{p}, []proc{p}},
+	} {
+		if got := merge([]proc{p}, tc.more); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: merge gives %v; want %v", tc.name, got, tc.want)
 		}
 	}
 }
