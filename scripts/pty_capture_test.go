@@ -17,7 +17,7 @@ import (
 // Run as "config show", the fake is the munsu next to it, which pty-capture.sh asks for the
 // config it parsed. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
 // "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
-// "1" to leave detached processes behind, and the path of a binary that sleeps when run with
+// "1" to leave detached processes behind, one with an empty environment, and the path of a binary that sleeps when run with
 // "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
 // before the capture.
 const fakeBinary = `#!/bin/sh
@@ -37,7 +37,7 @@ label:*) tmux -L "${2#label:}" list-sessions > "$1.tmux" 2>&1 ;;
 *) tmux -S "$2" list-sessions > "$1.tmux" 2>&1 ;;
 esac
 if [ "$3" = 1 ]; then
-	perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
+	env -i "$(command -v perl)" -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
 	echo $! > "$1.pids"
 	tmux -L munsu new-session -d -s x 'sleep 301'
 	tmux -L munsu display-message -p -t x '#{pid} #{pane_pid}' >> "$1.pids"
