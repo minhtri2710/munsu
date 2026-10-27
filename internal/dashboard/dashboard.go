@@ -24,6 +24,7 @@ import (
 	"charm.land/huh/v2"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
 
@@ -273,7 +274,7 @@ func tail(path string, n int64) []string {
 	return lines
 }
 
-// notices lists the line of each unacked notice in each lead's inbox. A notice's name is its key,
+// notices lists the line of each unacked notice in each lead's inbox, in send order. A notice's name is its key,
 // which holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
 func notices(h store.Home, s Snapshot) []string {
 	var out []string
@@ -281,7 +282,7 @@ func notices(h store.Home, s Snapshot) []string {
 		lead := func(elem ...string) string {
 			return h.Path(append([]string{"tasks", t.ID, "seats", "lead"}, elem...)...)
 		}
-		ents, _ := os.ReadDir(lead("inbox"))
+		ents, _ := task.SendOrder(lead("inbox"))
 		for _, d := range ents {
 			if _, err := os.Lstat(lead("ack", d.Name())); err != nil && strings.Contains(d.Name(), "_") {
 				out = append(out, t.ID+": "+noticeLine(lead("inbox", d.Name())))

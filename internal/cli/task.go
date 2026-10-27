@@ -379,27 +379,30 @@ func (a *app) inboxCmd() *cobra.Command {
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
-			again := strings.Join(append([]string{"munsu inbox"}, as...), " ")
+			id := strings.Join(as, "")
+			// A seat's inbox ignores the id, so its steps never echo one.
+			again := "munsu inbox"
+			if id != "" && a.e.Seat == "" {
+				again += " " + id
+			}
 			if all {
 				again += " --all"
 			}
 			if !wait && c.Flags().Changed("timeout") {
-				if len(as) == 1 {
-					if err := task.CheckInbox(a.e, as[0]); err != nil {
-						return fmt.Errorf("--timeout only applies with --wait; %w", err)
-					}
+				if err := task.CheckInbox(a.e, id); err != nil {
+					return fmt.Errorf("--timeout only applies with --wait; %w", err)
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
 			} else {
-				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
+				msgs, err = task.Inbox(a.e, id, all)
 			}
 			if err != nil && len(msgs) == 0 {
 				return err
