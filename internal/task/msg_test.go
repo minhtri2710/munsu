@@ -72,6 +72,7 @@ func TestSendRoutes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
+			f.work(tk)
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}

@@ -192,7 +192,7 @@ func TestStopChildren(t *testing.T) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
-			if err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+			if _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
@@ -275,8 +275,10 @@ func TestStopChildren(t *testing.T) {
 			f.boss(kids)
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
-			err := Stop(f.e, id, o)
+			before := f.heads()
+			gone, err := Stop(f.e, id, o)
 			want(t, err, tc.err)
+			f.wantGone(before, gone)
 			if got := f.live(); !slices.Equal(got, tc.live) {
 				t.Fatalf("live %v, want %v", got, tc.live)
 			}
@@ -308,7 +310,8 @@ func TestStopRaces(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.kid("boss/captain-1", "kid", "duo")
-	want(t, p.run(f.e), "boss has live children kid")
+	_, err = p.run(f.e)
+	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
 	}
@@ -334,8 +337,8 @@ func TestStopRaces(t *testing.T) {
 }
 
 // TestManagedReview: a managed review opens a round only after STALLED or once the hand-in
-// head moved past the last round's sha (the base sha before any round); the lead's review
-// may re-roll any round.
+// head moved past the last round's sha; at the base sha it meets Review's own refusal; the
+// lead's review may re-roll any round.
 func TestManagedReview(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -343,7 +346,7 @@ func TestManagedReview(t *testing.T) {
 		managed bool
 		err     string
 	}{
-		{"head at the base", func(*fixture, *Task, string) {}, true, "(the base); a managed review runs only after STALLED or a new hand-in commit"},
+		{"head at the base", func(*fixture, *Task, string) {}, true, "is still the task's base sha"},
 		{"head moved from the base", func(f *fixture, _ *Task, tree string) { f.commit(tree, "b.txt") }, true, ""},
 		{"FAIL on the head", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "FAIL") }, true, "(FAIL); a managed review runs only after STALLED"},
 		{"FAIL, then a new commit", func(f *fixture, tk *Task, tree string) {
@@ -427,7 +430,7 @@ func TestCouncilChild(t *testing.T) {
 	}
 	conclude(t, f, c)
 	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
-	if err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {

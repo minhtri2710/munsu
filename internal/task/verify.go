@@ -114,20 +114,17 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	repo := filepath.Join(vdir, "repo")
 	e = scratchEnv(e, project, repo)
 
-	// One role per provider, level and args among the roles that run h, each with one seat of h.
-	// An access none role is verified as a writer, which gets a tree of the same provider.
-	roles, keys := map[string]layout.Role{}, map[string]harness.Key{}
-	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+	// Each verified role gets one seat of h. An access none role is verified as a writer, which
+	// gets a tree of the same provider.
+	roles, keys := map[string]layout.Role{}, t.verifyRoles(e, h)
+	for name := range keys {
 		r := l.Roles[name]
-		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
-		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
-			access := r.Access
-			if access == "none" {
-				access = "write"
-			}
-			roles[name], keys[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
-				Worktree: r.Worktree, Fence: r.Fence}, k
+		access := r.Access
+		if access == "none" {
+			access = "write"
 		}
+		roles[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
+			Worktree: r.Worktree, Fence: r.Fence}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
 	prompts := map[string][]byte{}
@@ -187,6 +184,20 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 			msg, h, h, rerun)
 	}
 	return passes, nil
+}
+
+// verifyRoles are the roles of t's layout that a live pass of h spawns, each with its key: one
+// per provider, level and args among the roles that run h.
+func (t *Task) verifyRoles(e Env, h string) map[string]harness.Key {
+	keys := map[string]harness.Key{}
+	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		r := t.Layout.Roles[name]
+		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
+		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+			keys[name] = k
+		}
+	}
+	return keys
 }
 
 // scratchEnv makes repo the primary of project; levels and fences stay the project's.
@@ -420,7 +431,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 			return fmt.Errorf("seat %s: %w", t.tag(name), err)
 		}
 	}
-	if err := t.teardown(e, host, ss, again); err != nil {
+	if _, err := t.teardown(e, host, ss, again); err != nil {
 		return err
 	}
 	return os.RemoveAll(vdir)

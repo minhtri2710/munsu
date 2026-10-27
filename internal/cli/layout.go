@@ -64,19 +64,25 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 	}}
 	add.Flags().StringVar(&from, "from", "solo", "layout to copy")
 	var editor bool
-	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR", Args: args(1, 1),
+	var file string
+	edit := &cobra.Command{Use: "edit <name>", Short: "Edit a layout's roles in a form, or the whole file in $EDITOR or from --file", Args: args(1, 1),
 		RunE: func(_ *cobra.Command, as []string) error {
 			name := as[0]
 			if err := layoutName(name); err != nil {
 				return err
 			}
-			if !editor && !a.prompt {
-				return fmt.Errorf("munsu layout edit asks in a form on a terminal; run it in one, or run munsu layout edit %s --editor", name)
+			cmd := "munsu layout edit " + name
+			if err := editFlags(cmd, editor, file); err != nil {
+				return err
+			}
+			whole := editor || file != ""
+			if !whole && !a.prompt {
+				return fmt.Errorf("munsu layout edit asks in a form on a terminal; run it in one, or run %s --file PATH with the whole new file, or --editor", cmd)
 			}
 			var argv []string
 			if editor {
 				var err error
-				if argv, err = editorArgv("munsu layout edit " + name); err != nil {
+				if argv, err = editorArgv(cmd); err != nil {
 					return err
 				}
 			}
@@ -85,16 +91,16 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 				return err
 			}
 			if err != nil {
-				return fmt.Errorf("%w; make it a readable file, then run munsu layout edit %s --editor", err, name)
+				return fmt.Errorf("%w; make it a readable file, then run %s", err, editAgain(cmd, file))
 			}
 			disk := data
 			if builtin {
 				disk = nil
 			}
-			if !editor {
+			if !whole {
 				return a.layoutForm(name, disk, data)
 			}
-			changed, err := a.editFile(argv, a.layoutPath(name), disk, data, a.checkLayout(name), "munsu layout edit "+name+" --editor")
+			changed, err := a.editFile(file, argv, a.layoutPath(name), disk, data, a.checkLayout(name), cmd)
 			if err != nil {
 				return err
 			}
@@ -102,6 +108,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 			return nil
 		}}
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
+	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
 	rm := &cobra.Command{Use: "rm <name>", Short: "Remove a user layout", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 		name := as[0]
 		if err := layoutName(name); err != nil {

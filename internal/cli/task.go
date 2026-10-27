@@ -378,15 +378,16 @@ func (a *app) inboxCmd() *cobra.Command {
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
+			again := strings.Join(append([]string{"munsu inbox"}, as...), " ")
 			if !wait && c.Flags().Changed("timeout") {
-				return fmt.Errorf("--timeout only applies with --wait; run munsu inbox --wait --timeout %s", dur(timeout))
+				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
 			var msgs []task.Message
 			var err error
 			if wait {
 				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
-					return exitError{fmt.Errorf("no message arrived within %s; run munsu inbox --wait again to keep waiting", timeout), exitTimeout}
+					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
 			} else {
 				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
@@ -559,20 +560,34 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			if err := task.Stop(a.e, as[0], o); err != nil {
+			gone, err := task.Stop(a.e, as[0], o)
+			if err != nil {
+				for _, d := range gone {
+					a.warn(deletedLine(d))
+				}
 				return err
 			}
 			what := as[0]
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped")) })
+			a.emit(map[string]any{"stopped": what, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
+				for _, d := range gone {
+					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
+				}
+			})
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work")
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root pane")
 	return c
+}
+
+// deletedLine names a branch a stop deleted and the command that restores it.
+func deletedLine(d task.Deleted) string {
+	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
 }
 
 func (a *app) attachCmd() *cobra.Command {

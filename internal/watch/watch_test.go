@@ -873,7 +873,7 @@ func TestRecoverStopApply(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("forge", "stop, tick", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
-	if err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.Remove(filepath.Join(dir, "stop.out"))
@@ -949,7 +949,7 @@ func TestRequestRefusals(t *testing.T) {
 		}, ""},
 		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
-		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of task gk is still ", false, nil, ""},
+		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of gk/soldier-1 is still the task's base sha ", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
@@ -1104,12 +1104,15 @@ func TestManagedReviewSupersedes(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
+			tree := f.seat("gk", "soldier-1").Tree.Path
 			if tc.opened {
+				os.WriteFile(filepath.Join(tree, "r.txt"), []byte("r\n"), 0o644)
+				git(t, tree, "add", "r.txt")
+				git(t, tree, "commit", "-q", "-m", "r")
 				if _, _, err := task.Review(f.e, "gk", false); err != nil {
 					t.Fatal(err)
 				}
 			}
-			tree := f.seat("gk", "soldier-1").Tree.Path
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")
@@ -2134,7 +2137,7 @@ func TestRetiredSeat(t *testing.T) {
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
 			if tc.retire {
-				if err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2197,7 +2200,7 @@ func TestRetiredClimb(t *testing.T) {
 				if _, err := task.Spawn(f.e, id, "captain", "", "lead"); err != nil {
 					t.Fatal(err)
 				}
-				if err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2284,7 +2287,7 @@ func TestPanes(t *testing.T) {
 		f.notice("t1", "council_t1_1", []string{": STALLED.", "To run it again, end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review"})
 		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
 		// The step runs: a council stops, and the same id starts again with its round open.
-		if err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
+		if _, err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
@@ -2310,7 +2313,7 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
 			f.w.panes()
 			role, _, _ := strings.Cut(tc.seat, "-")
-			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
 	t.Run("absence", func(t *testing.T) {
@@ -3169,7 +3172,7 @@ func TestRunIdleClears(t *testing.T) {
 // new one starts unless a watcher it handed over to holds watch.lock; the caller is warned with
 // only what happened: its replacement started, or the old one's successor runs. None running
 // starts one; a seat never starts it. The old watcher holds watch.lock itself, so the lock frees
-// as it dies.
+// as it dies. The watch.log line is stamped in UTC.
 func TestEnsure(t *testing.T) {
 	const (
 		replaced = "the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1"
@@ -3199,7 +3202,9 @@ func TestEnsure(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			version = func() string { return "v1" }
-			t.Cleanup(func() { version = task.BinaryVersion })
+			local := time.Local
+			time.Local = time.FixedZone("UTC+5", 5*3600)
+			t.Cleanup(func() { version, time.Local = task.BinaryVersion, local })
 			started := false
 			detach = func(store.Home) error {
 				started = true
@@ -3260,8 +3265,16 @@ func TestEnsure(t *testing.T) {
 			}
 			signalled := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
 			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != signalled {
+			line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid)
+			if strings.HasSuffix(string(logged), line) != signalled {
 				t.Fatalf("watch.log %q", logged)
+			}
+			if signalled {
+				stamp := strings.TrimSuffix(string(logged), " "+line)
+				stamp = stamp[strings.LastIndex(stamp, "\n")+1:]
+				if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
+					t.Fatalf("stamp %q: %v", stamp, err)
+				}
 			}
 			if want := []string{fmt.Sprintf(tc.warn, old.Process.Pid)}; tc.warn == "" && len(warns) > 0 || tc.warn != "" && !slices.Equal(warns, want) {
 				t.Fatalf("warnings %q, want %q", warns, tc.warn)
@@ -3643,7 +3656,7 @@ func TestConfigReload(t *testing.T) {
 		}
 		out, _ := os.ReadDir(f.path("t1", "seats", "lead", "outbox"))
 		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
-			!strings.Contains(f.logs[0], "munsu config edit --editor, then run munsu check") {
+			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
 		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
@@ -3686,7 +3699,7 @@ func TestRunRecoversFirst(t *testing.T) {
 	dir := f.plugin("forge", "stop, done", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
 	f.start("t2", "")
-	if err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.Remove(filepath.Join(dir, "stop.out"))

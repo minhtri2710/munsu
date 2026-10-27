@@ -239,7 +239,7 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 	if st.Provider != "clone" {
 		return fmt.Sprintf("To pass the trust gate, %s, then %s.", trust, rerun)
 	}
-	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s --editor, %s", s, primary, st.Role, t.Layout.Name, trust)
+	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s --file PATH, PATH holding the whole new layout, or with --editor, %s", s, primary, st.Role, t.Layout.Name, trust)
 	if t.Layout.Council {
 		return step + ", then " + rerun + "."
 	}
