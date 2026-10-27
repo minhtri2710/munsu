@@ -322,6 +322,9 @@ hand-in seat (R-24); seat indices are never reused.
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
   `--children` on a stopped task refuse, since nothing is left to change (R-24).
+- A stop acts only on the task it checked: under the flock, the task dir must still hold that
+  task's uuid. When that task has moved, or its id now holds another task, one still being
+  created included, the stop is a no-op and says the task was already stopped.
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
@@ -395,7 +398,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   reported the same way; that action may have done part of its work.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
-  that does not exist, and when it carries a `discard` or `children` key, whatever its value.
+  that does not exist, except a `stop` of a descendant that has already stopped (§4
+  `can_manage`), and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
   first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
   step. The lead's commands and the watcher log keep the whole text.
@@ -474,7 +478,8 @@ code path knows the words general, captain, sergeant or soldier.
   with it. A PASS also goes, in the lead's form, to the root task's lead, which integrates it.
 - **`can_manage`** is any subset of review, restart and stop, over descendants only.
   - Flags are closed: `restart` takes `--fresh` and `--harness`, and `stop` takes `--seat`.
-  - `stop` of a descendant that has already stopped answers as the lead's does (§3 Stop).
+  - `stop` of a descendant that has already stopped answers as the lead's does (§3 Stop). A
+    target that does not descend is refused before anything else, stopped or not.
   - The watcher runs the lead command's own code, including the rules of §10 `restart`.
   - `review` runs only after STALLED, or after the head has moved.
   - `--discard` and `--children` are never manageable.

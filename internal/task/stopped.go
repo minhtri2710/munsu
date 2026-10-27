@@ -147,25 +147,32 @@ func (t *Task) CouncilNoticeUnacked(e Env) bool {
 	return ierr == nil && aerr != nil
 }
 
+// noticeRead reports whether t is a council whose lead has acked its council notice.
+func (t *Task) noticeRead(e Env) bool {
+	name, _, ack, ok := t.CouncilNotice(e)
+	if !ok {
+		return false
+	}
+	_, err := os.Lstat(filepath.Join(ack, name))
+	return err == nil
+}
+
 // Retire stops council t once its lead acks its notice: a council ends with stop, and its result
 // must reach the lead before the task moves to tasks/.done (§4 council). The watcher's pass calls
 // it, and a start of t's id first, so a rerun right after the read never meets the old council.
-// A t loaded before a rerun of its id took the id over is no longer the live task, so it stops
-// nothing.
+// The stop is for t alone: once a rerun holds the id, it stops nothing and says nothing.
 func (t *Task) Retire(e Env) error {
 	k, err := Load(e, t.ID)
-	if err != nil || k.UUID != t.UUID {
+	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
 		return nil
 	}
-	name, _, ack, ok := k.CouncilNotice(e)
-	if !ok {
-		return nil
-	}
-	if _, err := os.Lstat(filepath.Join(ack, name)); err != nil {
-		return nil
-	}
-	_, err = Stop(e, t.ID, StopOpts{By: "council"})
+	_, err = Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
 	return err
+}
+
+// CouncilRerun is how council t runs again: it has no round to review again.
+func (t *Task) CouncilRerun() string {
+	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
 }
 
 // retireRead runs Retire on task id when it is live.

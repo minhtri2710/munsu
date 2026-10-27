@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -403,6 +404,58 @@ func TestStopRaces(t *testing.T) {
 	if err := <-started; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestStopPlanMoved: a stop planned on x that runs only after x was moved away is done, and never
+// touches the task now at the id, a rerun or a create still in flight. A stop pinned to x's uuid,
+// as a council's retire is, leaves the rerun alone too.
+func TestStopPlanMoved(t *testing.T) {
+	moved := func(t *testing.T) (*fixture, *Task, *stopping) {
+		h := newFixture(t)
+		old, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := planStop(h.e, "x", StopOpts{}, "munsu stop x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, old, p
+	}
+	t.Run("a rerun holds the id", func(t *testing.T) {
+		h, old, p := moved(t)
+		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		rerun, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
+			t.Fatalf("the stale stop ran: %v", err)
+		}
+		if r, err := Stop(h.e, "x", StopOpts{By: "council", UUID: old.UUID}); err != nil || !r.Already {
+			t.Fatalf("a stop pinned to the old x: %+v, %v", r, err)
+		}
+		if k, err := Load(h.e, "x"); err != nil || k.UUID != rerun.UUID {
+			t.Fatalf("the rerun x %+v: %v", k, err)
+		}
+		git(t, h.primary, "rev-parse", "--verify", "refs/heads/munsu/x-soldier-1")
+	})
+	t.Run("a create in flight holds the id", func(t *testing.T) {
+		h, _, p := moved(t)
+		os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
+		if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
+			t.Fatal(err)
+		}
+		os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
+		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
+			t.Fatalf("the stale stop over a create in flight: %v", err)
+		}
+		if ents, err := os.ReadDir(h.e.Home.Path("tasks", "x")); err != nil || len(ents) != 0 {
+			t.Fatalf("the create in flight's dir %v: %v", ents, err)
+		}
+	})
 }
 
 // TestManageLock: a managed action acts only while its requester is not retired and its

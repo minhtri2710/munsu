@@ -950,6 +950,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"task that does not exist", captain, name, "kind: manage\nverb: review\ntarget: nope\n", "task nope does not exist", false, nil, ""},
 		{"stop of a task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "no task nope, so there is nothing to stop", false, nil, ""},
 		{"stop of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
+		{"stop --seat of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\nseat: soldier-1\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
 		{"stop of a stopped descendant", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, stop("gk"), "gk"},
 		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
 		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
@@ -1846,7 +1847,7 @@ func TestChildOutcome(t *testing.T) {
 func TestReusedChildID(t *testing.T) {
 	f := newFixture(t)
 	f.start("boss", "stand")
-	for range 2 {
+	for i := range 2 {
 		kid := f.start("kid", "")
 		kid.Lead, kid.Parent = "", "boss/captain-1"
 		store.WriteYAML(f.path("kid", "task.yaml"), kid)
@@ -1858,8 +1859,10 @@ func TestReusedChildID(t *testing.T) {
 		ack := f.path("boss", "seats", "captain-1", "rw", "ack")
 		os.MkdirAll(ack, 0o700)
 		os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)
-		if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
-			t.Fatal(err)
+		if i == 0 {
+			if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	n := f.inbox("boss", "captain-1")
@@ -3929,7 +3932,8 @@ func TestCouncilRetire(t *testing.T) {
 
 // TestCouncilRerun: a start of a council's id after its notice is read, before the watcher's
 // pass retires it, stops it first and starts a fresh council, never a resume of the old one; the
-// lead's start and a parent seat's alike.
+// lead's start and a parent seat's alike. A dry run says so and retires nothing, and with no brief
+// names the rerun step.
 func TestCouncilRerun(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	for _, seat := range []bool{false, true} {
@@ -3959,8 +3963,23 @@ func TestCouncilRerun(t *testing.T) {
 				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); c.Result != "started t1" {
 					t.Fatalf("result %q", c.Result)
 				}
-			} else if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil {
-				t.Fatal(err)
+			} else {
+				const step = "run it again with munsu start t1 --layout poll --project p -m BRIEF"
+				var warns []string
+				e := f.e
+				e.Warn = func(s string) { warns = append(warns, s) }
+				if _, err := task.Start(e, task.StartOpts{ID: "t1", DryRun: true}); err == nil || !strings.HasSuffix(err.Error(), step) {
+					t.Fatalf("a dry run with no brief: %v, want the step %q", err, step)
+				}
+				if _, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true}); err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
+					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
+				}
+				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {
+					t.Fatalf("a dry run retired the council: %+v: %v", k, err)
+				}
+				if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil {
+					t.Fatal(err)
+				}
 			}
 			f.w.files()
 			k, err := task.Load(f.e, "t1")

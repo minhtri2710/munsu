@@ -73,12 +73,20 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			lk.Unlock()
 		}
 	}
-	if !o.DryRun {
-		if err := retireRead(e, o.ID); err != nil {
+	// A council whose notice was read is stopped first, so its id starts a new council.
+	retire := false
+	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
+		retire = true
+		if o.DryRun {
+			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
+		} else if err := k.Retire(e); err != nil {
 			return nil, err
 		}
+		if o.Brief == "" {
+			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
+		}
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
+	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil && !retire {
 		if !IsTask(e.Home, o.ID) {
 			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}
 		}

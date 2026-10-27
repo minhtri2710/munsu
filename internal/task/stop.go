@@ -34,6 +34,8 @@ type StopOpts struct {
 	By string
 	// Requester is the seat, "<task>/<seat>", whose manage request asks for the stop (lockFor).
 	Requester string
+	// UUID, when set, is the task the stop is for: a later task at the id is left alone.
+	UUID string
 }
 
 // whyFile is the file in a tasks/.done record that names what stopped the task; its text is
@@ -136,6 +138,9 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		return StopResult{Already: err == nil}, err
 	}
 	p, err := planStop(e, id, o, o.typed(id))
+	if errors.Is(err, errMoved) {
+		return StopResult{Already: true}, nil
+	}
 	if errors.As(err, new(childRefusal)) && !errors.As(err, new(stepped)) {
 		return StopResult{}, fmt.Errorf("%w; then run %s again", err, o.typed(id))
 	}
@@ -149,8 +154,29 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		return StopResult{Already: p == nil && err == nil}, err
 	}
 	var r StopResult
-	err = p.run(e, &r)
+	if err = p.run(e, &r); errors.Is(err, errMoved) {
+		r.Already, err = true, nil
+	}
 	return r, err
+}
+
+// errMoved is a planned stop whose task another stop moved to tasks/.done first: the stop is
+// done, and any task now at the id is a later one, which this stop never touches.
+var errMoved = errors.New("stopped by another stop")
+
+// planned checks, under the flock, that tasks/<id> still holds t. The flock may be on t's dir
+// after another stop moved it, so only the path is trusted. t's dir loses task.yaml only by being
+// moved, and a start writes task.yaml last, so no task.yaml, or a later uuid, means t is already
+// stopped and the id holds another task, perhaps one still being created.
+func (t *Task) planned(e Env) error {
+	k, err := Load(e, t.ID)
+	if err == nil && k.UUID == t.UUID {
+		return nil
+	}
+	if _, serr := os.Lstat(e.Home.Path("tasks", t.ID, "task.yaml")); err == nil || errors.Is(serr, fs.ErrNotExist) {
+		return errMoved
+	}
+	return err
 }
 
 // childRefusal is a child task's refusal of its parent's --children stop.
@@ -176,6 +202,9 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil {
 		return nil, err
+	}
+	if o.UUID != "" && t.UUID != o.UUID {
+		return nil, errMoved
 	}
 	host, err := e.Host(t.Host)
 	if err != nil {
@@ -327,7 +356,9 @@ func (e Env) rootLead(root *Task) string {
 // live, so its step also names the parent's rerun.
 func (p *stopping) run(e Env, r *StopResult) error {
 	for _, k := range p.stops {
-		if err := k.run(e, r); errors.As(err, new(stepped)) {
+		if err := k.run(e, r); errors.Is(err, errMoved) {
+			continue
+		} else if errors.As(err, new(stepped)) {
 			return err
 		} else if err != nil {
 			return stepped{fmt.Errorf("%w; then run %s again", err, p.again)}
@@ -346,10 +377,16 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	}
 	t, o, ss := p.t, p.o, p.ss
 	lk, err := lockFor(e, t.ID, o.Requester, "")
+	if nt := new(store.NoTask); errors.As(err, &nt) && nt.ID == t.ID {
+		return errMoved
+	}
 	if err != nil {
 		return err
 	}
 	defer lk.Unlock()
+	if err := t.planned(e); err != nil {
+		return err
+	}
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
 		return err
 	}
@@ -744,6 +781,13 @@ func retryApply(e Env, id string, o StopOpts) error {
 	case dir == "":
 		return &refusal{"no task " + id + ", so there is nothing to stop", "list the tasks with munsu ls"}
 	}
+	if o.Requester != "" {
+		lk, err := lockFor(e, id, o.Requester, dir)
+		if err != nil {
+			return err
+		}
+		defer lk.Unlock()
+	}
 	var flags []string
 	for flag, set := range map[string]bool{"--seat": o.Seat != "", "--discard": o.Discard, "--children": o.Children != ""} {
 		if set {
@@ -762,13 +806,6 @@ func retryApply(e Env, id string, o StopOpts) error {
 		}
 		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
 			"see its record with munsu ls " + id}
-	}
-	if o.Requester != "" {
-		lk, err := lockFor(e, id, o.Requester, dir)
-		if err != nil {
-			return err
-		}
-		defer lk.Unlock()
 	}
 	if !pend {
 		return nil

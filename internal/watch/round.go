@@ -73,7 +73,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		}
 	}
 	if out == task.RoundStalled && t.Layout.Council {
-		msg += " To run it again, run " + councilRerun(t) + "."
+		msg += " To run it again, run " + t.CouncilRerun() + "."
 	} else if out == task.RoundStalled {
 		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
 	}
@@ -127,7 +127,7 @@ func seatOutcome(lb box, t *task.Task, out task.Outcome, sha, head string, reaso
 	case out == task.RoundPass && t.HandinSeat() != "":
 		msg += fmt.Sprintf("\nBranch %s at %s passed. The root task's lead integrates it, and munsu sent it this result; %s.", t.Branch(t.HandinSeat()), sha, task.Step(up, "report to %s"))
 	case out == task.RoundStalled && t.Layout.Council && r.CanStart:
-		msg += "\nTo run it again, run " + councilRerun(t) + "."
+		msg += "\nTo run it again, run " + t.CouncilRerun() + "."
 	case out == task.RoundStalled && t.Layout.Council:
 		msg += "\nTo run it again, " + task.Step(up, "ask %s") + "."
 	case out == task.RoundStalled && slices.Contains(r.CanManage, "review"):
