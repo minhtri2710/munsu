@@ -224,7 +224,7 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"project flags change a recorded project and keep its path", true, "", []string{"--project", "app", "--layout", "fleet"},
-			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *store.Config, _ string) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
@@ -252,7 +252,7 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"drop removes a role's opt-in", true, "", []string{"--project", "app", "--drop-fence-role", "scout"},
-			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *store.Config, _ string) {
 				if p := c.Projects["app"]; len(p.FenceRoles) != 0 {
 					t.Errorf("project app %+v", p)

@@ -63,7 +63,8 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 			next = max(next, i)
 		}
 	}
-	depth, full := t.Dynamic[by]+1, t.full()
+	depth, maxDepth := t.Dynamic[by]+1, cmp.Or(lim.MaxDepth, 1)
+	_, full := t.full()
 	switch {
 	case !ok && !slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return r.Access != "read" && !r.HandIn }):
 		return "", fmt.Errorf("layout %s has no role %s, and none of its roles can be spawned: a spawned role is a write role that does not hand in", t.Layout.Name, role)
@@ -75,8 +76,8 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", &refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), "set limits.max_seats with " + t.layoutEdit()}
 	case full != nil:
 		return "", full
-	case depth > lim.MaxDepth:
-		return "", fmt.Errorf("a seat spawned by %s would be at spawn depth %d, past max_depth %d; ask the lead to spawn it", by, depth, lim.MaxDepth)
+	case depth > maxDepth:
+		return "", &refusal{fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", id, role)}
 	}
 	if err := e.headroom("munsu spawn " + id + " " + role); err != nil {
 		return "", err
@@ -117,33 +118,40 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 }
 
 // full refuses one more live seat when the layout's slots and the live dynamic seats fill
-// max_seats. A dynamic seat whose seat.yaml cannot be read counts as live.
-func (t *Task) full() error {
+// max_seats, and returns the live dynamic seat its step retires, if any. A dynamic seat whose
+// seat.yaml cannot be read counts as live, and cannot be retired.
+func (t *Task) full() (string, error) {
 	used, live := t.Layout.Slots(), ""
+	var unread []string
 	for _, s := range slices.Sorted(maps.Keys(t.Dynamic)) {
 		st, err := t.seat(s)
-		if err != nil || !st.Retired {
+		switch {
+		case err != nil:
 			used++
-		}
-		if err == nil && !st.Retired && live == "" {
-			live = s
+			unread = append(unread, s)
+		case !st.Retired:
+			used++
+			live = cmp.Or(live, s)
 		}
 	}
 	if used < t.Layout.Limits.MaxSeats {
-		return nil
+		return "", nil
 	}
 	why := fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats)
-	if live == "" {
-		return &refusal{why, fmt.Sprintf("only a spawned seat can be retired, and task %s has none live; raise limits.max_seats with %s", t.ID, t.layoutEdit())}
+	switch {
+	case live != "":
+		return live, &refusal{why, fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
+	case len(unread) > 0:
+		return "", &refusal{why, fmt.Sprintf("munsu counts %s of task %s as live, since it cannot read their seat.yaml; raise limits.max_seats with %s", strings.Join(unread, ", "), t.ID, t.layoutEdit())}
 	}
-	return &refusal{why, fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
+	return "", &refusal{why, fmt.Sprintf("only a spawned seat can be retired, and task %s has none live; raise limits.max_seats with %s", t.ID, t.layoutEdit())}
 }
 
-// layoutEdit is how a limit of t's layout changes: --editor, since the form edits roles only,
-// and over a built-in it writes the user layout that overrides it. A running task keeps its
-// own copy of the layout.
+// layoutEdit is how a limit of t's layout changes: a whole new layout, since the form edits
+// roles only, and over a built-in it writes the user layout that overrides it. A running task
+// keeps its own copy of the layout.
 func (t *Task) layoutEdit() string {
-	return fmt.Sprintf("munsu layout edit %s --editor; a task started after the edit gets it", t.Layout.Name)
+	return fmt.Sprintf("munsu layout edit %s --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", t.Layout.Name)
 }
 
 // spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is

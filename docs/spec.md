@@ -392,7 +392,9 @@ lists `<role>` in `can_spawn`.
   names it whenever it exists, else the task brief.
 - Recorded writers and dynamic seats, plus the summed reader counts, must fit in
   `max_seats`. Reader slots stay reserved, so rounds always spawn.
-- `max_depth` caps the spawn chain.
+- `max_depth` caps the spawn chain. The lead and the layout's own seats are at depth 0, and a
+  spawned seat is one deeper than its spawner. An omitted `max_depth`, or one of 0, is 1: the lead
+  and the layout's seats spawn, and the seats they spawn do not.
 - Readers, the hand-in role and a role the layout lacks cannot be spawned (R-32, W-97).
 
 **Validation** runs in `start` and `--dry-run`, and fails closed (R-27, R-28):
@@ -1211,7 +1213,8 @@ level until the plugin is active; and any other fence value while a plugin those
 manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
 a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
 a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
-role of any built-in or user layout that lacks its opt-in, naming those layouts (§2).
+role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
+with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
 
 ### `config`
 

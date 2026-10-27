@@ -243,6 +243,13 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			for _, hn := range hs {
 				harnesses[hn] = true
 			}
+			if l.Limits.MaxSeats == 0 || l.Limits.MaxSeats == l.Slots() {
+				for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+					if len(l.Roles[rn].CanSpawn) > 0 {
+						warns = append(warns, fmt.Sprintf("%s: role %s can spawn, but max_seats %d leaves no seat past the layout's own %d; raise limits.max_seats with %s", path, rn, l.Limits.MaxSeats, l.Slots(), (&Task{Layout: l}).layoutEdit()))
+					}
+				}
+			}
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(hdir, "*.yaml"))
