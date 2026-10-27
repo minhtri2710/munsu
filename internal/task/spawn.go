@@ -316,8 +316,11 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	if err := os.Remove(t.seatDir(name, "ident")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	// The saved screen belongs to the run that wrote it.
+	for _, f := range []string{"ident", "last.txt"} {
+		if err := os.Remove(t.seatDir(name, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.

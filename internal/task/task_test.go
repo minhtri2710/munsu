@@ -1345,7 +1345,7 @@ func TestIsolationOptIn(t *testing.T) {
 // restart; at restart the restart again, which revives a reader that voted too, which resume
 // skips. The screen exec-seat leaves names that restart whichever command spawned the seat, and
 // is saved as the seat's last.txt. A pane that closed with exec-seat, as on herdr, says munsu
-// could not read why.
+// could not read why, and leaves no earlier run's screen.
 func TestSpawnFailureResumes(t *testing.T) {
 	const probed = "keychain open"
 	for _, tc := range []struct {
@@ -1411,7 +1411,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 					t.Fatalf("spawn failures %v", fs)
 				}
 				last, _ := os.ReadFile(tk.seatDir(tc.seat, "last.txt"))
-				if saved := strings.Contains(string(last), "cannot run fakeagent"); saved != strings.Contains(tc.cause, "cannot run fakeagent") {
+				if saved := strings.Contains(string(last), "cannot run fakeagent"); saved != strings.Contains(tc.cause, "cannot run fakeagent") || !saved && strings.TrimSpace(string(last)) != "" {
 					t.Fatalf("last.txt %q after cause %q", last, tc.cause)
 				}
 			}

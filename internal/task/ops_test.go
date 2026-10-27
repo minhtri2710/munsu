@@ -575,7 +575,8 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 
 // TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
 // reader without its opt-in and names no opt-in before a verify; while none is, it does both,
-// except for a layout with errors, which gets no warning and no verify.
+// except for a layout with errors, which gets no warning and no verify: check names it as the
+// layout that uses the harness instead.
 func TestCheckActiveIsolation(t *testing.T) {
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
@@ -590,7 +591,7 @@ func TestCheckActiveIsolation(t *testing.T) {
 		{"no isolation plugin", false, true,
 			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p", false},
 		{"no isolation plugin, a layout with errors", false, false,
-			"harness h2 has no live pass; it is unused: no layout without errors has a role that lists it, and no project's own layout runs it", true},
+			"harness h2 has no live pass; layout chk uses it and has errors; fix it, then run munsu check", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

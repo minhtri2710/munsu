@@ -211,7 +211,7 @@ func TestCheck(t *testing.T) {
 		{"harness without a live pass, its seats lack their opt-ins", map[string]string{"harnesses/fake.yaml": fake, "config.yaml": "projects: {app: {path: /src/app, layout: solo}}\n"}, 0,
 			`"harness fake has no live pass; its seats run unfenced, so first opt in with munsu init --project app --fence off --fence-role reviewer=off, then run munsu harness verify fake --project app"`},
 		{"harness without a live pass, only another layout's role with no harness runs it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
-			"config.yaml": "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout without errors has a role that lists it, and no project's own layout runs it"`},
+			"config.yaml": "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout's role lists it, and no project's own layout runs it"`},
 		{"harness without a live pass, another layout lists it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
 			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
