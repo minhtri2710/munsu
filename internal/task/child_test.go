@@ -438,12 +438,18 @@ func TestManageLock(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
-		name   string
+		name string
+		// race creates kid between Child's existence check and Start's, as the requester's
+		// child or as the lead's own task when "root"; "" creates it before the request.
+		race   string
 		retire bool
 		err    string
 	}{
-		{"a start request for a live child, its requester retired before the flocks", true, "the requesting seat is retired"},
-		{"a start request for a live child, its requester live", false, ""},
+		{"a start request for a live child, its requester retired before the flocks", "", true, "the requesting seat is retired"},
+		{"a start request for a live child, its requester live", "", false, ""},
+		{"a start request with no text that loses the create race, its requester retired", "child", true, "the requesting seat is retired"},
+		{"a start request with no text that loses the create race, its requester live", "child", false, ""},
+		{"a start request with no text that loses the create race to the lead's task", "root", false, "task kid does not descend from boss/captain-2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -451,19 +457,42 @@ func TestManageLock(t *testing.T) {
 			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 				t.Fatal(err)
 			}
-			f.kid("boss/captain-2", "kid", "duo")
-			f.host.state["kid/soldier-1"] = pane.Dead
-			if tc.retire {
-				beforeLock = func() {
-					beforeLock = func() {}
-					if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
-						t.Error(err)
+			n := 0
+			create := func() {
+				if tc.race == "root" {
+					if _, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: f.project, Layout: "duo"}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					f.kid("boss/captain-2", "kid", "duo")
+				}
+				f.host.state["kid/soldier-1"] = pane.Dead
+				n = len(f.host.spawned)
+			}
+			retire := func() {
+				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+					t.Error(err)
+				}
+			}
+			brief := "child work"
+			if tc.race == "" {
+				create()
+				if tc.retire {
+					beforeLock = func() { beforeLock = func() {}; retire() }
+					t.Cleanup(func() { beforeLock = func() {} })
+				}
+			} else {
+				brief = ""
+				beforeStart = func() {
+					beforeStart = func() {}
+					create()
+					if tc.retire {
+						retire()
 					}
 				}
-				t.Cleanup(func() { beforeLock = func() {} })
+				t.Cleanup(func() { beforeStart = func() {} })
 			}
-			n := len(f.host.spawned)
-			_, err := Child(f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: "child work", Layout: "duo"})
+			_, err := Child(f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: brief, Layout: "duo"})
 			want(t, err, tc.err)
 			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
 				t.Fatalf("respawned %v", f.host.spawned[n:])

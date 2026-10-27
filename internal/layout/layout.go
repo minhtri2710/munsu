@@ -201,10 +201,12 @@ func (l *Layout) Validate(f Facts) error {
 		if r.ProjectConfig && r.Access != "write" {
 			bad("role %s: project_config needs access write", name)
 		}
-		if t, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
-			bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
-		} else if ok && t.Access == "read" && (r.Access == "write" || r.Access == "none") {
-			bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
+		if r.ReportsTo != "" && r.ReportsTo != lead {
+			if t, ok := l.Roles[r.ReportsTo]; !ok {
+				bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
+			} else if t.Access == "read" && (r.Access == "write" || r.Access == "none") {
+				bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
+			}
 		}
 		for _, s := range r.CanSpawn {
 			if t, ok := l.Roles[s]; !ok {
@@ -282,7 +284,7 @@ func (l *Layout) Validate(f Facts) error {
 
 func (l *Layout) cycles(start string) bool {
 	seen := map[string]bool{}
-	for name := start; ; {
+	for name := start; name != "" && name != lead; {
 		r, ok := l.Roles[name]
 		if !ok {
 			return false
@@ -293,6 +295,7 @@ func (l *Layout) cycles(start string) bool {
 		seen[name] = true
 		name = r.ReportsTo
 	}
+	return false
 }
 
 // Route says whether seat from may send to seat to, and why (§4 Routing).
