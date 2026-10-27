@@ -1890,8 +1890,8 @@ func TestStartDirRace(t *testing.T) {
 }
 
 // TestStartInterrupted: a start killed while its start hook runs leaves no task dir, so the
-// rerun starts, and a killed child leaves its parent free to stop; the nearest valid case, a
-// start whose hook returns, leaves the task. The start runs in a subprocess, this test binary
+// rerun starts, and a killed child leaves its parent free to stop; a SIGINT also ends the hook's
+// processes. The nearest valid case, a start whose hook returns, leaves the task. The start runs in a subprocess, this test binary
 // rerun with MUNSU_TEST_START_HOME, on the parent's home.
 func TestStartInterrupted(t *testing.T) {
 	const children = "children: {layouts: [duo]}\n"
@@ -1914,13 +1914,15 @@ func TestStartInterrupted(t *testing.T) {
 		return
 	}
 	for _, tc := range []struct {
-		name        string
-		child, kill bool
+		name  string
+		child bool
+		sig   syscall.Signal
 	}{
-		{"root killed in its start hook", false, true},
-		{"root start hook returns", false, false},
-		{"child killed in its start hook", true, true},
-		{"child start hook returns", true, false},
+		{"root killed in its start hook", false, syscall.SIGKILL},
+		{"root interrupted in its start hook", false, syscall.SIGINT},
+		{"root start hook returns", false, 0},
+		{"child killed in its start hook", true, syscall.SIGKILL},
+		{"child start hook returns", true, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -1937,7 +1939,7 @@ func TestStartInterrupted(t *testing.T) {
 			if err := f.e.Plugins.Enable("gate", ""); err != nil {
 				t.Fatal(err)
 			}
-			if tc.kill {
+			if tc.sig != 0 {
 				os.WriteFile(filepath.Join(dir, "block"), nil, 0o600)
 			}
 			cmd := exec.Command(os.Args[0], "-test.run=^TestStartInterrupted$", "-test.count=1")
@@ -1958,7 +1960,7 @@ func TestStartInterrupted(t *testing.T) {
 				}
 			}()
 			deadline := time.After(time.Minute)
-			if tc.kill {
+			if tc.sig != 0 {
 				pid, tick := filepath.Join(dir, "pid"), time.NewTicker(20*time.Millisecond)
 				defer tick.Stop()
 				for _, err := os.Stat(pid); err != nil; _, err = os.Stat(pid) {
@@ -1970,17 +1972,26 @@ func TestStartInterrupted(t *testing.T) {
 					case <-tick.C:
 					}
 				}
-				cmd.Process.Signal(syscall.SIGKILL)
+				cmd.Process.Signal(tc.sig)
 			}
 			select {
 			case err := <-done:
-				if !tc.kill && err != nil {
+				if tc.sig == 0 && err != nil {
 					t.Fatalf("the start failed: %v\n%s", err, out.String())
 				}
 			case <-deadline:
 				t.Fatal("the start did not end")
 			}
-			if !tc.kill {
+			if tc.sig == syscall.SIGINT {
+				data, _ := os.ReadFile(filepath.Join(dir, "pid"))
+				pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+				for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatalf("the start hook %d outlived the SIGINT", pid)
+					}
+				}
+			}
+			if tc.sig == 0 {
 				if !IsTask(f.e.Home, "c1") {
 					t.Fatalf("task c1 was not written\n%s", out.String())
 				}

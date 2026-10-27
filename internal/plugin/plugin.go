@@ -14,6 +14,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -638,8 +639,10 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	return r
 }
 
-// exec runs the plugin once. An interrupt (ctx cancelled), a timeout or a non-zero exit is an
-// error; a contract violation is returned as a quarantine cause.
+// exec runs the plugin once, in its own process group, which a Ctrl-C does not reach: a SIGINT
+// or SIGTERM to munsu kills the group as a timeout does, then a hook's munsu dies of it as it
+// would have. An interrupt, a timeout or a non-zero exit is an error; a contract violation is
+// returned as a quarantine cause.
 func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
@@ -654,14 +657,30 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	}
 	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
+	run, interrupt := context.WithCancelCause(run)
+	defer interrupt(nil)
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
+	go func() {
+		select {
+		case s := <-sigs:
+			interrupt(signalled{s.(syscall.Signal)})
+		case <-run.Done():
+		}
+	}()
 	cmd := exec.CommandContext(run, m.exec, append(slices.Clone(m.argv), args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
-	if err := ctx.Err(); err != nil {
-		return Output{}, "", fmt.Errorf("plugin %s %s was interrupted: %w", name, c.Hook, err)
+	signal.Stop(sigs)
+	if s, ok := context.Cause(run).(signalled); ok && !command {
+		syscall.Kill(os.Getpid(), s.Signal)
+	}
+	if errors.Is(run.Err(), context.Canceled) {
+		return Output{}, "", fmt.Errorf("plugin %s %s was interrupted: %w", name, c.Hook, context.Canceled)
 	}
 	if run.Err() != nil {
 		return Output{}, "", fmt.Errorf("plugin %s %s timed out after %s", name, c.Hook, limit)
@@ -675,6 +694,10 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	o, cause := decode(name, kind, out)
 	return o, cause, nil
 }
+
+type signalled struct{ syscall.Signal }
+
+func (s signalled) Error() string { return s.String() }
 
 func timeout(m *Manifest, name string, command bool) time.Duration {
 	d, limit := m.Timeouts[name], time.Minute
