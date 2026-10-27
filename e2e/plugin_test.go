@@ -324,7 +324,7 @@ func TestPluginCommand(t *testing.T) {
 			}
 		}
 		why, _ := filepath.Glob(r.path("h", ".munsu", "tasks", ".done", "pc1.*", "stop-reason"))
-		if len(why) != 1 || strings.TrimSpace(read(why[0])) != "stop" {
+		if len(why) != 1 || strings.TrimSpace(read(why[0])) != `plugin "fake" "land"` {
 			t.Fatalf("stop-reason files %v", why)
 		}
 	})

@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -197,14 +198,15 @@ func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 }
 
 // TestInitProjectFlags: with --project, --host, --worktree and --layout write that project;
-// without it they write the defaults. Fence flags write the project in both.
+// without it they write the defaults. Fence flags write the project in both; a drop that removes
+// nothing says so in a note. Project app records the opt-in scout=off.
 func TestInitProjectFlags(t *testing.T) {
 	for _, c := range []struct {
 		name     string
 		git      bool
 		recorded string
 		args     []string
-		// note is the init note a run from this repository prints.
+		// note is the path or nothing-dropped note a run from this repository prints.
 		note  string
 		check func(t *testing.T, c *store.Config, repo string)
 	}{
@@ -245,11 +247,39 @@ func TestInitProjectFlags(t *testing.T) {
 					t.Errorf("project web %+v", p)
 				}
 			}},
+		{"drop removes a role's opt-in", true, "", []string{"--project", "app", "--drop-fence-role", "scout"},
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
+			func(t *testing.T, c *store.Config, _ string) {
+				if p := c.Projects["app"]; len(p.FenceRoles) != 0 {
+					t.Errorf("project app %+v", p)
+				}
+			}},
+		{"drop wins over set", false, "", []string{"--project", "app", "--fence-role", "reviewer=off", "--drop-fence-role", "reviewer", "--drop-fence-role", "scout"},
+			"nothing dropped for role reviewer: project app has no fence_roles entry for it",
+			func(t *testing.T, c *store.Config, _ string) {
+				if p := c.Projects["app"]; len(p.FenceRoles) != 0 {
+					t.Errorf("project app %+v", p)
+				}
+			}},
+		{"drop of a role with no entry changes nothing", false, "", []string{"--project", "app", "--drop-fence-role", "reviewer"},
+			"nothing dropped for role reviewer: project app has no fence_roles entry for it",
+			func(t *testing.T, c *store.Config, _ string) {
+				if p := c.Projects["app"]; !maps.Equal(p.FenceRoles, map[string]string{"scout": "off"}) {
+					t.Errorf("project app %+v", p)
+				}
+			}},
+		{"drop with no project changes nothing", false, "", []string{"--drop-fence-role", "scout"},
+			"nothing dropped: --drop-fence-role needs a project and this directory is not a git repository; run munsu init --project NAME --drop-fence-role ROLE",
+			func(t *testing.T, c *store.Config, _ string) {
+				if p := c.Projects["app"]; !maps.Equal(p.FenceRoles, map[string]string{"scout": "off"}) {
+					t.Errorf("project app %+v", p)
+				}
+			}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := cwd(t, c.git)
-			cfg := store.Config{Projects: map[string]store.Project{"app": {Path: "/src/app"}}}
+			cfg := store.Config{Projects: map[string]store.Project{"app": {Path: "/src/app", FenceRoles: map[string]string{"scout": "off"}}}}
 			if c.recorded != "" {
 				cfg.Projects[c.recorded] = store.Project{Path: repo}
 			}
@@ -262,7 +292,9 @@ func TestInitProjectFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			note := strings.ReplaceAll(c.note, "$repo", repo)
-			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool { return !strings.Contains(n, "recorded path") })
+			moved := slices.DeleteFunc(slices.Clone(out.Notes), func(n string) bool {
+				return !strings.Contains(n, "recorded path") && !strings.HasPrefix(n, "nothing dropped")
+			})
 			if note != "" && !slices.Equal(moved, []string{note}) || note == "" && len(moved) > 0 {
 				t.Errorf("notes %q, want %q", out.Notes, note)
 			}
@@ -303,7 +335,8 @@ func TestInitFenceOutput(t *testing.T) {
 
 // TestInitOptInNote: with no isolation plugin the reader opt-in note names the --fence off step
 // for writers until the project has set it, and each reader role of any layout that still lacks
-// its opt-in after the call; with nothing left to opt in it prints no note.
+// its opt-in after the call; with nothing left to opt in it prints no note. A config.yaml with no
+// plugins key prints plugins as [].
 func TestInitOptInNote(t *testing.T) {
 	const line = "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; "
 	for _, c := range []struct {
@@ -319,13 +352,19 @@ func TestInitOptInNote(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := cwd(t, true)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Projects: map[string]store.Project{"web": {Path: repo}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {web: {path: "+repo+"}}\n"))
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
-			var out struct{ Notes []string }
+			var out struct {
+				Notes   []string
+				Plugins []string
+			}
 			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
 				t.Fatal(err)
+			}
+			if out.Plugins == nil {
+				t.Errorf("plugins is null, want []: %s", r.out.String())
 			}
 			if want := []string{c.want}; c.want == "" && len(out.Notes) != 0 || c.want != "" && !slices.Equal(out.Notes, want) {
 				t.Errorf("notes %q, want %q", out.Notes, c.want)

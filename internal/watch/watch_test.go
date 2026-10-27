@@ -853,7 +853,7 @@ func TestRecoverStopApply(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("forge", "stop, tick", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
-	if err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.Remove(filepath.Join(dir, "stop.out"))
@@ -2067,7 +2067,7 @@ func TestRetiredSeat(t *testing.T) {
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
 			if tc.retire {
-				if err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2130,7 +2130,7 @@ func TestRetiredClimb(t *testing.T) {
 				if _, err := task.Spawn(f.e, id, "captain", "", "lead"); err != nil {
 					t.Fatal(err)
 				}
-				if err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2217,7 +2217,7 @@ func TestPanes(t *testing.T) {
 		f.notice("t1", "council_t1_1", []string{": STALLED.", "To run it again, end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review"})
 		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
 		// The step runs: a council stops, and the same id starts again with its round open.
-		if err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
+		if _, err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
@@ -2243,7 +2243,7 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
 			f.w.panes()
 			role, _, _ := strings.Cut(tc.seat, "-")
-			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
 	t.Run("absence", func(t *testing.T) {
@@ -3581,7 +3581,7 @@ func TestConfigReload(t *testing.T) {
 		}
 		out, _ := os.ReadDir(f.path("t1", "seats", "lead", "outbox"))
 		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
-			!strings.Contains(f.logs[0], "munsu config edit --editor, then run munsu check") {
+			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
 		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)
@@ -3624,7 +3624,7 @@ func TestRunRecoversFirst(t *testing.T) {
 	dir := f.plugin("forge", "stop, done", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
 	f.start("t2", "")
-	if err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.Remove(filepath.Join(dir, "stop.out"))

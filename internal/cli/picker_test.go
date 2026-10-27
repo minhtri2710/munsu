@@ -229,6 +229,7 @@ func TestPickers(t *testing.T) {
 		{"release without a TTY", false, false, false, []string{"release"}, "", "usage: munsu release"},
 		{"ls transcript picks a seat", true, false, false, []string{"ls", "--transcript"}, "2\n", "typed bold"},
 		{"ls transcript picks a seat of the task", true, false, false, []string{"ls", "fix.login", "--transcript"}, "2\n", "typed bold"},
+		{"ls transcript picks a seat of a stopped task", true, false, false, []string{"ls", "gone", "--transcript"}, "1\n", "kept in the record"},
 		{"ls transcript without a TTY", false, false, false, []string{"ls", "fix.login", "--transcript"}, "", "--transcript reads one seat"},
 		{"hold in a seat never picks", true, true, false, []string{"hold"}, "2\n", "usage: munsu hold"},
 		{"hold with --json never picks", true, false, false, []string{"hold", "--json"}, "2\n", "usage: munsu hold"},
@@ -243,6 +244,10 @@ func TestPickers(t *testing.T) {
 			}()
 			r := newRig(t, c.tty)
 			r.fixture(t)
+			gone := r.tasks(".done", "gone.100")
+			taskDir(t, gone, "gone", "solo", "")
+			seatYAML(t, gone, "soldier-1", task.Seat{}, false)
+			write(t, filepath.Join(gone, "seats", "soldier-1", "transcript"), []byte("kept in the record\n"))
 			var attached string
 			r.a.host = func(string, string) (pane.Host, error) {
 				return attachHost{fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}}, &attached}, nil
