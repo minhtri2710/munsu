@@ -284,6 +284,12 @@ func TestQuarantinePair(t *testing.T) {
 			}},
 		{name: "intact isolation plugin spawns fenced", act: func(e *env) {}, fenced: true},
 		{name: "quarantined plugin's command refuses unrun", command: true, act: quarantine, refuse: "plugin f is quarantined: malformed output"},
+		{name: "edited manifest's command refuses unrun", command: true, refuse: "plugin f is quarantined: manifest does not match its pin",
+			act: func(e *env) {
+				f, _ := os.OpenFile(e.file("f", "plugin.yaml"), os.O_APPEND|os.O_WRONLY, 0)
+				f.WriteString("# edited\n")
+				f.Close()
+			}},
 		{name: "re-enabled plugin's command runs", command: true, act: func(e *env) { quarantine(e); e.enable("f", "") }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1065,7 +1071,7 @@ func TestCommand(t *testing.T) {
 		t.Fatalf("command %+v, %v", r, err)
 	}
 	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
-	if err == nil || err.Error() != `no enabled plugin has the command "merge"` {
+	if err == nil || err.Error() != `no plugin enabled for project q has the command "merge"` {
 		t.Fatalf("no plugin: %v", err)
 	}
 	e.install("other", "commands: [land]")
@@ -1073,8 +1079,21 @@ func TestCommand(t *testing.T) {
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n#\n"), 0o600)
 	e.enable("forge", "q")
 	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("name: forge\nexec: run\nplatforms: [darwin, linux]\ncommands: [merge]\n"), 0o600)
+	if st := e.p.List(); st[2].Name != "forge" || st[2].State != "quarantined" || !slices.Equal(st[2].Commands, []string{"merge"}) {
+		t.Fatalf("list %+v", st)
+	}
+	os.WriteFile(e.file("forge", "plugin.yaml"), []byte("commands: [\n"), 0o600)
 	_, err = e.p.Command(context.Background(), Call{Hook: "merge", Project: "q"})
-	if err == nil || err.Error() != `no enabled plugin has the command "merge"; plugin forge was skipped: manifest does not match its pin` {
+	if err == nil || !strings.HasPrefix(err.Error(), `no plugin enabled for project q has the command "merge"; plugin forge was skipped: plugin forge manifest: `) {
 		t.Fatalf("skipped plugin: %v", err)
+	}
+	e = newEnv(t)
+	e.install("edited", "commands: [ship]")
+	e.enable("edited", "")
+	e.install("land", "commands: [land]")
+	e.enable("land", "p")
+	os.WriteFile(e.file("edited", "plugin.yaml"), []byte("name: edited\nexec: run\nplatforms: [darwin, linux]\ncommands: [land]\n"), 0o600)
+	if r, err := e.p.Command(context.Background(), Call{Hook: "land", Project: "p"}); err != nil || r.Plugin != "land" {
+		t.Fatalf("an edited manifest took land: %+v, %v", r, err)
 	}
 }

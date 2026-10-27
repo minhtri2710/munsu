@@ -402,9 +402,7 @@ func del(l []string, s string) []string {
 
 // Status is one plugin's state: enabled, disabled or quarantined where config.yaml names it,
 // else installed, or broken with its Cause, for a built-in or a dir under plugins/ that it does
-// not. Source is built-in or user. Commands are its manifest's: a built-in's always, a user
-// plugin's that config.yaml names only while the manifest matches its pin, an installed one's
-// whatever its manifest declares.
+// not. Source is built-in or user. Commands are what its manifest declares, trusted or not.
 type Status struct {
 	Name     string   `json:"name"`
 	Source   string   `json:"source"`
@@ -423,9 +421,7 @@ func (p *Host) List() []Status {
 			if state == "enabled" && cause != "" {
 				s.State, s.Cause = "quarantined", cause
 			}
-			if m != nil {
-				s.Commands = m.Commands
-			}
+			s.Commands = p.commands(n, m)
 			out = append(out, s)
 		}
 	}
@@ -551,20 +547,42 @@ func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 	return b.main(args, in, out)
 }
 
-// Command runs c.Hook on the first active plugin that declares it. A plugin whose manifest
-// munsu does not trust may declare it too, so a miss names each such plugin and its cause.
+// Command runs c.Hook on the first active plugin that declares it. A plugin whose manifest munsu
+// does not trust claims no command from a trusted one, but refuses one its file declares that no
+// trusted plugin does (R-59); a miss names each untrusted plugin and its cause.
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
-	miss := []string{fmt.Sprintf("no enabled plugin has the command %q", c.Hook)}
+	miss := []string{fmt.Sprintf("no plugin enabled for project %s has the command %q", c.Project, c.Hook)}
+	var untrusted, ucause string
+	var upin store.Pin
 	for _, name := range p.Active(c.Project) {
 		m, cause, pin := p.check(name)
-		if m == nil {
-			miss = append(miss, "plugin "+name+" was skipped: "+cause)
-		} else if slices.Contains(m.Commands, c.Hook) {
+		switch {
+		case m != nil && slices.Contains(m.Commands, c.Hook):
 			r := p.invoke(ctx, name, m, cause, pin, c, true)
 			return r, r.Failed
+		case m == nil && untrusted == "" && slices.Contains(p.commands(name, m), c.Hook):
+			untrusted, ucause, upin = name, cause, pin
+		case m == nil:
+			miss = append(miss, "plugin "+name+" was skipped: "+cause)
 		}
 	}
+	if untrusted != "" {
+		r := p.invoke(ctx, untrusted, nil, ucause, upin, c, true)
+		return r, r.Failed
+	}
 	return Result{}, errors.New(strings.Join(miss, "; "))
+}
+
+// commands is what m declares or, for a manifest check does not trust, what the file declares:
+// enough to name the plugin that refuses a command, never to run one.
+func (p *Host) commands(name string, m *Manifest) []string {
+	if m == nil {
+		m, _ = p.load(name)
+	}
+	if m == nil {
+		return nil
+	}
+	return m.Commands
 }
 
 func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause string, pin store.Pin, c Call, command bool) Result {

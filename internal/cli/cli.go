@@ -80,7 +80,7 @@ func (a *app) run(args []string) int {
 	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
 		execute = func() error {
 			perr := a.pluginCommand(err, rest[0], rest[1:])
-			if !errors.Is(perr, errPluginUsage) {
+			if perr != err && !errors.Is(perr, errPluginUsage) {
 				c = nil // the error ends with its own step, not munsu --help
 			}
 			return perr

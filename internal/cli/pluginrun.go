@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -21,29 +22,35 @@ func (a *app) pluginRunCmd() *cobra.Command {
 		RunE: func(_ *cobra.Command, as []string) error { return plugin.RunBuiltin(as[0], as[1:], a.in, a.out) }}
 }
 
-var errPluginUsage = errors.New("usage: munsu <command> <id> [args]")
+var errPluginUsage = errors.New("usage")
 
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
 // pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
-// task's project (§9 Invocation); unknown is cobra's error for the name. A seat runs none
-// (R-89), and nothing before the id reads config.
+// task's project (§9 Invocation); unknown is cobra's error for the name, returned as is when no
+// plugin that config.yaml enables, in any project, declares it. A seat runs none (R-89), refused
+// before config is read, and --help reads no config either.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if os.Getenv("MUNSU_SEAT") != "" {
 		return addTo(unknown, errors.New("a seat runs no plugin command; ask the lead to run it with munsu send lead"))
 	}
 	if len(as) > 0 && (as[0] == "-h" || as[0] == "--help") {
-		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s, a command of a plugin enabled for the task's project; munsu plugin list names them.\n", name, name)
+		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", name, name)
 		return nil
 	}
-	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
-		return addTo(unknown, errPluginUsage)
-	}
-	id, as := as[0], as[1:]
-	again := fmt.Sprintf("munsu %s %s", name, id)
 	if err := a.open(); err != nil {
 		return err
 	}
+	if !slices.ContainsFunc(a.e.Plugins.List(), func(s plugin.Status) bool {
+		return (s.State == "enabled" || s.State == "quarantined") && slices.Contains(s.Commands, name)
+	}) {
+		return unknown
+	}
+	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
+		return fmt.Errorf("%w: munsu %s <id> [args]", errPluginUsage, name)
+	}
+	id, as := as[0], as[1:]
+	again := fmt.Sprintf("munsu %s %s", name, id)
 	t, err := task.Load(a.e, id)
 	if err != nil {
 		return err
@@ -65,7 +72,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)
 	case err != nil && r.Plugin == "":
-		return addTo(unknown, fmt.Errorf("%s; see the plugins' commands with munsu plugin list", plugin.Strip(err.Error())))
+		return fmt.Errorf("%s; see the plugins' commands with munsu plugin list", plugin.Strip(err.Error()))
 	case err != nil && a.e.Config.Plugins.Pins[r.Plugin].Quarantine != "":
 		return fmt.Errorf("%w; fix it, then run munsu plugin enable %s", err, r.Plugin)
 	case err != nil:
@@ -90,6 +97,9 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		what := map[bool]string{true: ui.Good("ok"), false: ui.Bad("refused")}[r.OK]
 		fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(id), name, what, ui.Dim("(plugin "+r.Plugin+")"))
 		for _, n := range notices {
+			if n.To != "" {
+				fmt.Fprintf(w, "%s\n", ui.Dim("to "+n.To))
+			}
 			fmt.Fprintf(w, "%s\n", n.Text)
 		}
 		if stopped {
