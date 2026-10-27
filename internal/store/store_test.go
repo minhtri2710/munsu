@@ -423,6 +423,15 @@ func TestUpdateConfig(t *testing.T) {
 		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
 		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
 		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
+		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, fence_roles: {scout: off}}\n",
+			func(c *Config) error {
+				p := c.Projects["app"]
+				c.Defaults.Layout, p.Layout = "solo", "fleet"
+				c.Plugins.Enabled = append(c.Plugins.Enabled, "b")
+				delete(p.FenceRoles, "scout")
+				c.Projects["app"] = p
+				return nil
+			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, fence_roles: {}, layout: fleet}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := Home{Root: t.TempDir()}

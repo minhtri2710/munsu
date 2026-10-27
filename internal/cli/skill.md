@@ -20,7 +20,8 @@ nothing reaches the remote or your session unless you act.
    (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
    whose reader lacks it. Set them only when the user agreed, and never by editing the
-   YAML by hand.
+   YAML by hand. `munsu init --project <p> --drop-fence-role <role>` removes a role's opt-in;
+   with no `--project` outside a git repository it drops nothing and says so.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it

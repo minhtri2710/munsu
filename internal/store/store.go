@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -314,17 +315,26 @@ func (updateConfig) Is(target error) bool { return target == ErrUpdateConfig }
 func (e updateConfig) Unwrap() error { return e.error }
 
 // UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes the
-// result when it differs. A change error writes nothing and is returned as is.
+// result when it differs. Only the keys change sets move: the rest of the file, flow style and
+// comments included, stays as written. A change error writes nothing and is returned as is.
 func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
 	l, err := LockConfig(h)
 	if err != nil {
 		return false, updateConfig{err}
 	}
 	defer l.Unlock()
-	c, err := LoadConfig(h)
-	var before []byte
+	path := h.Path("config.yaml")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		err = nil
+	}
+	var c *Config
+	var doc, before, after yaml.Node
 	if err == nil {
-		before, err = yaml.Marshal(c)
+		c, err = ParseConfig(h, data)
+	}
+	if err == nil {
+		err = cmp.Or(yaml.Unmarshal(data, &doc), before.Encode(c))
 	}
 	if err != nil {
 		return false, updateConfig{err}
@@ -332,17 +342,83 @@ func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) 
 	if err := change(c); err != nil {
 		return false, err
 	}
-	after, err := yaml.Marshal(c)
-	if err == nil && bytes.Equal(before, after) {
+	if err := after.Encode(c); err != nil {
+		return false, updateConfig{err}
+	}
+	if sameNode(&before, &after) {
 		return false, nil
 	}
+	if len(doc.Content) == 0 {
+		doc.Kind, doc.Content = yaml.DocumentNode, []*yaml.Node{{Kind: yaml.MappingNode}}
+	}
+	mergeNode(doc.Content[0], &before, &after)
+	var b bytes.Buffer
+	enc := yaml.NewEncoder(&b)
+	enc.SetIndent(indentOf(doc.Content[0]))
+	err = enc.Encode(&doc)
 	if err == nil {
-		err = WriteFile(h.Path("config.yaml"), after, 0o600)
+		err = WriteFile(path, b.Bytes(), 0o600)
 	}
 	if err != nil {
 		return false, updateConfig{err}
 	}
 	return true, nil
+}
+
+// mergeNode writes into d, the file's node of a value that encoded as was, what differs in now:
+// a mapping changes key by key, and a replaced value keeps d's comments and its flow style.
+func mergeNode(d, was, now *yaml.Node) {
+	if was != nil && sameNode(was, now) {
+		return
+	}
+	if d.Kind != yaml.MappingNode || now.Kind != yaml.MappingNode {
+		style := now.Style
+		if d.Kind == now.Kind {
+			style |= d.Style & yaml.FlowStyle
+		}
+		d.Kind, d.Style, d.Tag, d.Value, d.Content, d.Alias = now.Kind, style, now.Tag, now.Value, now.Content, nil
+		return
+	}
+	for i := 0; i+1 < len(now.Content); i += 2 {
+		w, v := mapValue(was, now.Content[i].Value), now.Content[i+1]
+		if dv := mapValue(d, now.Content[i].Value); dv != nil {
+			mergeNode(dv, w, v)
+		} else if w == nil || !sameNode(w, v) {
+			d.Content = append(d.Content, now.Content[i], v)
+		}
+	}
+	for i := 0; i+1 < len(d.Content); {
+		if k := d.Content[i].Value; mapValue(now, k) == nil && mapValue(was, k) != nil {
+			d.Content = slices.Delete(d.Content, i, i+2)
+		} else {
+			i += 2
+		}
+	}
+}
+
+func sameNode(a, b *yaml.Node) bool {
+	return a.Kind == b.Kind && a.Tag == b.Tag && a.Value == b.Value && slices.EqualFunc(a.Content, b.Content, sameNode)
+}
+
+// mapValue is the value of key in mapping m, or nil.
+func mapValue(m *yaml.Node, key string) *yaml.Node {
+	for i := 0; m != nil && m.Kind == yaml.MappingNode && i+1 < len(m.Content); i += 2 {
+		if m.Content[i].Value == key {
+			return m.Content[i+1]
+		}
+	}
+	return nil
+}
+
+// indentOf is the indent of root's first nested block mapping as the file wrote it, else yaml's 4.
+func indentOf(root *yaml.Node) int {
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		k, v := root.Content[i], root.Content[i+1]
+		if v.Kind == yaml.MappingNode && v.Style&yaml.FlowStyle == 0 && len(v.Content) > 0 && v.Content[0].Column > k.Column {
+			return v.Content[0].Column - k.Column
+		}
+	}
+	return 4
 }
 
 // DecodeYAML decodes data into v, refusing unknown fields. Empty data returns io.EOF.
