@@ -231,9 +231,12 @@ func owned(root string) error {
 // since endTmux can let a writer record itself, then, whether or not endTmux worked, kills each
 // of those processes, with its process group when it leads one, which holds what a seat runs,
 // and waits until the process and its group are gone. It reads the records again since a dying
-// process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
-// record after the rest, so a removal that fails partway leaves a root a later end can still
-// end. Anything unproven is left alone and returned as an error.
+// process can start a watcher. Then, bounded, it waits until no process works in the root, and
+// reads the records again each time, so a watcher that records itself is killed and a writer no
+// record names, never signalled, exits first. It removes the tree last, bin, which holds the
+// tmux endTmux runs, and the owner record after the rest, so a removal that fails partway
+// leaves a root a later end can still end. Anything unproven is left alone and returned as an
+// error.
 func end(root string) error {
 	if err := owned(root); err != nil {
 		return err
@@ -243,28 +246,42 @@ func end(root string) error {
 	tmuxErr := endTmux(root)
 	more, err := alive(root)
 	live, unread = merge(live, more), errors.Join(unread, err)
-	for round := 0; len(live) > 0; round++ {
-		if round == 3 {
-			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
-		}
-		for _, p := range live {
-			kill(p.PID, syscall.SIGKILL)
-			if p.leads {
-				kill(-p.PID, syscall.SIGKILL)
+	for round, until := 0, time.Now().Add(10*time.Second); ; {
+		for ; len(live) > 0; round++ {
+			if round == 3 {
+				return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
 			}
-		}
-		for _, p := range live {
-			for end := time.Now().Add(5 * time.Second); state(p.Ident) == pane.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
-				if time.Now().After(end) {
-					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, p.PID))
+			for _, p := range live {
+				kill(p.PID, syscall.SIGKILL)
+				if p.leads {
+					kill(-p.PID, syscall.SIGKILL)
 				}
 			}
+			for _, p := range live {
+				for end := time.Now().Add(5 * time.Second); state(p.Ident) == pane.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
+					if time.Now().After(end) {
+						return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, p.PID))
+					}
+				}
+			}
+			live, err = alive(root)
+			unread = errors.Join(unread, err)
 		}
-		live, err = alive(root)
-		unread = errors.Join(unread, err)
-	}
-	if err := errors.Join(tmuxErr, unread); err != nil {
-		return err
+		if err := errors.Join(tmuxErr, unread); err != nil {
+			return err
+		}
+		pids, err := within(root)
+		if err != nil {
+			return err
+		}
+		if len(pids) == 0 {
+			break
+		}
+		if time.Now().After(until) {
+			return fmt.Errorf("%s: pids %v still work in it, recorded nowhere, so none was signalled", root, pids)
+		}
+		time.Sleep(100 * time.Millisecond)
+		live, unread = alive(root)
 	}
 	ents, err := os.ReadDir(root)
 	if err != nil {
@@ -281,6 +298,32 @@ func end(root string) error {
 		return err
 	}
 	return os.RemoveAll(root)
+}
+
+// within lists each process of this user whose working dir is root or under it. It finds the
+// writers no record names: a watcher before its first beat, a plugin hook in its own process
+// group and the git it runs.
+func within(root string) ([]int, error) {
+	dir, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	out, err := exec.Command("lsof", "-n", "-P", "-w", "-a", "-u", strconv.Itoa(os.Getuid()), "-d", "cwd", "-F", "pn").Output()
+	if err != nil {
+		return nil, fmt.Errorf("%s: working dirs unread, so it is kept: %w", root, err)
+	}
+	var pids []int
+	pid := 0
+	for l := range strings.Lines(string(out)) {
+		l = strings.TrimSuffix(l, "\n")
+		switch {
+		case strings.HasPrefix(l, "p"):
+			pid, _ = strconv.Atoi(l[1:])
+		case l == "n"+dir || strings.HasPrefix(l, "n"+dir+"/"):
+			pids = append(pids, pid)
+		}
+	}
+	return pids, nil
 }
 
 // kill sends signals for end; a test swaps it to see them unsent.

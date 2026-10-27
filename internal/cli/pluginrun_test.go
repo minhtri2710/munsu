@@ -61,7 +61,7 @@ func TestPluginCommand(t *testing.T) {
 		calls  int
 		tty    bool // stderr ends with the stderr column
 	}{
-		{"in a seat", true, true, false, []string{"land", "fix.login", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; a seat runs no plugin command; ask the lead to run it with munsu send lead`, "", 0, false},
+		{"in a seat", true, true, false, []string{"land", "fix.login", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; a seat runs no plugin command; ask the lead to run it with munsu send lead TEXT`, "", 0, false},
 		{"from the lead", false, false, false, []string{"land", "fix.login", "--json"}, "", 0, "", `"ok": true`, 1, false},
 		{"no id", false, false, false, []string{"land", "--json"}, "", 1, `"error": "usage: munsu land <id> [args]"`, "", 0, false},
 		{"help", false, true, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]\n\nRuns land only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", 0, false},

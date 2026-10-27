@@ -128,7 +128,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: true}
 		}, ""},
 		{"primary gone", func(f *fixture, w *Seat) StopOpts { os.Rename(f.primary, f.primary+".gone"); return StopOpts{} },
-			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit, then run munsu stop again"},
+			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu stop again"},
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
@@ -456,11 +456,11 @@ func TestSpawnContainment(t *testing.T) {
 		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, "seat t1/soldier-1: OUT is not inside HOME/trees/t1; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml"},
 		{"writer tree inside the trees dir at adoption", func(f *fixture, out string) error {
 			f.mustStart("t1")
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"writer tree made with relative worktree paths at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
@@ -474,23 +474,23 @@ func TestSpawnContainment(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
 			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
 			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
 			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Path("trees", "t1", "lnk"))
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, "seat t1/soldier-1: HOME/trees/t1/lnk/../outside is not provably inside HOME/trees/t1: HOME/trees/t1/lnk/../outside is not a clean path"},
 		{"clone tree's .git links to another repo at adoption", func(f *fixture, out string) error {
 			_, w := f.cloneWriter()
 			os.RemoveAll(filepath.Join(w.Tree.Path, ".git"))
 			os.Symlink(filepath.Join(out, ".git"), filepath.Join(w.Tree.Path, ".git"))
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"clone tree's own .git at adoption", func(f *fixture, out string) error {
 			f.cloneWriter()
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"git-worktree tree's .git names another tree's entry at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
@@ -498,7 +498,7 @@ func TestSpawnContainment(t *testing.T) {
 			other := filepath.Join(filepath.Dir(out), "other")
 			git(f.t, f.primary, "worktree", "add", "-q", "--detach", other)
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(f.primary, ".git", "worktrees", "other")+"\n"), 0o644)
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
 		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
 			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
@@ -511,12 +511,12 @@ func TestSpawnContainment(t *testing.T) {
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(out, ".git")+"\n"), 0o644)
-			return Restart(f.e, "t1", "soldier-1", false, "")
+			return Restart(f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"direct tree elsewhere adopts the primary", func(f *fixture, out string) error {
 			f.e.Config.Defaults.Worktree = ""
 			f.forgeTree(out)
-			if err := Restart(f.e, "t1", "soldier-1", false, ""); err != nil {
+			if err := Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				return err
 			}
 			tk, _ := Load(f.e, "t1")
@@ -651,7 +651,7 @@ func TestStopSeatRetires(t *testing.T) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
 	// A restart brings a retired seat back.
-	if err := Restart(f.e, "t1", "worker-2", false, ""); err != nil {
+	if err := Restart(f.e, "t1", "worker-2", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := tk.seat("worker-2"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
@@ -713,8 +713,9 @@ func TestStopApplyRetry(t *testing.T) {
 	want(t, err, `task id "T1" is not valid`)
 }
 
-// TestStopped: a whole-task stop names its reason in the tasks/.done record, and Stopped reads
-// it; a record without the file shows no reason, and a live task has no record.
+// TestStopped: a whole-task stop of t1, a child of boss/captain-1, names its reason in the
+// tasks/.done record, and Stopped reads it; a record without the file shows no reason, and a
+// live task has no record.
 func TestStopped(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
@@ -725,12 +726,13 @@ func TestStopped(t *testing.T) {
 		{"plain stop", StopOpts{}, false, "stopped with munsu stop"},
 		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard"},
 		{"the watcher's council stop", StopOpts{By: "council"}, false, "council concluded; its notice was read"},
-		{"a lead's managed stop", StopOpts{By: "request"}, false, "stopped at a lead's request"},
+		{"a lead's managed stop", StopOpts{Requester: "boss/captain-1"}, false, "stopped at a lead's request"},
 		{"a record without the file", StopOpts{}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.mustStart("t1")
+			f.boss("children: {layouts: [duo]}\n")
+			f.kid("boss/captain-1", "t1", "duo")
 			if r, err := Stopped(f.e, "t1"); r != nil || err != nil {
 				t.Fatalf("a live task has the record %+v: %v", r, err)
 			}
@@ -759,8 +761,8 @@ func TestRestartRefusals(t *testing.T) {
 		{"harness in the role's list", "soldier-1", "plain", nil, ""},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
-		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
-		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", false) }, ""},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
+		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", "") }, ""},
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
 			Stop(f.e, "t1", StopOpts{Discard: true})
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
@@ -843,7 +845,7 @@ func TestRestartRefusals(t *testing.T) {
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.setup != nil {
@@ -855,7 +857,7 @@ func TestRestartRefusals(t *testing.T) {
 			st := f.host.state["t1/"+tc.seat]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			f.host.spawned, f.host.killed = nil, nil
-			err := Restart(f.e, "t1", tc.seat, false, tc.harness)
+			err := Restart(f.e, "t1", tc.seat, false, tc.harness, "")
 			want(t, err, tc.err)
 			if tc.err != "" {
 				ya, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
@@ -896,7 +898,7 @@ func TestRestartSession(t *testing.T) {
 		w, _ := tk.seat("soldier-1")
 		w.Attention = "trust_gate"
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
-		if err := Restart(f.e, "t1", "soldier-1", fresh, ""); err != nil {
+		if err := Restart(f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		s, _ := tk.seat("soldier-1")
@@ -939,7 +941,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		return func(f *fixture) (*Task, string, string) {
 			tk := f.mustStart("t1")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", f.work(tk))
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return tk, seat, "sh"
@@ -957,7 +959,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		return tk, seat, "fakeagent"
 	}
 	stop := func(f *fixture) error { _, _, err := Stop(f.e, "t1", StopOpts{}); return err }
-	restart := func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "") }
+	restart := func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "", "") }
 	for _, tc := range []struct {
 		name  string
 		cmd   string
@@ -976,7 +978,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 	}{
 		{name: "stop", cmd: hupTrap, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "restart", cmd: hupTrap, setup: task("soldier-1"), close: restart, want: "ended"},
-		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", false); return err }, want: "ended"},
+		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", ""); return err }, want: "ended"},
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
 		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},

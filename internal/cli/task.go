@@ -500,7 +500,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			var n int
 			var sup task.Round
 			err = a.spin("opening a round on "+as[0], func() (err error) {
-				n, sup, err = task.Review(a.e, as[0], false)
+				n, sup, err = task.Review(a.e, as[0], "")
 				return err
 			})
 			if n > 0 {
@@ -539,7 +539,7 @@ func (a *app) restartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn) }); err == nil {
+			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn, "") }); err == nil {
 				err = a.ensureLead()
 			}
 			if err != nil {
@@ -676,7 +676,7 @@ func (a *app) watchCmd() *cobra.Command {
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
 		RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
-				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
+				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead TEXT")
 			}
 			end, err := watch.Run(a.e, once)
 			if err == nil && end == watch.Held {

@@ -14,9 +14,9 @@
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! app, web, x: no active isolation plugin, so their     │ │ → munsu plugin enable nope, or set worktree with munsu   │
-│   seats run unfenced with full credentials; writers     │ │   config edit                                            │
-│   start only with munsu init --project <project>        │ │ → munsu inbox fix.login --wait                           │
-│   --fence off, and reader roles advisor, reviewer,      │ │                                                          │
+│   seats run unfenced with full credentials; writers     │ │   config edit --file PATH, PATH holding the whole new    │
+│   start only with munsu init --project <project>        │ │   file, or with munsu config edit --editor               │
+│   --fence off, and reader roles advisor, reviewer,      │ │ → munsu inbox fix.login --wait                           │
 │   scout only with munsu init --project <project>        │ │                                                          │
 │   --fence-role advisor=off --fence-role reviewer=off    │ │                                                          │
 │   --fence-role scout=off.                               │ │                                                          │

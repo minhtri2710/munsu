@@ -385,16 +385,16 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				for i, e := range errs {
 					causes[i] = strings.TrimSuffix(e, "; "+task.NoPromptStep)
 				}
-				fix := "add the file to prompts/ or drop the entry with munsu config edit, then run munsu check"
+				fix := "add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check"
 				if a.e.Seat != "" {
-					fix = "tell the lead with munsu send lead"
+					fix = "tell the lead with munsu send lead TEXT"
 				}
 				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
 			if refs := task.DanglingLayouts(c, layout.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
 				fix := task.DanglingLayoutStep + ", then run munsu check"
 				if a.e.Seat != "" {
-					fix = "tell the lead with munsu send lead"
+					fix = "tell the lead with munsu send lead TEXT"
 				}
 				cs = append(cs, check{Name: "layouts", Detail: plugin.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
 			}
@@ -411,12 +411,12 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				} else {
 					_, err := a.host(host, a.e.Home.Root)
 					if errors.Is(err, pane.ErrNotInstalled) {
-						refusal = fmt.Errorf("%w, or set host with munsu config edit, then run munsu doctor", err)
+						refusal = fmt.Errorf("%w, or set host with %s, then run munsu doctor", err, task.EditConfig)
 					} else if err != nil {
 						refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
 					}
 					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err),
-						Fix: "install " + host + ", or set host with munsu config edit", group: "Hosts", label: host})
+						Fix: "install " + host + ", or set host with " + task.EditConfig, group: "Hosts", label: host})
 				}
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
@@ -424,7 +424,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p))
 			}
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
-				Fix: "munsu plugin enable " + wt + ", or set worktree with munsu config edit", group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
+				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
 			if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(p)); iso == "" && p != "" {
 				unfenced = append(unfenced, p)
 			}

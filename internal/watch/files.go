@@ -700,7 +700,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 			why = "the request changed while it was consumed"
 		}
 		if _, ok := reqUUID(name); ok && st.Retired {
-			w.unacted(t, s, name)
+			w.unacted(t, s, name, nil)
 			continue
 		}
 		if why != "" {
@@ -713,9 +713,9 @@ func (w *watcher) requests(t *task.Task, s string) {
 				var st task.Seat
 				store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 				switch {
-				// A manage action locks only its target, so one that failed is re-read here.
-				case errors.Is(err, task.ErrRetired), err != nil && result == "managed" && st.Retired:
-					w.unacted(t, s, name)
+				// The seat may retire while the action runs, and a restart may revive it after.
+				case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
+					w.unacted(t, s, name, err)
 				case err != nil:
 					w.answer(t, s, name, "refused", err.Error())
 				default:
@@ -732,20 +732,26 @@ func reqUUID(name string) (string, bool) {
 	return n, ok && task.UUIDName.MatchString(n)
 }
 
-// unacted records a consumed request of a retired seat, named <uuid>.yaml, as not acted on, and
-// tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests).
-func (w *watcher) unacted(t *task.Task, s, name string) {
+// unacted records a consumed request of a retired seat, named <uuid>.yaml, as undelivered, and
+// tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests). cause
+// is the error of an action that failed once the seat retired; it may have run in part.
+func (w *watcher) unacted(t *task.Task, s, name string, cause error) {
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	n, _ := reqUUID(name)
 	p := w.seatPath(t, s, "req", name)
-	c := consumed{Result: "undelivered: the seat is retired, so munsu acted on nothing"}
+	why := "so munsu acted on nothing"
+	if cause != nil && !errors.Is(cause, task.ErrRetired) {
+		why = "and its action failed, perhaps partway; the watcher log has the cause"
+		w.log(fmt.Sprintf("request %s undelivered: %v", p, cause))
+	}
+	c := consumed{Result: "undelivered: the seat is retired, " + why}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}
 	w.record(p, c)
 	w.toLead(t, key("undelivered", t.ID, s, st.Gen, n),
-		fmt.Sprintf("request %q of %s/%s is undelivered: the seat is retired, so munsu acted on nothing; it is kept in %s", name, t.ID, s, p))
+		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s", name, t.ID, s, c.Result, p))
 }
 
 // validate checks a request's name, file, fields and grant, and returns the action a valid
@@ -805,7 +811,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	yaml.Unmarshal(data, &keys)
 	for _, k := range []string{"discard", "children"} {
 		if _, ok := keys[k]; ok {
-			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead"
+			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT"
 		}
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
@@ -825,7 +831,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
 	return func() (string, string, error) {
-		detail, err := w.manage(t, id, seat, m)
+		detail, err := w.manage(t, s, id, seat, m)
 		return "managed", detail, err
 	}, data, why
 }
@@ -843,13 +849,14 @@ func (w *watcher) rounds(id string) (n int) {
 	return n
 }
 
-// manage runs the lead command's own code for a valid manage request by the seat of task by. A
+// manage runs the lead command's own code for a valid manage request by seat s of task by. A
 // review that ends an open round says so in its detail. One that opened a round and then failed
 // answers managed, since the round is recorded and its readers respawn on resume.
-func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, error) {
+func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, error) {
+	req := by.ID + "/" + s
 	switch m.Verb {
 	case "review":
-		n, sup, err := task.Review(w.e, id, true)
+		n, sup, err := task.Review(w.e, id, req)
 		if n == 0 {
 			return "", err
 		}
@@ -865,13 +872,13 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 		}
 		return detail, nil
 	case "restart":
-		err := task.Restart(w.e, id, seat, m.Fresh, m.Harness)
+		err := task.Restart(w.e, id, seat, m.Fresh, m.Harness, req)
 		if len(task.SpawnFailures(err)) > 0 {
 			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
 		}
 		return "", err
 	case "stop":
-		_, _, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		_, _, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
 		return "", err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
@@ -887,7 +894,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		text = "refused: " + why + "; ask the lead with munsu send lead"
+		text = "refused: " + why + "; ask the lead with munsu send lead TEXT"
 	}
 	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {

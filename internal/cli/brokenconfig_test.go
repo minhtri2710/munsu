@@ -21,7 +21,7 @@ const brokenConfig = "projects: [broken\n"
 // the same command on a config that loads.
 func TestBrokenConfig(t *testing.T) {
 	const doesNotLoad = "config.yaml does not load"
-	seatWords := "config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead"
+	seatWords := "config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead TEXT"
 	leadWarn := "warning: config.yaml does not load: "
 	seatWarn := "warning: config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then"
 	for _, c := range []struct {

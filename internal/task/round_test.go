@@ -74,7 +74,7 @@ func TestReviewSupersedes(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			tk, _ = Load(f.e, "t1")
@@ -91,7 +91,7 @@ func TestReviewSupersedes(t *testing.T) {
 				data, _ := os.ReadFile(tk.dir + "/round")
 				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
 			}
-			n, sup, err := Review(f.e, "t1", false)
+			n, sup, err := Review(f.e, "t1", "")
 			if err != nil || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
 			}

@@ -311,9 +311,8 @@ hand-in seat (R-24); seat indices are never reused.
   W-65).
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
-  retired that has no live children, it changes nothing and says it was already stopped; a
-  retired seat with live children is stopped as §4 Stopping with children says. `--seat`,
-  `--discard` and `--children` on a stopped task refuse, since nothing is left to change (R-24).
+  retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
+  `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
@@ -379,9 +378,11 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in
-  `rw/req/` or was a `spawn` or `start` consumed before the retire: its result is
-  `undelivered`, and the lead of the seat's task gets an `undelivered` notice (§6). A `manage`
-  request whose action fails once its seat is retired is reported the same way.
+  `rw/req/` or was consumed before the retire: its result is `undelivered`, and the lead of the
+  seat's task gets an `undelivered` notice (§6). A `manage` action holds the flocks of every task
+  from the requester's down to its target, and acts only while the seat is not retired and the
+  target still descends from it. A request whose action fails once its seat is retired is
+  reported the same way; that action may have done part of its work.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
@@ -657,6 +658,7 @@ the task's seats (R-41).
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
+| `undelivered` | a retired seat's request is not acted on (§4 Seat requests); keyed by the request's uuid | the seat's task lead only |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
@@ -1312,7 +1314,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-28 | a malformed role: access, count, harness, edges, `project_config` or limits | §4 Validation | council archive/council-layoutval-{a,b,c}.md 3/3 and 2/3 | TestValidateRefusals | W-6 |
 | R-29 | a role `model` or `effort` that is no token, or that its harness has no key for | §4 Validation | Human | TestValidateRefusals, TestStartRefusals, TestCheckConfigRoles | W-58 |
 | R-30 | a council layout with no read role | §4 Validation | council studies/council-n0-2026-10-26.md 3/3 | TestValidateRefusals | W-98 |
-| R-31 | a seat request that fails validation or its grant | §4 Seat requests | Human | TestRequestRefusals | W-1 |
+| R-31 | a seat request that fails validation or its grant | §4 Seat requests | Human | TestRequestRefusals, TestManageLock | W-1 |
 | R-32 | `spawn` of a reader, the hand-in role or a missing role, or past `max_seats` or `max_depth` | §4 Dynamic spawning | Human | TestSpawnRefusals | W-1 |
 | R-33 | a child start that fails the `children` checks or `max_tasks` | §4 Standing tasks and child tasks | Human | TestChildRefusals | W-1 |
 | R-34 | a stop with live children and no `--children`, and any child's refusal | §4 Standing tasks and child tasks | Human | TestStopChildren, TestStopChildrenFlag | W-1 |
@@ -1344,7 +1346,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
-| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit | W-53, W-84, W-107, W-109 |
+| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit, TestConfigWritersWaitForLock | W-53, W-84, W-107, W-109 |
 | R-64 | `layout new`, `edit` and `rm` refusals, `edit` with both the editor and an input among them | §10 `layout` | Human | TestLayoutRefusals | W-83, W-109 |
 | R-65 | `init` of an unrecorded or conflicting project, a fence flag with no project or a bad level, or a `--layout` that names no layout | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73, W-107 |
 | R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |

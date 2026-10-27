@@ -57,7 +57,7 @@ func Release(e Env, addr string) (int, error) {
 // leadSeat resolves addr to a seat for a lead-only command and takes its task's flock.
 func leadSeat(e Env, addr, cmd string) (*Task, string, *store.Lock, error) {
 	if e.Seat != "" {
-		return nil, "", nil, fmt.Errorf("munsu %s runs only from the lead, never in a seat; ask the lead with munsu send lead", cmd)
+		return nil, "", nil, fmt.Errorf("munsu %s runs only from the lead, never in a seat; ask the lead with munsu send lead TEXT", cmd)
 	}
 	id, seat, err := Resolve(e, addr)
 	if err != nil {

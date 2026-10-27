@@ -22,6 +22,8 @@
 │ plugins       · none                                                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! app: fence is on and no isolation plugin is active,   │ │ → set fence: off with munsu config edit --project app,   │
-│   so writers cannot start                               │ │   or enable an isolation plugin                          │
+│ ! app: fence is on and no isolation plugin is active,   │ │ → set projects.app.fence: off with munsu config edit     │
+│   so writers cannot start                               │ │   --file PATH, PATH holding the whole new file, or with  │
+│                                                         │ │   munsu config edit --editor; or enable an isolation     │
+│                                                         │ │   plugin                                                 │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

@@ -96,7 +96,7 @@ func TestSpawnRefusals(t *testing.T) {
 			spawned := len(f.host.spawned)
 			seat, err := tc.role, error(nil)
 			if tc.by == "restart" {
-				err = Restart(f.e, "t1", tc.role, false, "")
+				err = Restart(f.e, "t1", tc.role, false, "", "")
 			} else {
 				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by)
 			}
@@ -174,7 +174,7 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	tk := f.mustStart("t1")
 	f.work(tk)
 	f.load(1, 2, nil)
-	if _, _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.host.state["t1/soldier-1"] = pane.Dead
@@ -231,7 +231,7 @@ func TestTreeReaderRound(t *testing.T) {
 		tk := f.mustStart("t1")
 		f.work(tk)
 		for range 2 {
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
