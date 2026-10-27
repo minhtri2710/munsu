@@ -160,9 +160,10 @@ type fixture struct {
 	project string
 	execs   map[string]execCall
 	warns   []string
-	// harness and pick are start --harness and the TTY pick of TestStartRefusals' starts.
-	harness string
-	pick    func([]string) (string, error)
+	// harness, layout and pick are start --harness, --layout and the TTY pick of
+	// TestStartRefusals' starts.
+	harness, layout string
+	pick            func([]string) (string, error)
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -487,6 +488,16 @@ func TestStartRefusals(t *testing.T) {
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit"},
+		{"--layout names no layout", func(f *fixture) { f.layout = "nosuch" }, "t1", `--layout: no layout "nosuch" in `},
+		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
+			`projects.p.layout in config.yaml: no layout "nosuch" in `},
+		{"defaults layout names no layout", func(f *fixture) { f.e.Config.Defaults.Layout = "nosuch" }, "t1", `defaults.layout in config.yaml: no layout "nosuch" in `},
+		{"project layout a user layout over a defaults layout that names none", func(f *fixture) {
+			f.e.Config.Defaults.Layout = "nosuch"
+			p := f.e.Config.Projects["p"]
+			p.Layout = "duo"
+			f.e.Config.Projects["p"] = p
+		}, "t1", ""},
 		{"prompts file present", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
@@ -497,7 +508,7 @@ func TestStartRefusals(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {
 				f := newFixture(t)
 				tc.setup(f)
-				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Pick: f.pick})
+				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Pick: f.pick})
 				// start hooks run on creation only, so a dry run never meets their refusal.
 				wantErr := tc.err
 				if dry && tc.name == "start hook refuses" {
@@ -1466,7 +1477,7 @@ func TestHarnessCycles(t *testing.T) {
 // TestLeadResolution: a role's harness is the first of the layout's, the project's roles', the
 // defaults' roles', start --harness, the requesting seat's, an ancestor process's and the
 // Human's pick, and layout.yaml records it. Each row sets its source and every later one; a
-// --harness that no role takes warns that it changes nothing.
+// --harness that no role takes warns that it changes nothing, naming where the roles' harness is set.
 func TestLeadResolution(t *testing.T) {
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
 	type source struct {
@@ -1521,9 +1532,18 @@ func TestLeadResolution(t *testing.T) {
 				t.Fatalf("layout.yaml harness %v, seat harness %s; want %s", tk.Layout.Roles["captain"].Harness, s.Harness, h)
 			}
 			flag := slices.IndexFunc(sources, func(s source) bool { return s.name == "--harness" })
-			ignored := fmt.Sprintf("every role of layout one sets its harness, so --harness h%d changes nothing", flag)
-			if slices.Contains(f.warns, ignored) != (i < flag) {
-				t.Fatalf("warnings %q", f.warns)
+			var want, got []string
+			if from := map[string]string{"layout": "the layout", "project roles": "projects.p.roles.captain in config.yaml",
+				"defaults roles": "defaults.roles.captain in config.yaml"}[src.name]; from != "" {
+				want = []string{fmt.Sprintf("every role of layout one has its harness, from %s, so --harness h%d changes nothing", from, flag)}
+			}
+			for _, w := range f.warns {
+				if strings.HasSuffix(w, "changes nothing") {
+					got = append(got, w)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("warnings %q, want %q", f.warns, want)
 			}
 		})
 	}
