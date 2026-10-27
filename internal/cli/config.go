@@ -562,7 +562,9 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 }
 
 // keepEdit writes data to a new 0600 file with a random name in ~/.munsu/edits/, a 0700 dir,
-// through os.Root, so no link takes the write out of the home, and returns its path.
+// and returns its path. A link at edits is removed, never followed, and replaced by a real dir.
+// The write goes through an os.Root opened on the dir Lstat proved real, so no link swapped in
+// later takes it anywhere else.
 func (a *app) keepEdit(name string, data []byte) (string, error) {
 	if err := os.MkdirAll(a.e.Home.Root, 0o700); err != nil {
 		return "", err
@@ -572,20 +574,46 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 		return "", err
 	}
 	defer rt.Close()
+	edits := a.e.Home.Path("edits")
+	if fi, err := rt.Lstat("edits"); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		was, err := rt.Readlink("edits")
+		if err == nil {
+			err = rt.Remove("edits")
+		}
+		if err != nil {
+			return "", err
+		}
+		a.warn(fmt.Sprintf("removed the link %s to %q; munsu keeps edits in a real dir there", edits, was))
+	}
 	if err := rt.Mkdir("edits", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
 	}
-	rel := filepath.Join("edits", strings.TrimSuffix(name, ".yaml")+"-"+rand.Text()[:8]+".yaml")
-	f, err := rt.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	fi, err := rt.Lstat("edits")
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", errors.New("it is not a directory")
+	}
+	dir, err := rt.OpenRoot("edits")
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if st, err := dir.Stat("."); err != nil || !os.SameFile(fi, st) {
+		return "", cmp.Or(err, errors.New("it is not a real dir"))
+	}
+	base := strings.TrimSuffix(name, ".yaml") + "-" + rand.Text()[:8] + ".yaml"
+	f, err := dir.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
 	_, err = f.Write(data)
 	if err = cmp.Or(err, f.Close()); err != nil {
-		rt.Remove(rel)
+		dir.Remove(base)
 		return "", err
 	}
-	return a.e.Home.Path(rel), nil
+	return filepath.Join(edits, base), nil
 }
 
 // writeIfSame writes after to path under store.LockConfig only if path still holds before, nil
