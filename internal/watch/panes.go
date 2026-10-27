@@ -314,7 +314,7 @@ func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
 			}
 			return -1
 		}, n.Kind)
-		w.post(b, key(cmp.Or(kind, "notice"), t.ID, id), n.Text)
+		w.post(b, key(cmp.Or(kind, "notice"), t.ID, id), task.Defang(n.Text))
 	}
 }
 
