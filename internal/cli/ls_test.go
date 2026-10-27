@@ -266,9 +266,12 @@ func TestLsStopped(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	type rec struct {
 		name, lay, rounds, reason string
+		seats                     map[string]task.Seat
 	}
-	solo := func(name string) rec { return rec{name, "solo", passed, ""} }
-	because := func(name, reason string) rec { return rec{name, "scout", passed, reason} }
+	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
+	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
+	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
+	soldier := dashboard.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Status: "tests red", Percent: new(40)}
 	for _, tc := range []struct {
 		name       string
 		live       bool
@@ -281,6 +284,9 @@ func TestLsStopped(t *testing.T) {
 		at         time.Time
 		why        string
 		outcome    string
+		seats      []dashboard.Seat
+		screen     []string
+		verify     bool // a harness verify task verify-0123abcd with a seat soldier-1
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
@@ -295,6 +301,17 @@ func TestLsStopped(t *testing.T) {
 		{name: "stopped with stop --discard", records: []rec{because("gone.100", "discard")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop --discard", outcome: "PASS"},
 		{name: "stopped by the council's watcher", records: []rec{because("gone.100", "council")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "council concluded; its notice was read", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a record keeps the seats that ran", records: []rec{ran}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier}, screen: []string{"typed"}},
+		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+		{name: "a transcript of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd/soldier-1", "--transcript"}, code: 1,
+			err: "seat verify-0123abcd/soldier-1 has no transcript"},
+		{name: "a seat the record does not keep", records: []rec{ran}, args: []string{"ls", "gone/soldier-9"}, code: 1, err: "task gone has no seat soldier-9; list its seats with munsu ls gone"},
 		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
 		{name: "a live task with no record", live: true, args: []string{"ls", "fix.login"}},
 	} {
@@ -304,12 +321,26 @@ func TestLsStopped(t *testing.T) {
 			if tc.doneIsFile {
 				write(t, r.tasks(".done"), []byte{})
 			}
+			if tc.verify {
+				vdir := filepath.Join(r.home, ".munsu", "verify", "task")
+				taskDir(t, vdir, "verify-0123abcd", "solo", "")
+				seatYAML(t, vdir, "soldier-1", task.Seat{}, false)
+			}
 			for _, rc := range tc.records {
 				dir := r.tasks(".done", rc.name)
 				id := rc.name[:strings.LastIndex(rc.name, ".")]
 				taskDir(t, dir, id, rc.lay, rc.rounds)
 				if rc.reason != "" {
 					write(t, filepath.Join(dir, "stop-reason"), []byte(rc.reason+"\n"))
+				}
+				for name, s := range rc.seats {
+					seatYAML(t, dir, name, s, false)
+				}
+				if rc.seats != nil {
+					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "status"), []byte("text: tests red\npercent: 40\n"))
+					write(t, filepath.Join(dir, "seats", "soldier-1", "last.txt"), []byte("saved \x1b[1mscreen\x1b[0m\n"))
+					write(t, filepath.Join(dir, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jtyped\r\n"))
+					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), []byte("from: gone/soldier-1\n\nhi\n"))
 				}
 			}
 			code := r.run(tc.args...)
@@ -324,10 +355,14 @@ func TestLsStopped(t *testing.T) {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
 			got := s.Tasks[0]
-			id := tc.args[1]
+			id, seat, _ := strings.Cut(tc.args[1], "/")
 			older := []dashboard.Older{}
 			for _, sec := range tc.older {
 				older = append(older, dashboard.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
+			}
+			// Older is ls <id>'s only, as for a live task.
+			if seat != "" {
+				older = nil
 			}
 			if tc.live {
 				if got.State != "live" || got.Stopped != nil || !reflect.DeepEqual(got.Older, older) {
@@ -339,8 +374,9 @@ func TestLsStopped(t *testing.T) {
 				return
 			}
 			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || len(got.Seats) != 0 || len(got.Rounds) != 1 {
-				t.Errorf("got %+v %+v, want %+v older %+v", got, got.Stopped, want, older)
+			seats := append([]dashboard.Seat{}, tc.seats...)
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) {
+				t.Errorf("got %+v %+v screen %q, want %+v older %+v", got, got.Stopped, s.Screen, want, older)
 			}
 		})
 	}
@@ -395,6 +431,7 @@ func TestLsStoppedGolden(t *testing.T) {
 				taskDir(t, r.tasks(".done", n), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
 			}
 			write(t, r.tasks(".done", "scout.q.200", "stop-reason"), []byte("council\n"))
+			seatYAML(t, r.tasks(".done", "scout.q.200"), "scout-1.r1", task.Seat{Role: "scout"}, false)
 			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}

@@ -38,7 +38,6 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
 	t.Setenv("VISUAL", "")
 	t.Setenv("EDITOR", "")
-	t.Setenv("TMPDIR", t.TempDir())
 	return filepath.Join(munsu, "layouts")
 }
 
@@ -70,7 +69,7 @@ func readDir(t *testing.T, dir string) map[string]string {
 
 // TestLayoutRefusals holds each layout new, edit and rm refusal's blocking row and its nearest
 // valid row. A row with edit runs $EDITOR writing it over the layout, and during over mine.yaml
-// while the editor runs. A refused row leaves the layouts dir as it was, or as during wrote it.
+// while the editor runs; $HOME in args is the home. A refused row leaves the layouts dir as it was, or as during wrote it.
 func TestLayoutRefusals(t *testing.T) {
 	const bad = "projects: {app: {path: /src/app}}\ndefaults: {layout: mine}\n"
 	const zero = "name: mine\nroles:\n  w: {harness: claude, count: 0, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"
@@ -97,10 +96,10 @@ func TestLayoutRefusals(t *testing.T) {
 			`layout name "mine.yaml" must match ^[a-z0-9][a-z0-9-]{0,39}$`},
 		{"rm on a name of dashes and digits", "", map[string]string{"my-2.yaml": "name: my-2\n"}, []string{"rm", "my-2"}, "", "", ""},
 		{"edit without a terminal", "", nil, []string{"edit", "mine"}, "", "",
-			"munsu layout edit asks in a form on a terminal; run it in one, or run munsu layout edit mine --editor"},
+			"munsu layout edit asks in a form on a terminal; run it in one, or run munsu layout edit mine --file PATH with the whole new file, or --editor"},
 		{"edit without a terminal in the editor", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
 		{"editor unset", "", nil, []string{"edit", "mine", "--editor"}, "", "",
-			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu layout edit mine"},
+			"--editor opens $VISUAL or $EDITOR and neither is set; set one, or run munsu layout edit mine --file PATH with the whole new file, or munsu layout edit mine on a terminal"},
 		{"editor set", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
 		{"editor adds an error check reports", "", nil, []string{"edit", "mine", "--editor"}, zero, "",
 			"mine.yaml not written; munsu check would report new errors:\n$HOME/.munsu/layouts/mine.yaml: role w: count must be at least 1\n"},
@@ -109,6 +108,11 @@ func TestLayoutRefusals(t *testing.T) {
 		{"editor while mine.yaml changes", "", nil, []string{"edit", "mine", "--editor"}, two, mineYAML + "# meanwhile\n",
 			"mine.yaml not written; it changed while you edited, and your edit is kept in "},
 		{"editor while mine.yaml stays", "", nil, []string{"edit", "mine", "--editor"}, two, "", ""},
+		{"file with the editor", "", map[string]string{"../../cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml", "--editor"}, two, "",
+			"--file and --editor each give the whole new file; run munsu layout edit mine --file $HOME/cand.yaml, or munsu layout edit mine --editor"},
+		{"file without a terminal", "", map[string]string{"../../cand.yaml": two}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "", ""},
+		{"file adds an error check reports", "", map[string]string{"../../cand.yaml": zero}, []string{"edit", "mine", "--file", "$HOME/cand.yaml"}, "", "",
+			"mine.yaml not written; munsu check would report new errors:\n$HOME/.munsu/layouts/mine.yaml: role w: count must be at least 1\n$HOME/.munsu/layouts/mine.yaml: role w: the hand-in role needs count 1 and access write\nyour edit is kept in $HOME/.munsu/edits/mine-"},
 		{"rm of a built-in", "", nil, []string{"rm", "solo"}, "", "",
 			"no user layout solo in $HOME/.munsu/layouts/; rm removes user layouts only; list them with munsu layout list"},
 		{"rm of a user layout", "", nil, []string{"rm", "mine"}, "", "", ""},
@@ -130,7 +134,11 @@ func TestLayoutRefusals(t *testing.T) {
 				r.a.in = strings.NewReader("")
 			}
 			before := readDir(t, dir)
-			code := r.run(append([]string{"layout"}, c.args...)...)
+			args := []string{"layout"}
+			for _, a := range c.args {
+				args = append(args, strings.ReplaceAll(a, "$HOME", r.home))
+			}
+			code := r.run(args...)
 			var got struct{ Error string }
 			json.Unmarshal(r.err.Bytes(), &got)
 			if c.refusal == "" {

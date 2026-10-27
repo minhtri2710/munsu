@@ -367,6 +367,9 @@ func TestRolePrompt(t *testing.T) {
 // keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
+// optedIn opts in every read role of the fixture's layouts.
+const optedIn = "fence_roles: {advisor: \"off\", reviewer: \"off\", scout: \"off\"}"
+
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
 // harness the role resolves to, the layout's or the config's, has no key for it: start refuses
 // it, but a write that adds it must not fail.
@@ -375,9 +378,9 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 		name, config, err string
 		keys              string
 	}{
-		{"project role model on a layout harness without the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n",
+		{"project role model on a layout harness without the key", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: m2}}}}\n",
 			`projects.p.roles.reviewer: role reviewer: harness fake has no model key, and model "m2" comes from projects.p.roles.reviewer in config.yaml; drop it there or pick a harness that has one`, ""},
-		{"project role model on a layout harness with the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed},
+		{"project role model on a layout harness with the key", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: m2}}}}\n", "", keyed},
 		{"defaults role effort on its own harness without the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n",
 			`defaults.roles.captain: role captain: harness fake has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml; drop it there or pick a harness that has one`, ""},
 		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed},
@@ -395,23 +398,23 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 }
 
 // TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
-// model or effort is not a token, and a warning when no layout has the role; a read role of a
-// project's layout with no opt-in and no isolation plugin is a warning.
+// model or effort is not a token, and a warning when no layout has the role; a read role of any
+// layout with no opt-in for a project with no isolation plugin is a warning, once per role.
 func TestCheckConfigRoles(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, err, warn string
 	}{
 		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, ""},
 		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", ""},
-		{"project role model not a token", "projects: {p: {path: /r, roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
-		{"project role model a token", "projects: {p: {path: /r, roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
-		{"project role effort not a token", "projects: {p: {path: /r, roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
-		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", ""},
+		{"project role model not a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
+		{"project role model a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
+		{"project role effort not a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
+		{"project role effort a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {effort: high}}}}\n", "", ""},
 		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter"},
 		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
-		{"reader of the project's layout without opt-in", "defaults: {layout: duo}\nprojects: {p: {path: /r}}\n", "",
-			"project p, layout duo: reader role reviewer would run unfenced with full credentials; opt in with munsu init --project p --fence-role reviewer=off"},
-		{"reader of the project's layout opted in", "defaults: {layout: duo}\nprojects: {p: {path: /r, fence_roles: {reviewer: \"off\"}}}\n", "", ""},
+		{"reader of user and built-in layouts without opt-in", "defaults: {layout: stand}\nprojects: {p: {path: /r, fence_roles: {advisor: \"off\", scout: \"off\"}}}\n", "",
+			"project p, layouts council-review, duo, solo, squad: reader role reviewer would run unfenced with full credentials; opt in with munsu init --project p --fence-role reviewer=off"},
+		{"reader of user and built-in layouts opted in", "defaults: {layout: stand}\nprojects: {p: {path: /r, " + optedIn + "}}\n", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

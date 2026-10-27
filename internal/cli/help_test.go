@@ -65,7 +65,7 @@ func TestJSONError(t *testing.T) {
 	if code := r.run("spawn", "x"); code != 1 {
 		t.Fatalf("exit %d", code)
 	}
-	if want := "{\n  \"error\": \"usage: munsu spawn <id> <role> [flags]\"\n}\n"; r.err.String() != want {
+	if want := "{\n  \"error\": \"usage: munsu spawn <id> <role> [--flags]\"\n}\n"; r.err.String() != want {
 		t.Errorf("got %q, want %q", r.err.String(), want)
 	}
 }

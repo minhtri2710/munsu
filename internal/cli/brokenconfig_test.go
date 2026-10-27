@@ -46,17 +46,17 @@ func TestBrokenConfig(t *testing.T) {
 		{"done", "fix.login/reviewer-1.r2", true, []string{"done", "PASS", "-m", "ok", "--json"}, 0, seatWarn, `"done": true`, ""},
 		{"done loads", "fix.login/reviewer-1.r2", false, []string{"done", "PASS", "-m", "ok", "--json"}, 0, "", `"done": true`, ""},
 		{"watch", "", true, []string{"watch", "--once"}, 0, "", "", ""},
-		{"start", "", true, []string{"start", "x", "-m", "t", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"start", "", true, []string{"start", "x", "-m", "t", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"start loads", "", false, []string{"start", "x", "--dry-run", "-m", "t", "--json"}, 1, "", "", ""},
-		{"stop", "", true, []string{"stop", "fix.login", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"stop", "", true, []string{"stop", "fix.login", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"stop loads", "", false, []string{"stop", "nosuch", "--json"}, 1, "", "", ""},
-		{"review", "", true, []string{"review", "fix.login", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"review", "", true, []string{"review", "fix.login", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"review loads", "", false, []string{"review", "nosuch", "--json"}, 1, "", "", ""},
-		{"plugin", "", true, []string{"plugin", "list", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"plugin", "", true, []string{"plugin", "list", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"plugin loads", "", false, []string{"plugin", "list", "--json"}, 0, "", "", ""},
-		{"config show", "", true, []string{"config", "show", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"config show", "", true, []string{"config", "show", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"config show loads", "", false, []string{"config", "show", "--json"}, 0, "", "", ""},
-		{"plugin command", "", true, []string{"land", "fix.login", "--json"}, 1, "fix it with munsu config edit --editor, then run munsu check", "", ""},
+		{"plugin command", "", true, []string{"land", "fix.login", "--json"}, 1, "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "", ""},
 		{"plugin command loads", "", false, []string{"land", "fix.login", "--json"}, 0, "", `"ok": true`, ""},
 		{"help", "", true, []string{"help", "start"}, 0, "", "Create or resume a task", ""},
 		{"start in a seat", "fix.login/soldier-1", true, []string{"start", "kid", "-m", "t", "--json"}, 1, seatWords, "", ""},
@@ -153,8 +153,10 @@ func TestBrokenConfigViews(t *testing.T) {
 		t.Fatalf("doctor exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	out := r.out.String()
-	for _, want := range []string{"fix it with munsu config edit --editor, then run munsu check", "host, provider, plugin and fence checks skipped"} {
-		if n := strings.Count(out, want); n != 1 {
+	// The step wraps inside its panel, so count in the text with the borders and breaks removed.
+	flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " ")
+	for _, want := range []string{"fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "host, provider, plugin and fence checks skipped"} {
+		if n := strings.Count(flat, want); n != 1 {
 			t.Errorf("doctor shows %q %d times:\n%s", want, n, out)
 		}
 	}
