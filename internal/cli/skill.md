@@ -77,11 +77,12 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu start"}}
    ```
-   `munsu start` returns once it has spawned each seat, without waiting for a harness to be
-   ready; while a start is still spawning, `munsu ls` reads each seat it has not spawned yet as
-   `starting`. When a seat fails to spawn, start still prints the task as started, then the
-   error, and exits 1, and the task stays live: fix the cause, then respawn that seat with
-   `munsu restart <id>/<seat>`, or every seat that did not start with `munsu start <id>`.
+   Apart from that wait, `munsu start` returns once it has spawned each seat, without waiting
+   for a harness to be ready; while a start is still spawning, `munsu ls` reads each seat it
+   has not spawned yet as `starting`. When a seat fails to spawn, start still prints the task
+   as started, then the error, and exits 1, and the task stays live: fix the cause, then
+   respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
+   `munsu start <id>`.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
@@ -196,12 +197,13 @@ nothing reaches the remote or your session unless you act.
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
 - A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
-  the project's checkout and accept, then `munsu review <id>`, or for a council, once you have
-  read its notice, `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A
-  `clone` reader is its own repo root, which that trust never covers: give its role
-  `worktree: git-worktree` with `munsu layout edit <layout> --file PATH`, PATH holding the whole
-  new file. Only tasks started after the edit get it; a running task's next round still gets a
-  clone reader.
+  the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
+  end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
+  notice, which stops it once you read it; then start it again with
+  `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  own repo root, which that trust never covers: give its role `worktree: git-worktree` with
+  `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
+  after the edit get it; a running task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 
