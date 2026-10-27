@@ -142,6 +142,9 @@ func TestDoctorExit(t *testing.T) {
 			"→ fix it, then run munsu plugin enable p1", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
 		{"plugin enabled again after quarantine", []string{"doctor"}, "", []func(*testing.T, *rig){tamper, reenable}, true, 0, "✓ ok  p1  project app", 0, ""},
 		{"notes only", []string{"doctor"}, "", nil, true, 0, "! app: no active isolation plugin, so its seats run unfenced", 0, ""},
+		{"project layout names no layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: nosuch}")}, true, 1,
+			"→ pick one from munsu layout list and set it with munsu config edit, then", 1, "doctor found 1 failed check;"},
+		{"project layout a built-in", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: squad}")}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
 		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, one},
@@ -212,6 +215,10 @@ func TestCheck(t *testing.T) {
 		{"plugin dir with a built-in name", map[string]string{"plugins/notify/plugin.yaml": "name: notify\nhook: [doctor]\n"}, 0,
 			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"$HOME/.munsu/plugins/notify is ignored: notify is a built-in plugin name"`},
 		{"plugin dir with an ordinary name", map[string]string{"plugins/notifyx/plugin.yaml": "name: notifyx\nhooks: [doctor]\n"}, 0, `"errors": [],` + "\n  " + `"warnings": []`},
+		{"project layout names no layout", map[string]string{"config.yaml": "projects: {app: {path: /src/app, layout: nosuch}}\n"}, 1,
+			`"$HOME/.munsu/config.yaml: projects.app.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit"`},
+		{"project layout a user layout", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed,
+			"config.yaml": "projects: {app: {path: /src/app, layout: mine}}\n"}, 0, `"errors": [],`},
 		{"enabled plugin without its pin", map[string]string{"config.yaml": "plugins: {enabled: [p1]}\n", "plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 1, "plugin p1: no pin; fix it, then run munsu plugin enable p1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

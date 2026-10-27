@@ -379,19 +379,30 @@ func (a *app) inboxCmd() *cobra.Command {
 	var timeout time.Duration
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
-			again := strings.Join(append([]string{"munsu inbox"}, as...), " ")
+			id := strings.Join(as, "")
+			// A seat's inbox ignores the id, so its steps never echo one.
+			again := "munsu inbox"
+			if id != "" && a.e.Seat == "" {
+				again += " " + id
+			}
+			if all {
+				again += " --all"
+			}
 			if !wait && c.Flags().Changed("timeout") {
+				if err := task.CheckInbox(a.e, id); err != nil {
+					return fmt.Errorf("--timeout only applies with --wait; %w", err)
+				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, strings.Join(as, ""), all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
 			} else {
-				msgs, err = task.Inbox(a.e, strings.Join(as, ""), all)
+				msgs, err = task.Inbox(a.e, id, all)
 			}
 			if err != nil && len(msgs) == 0 {
 				return err
@@ -561,7 +572,7 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			gone, err := task.Stop(a.e, as[0], o)
+			gone, already, err := task.Stop(a.e, as[0], o)
 			if err != nil {
 				for _, d := range gone {
 					a.warn(deletedLine(d))
@@ -572,7 +583,11 @@ func (a *app) stopCmd() *cobra.Command {
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]any{"stopped": what, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+			a.emit(map[string]any{"stopped": what, "already_stopped": already, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+				if already {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
+					return
+				}
 				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				for _, d := range gone {
 					fmt.Fprintln(w, ui.Dim(deletedLine(d)))

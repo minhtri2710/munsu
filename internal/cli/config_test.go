@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -45,6 +47,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor adds an error check reports", "", "", prompts, nil, []string{"--editor"},
 			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit", "", ""},
 		{"editor keeps an error check already reports", prompts, "", prompts + "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", ""},
+		{"editor names no layout", "", "", "defaults: {layout: nosuch}\n", nil, []string{"--editor"},
+			`config.yaml not written; munsu check would report new errors:\n$HOME/.munsu/config.yaml: defaults.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit`, "", ""},
+		{"editor names a built-in layout", "", "", "defaults: {layout: squad}\n", nil, []string{"--editor"}, "", "layout: squad", ""},
 		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", "2\n2\n6\n", "",
 			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", ""},
 		{"form with a config that does not parse", "projects: [\n", "", "", nil, nil,
@@ -285,6 +290,100 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	}
 }
 
+// TestConfigEditEditsDir: a whole-file edit replaces a link at edits with a real dir, says so,
+// and leaves the link's target as it was; the edit's copy lands in the real dir, and a written
+// edit leaves it empty. link is the link's target: "in" a dir in the home, "out" a dir out of
+// it, "file" a file, "dangling" nothing; "fifo" puts a FIFO at edits, refused as a non-dir
+// without opening it, and "" leaves a real dir.
+func TestConfigEditEditsDir(t *testing.T) {
+	for _, c := range []struct {
+		name, link, edit string
+		args             []string
+		refusal          string
+	}{
+		{"editor with edits linked into the home", "in", "max_tasks: 3", []string{"--editor"}, ""},
+		{"file with edits linked into the home", "in", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file refused with edits linked into the home", "in", "max_lode: 3", []string{"--file", "$IN"},
+			"your edit is kept in $HOME/.munsu/edits/config-"},
+		{"editor with edits linked out of the home", "out", "max_tasks: 3", []string{"--editor"}, ""},
+		{"file with edits linked to a file", "file", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a dangling link", "dangling", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a real dir", "", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a FIFO", "fifo", "max_tasks: 3", []string{"--file", "$IN"},
+			"keep the edit in $HOME/.munsu/edits: it is not a directory; config.yaml is unchanged; fix that, then run munsu config edit --file $IN"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			write(t, cfg, []byte("max_tasks: 2\n"))
+			dir, out := t.TempDir(), t.TempDir()
+			in := filepath.Join(dir, "cand.yaml")
+			write(t, in, []byte(c.edit+"\n"))
+			opened := filepath.Join(dir, "opened")
+			write(t, filepath.Join(dir, "ed"), []byte("echo '"+c.edit+"' > \"$1\"\necho \"$1\" > "+opened+"\n"))
+			t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
+			r.a.in = strings.NewReader("")
+			edits := filepath.Join(r.home, ".munsu", "edits")
+			write(t, filepath.Join(r.home, ".munsu", "prompts", "rules.md"), []byte("in the home\n"))
+			write(t, filepath.Join(out, "keep.txt"), []byte("out of the home\n"))
+			target := map[string]string{"in": "prompts", "out": out, "file": filepath.Join(out, "keep.txt"), "dangling": filepath.Join(out, "gone")}[c.link]
+			if c.link == "fifo" {
+				if err := syscall.Mkfifo(edits, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if c.link != "" {
+				if err := os.Symlink(target, edits); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}
+			args := []string{"config", "edit"}
+			for _, a := range c.args {
+				args = append(args, strings.ReplaceAll(a, "$IN", in))
+			}
+			done := make(chan int, 1)
+			go func() { done <- r.run(args...) }()
+			var code int
+			select {
+			case code = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("config edit %v did not return", c.args)
+			}
+			errOut := strings.ReplaceAll(strings.ReplaceAll(r.err.String(), r.home, "$HOME"), in, "$IN")
+			got, _ := os.ReadFile(cfg)
+			if c.refusal != "" && (code != 1 || !strings.Contains(errOut, c.refusal) || string(got) != "max_tasks: 2\n") {
+				t.Errorf("exit %d, want 1 and %q in %s\nconfig.yaml:\n%s", code, c.refusal, errOut, got)
+			}
+			if c.refusal == "" && (code != 0 || string(got) != c.edit+"\n") {
+				t.Errorf("exit %d, config.yaml:\n%s%s", code, got, errOut)
+			}
+			if note := fmt.Sprintf("warning: removed the link $HOME/.munsu/edits to %q; munsu keeps edits in a real dir there\n", target); target != "" && !strings.Contains(errOut, note) {
+				t.Errorf("no %q in %s", note, errOut)
+			}
+			if fi, err := os.Lstat(edits); err != nil {
+				t.Error(err)
+			} else if c.link == "fifo" && fi.Mode().Type() != fs.ModeNamedPipe {
+				t.Errorf("edits is %v, want the FIFO left as it was", fi.Mode())
+			} else if c.link != "fifo" && (!fi.IsDir() || fi.Mode().Perm() != 0o700) {
+				t.Errorf("edits is %v, want a 0700 dir", fi.Mode())
+			}
+			if after := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}; !reflect.DeepEqual(after, before) {
+				t.Errorf("the link's target changed:\n%v\nwant\n%v", after, before)
+			}
+			if p, err := os.ReadFile(opened); slices.Contains(c.args, "--editor") && (err != nil || filepath.Dir(strings.TrimSpace(string(p))) != edits) {
+				t.Errorf("editor opened %q %v, want a copy in %s", p, err, edits)
+			}
+			ents, _ := os.ReadDir(edits)
+			if c.refusal == "" && len(ents) > 0 {
+				t.Errorf("left %s in %s", ents[0].Name(), edits)
+			}
+			if c.refusal != "" && c.link != "fifo" && (len(ents) != 1 || !strings.Contains(errOut, ents[0].Name())) {
+				t.Errorf("kept %v in %s, want the copy %s names", ents, edits, errOut)
+			}
+		})
+	}
+}
+
 // TestConfigWritersWaitForLock: the form, init and --editor wait while another config.yaml
 // writer holds the home dir's flock, then keep that writer's change.
 func TestConfigWritersWaitForLock(t *testing.T) {
@@ -399,24 +498,33 @@ func TestDoctorGolden(t *testing.T) {
 
 // TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
 // wraps at spaces, so no flag breaks at its hyphens; with several projects it names none. It
-// names each reader role of any layout, a user's included, that lacks its opt-in.
+// names each reader role of any layout, a user's included, that lacks its opt-in, and the
+// writers' step only while they lack their opt-in, fence off or a disabled isolation plugin.
 func TestDoctorOptInNote(t *testing.T) {
 	const others = "advisor: \"off\", reviewer: \"off\", scout: \"off\""
 	for _, c := range []struct {
 		name, projects, want string
+		// disabled installs the isolation plugin iso and records the Human's disable of it.
+		disabled bool
 	}{
-		{"one project", "{app: {path: /src/app}}", "--project app --fence off"},
-		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off"},
+		{"one project", "{app: {path: /src/app}}", "--project app --fence off", false},
+		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off", false},
 		{"user layout reader without opt-in", "{app: {path: /src/app, fence: \"off\", fence_roles: {" + others + "}}}",
-			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off."},
-		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials."},
+			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off.", false},
+		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", false},
+		{"writers opted in by the disabled isolation plugin", "{app: {path: /src/app, fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = 80
 			r.fixture(t)
 			write(t, filepath.Join(r.home, ".munsu", "layouts", "lay2.yaml"), []byte("name: lay2\nroles:\n  coder: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {count: 2, access: read, prompt: reviewer.md}\n"))
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprojects: "+c.projects+"\n"))
+			cfg := "defaults: {host: tmux}\nprojects: " + c.projects + "\n"
+			if c.disabled {
+				r.installIso(t, "iso")
+				cfg += "plugins: {disabled: [iso]}\n"
+			}
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cfg))
 			r.run("doctor")
 			out := r.out.String()
 			if flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " "); !strings.Contains(flat, c.want) {

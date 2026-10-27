@@ -385,8 +385,8 @@ func expand(n *yaml.Node, aliases *[]yaml.Node) {
 	}
 }
 
-// restore turns each copy expand made back into its alias, innermost first, while the copy and
-// its anchor's node are both still in doc and hold the same value.
+// restore turns each copy expand made back into its alias, in reverse document order, while its
+// anchor's node is still in doc and holds the same value.
 func restore(doc *yaml.Node, aliases []yaml.Node) {
 	in := map[*yaml.Node]bool{}
 	var walk func(*yaml.Node)
@@ -400,7 +400,7 @@ func restore(doc *yaml.Node, aliases []yaml.Node) {
 	for i := len(aliases) - 1; i >= 0; i-- {
 		a := aliases[i]
 		n := a.Content[0]
-		if in[n] && in[a.Alias] && a.Alias.Anchor != "" && sameNode(n, a.Alias) {
+		if in[a.Alias] && sameNode(n, a.Alias) {
 			a.Content = nil
 			*n = a
 		}
@@ -463,12 +463,20 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 }
 
 // indentOf is the indent of root's first nested block mapping or indented block sequence as the
-// file wrote it, else yaml's 4.
+// file wrote it, else yaml's 4. It reads the first entry's column, less a sequence item's "- ",
+// since an anchor or a tag moves the node's own.
 func indentOf(root *yaml.Node) int {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
-		if (v.Kind == yaml.MappingNode || v.Kind == yaml.SequenceNode) && v.Style&yaml.FlowStyle == 0 && v.Column > k.Column {
-			return v.Column - k.Column
+		if (v.Kind != yaml.MappingNode && v.Kind != yaml.SequenceNode) || v.Style&yaml.FlowStyle != 0 || len(v.Content) == 0 {
+			continue
+		}
+		col := v.Content[0].Column
+		if v.Kind == yaml.SequenceNode {
+			col -= 2
+		}
+		if col > k.Column {
+			return col - k.Column
 		}
 	}
 	return 4
