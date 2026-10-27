@@ -506,6 +506,13 @@ and `Kill` compare all three; the program rule matches the recorded program agai
 command's first token, or its second when an interpreter runs a script, so it holds across
 `exec`. A mismatch reads as dead and is never signalled: its pane stays open, with a warning
 naming it, and a host error reads as unknown.
+- A seat's kill ends what the seat started. While the identity proves the seat, munsu records
+  the pid, start time and command name of each process in the seat's process group, never its
+  arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then
+  ends the group while the seat's identity, or a recorded process that kept its start time and
+  is still in the group, proves it, and ends each recorded process that kept its start time
+  and name. A seat that exits within the grace is never signalled; a failed close or process
+  table read signals nothing.
 
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
@@ -774,9 +781,8 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   it cannot read, reach or tear down: a `task.yaml` that holds no verify id or does not parse,
   a task that does not load, a pane host that is not installed, since its server may still
   hold live panes, or a failed kill, tree release or branch delete. Teardown, a failed pass's
-  included, first ends each seat's process group while its recorded identity proves the pid is
-  still the seat's process, so what a seat that ignored its pane's hangup left running cannot
-  block the next run; a pid that is gone or that another process holds is never signalled.
+  included, ends what each seat started (§5 Process identity), so what a seat that ignored its
+  pane's hangup left running cannot block the next run.
   That refusal, and a run's own failed teardown, names the earlier seats' pids it can read, and
   munsu keeps the verify dir. A `seat.yaml` path it cannot prove contained (§8 Containment) is
   refused before any kill. Otherwise it removes `~/.munsu/verify` whole, refusing it when it is
