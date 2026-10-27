@@ -116,7 +116,8 @@ func TestLsDone(t *testing.T) {
 // ended, not dead, and carries none; a seat that never ran reads starting, with none, only while
 // a start of its task is spawning. holder holds t1's flock: "start" a start spawning t1, "other"
 // another command, "killed" another command beside the start.lock a killed start left; "probe"
-// holds only another reader's probe of start.lock.
+// holds only another reader's probe of start.lock. ls <id>/<seat> notes a seat with no screen: one
+// starting, or one neither alive nor unknown that saved none.
 func TestLsDeadStep(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	for _, tc := range []struct {
@@ -125,16 +126,18 @@ func TestLsDeadStep(t *testing.T) {
 		holder                   string
 		state, step, end         string
 		revives                  bool
+		last, note               string // last: the seat's saved screen; note: ls <id>/<seat>'s screen note
 	}{
-		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false},
-		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true},
-		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false},
-		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false},
+		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
+		{"a dead writer whose spawn failed with a saved screen", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
+		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false, "", "t1/soldier-1 is starting: "},
+		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
+		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
+		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved screen: "},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true, "", "t1/reviewer-1.r1 has no saved screen: "},
+		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false, "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -144,6 +147,9 @@ func TestLsDeadStep(t *testing.T) {
 			seatYAML(t, r.tasks("t1"), tc.seat, task.Seat{Role: tc.role}, tc.unknown || tc.started)
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = pane.Dead
+			}
+			if tc.last != "" {
+				write(t, filepath.Join(r.tasks("t1"), "seats", tc.seat, "last.txt"), []byte(tc.last))
 			}
 			h := store.Home{Root: filepath.Join(r.home, ".munsu")}
 			switch tc.holder {
@@ -180,6 +186,9 @@ func TestLsDeadStep(t *testing.T) {
 			}
 			if pills := strings.Join(dashboard.Pills(s, false), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
+			}
+			if s, err = r.a.snapshot("t1", tc.seat); err != nil || !strings.HasPrefix(s.ScreenNote, tc.note) || tc.note == "" && s.ScreenNote != "" {
+				t.Errorf("screen %q note %q: %v, want note %q", s.Screen, s.ScreenNote, err, tc.note)
 			}
 		})
 	}
@@ -298,10 +307,10 @@ func TestLsNotice(t *testing.T) {
 				inbox, ack = r.tasks("boss", "seats", "captain-1", "inbox"), r.tasks("boss", "seats", "captain-1", "rw", "ack")
 			}
 			if tc.posted {
-				write(t, filepath.Join(inbox, "council_t1_1"), []byte("notice\n"))
+				write(t, filepath.Join(inbox, "council_t1_u-t1_1"), []byte("notice\n"))
 			}
 			if tc.acks {
-				write(t, filepath.Join(ack, "council_t1_1"), []byte{})
+				write(t, filepath.Join(ack, "council_t1_u-t1_1"), []byte{})
 			}
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())

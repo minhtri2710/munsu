@@ -30,7 +30,7 @@ func (r *rig) waiters(t *testing.T) {
 	t.Helper()
 	r.fixture(t)
 	sha := strings.Repeat("a", 40)
-	for _, c := range []struct{ id, layout, msg, parent string }{{"sc1", "scout", "council_sc1_1", ""}, {"pc1", "scout", "council_pc1_1", "boss/captain"}, {"so1", "solo", "m1", ""}} {
+	for _, c := range []struct{ id, layout, msg, parent string }{{"sc1", "scout", "council_sc1_u-sc1_1", ""}, {"pc1", "scout", "council_pc1_u-pc1_1", "boss/captain"}, {"so1", "solo", "m1", ""}} {
 		l, err := layout.Load(c.layout, "")
 		if err != nil {
 			t.Fatal(err)
@@ -78,7 +78,7 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 		}
 		rounds += n + " " + sha + " " + out + "\n"
 		kind := map[bool]string{true: "stalled", false: "decide"}[out == "STALLED"]
-		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_"+n), []byte("from: munsu\n\ntask so1 round "+n+": "+out+".\n"))
+		write(t, filepath.Join(d, "seats", "lead", "inbox", kind+"_so1_u-so1_"+n), []byte("from: munsu\n\ntask so1 round "+n+": "+out+".\n"))
 	}
 	write(t, filepath.Join(d, "round"), []byte(rounds))
 }
@@ -117,17 +117,17 @@ func TestStartWait(t *testing.T) {
 		ackName  string
 		err      string
 	}{
-		{name: "council waits by default and finds its notice", id: "sc1", msgs: 1, ackName: "council_sc1_1"},
+		{name: "council waits by default and finds its notice", id: "sc1", msgs: 1, ackName: "council_sc1_u-sc1_1"},
 		{name: "council opts out", id: "sc1", args: []string{"--wait=false"}, next: true},
 		{name: "solo does not wait", id: "so1", next: true},
 		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
-		{name: "a passed round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "PASS", msgs: 1, ackName: "decide_so1_1"},
-		{name: "a stalled round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "STALLED", msgs: 1, ackName: "stalled_so1_1"},
-		{name: "a failed round's notice keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL", msgs: 1, next: true, ackName: "decide_so1_1"},
-		{name: "a passed round's notice keeps next while a later round is open", id: "so1", args: []string{"--wait"}, outcome: "PASS open", msgs: 1, next: true, ackName: "decide_so1_1"},
-		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_2"},
-		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_2"},
+		{name: "a passed round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "PASS", msgs: 1, ackName: "decide_so1_u-so1_1"},
+		{name: "a stalled round's notice drops next", id: "so1", args: []string{"--wait"}, outcome: "STALLED", msgs: 1, ackName: "stalled_so1_u-so1_1"},
+		{name: "a failed round's notice keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL", msgs: 1, next: true, ackName: "decide_so1_u-so1_1"},
+		{name: "a passed round's notice keeps next while a later round is open", id: "so1", args: []string{"--wait"}, outcome: "PASS open", msgs: 1, next: true, ackName: "decide_so1_u-so1_1"},
+		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS", msgs: 2, ackName: "decide_so1_u-so1_2"},
+		{name: "a later failed round decides over an earlier passed one", id: "so1", args: []string{"--wait"}, outcome: "PASS FAIL", msgs: 2, next: true, ackName: "decide_so1_u-so1_2"},
 		{name: "a parented council does not wait", id: "pc1", resultTo: "boss/captain"},
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
@@ -139,7 +139,7 @@ func TestStartWait(t *testing.T) {
 			r.waiters(t)
 			lead := filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead")
 			if tc.plain || tc.empty {
-				os.Remove(filepath.Join(lead, "inbox", "council_sc1_1"))
+				os.Remove(filepath.Join(lead, "inbox", "council_sc1_u-sc1_1"))
 			}
 			if tc.plain {
 				write(t, filepath.Join(lead, "inbox", "q1"), []byte("from: sc1/advisor-1.r1\n\nquestion\n"))
@@ -181,7 +181,7 @@ func TestStartWait(t *testing.T) {
 			if tc.ackName != "" && !r.acked(tc.id, tc.ackName) {
 				t.Fatalf("%s not acked", tc.ackName)
 			}
-			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_1")) {
+			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_u-sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_u-pc1_1")) {
 				t.Fatal("start acked a message it was not meant to read")
 			}
 			if tc.id != "pc1" && r.ensured != 1 {
@@ -209,29 +209,29 @@ func TestStartWaitText(t *testing.T) {
 		nots     []string
 		err      string
 	}{
-		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "council_sc1_1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
+		{name: "council notice read", id: "sc1", wants: []string{"sc1 resumed", "from munsu", "council_sc1_u-sc1_1", "the council concluded; munsu stops sc1 now"}, nots: []string{"munsu inbox sc1 --wait"}},
 		{name: "another message keeps next", id: "so1", args: []string{"--wait"}, wants: []string{"so1 resumed", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"concluded"}},
 		{name: "a passed round names the integrate step", id: "so1", args: []string{"--wait"}, outcome: "PASS",
-			wants: []string{"so1 resumed", "decide_so1_1", "round 1 passed; integrate the branch as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
+			wants: []string{"so1 resumed", "decide_so1_u-so1_1", "round 1 passed; integrate the branch as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
 		{name: "a stalled round names the review step", id: "so1", args: []string{"--wait"}, outcome: "STALLED",
-			wants: []string{"so1 resumed", "stalled_so1_1", "round 1 stalled; open a new round with munsu review so1, or munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
+			wants: []string{"so1 resumed", "stalled_so1_u-so1_1", "round 1 stalled; open a new round with munsu review so1, or munsu stop so1"}, nots: []string{"munsu inbox so1 --wait"}},
 		{name: "a failed round keeps next", id: "so1", args: []string{"--wait"}, outcome: "FAIL",
-			wants: []string{"so1 resumed", "decide_so1_1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
+			wants: []string{"so1 resumed", "decide_so1_u-so1_1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
 		{name: "a passed round keeps next while a later round is open", id: "so1", args: []string{"--wait"}, outcome: "PASS open",
-			wants: []string{"so1 resumed", "decide_so1_1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
+			wants: []string{"so1 resumed", "decide_so1_u-so1_1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"passed", "stalled"}},
 		{name: "a later passed round decides over an earlier failed one", id: "so1", args: []string{"--wait"}, outcome: "FAIL PASS",
-			wants: []string{"so1 resumed", "decide_so1_1", "decide_so1_2", "round 2 passed; integrate the branch as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait", "round 1 passed"}},
+			wants: []string{"so1 resumed", "decide_so1_u-so1_1", "decide_so1_u-so1_2", "round 2 passed; integrate the branch as the notice says, then munsu stop so1"}, nots: []string{"munsu inbox so1 --wait", "round 1 passed"}},
 		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
 			wants: []string{"sc1 resumed", "munsu inbox sc1 --wait --timeout 5m"}, nots: []string{"concluded"}, err: "no message arrived within 60ms"},
-		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_1"}},
+		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_u-pc1_1"}},
 		{name: "a council seat that does not start keeps the start line", id: "sc1", unborn: true, code: 1,
-			wants: []string{"sc1 resumed"}, nots: []string{"council_sc1_1", "munsu inbox sc1 --wait"}, err: "seat sc1/scout-1.r1"},
+			wants: []string{"sc1 resumed"}, nots: []string{"council_sc1_u-sc1_1", "munsu inbox sc1 --wait"}, err: "seat sc1/scout-1.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.waiters(t)
 			if tc.empty {
-				os.Remove(filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_1"))
+				os.Remove(filepath.Join(r.home, ".munsu", "tasks", tc.id, "seats", "lead", "inbox", "council_"+tc.id+"_u-"+tc.id+"_1"))
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
@@ -285,7 +285,7 @@ func TestStartWaitNoticeSurvivesStop(t *testing.T) {
 	r := newRig(t, true)
 	r.waiters(t)
 	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
-	notice := filepath.Join(d, "seats", "lead", "inbox", "council_sc1_1")
+	notice := filepath.Join(d, "seats", "lead", "inbox", "council_sc1_u-sc1_1")
 	os.Remove(notice)
 	r.a.out = &startSignal{w: &r.out, fn: func() {
 		os.Remove(filepath.Join(d, "round"))
@@ -308,7 +308,7 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 			r.waiters(t)
 			inbox := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
 			now := time.Now()
-			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+			if err := os.Chtimes(filepath.Join(inbox, "council_sc1_u-sc1_1"), now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.Mkdir(filepath.Join(inbox, "unreadable"), 0o700); err != nil {
@@ -317,8 +317,8 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 			if code := r.run(append(args, "--json")...); code != 1 {
 				t.Fatalf("exit %d, want 1: %s%s", code, r.out.String(), r.err.String())
 			}
-			if !r.acked("sc1", "council_sc1_1") || !strings.Contains(r.out.String(), "council_sc1_1") {
-				t.Fatalf("notice acked %v, stdout %q", r.acked("sc1", "council_sc1_1"), r.out.String())
+			if !r.acked("sc1", "council_sc1_u-sc1_1") || !strings.Contains(r.out.String(), "council_sc1_u-sc1_1") {
+				t.Fatalf("notice acked %v, stdout %q", r.acked("sc1", "council_sc1_u-sc1_1"), r.out.String())
 			}
 		})
 	}
@@ -382,8 +382,8 @@ func TestStartWaitRefusals(t *testing.T) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}
-			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_1") || r.acked("pc1", "council_pc1_1") {
-				t.Errorf("refusal left %d requests, %d watcher starts, notices acked %v %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_1"), r.acked("pc1", "council_pc1_1"))
+			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_u-sc1_1") || r.acked("pc1", "council_pc1_u-pc1_1") {
+				t.Errorf("refusal left %d requests, %d watcher starts, notices acked %v %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_u-sc1_1"), r.acked("pc1", "council_pc1_u-pc1_1"))
 			}
 		})
 	}

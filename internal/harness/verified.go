@@ -8,6 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"slices"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -56,6 +57,11 @@ func (v *Verified) Pass(name, version string, k Key) (ok, otherVersion bool) {
 		}
 	}
 	return false, otherVersion
+}
+
+// Covers reports a pass of harness name for k at any version: start refuses none for k.
+func (v *Verified) Covers(name string, k Key) bool {
+	return slices.ContainsFunc(v.Rows, func(r VerifiedRow) bool { return r.Harness == name && r.key() == k })
 }
 
 // Record adds row, replacing an earlier pass with the same harness, version and key.

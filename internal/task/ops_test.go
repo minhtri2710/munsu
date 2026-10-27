@@ -205,7 +205,7 @@ func TestDiagnose(t *testing.T) {
 			if inbox != nil {
 				dir := inbox(f)
 				os.MkdirAll(dir, 0o700)
-				os.WriteFile(filepath.Join(dir, "exit_t1_soldier-1_1"), nil, 0o600)
+				os.WriteFile(filepath.Join(dir, tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 			}
 		}
 	}
@@ -254,7 +254,8 @@ func TestDiagnose(t *testing.T) {
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
+			tk, _ := Load(f.e, "t1")
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, nil},
 		{"seat exited at an attention code", pane.Alive, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
@@ -283,7 +284,8 @@ func TestDiagnose(t *testing.T) {
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
-			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
+			tk, _ := Load(f.e, "t1")
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
 		{"two seats dead, one alive", pane.Alive, func(f *fixture) {
 			reviewed(f)
@@ -575,7 +577,8 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 
 // TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
 // reader without its opt-in and names no opt-in before a verify; while none is, it does both,
-// except for a layout with errors, which gets no warning and no verify.
+// except for a layout with errors, which gets no warning and no verify: check names it as the
+// layout that uses the harness instead.
 func TestCheckActiveIsolation(t *testing.T) {
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
@@ -590,7 +593,7 @@ func TestCheckActiveIsolation(t *testing.T) {
 		{"no isolation plugin", false, true,
 			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p", false},
 		{"no isolation plugin, a layout with errors", false, false,
-			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role advisor=off, then run munsu harness verify h2 --layout advisor --project p", true},
+			"harness h2 has no live pass; layout chk uses it and has errors; fix it, then run munsu check", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

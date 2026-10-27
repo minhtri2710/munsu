@@ -39,7 +39,9 @@ munsu spawn fix.api soldier -m "take the API half"`},
 	"munsu stop": {"task", `munsu stop fix.login
 # retire one dynamic seat
 munsu stop fix.api --seat soldier-2
-# drop this task's unmerged work and stop its live children; a child's unmerged work needs munsu stop <child> --discard first
+# see what a stop would stop and delete, stopping and deleting nothing
+munsu stop fix.login --children stop --dry-run
+# drop this task's unmerged work and uncommitted changes and stop its live children; a child's needs munsu stop <child> --discard first
 munsu stop fix.login --discard --children stop`},
 	"munsu ls": {"task", `munsu ls
 munsu ls fix.login
@@ -140,7 +142,21 @@ munsu plugin enable notify
 #   hooks: [start, spawn_wrap, seat_probe, done, tick, notice, stop, doctor, worktree]
 #   commands: [pr]                 # run as munsu pr <id> [args]
 #   platforms: [darwin, linux]
-#   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command`},
+#   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command
+# a hook reads one JSON object on stdin (v, hook, event, context, config, git_argv) and prints
+# one: ok: true or refuse: REASON, and the hook's own fields:
+#   start       plugin_data, written once into the task
+#   spawn_wrap  env {KEY: VALUE}, never PATH, HOME, GIT_CONFIG_* or a key the seat env or an
+#               earlier plugin sets, and gitconfig [{key, value}]; an isolation plugin returns
+#               prefix (its wrapper argv), fenced and level instead
+#   seat_probe  ok, or refuse with the evidence
+#   done        ok, refuse, or retry: true in their place to be asked again, and optional
+#               notices [{kind, to, text}]
+#   tick        status, one line of at most 200 bytes that munsu ls shows, and optional notices
+#   notice      ok, and no notices
+#   stop        ok or refuse
+#   doctor      checks, a list of lines
+#   worktree    path, git_dir and common_dir, for context.op acquire, release or inspect`},
 	"munsu plugin list": {"", `munsu plugin list`},
 	"munsu plugin enable": {"", `munsu plugin enable notify
 munsu plugin enable notify --project app`},

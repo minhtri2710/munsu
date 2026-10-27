@@ -35,7 +35,8 @@ func (h goneHost) Attach(tag string) error {
 }
 
 // TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
-// gets what it is and the next command, the one Restart's own rules allow. fix.login has
+// gets what it is and the next command, the one Restart's own rules allow, and ls only for a
+// seat that saved a screen. fix.login has
 // soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the tags with a pane.
 func TestAttach(t *testing.T) {
 	const dead = " is dead: its process exited or its pane was closed; "
@@ -57,7 +58,10 @@ func TestAttach(t *testing.T) {
 			}
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
-		{"a dead seat", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a dead seat that saved no screen", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
+		{"a dead seat with a saved screen", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
+		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
 		{"a seat a start is still spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			holdStart(t, store.Home{Root: filepath.Dir(filepath.Dir(dir))}, "fix.login")
 		}, "seat fix.login/soldier-2 is starting: munsu start has not spawned it yet; attach once munsu ls fix.login/soldier-2 reads it alive"},
@@ -67,19 +71,19 @@ func TestAttach(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(lk.Unlock)
-		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
 		{"a dead seat whose state cannot be read", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},
-		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
 		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: true\n"))
 			write(t, filepath.Join(dir, "seats", "advisor-1.r1", "seat.yaml"), task.Seat{Role: "advisor", Harness: "fake"})
-		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login; or read its last screen with munsu ls fix.login/advisor-1.r1"},
+		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login\""},
 		{"a dead reader that is absent in the open round", "fix.login/reviewer-1.r1", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "round"), []byte("1 "+sha+" open\n"))
 			write(t, filepath.Join(dir, "seats", "reviewer-1.r1", "verdict"), []byte("BLOCKED\n"))
-		}, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login; or read its last screen with munsu ls fix.login/reviewer-1.r1"},
+		}, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
 		{"a seat the task does not have", "fix.login/bogus", nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
 		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {

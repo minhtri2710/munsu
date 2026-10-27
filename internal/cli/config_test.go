@@ -515,7 +515,7 @@ func TestDoctorGolden(t *testing.T) {
 }
 
 // TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
-// wraps at spaces, so no flag breaks at its hyphens; with several projects it names none. It
+// wraps at spaces, so no flag breaks at its hyphens; several projects get a note each. It
 // names each reader role of any layout, a user's included, that lacks its opt-in, and the
 // writers' step only while they lack their opt-in, fence off or a disabled isolation plugin.
 func TestDoctorOptInNote(t *testing.T) {
@@ -526,7 +526,7 @@ func TestDoctorOptInNote(t *testing.T) {
 		disabled bool
 	}{
 		{"one project", "{app: {path: /src/app}}", "--project app --fence off", false},
-		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off", false},
+		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "web: no active isolation plugin, so its seats run unfenced with full credentials; writers start only with munsu init --project web --fence off", false},
 		{"user layout reader without opt-in", "{app: {path: /src/app, fence: \"off\", fence_roles: {" + others + "}}}",
 			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off.", false},
 		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", false},

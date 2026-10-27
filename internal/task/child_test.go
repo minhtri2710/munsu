@@ -2,10 +2,12 @@ package task
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -169,9 +171,10 @@ func TestChildRefusals(t *testing.T) {
 // TestStopChildren holds the §4 Stopping with children pairs. A refusal stops nothing, and a
 // child's refusal refuses the whole command; --children stop recurses without --discard, and
 // reparent hands the child to the root task's lead with its plugin_data and fence_floor, and
-// names that lead.
+// names that lead. Each row first runs the stop dry, which changes nothing and refuses or
+// reports as the stop does.
 func TestStopChildren(t *testing.T) {
-	const kids = "children: {layouts: [duo, post], depth: 2}\n"
+	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture) (string, StopOpts)
@@ -189,13 +192,40 @@ func TestStopChildren(t *testing.T) {
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it in the primary REPOS/repo, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's unmerged work in another project's primary", func(f *fixture) (string, StopOpts) {
+			repo2 := filepath.Join(filepath.Dir(f.primary), "repo2")
+			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
+				f.t.Fatal(err)
+			}
+			f.e.Config.Projects["q"] = store.Project{Path: repo2, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
+			x, err := Child(f.e, "boss/captain-1", StartOpts{ID: "x3", Brief: "child work", Layout: "duo", Project: "q"})
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			f.commit(must(x.seat("soldier-1")).Tree.Path, "b.txt")
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; merge it in the primary REPOS/repo2, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop x3 --discard; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
 		{"a child's uncommitted changes refuse the whole stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's tree whose HEAD git cannot read", func(f *fixture) (string, StopOpts) {
+			k, _ := Load(f.e, "kid")
+			f.unborn(must(k.seat("soldier-1")).Tree.Path)
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task kid refuses the stop, so nothing stopped: git cannot read kid/soldier-1's tree HOME/trees/kid/soldier-1 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop kid --discard, or fix git in that tree; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		{"the parent's teardown refuses after its child stopped", func(f *fixture) (string, StopOpts) {
+			cache := f.e.Home.Path("cache", "boss", "captain-1")
+			os.RemoveAll(cache)
+			os.MkdirAll(filepath.Dir(cache), 0o700)
+			if err := os.Symlink(f.primary, cache); err != nil {
+				f.t.Fatal(err)
+			}
+			return "boss", StopOpts{Children: "stop", Discard: true}
+		}, "seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -220,7 +250,10 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "stop"}
-		}, "", nil, func(f *fixture, _ StopResult) {
+		}, "", nil, func(f *fixture, r StopResult) {
+			if got := slices.Sorted(slices.Values(r.Stopped)); !slices.Equal(got, []string{"gk", "k1", "kid"}) {
+				f.t.Errorf("stopped children %v, want gk, k1, kid", got)
+			}
 			for id, why := range map[string]string{
 				"boss": "stopped with munsu stop",
 				"kid":  "stopped with its parent task, munsu stop boss --children stop",
@@ -327,9 +360,25 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
 			before := f.heads()
+			dry, n, snap := o, len(f.host.killed), f.snapshot()
+			dry.DryRun = true
+			d, derr := Stop(f.e, id, dry)
+			if len(f.host.killed) != n || !maps.Equal(f.snapshot(), snap) {
+				t.Fatalf("dry run changed something: killed %v, files changed %v", f.host.killed, !maps.Equal(f.snapshot(), snap))
+			}
 			r, err := Stop(f.e, id, o)
-			if wantErr := strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
+			if wantErr := strings.NewReplacer("HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
 				t.Fatalf("err %v, want %q", err, wantErr)
+			}
+			// The cwd check and the stop apply follow the kills, which a dry run never reaches.
+			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
+				t.Fatalf("dry run err %v, stop err %v", derr, err)
+			}
+			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
+				t.Fatalf("refused dry run says %+v", d)
+			}
+			if tc.err == "" && (!slices.Equal(d.Deleted, r.Deleted) || !slices.Equal(d.Stopped, r.Stopped) || !maps.Equal(d.Reparented, r.Reparented)) {
+				t.Fatalf("dry run says %+v, stop did %+v", d, r)
 			}
 			f.wantGone(before, r.Deleted)
 			if got := f.live(); !slices.Equal(got, tc.live) {
@@ -403,6 +452,58 @@ func TestStopRaces(t *testing.T) {
 	if err := <-started; err != nil {
 		t.Fatal(err)
 	}
+}
+
+// TestStopPlanMoved: a stop planned on x that runs only after x was moved away is done, and never
+// touches the task now at the id, a rerun or a create still in flight. A stop pinned to x's uuid,
+// as a council's retire is, leaves the rerun alone too.
+func TestStopPlanMoved(t *testing.T) {
+	moved := func(t *testing.T) (*fixture, *Task, *stopping) {
+		h := newFixture(t)
+		old, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, err := planStop(h.e, "x", StopOpts{}, "munsu stop x")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, old, p
+	}
+	t.Run("a rerun holds the id", func(t *testing.T) {
+		h, old, p := moved(t)
+		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		rerun, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
+			t.Fatalf("the stale stop ran: %v", err)
+		}
+		if r, err := Stop(h.e, "x", StopOpts{By: "council", UUID: old.UUID}); err != nil || !r.Already {
+			t.Fatalf("a stop pinned to the old x: %+v, %v", r, err)
+		}
+		if k, err := Load(h.e, "x"); err != nil || k.UUID != rerun.UUID {
+			t.Fatalf("the rerun x %+v: %v", k, err)
+		}
+		git(t, h.primary, "rev-parse", "--verify", "refs/heads/munsu/x-soldier-1")
+	})
+	t.Run("a create in flight holds the id", func(t *testing.T) {
+		h, _, p := moved(t)
+		os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
+		if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
+			t.Fatal(err)
+		}
+		os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
+		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
+			t.Fatalf("the stale stop over a create in flight: %v", err)
+		}
+		if ents, err := os.ReadDir(h.e.Home.Path("tasks", "x")); err != nil || len(ents) != 0 {
+			t.Fatalf("the create in flight's dir %v: %v", ents, err)
+		}
+	})
 }
 
 // TestManageLock: a managed action acts only while its requester is not retired and its

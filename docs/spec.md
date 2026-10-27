@@ -303,6 +303,11 @@ hand-in seat (R-24); seat indices are never reused.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
+- A dry run runs the stop's checks before the kills, its children's included, refuses as the
+  stop would there, and reports what the stop would stop, delete and hand off; the cwd check
+  follows the kills, so it does not run. It kills nothing, runs no hook, takes no flock, and
+  releases, deletes or moves no tree, branch or record, except that a `--seat` check in a clone
+  task fetches the hand-in seat's branch into the primary, as every such check does.
 - Otherwise it:
   1. saves each screen;
   2. kills each seat whose identity matches;
@@ -322,6 +327,9 @@ hand-in seat (R-24); seat indices are never reused.
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
   `--children` on a stopped task refuse, since nothing is left to change (R-24).
+- A stop acts only on the task it checked: under the flock, the task dir must still hold that
+  task's uuid. When that task has moved, or its id now holds another task, one still being
+  created included, the stop is a no-op and says the task was already stopped.
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
@@ -395,7 +403,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   reported the same way; that action may have done part of its work.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
-  that does not exist, and when it carries a `discard` or `children` key, whatever its value.
+  that does not exist, except a `stop` of a descendant that has already stopped (§4
+  `can_manage`), and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
   first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
   step. The lead's commands and the watcher log keep the whole text.
@@ -438,9 +447,10 @@ share the sergeant's checkout, §3 Protocol), the standing `fleet` (below), and 
 - `council`: N `advisor` readers each vote on the base sha, and the round's outcome is the §3
   majority outcome. The lead gets the `council` notice with the tally and each advisor's verdict
   and preview, or why it is absent. The watcher stops the task once the lead acks that notice, so
-  the result is read first; a refused stop is logged and tried again. Every message and preview of
-  a seat's text names the whole text's path, live and under `tasks/.done`, so a report over 2 KiB
-  stays reachable after the stop.
+  the result is read first; a refused stop is logged and tried again. A `start` of its id after
+  that ack stops it first, so a rerun is a new council, never a resume of the old one. Every
+  message and preview of a seat's text names the whole text's path, live and under `tasks/.done`,
+  so a report over 2 KiB stays reachable after the stop.
 - `scout`: a `council` with one `scout` reader. PASS means answered and FAIL or BLOCKED could
   not answer, never approval.
 - `advisor`: a `council` with one `advisor` reader: PASS for go ahead, FAIL for do not (W-58).
@@ -473,6 +483,8 @@ code path knows the words general, captain, sergeant or soldier.
   with it. A PASS also goes, in the lead's form, to the root task's lead, which integrates it.
 - **`can_manage`** is any subset of review, restart and stop, over descendants only.
   - Flags are closed: `restart` takes `--fresh` and `--harness`, and `stop` takes `--seat`.
+  - `stop` of a descendant that has already stopped answers as the lead's does (§3 Stop). A
+    target that does not descend is refused before anything else, stopped or not.
   - The watcher runs the lead command's own code, including the rules of §10 `restart`.
   - `review` runs only after STALLED, or after the head has moved.
   - `--discard` and `--children` are never manageable.
@@ -500,7 +512,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
-  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, transcript, hold,
+  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
                                brief.md, verdict, handin/, req/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
@@ -592,7 +604,9 @@ exited by then is not a spawn failure: the watcher reports it as an exit.
 **Messages.** `munsu send <to> <text|->` writes into `rw/outbox/`. A caller without
 `MUNSU_SEAT` is the lead. The watcher checks the route, then `link(2)`s the message into the
 recipient's own `inbox/`. Notices are messages from `munsu`, and their key makes the link
-once-only. A key is the kind, the task id and its parts, joined by `_`.
+once-only. A key is the kind, the task id, the task's uuid and its parts, joined by `_`, so the
+notices and acks a parent seat keeps from a stopped child never stand in for those of a later
+task with the same id.
 - `send` refuses a text that is empty after trimming whitespace, except with `--dry-run`, and
   one over 256 KiB, `--dry-run` included, reading stdin only one byte past the cap (R-38).
 - A seat's `seat.yaml`, holding its role, records it before it runs: `start` records every
@@ -634,15 +648,25 @@ body.
   without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
-- Unacked messages are rung again at 90s, three times.
+- Unacked messages are rung again at 90s, three times. The ladder starts over when new mail
+  lands and when the seat runs under a new generation, so a restart or resume rings the seat for
+  the mail that waited once its ring guards pass.
 - Then `undelivered` goes to the recipient's own task lead, up the tree to the root pane. It
   never goes back to the same seat, and at most once per seat per hour. Its key is the task
   id, the seat, the seat's generation and the first 12 hex digits of the sha256 of the sorted
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
   hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
-- A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
-  Only a pane lead gets `Notify`.
+- A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: the
+  seat exited on its own when the host kept its pane, else its pane is gone. The watcher keeps
+  that reason with the seat's generation, so a restarted watcher gives the same one after it
+  closed the kept pane. The `undelivered` notice says what becomes of the mail by `restart`'s
+  rules: rung once a restart revives the seat, else named to the lead once the seat ends, with
+  the step that is runnable instead. Only a pane lead gets `Notify`.
+- A seat that ended, retired or a reader of an ended round, escalates at once and past the
+  hourly cap, naming the sent mail it never read and counting munsu's notices, whose keys may
+  carry a seat's text. Its key adds `end`, so an earlier escalation of the same mail does not
+  hide it; each generation and set of unread mail is told once.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
@@ -672,7 +696,7 @@ the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
-| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own, hits a code, or goes quiet | lead |
+| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
@@ -1239,9 +1263,9 @@ Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`)
 unreported exit, a pane of a stopped task or retired seat, a pending-apply record, a watcher whose
 binary version is not its own while a task is live, each stray in `tasks/` (§5 Task entries), and,
 with no watcher, each live task, request with no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
-identity and takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in
-line once, naming every project with no active isolation plugin and the opt-ins still missing
-among them (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
+identity and takes no lock. A failed check or finding exits non-zero. It prints a reader opt-in
+line for each project with no active isolation plugin, naming the opt-ins that project still
+lacks (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
 the exit (W-81, W-98). R-50.
 
 ### `check`
