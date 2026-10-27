@@ -282,6 +282,22 @@ func TestStopChildren(t *testing.T) {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			return "boss", StopOpts{Children: "stop"}
 		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
+			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			for _, id := range []string{"boss", "kid"} {
+				k, _ := Load(f.e, id)
+				k.Plugins = append(k.Plugins, "forge")
+				k.save()
+			}
+			return "boss", StopOpts{Children: "stop"}
+		}, "stop apply failed for forge; retry it with munsu stop kid; then run munsu stop boss --children stop again", []string{"boss"}, nil},
+		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
+			k, _ := Load(f.e, "kid")
+			w, _ := k.seat("soldier-1")
+			w.Tmp = f.e.Home.Path("t") + "/.."
+			store.WriteYAML(k.seatDir("soldier-1", "seat.yaml"), w)
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task kid refuses the stop, so nothing stopped: seat kid/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/kid/seats/soldier-1/seat.yaml, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"reparent from a nested task", func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
@@ -306,7 +322,9 @@ func TestStopChildren(t *testing.T) {
 			id, o := tc.setup(f)
 			before := f.heads()
 			r, err := Stop(f.e, id, o)
-			want(t, err, tc.err)
+			if wantErr := strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
+				t.Fatalf("err %v, want %q", err, wantErr)
+			}
 			f.wantGone(before, r.Deleted)
 			if got := f.live(); !slices.Equal(got, tc.live) {
 				t.Fatalf("live %v, want %v", got, tc.live)
@@ -322,7 +340,8 @@ func must[T any](v T, _ error) T { return v }
 
 // TestStopRaces: a child written while its parent stops is never orphaned. A child whose
 // parent was moved away under the flock is not written, and a stop that finds a child started
-// after its checks refuses before it touches the task. A child start waits for its parent's flock.
+// after its checks refuses before it touches the task; in a child's plan the step also names the
+// parent's rerun. A child start waits for its parent's flock.
 func TestStopRaces(t *testing.T) {
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
@@ -343,6 +362,21 @@ func TestStopRaces(t *testing.T) {
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
+	}
+
+	g := newFixture(t)
+	g.boss("children: {layouts: [duo, post], depth: 2}\n")
+	g.kid("boss/captain-1", "k1", "post")
+	if p, err = planStop(g.e, "boss", StopOpts{Children: "stop"}, "munsu stop boss --children stop"); err != nil {
+		t.Fatal(err)
+	}
+	g.kid("k1/captain-1", "gk", "duo")
+	const raced = "k1 has live children gk; stop them too with munsu stop k1 --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop k1 --children reparent; then run munsu stop boss --children stop again"
+	if err = p.run(g.e, &StopResult{}); err == nil || err.Error() != raced {
+		t.Fatalf("err %v, want %q", err, raced)
+	}
+	if got := g.live(); !slices.Equal(got, []string{"boss", "gk", "k1"}) {
+		t.Fatalf("live %v", got)
 	}
 
 	lk, err := store.LockTasks(f.e.Home, []string{"boss"})
