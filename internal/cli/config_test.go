@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -283,6 +285,100 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 			}
 			if ents, _ := os.ReadDir(tmp); len(ents) > 0 {
 				t.Errorf("wrote %s in TMPDIR", ents[0].Name())
+			}
+		})
+	}
+}
+
+// TestConfigEditEditsDir: a whole-file edit replaces a link at edits with a real dir, says so,
+// and leaves the link's target as it was; the edit's copy lands in the real dir, and a written
+// edit leaves it empty. link is the link's target: "in" a dir in the home, "out" a dir out of
+// it, "file" a file, "dangling" nothing; "fifo" puts a FIFO at edits, refused as a non-dir
+// without opening it, and "" leaves a real dir.
+func TestConfigEditEditsDir(t *testing.T) {
+	for _, c := range []struct {
+		name, link, edit string
+		args             []string
+		refusal          string
+	}{
+		{"editor with edits linked into the home", "in", "max_tasks: 3", []string{"--editor"}, ""},
+		{"file with edits linked into the home", "in", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file refused with edits linked into the home", "in", "max_lode: 3", []string{"--file", "$IN"},
+			"your edit is kept in $HOME/.munsu/edits/config-"},
+		{"editor with edits linked out of the home", "out", "max_tasks: 3", []string{"--editor"}, ""},
+		{"file with edits linked to a file", "file", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a dangling link", "dangling", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a real dir", "", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a FIFO", "fifo", "max_tasks: 3", []string{"--file", "$IN"},
+			"keep the edit in $HOME/.munsu/edits: it is not a directory; config.yaml is unchanged; fix that, then run munsu config edit --file $IN"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			write(t, cfg, []byte("max_tasks: 2\n"))
+			dir, out := t.TempDir(), t.TempDir()
+			in := filepath.Join(dir, "cand.yaml")
+			write(t, in, []byte(c.edit+"\n"))
+			opened := filepath.Join(dir, "opened")
+			write(t, filepath.Join(dir, "ed"), []byte("echo '"+c.edit+"' > \"$1\"\necho \"$1\" > "+opened+"\n"))
+			t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
+			r.a.in = strings.NewReader("")
+			edits := filepath.Join(r.home, ".munsu", "edits")
+			write(t, filepath.Join(r.home, ".munsu", "prompts", "rules.md"), []byte("in the home\n"))
+			write(t, filepath.Join(out, "keep.txt"), []byte("out of the home\n"))
+			target := map[string]string{"in": "prompts", "out": out, "file": filepath.Join(out, "keep.txt"), "dangling": filepath.Join(out, "gone")}[c.link]
+			if c.link == "fifo" {
+				if err := syscall.Mkfifo(edits, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if c.link != "" {
+				if err := os.Symlink(target, edits); err != nil {
+					t.Fatal(err)
+				}
+			}
+			before := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}
+			args := []string{"config", "edit"}
+			for _, a := range c.args {
+				args = append(args, strings.ReplaceAll(a, "$IN", in))
+			}
+			done := make(chan int, 1)
+			go func() { done <- r.run(args...) }()
+			var code int
+			select {
+			case code = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("config edit %v did not return", c.args)
+			}
+			errOut := strings.ReplaceAll(strings.ReplaceAll(r.err.String(), r.home, "$HOME"), in, "$IN")
+			got, _ := os.ReadFile(cfg)
+			if c.refusal != "" && (code != 1 || !strings.Contains(errOut, c.refusal) || string(got) != "max_tasks: 2\n") {
+				t.Errorf("exit %d, want 1 and %q in %s\nconfig.yaml:\n%s", code, c.refusal, errOut, got)
+			}
+			if c.refusal == "" && (code != 0 || string(got) != c.edit+"\n") {
+				t.Errorf("exit %d, config.yaml:\n%s%s", code, got, errOut)
+			}
+			if note := fmt.Sprintf("warning: removed the link $HOME/.munsu/edits to %q; munsu keeps edits in a real dir there\n", target); target != "" && !strings.Contains(errOut, note) {
+				t.Errorf("no %q in %s", note, errOut)
+			}
+			if fi, err := os.Lstat(edits); err != nil {
+				t.Error(err)
+			} else if c.link == "fifo" && fi.Mode().Type() != fs.ModeNamedPipe {
+				t.Errorf("edits is %v, want the FIFO left as it was", fi.Mode())
+			} else if c.link != "fifo" && (!fi.IsDir() || fi.Mode().Perm() != 0o700) {
+				t.Errorf("edits is %v, want a 0700 dir", fi.Mode())
+			}
+			if after := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}; !reflect.DeepEqual(after, before) {
+				t.Errorf("the link's target changed:\n%v\nwant\n%v", after, before)
+			}
+			if p, err := os.ReadFile(opened); slices.Contains(c.args, "--editor") && (err != nil || filepath.Dir(strings.TrimSpace(string(p))) != edits) {
+				t.Errorf("editor opened %q %v, want a copy in %s", p, err, edits)
+			}
+			ents, _ := os.ReadDir(edits)
+			if c.refusal == "" && len(ents) > 0 {
+				t.Errorf("left %s in %s", ents[0].Name(), edits)
+			}
+			if c.refusal != "" && c.link != "fifo" && (len(ents) != 1 || !strings.Contains(errOut, ents[0].Name())) {
+				t.Errorf("kept %v in %s, want the copy %s names", ents, edits, errOut)
 			}
 		})
 	}

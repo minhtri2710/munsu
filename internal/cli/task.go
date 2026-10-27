@@ -572,7 +572,7 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			gone, err := task.Stop(a.e, as[0], o)
+			gone, already, err := task.Stop(a.e, as[0], o)
 			if err != nil {
 				for _, d := range gone {
 					a.warn(deletedLine(d))
@@ -583,7 +583,11 @@ func (a *app) stopCmd() *cobra.Command {
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]any{"stopped": what, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+			a.emit(map[string]any{"stopped": what, "already_stopped": already, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+				if already {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
+					return
+				}
 				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				for _, d := range gone {
 					fmt.Fprintln(w, ui.Dim(deletedLine(d)))

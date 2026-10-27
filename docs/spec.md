@@ -308,7 +308,10 @@ hand-in seat (R-24); seat indices are never reused.
   switching and says why. It never merges, forces, stashes, resets or rewrites history (W-64,
   W-65).
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
-  the apply. `stop` is idempotent.
+  the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
+  retired that has no live children, it changes nothing and says it was already stopped; a
+  retired seat with live children is stopped as §4 Stopping with children says. `--seat`,
+  `--discard` and `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
@@ -1217,7 +1220,9 @@ Prints `config.yaml` as munsu reads it, each value marked set or default, and ed
 terminal or editor. A write replaces the file whole (§5 Writes). Editor and input take one path:
 the same check and compare-and-write, and a refused whole file is kept in `~/.munsu/edits/` (a
 0700 dir inside the home, a new 0600 file, never followed through a link) with a step that names
-it and retrying from it; editor copies live there too, never in the system temp dir. munsu never
+it and retrying from it; editor copies live there too, never in the system temp dir. A link at
+`edits` is replaced by a real dir and the user is told; its target is never followed or touched
+(W-111). munsu never
 changes the input file. It refuses, changing nothing: a write after which `check` reports an error
 it does not report now; a file that changed since the edit began; a form `edit` without a TTY;
 `--editor` with neither variable set; a whole file from both the editor and an input; and a
@@ -1282,7 +1287,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
 | R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
 | R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
-| R-24 | `stop --seat` of a seat that is not dynamic | §3 Stop | Human | TestStopRefusals | W-26 |
+| R-24 | `stop --seat` of a seat that is not dynamic, and `stop` with `--seat`, `--discard` or `--children` of a stopped task | §3 Stop | Human | TestStopRefusals | W-26, W-106 |
 | R-25 | `gc --older` that is negative or not a duration with a known unit | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
 | R-27 | a layout that breaks the hand-in, reader, graph, seat, harness or standing rules | §4 Validation | Human | TestValidateRefusals | W-1 |
@@ -1459,6 +1464,8 @@ they approve.
 | W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
+| W-106 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu stop T` trên task đã dừng vẫn OK và báo "already stopped". Nhưng `--seat`, `--discard`, `--children` thì từ chối, vì chẳng còn gì để đổi." | §3 Stop |
 | W-107 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`init --layout L` từ chối layout không có thật. `check`, `doctor` và `config edit` báo lỗi khi cấu hình trỏ tới layout không tồn tại." | §10 `init`, §10 `doctor`, §10 `check`, §10 `config` |
 | W-108 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu review T` từ chối khi seat nộp bài chưa có commit nào so với base. Đã có commit thì review được, kể cả trước `done`." | §3 Review round |
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
+| W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
