@@ -49,6 +49,7 @@ munsu ls fix.login/soldier-1 --transcript
 munsu ls --json`},
 	"munsu dashboard": {"task", `munsu dashboard`},
 	"munsu send": {"seat", `munsu send fix.login/soldier-1 "merge main in first"
+# a reader, once its round is open
 git diff | munsu send fix.login/reviewer-1.r1 -
 # explain the route, send nothing
 munsu send fix.login/soldier-1 hi --dry-run

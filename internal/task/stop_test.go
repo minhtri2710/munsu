@@ -172,7 +172,7 @@ func TestStopRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; munsu/t1-worker-2 has no commit of its own: it forks from the hand-in seat's branch munsu/t1-soldier-1, which is not merged; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		}, ""},
 		{"--seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -181,7 +181,7 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --seat worker-2 --discard"},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -448,9 +448,10 @@ func TestSpawnContainment(t *testing.T) {
 			}
 			_, err := f.start("t1")
 			trees, _ := os.ReadDir(f.e.Home.Path("trees", "t1"))
-			_, serr := os.Lstat(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"))
-			if wt := git(f.t, f.primary, "worktree", "list"); len(trees) != 0 || serr == nil || len(f.host.spawned) != 0 || strings.Contains(wt, "\n") {
-				return fmt.Errorf("failed acquire left trees %v, seat.yaml %v, panes %v, worktrees %q", trees, serr, f.host.spawned, wt)
+			var s Seat
+			serr := store.ReadYAML(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"), 1<<20, &s)
+			if wt := git(f.t, f.primary, "worktree", "list"); len(trees) != 0 || serr != nil || s.Tree.Path != "" || s.Branch != "" || len(f.host.spawned) != 0 || strings.Contains(wt, "\n") {
+				return fmt.Errorf("failed acquire left trees %v, seat.yaml %+v %v, panes %v, worktrees %q", trees, s, serr, f.host.spawned, wt)
 			}
 			return err
 		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},

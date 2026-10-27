@@ -135,6 +135,8 @@ nothing reaches the remote or your session unless you act.
 7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged work needs
    `--discard`, which drops it. A direct task never needs `--discard`: its commits stay on the
    branch, and stop switches your checkout back to the project's base branch when it can.
+   A worker with no commit outside the hand-in seat's branch and the base retires with
+   `munsu stop <id> --seat <seat>`, no `--discard`.
    ```sh
 {{ex "munsu stop"}}
    ```
@@ -178,8 +180,9 @@ nothing reaches the remote or your session unless you act.
   inbox is the only channel: check it before deciding anything.
 - Seats ask the seat they report to (you, unless their role's `reports_to` names a role);
   reply with `munsu send <id>/<seat>`.
-  `send` refuses a seat the task has not spawned and a retired seat, queueing nothing;
-  `munsu ls <id>` lists its seats. Mail queued before a seat retired, and a request it left,
+  `send` refuses a seat the task has not recorded, such as a reader of a round not open yet,
+  and a retired seat, queueing nothing; `munsu ls <id>` lists its seats. Every layout seat is
+  recorded when `start` begins, so mail to a sibling still starting waits for it. Mail queued before a seat retired, and a request it left,
   come back to you as `undelivered`.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
