@@ -62,13 +62,13 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
 // there first from a clone tree, refused while that tip is the base sha (§3 Review round). A
-// managed review never re-rolls a FAIL (§2). A round still open
-// ends first, and is returned as the superseded round (OpenRound).
-func Review(e Env, id string, managed bool) (n int, superseded Round, err error) {
+// managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL (§2). A
+// round still open ends first, and is returned as the superseded round (OpenRound).
+func Review(e Env, id, by string) (n int, superseded Round, err error) {
 	if err := checkID(id); err != nil {
 		return 0, Round{}, err
 	}
-	lk, err := store.LockTasks(e.Home, []string{id})
+	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return 0, Round{}, err
 	}
@@ -92,7 +92,7 @@ func Review(e Env, id string, managed bool) (n int, superseded Round, err error)
 	if err != nil {
 		return 0, Round{}, err
 	}
-	if n := len(rs); managed && n > 0 && rs[n-1].Outcome != string(RoundStalled) && rs[n-1].Sha == sha {
+	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != string(RoundStalled) && rs[n-1].Sha == sha {
 		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, cmp.Or(rs[n-1].Outcome, "open"))
 	}
 	return t.OpenRound(e, sha)

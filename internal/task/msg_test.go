@@ -111,7 +111,7 @@ func TestSendRoutes(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")

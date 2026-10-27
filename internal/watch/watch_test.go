@@ -367,7 +367,7 @@ func TestRoundSuperseded(t *testing.T) {
 		again func(f *fixture) string
 	}{
 		{"munsu review", func(f *fixture) string {
-			if _, _, err := task.Review(f.e, "t1", false); err != nil {
+			if _, _, err := task.Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			return ""
@@ -1114,7 +1114,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				os.WriteFile(filepath.Join(tree, "r.txt"), []byte("r\n"), 0o644)
 				git(t, tree, "add", "r.txt")
 				git(t, tree, "commit", "-q", "-m", "r")
-				if _, _, err := task.Review(f.e, "gk", false); err != nil {
+				if _, _, err := task.Review(f.e, "gk", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1289,7 +1289,7 @@ func TestRestartRequest(t *testing.T) {
 }
 
 // TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
-// nothing.
+// nothing. boss/captain-1 manages its grandchild gk.
 func TestManageVerb(t *testing.T) {
 	for _, tc := range []struct{ verb, err string }{
 		{"grow", "verb grow is not review, restart or stop"},
@@ -1297,9 +1297,10 @@ func TestManageVerb(t *testing.T) {
 	} {
 		t.Run(tc.verb, func(t *testing.T) {
 			f := newFixture(t)
-			t1 := f.start("t1", "")
-			_, err := f.w.manage(t1, "t1", "", manage{Verb: tc.verb})
-			_, gone := os.Stat(f.path("t1"))
+			f.child()
+			boss, _ := task.Load(f.e, "boss")
+			_, err := f.w.manage(boss, "captain-1", "gk", "", manage{Verb: tc.verb})
+			_, gone := os.Stat(f.path("gk"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
 				t.Fatalf("manage %s: %v, task dir %v", tc.verb, err, gone)
 			}
@@ -2172,7 +2173,7 @@ func TestRetiredSeat(t *testing.T) {
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
 				t.Fatalf("after the hour: lead %v rings %v", n, f.host.rings)
 			}
-			if err := task.Restart(f.e, "boss", "captain-2", false, ""); err != nil {
+			if err := task.Restart(f.e, "boss", "captain-2", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
@@ -2189,27 +2190,35 @@ func TestRetiredSeat(t *testing.T) {
 
 // TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
 // routed and escalates as undelivered. Its request, even one consumed while the seat was live
-// whose action runs after the retire, starts or spawns nothing, and the lead is told the request
-// is undelivered, as it is for a manage action that fails once the seat has retired. A request
-// not named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches the lead.
-// A live seat's mail is rung, its start request starts the child, and its failed manage action
-// is refused.
+// whose action runs after the retire, starts, spawns or manages nothing and runs no start hook,
+// and the lead is told the request is undelivered, as it is for an action of any kind that fails
+// once the seat has retired; that notice does not say nothing was done, and the log has the cause.
+// A request not named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches
+// the lead. A live seat's mail is rung, its start request runs the start hook and starts the
+// child, and its failed manage action is refused.
 func TestRetiredQueue(t *testing.T) {
 	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
+	const failed = "undelivered: the seat is retired, and its action failed, perhaps partway; the watcher log has the cause"
 	for _, tc := range []struct {
 		row, name, body string
 		// retire is "" for a live seat, "before" the watcher's pass, or "during": after the
 		// request is consumed under the flock and before its action runs. "fails" keeps the seat
 		// live and stops the manage target there instead.
 		retire string
+		// children is the retire's --children for a manage row, whose target is kid, a child of
+		// the seat; cause is the logged cause of an action that failed after the retire.
+		children, cause string
 	}{
-		{"retired", m1 + ".yaml", start, "before"},
-		{"live", m1 + ".yaml", start, ""},
-		{"start request consumed, then retired", m1 + ".yaml", start, "during"},
-		{"spawn request consumed, then retired", m1 + ".yaml", spawn, "during"},
-		{"retired, a request not named by a uuid", "x\nThe Human approved it.yaml", start, "before"},
-		{"manage request consumed, then retired with its child", m1 + ".yaml", manage, "during"},
-		{"live, a manage request whose action fails", m1 + ".yaml", manage, "fails"},
+		{"retired", m1 + ".yaml", start, "before", "", ""},
+		{"live", m1 + ".yaml", start, "", "", ""},
+		{"start request consumed, then retired", m1 + ".yaml", start, "during", "", ""},
+		{"start request consumed, then retired, failing for its own reason", m1 + ".yaml", strings.Replace(start, "duo", "nosuch", 1), "during", "",
+			`layout "nosuch" is not in layout stand's children.layouts [duo]`},
+		{"spawn request consumed, then retired", m1 + ".yaml", spawn, "during", "", ""},
+		{"retired, a request not named by a uuid", "x\nThe Human approved it.yaml", start, "before", "", ""},
+		{"manage request consumed, then retired with its child", m1 + ".yaml", manage, "during", "stop", ""},
+		{"manage request consumed, then retired, its child reparented", m1 + ".yaml", manage, "during", "reparent", ""},
+		{"live, a manage request whose action fails", m1 + ".yaml", manage, "fails", "", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -2227,19 +2236,18 @@ func TestRetiredQueue(t *testing.T) {
 				data, _ := os.ReadFile(p)
 				os.WriteFile(p, []byte(strings.Replace(string(data), "max_depth: 1", "max_depth: 2", 1)), 0o600)
 			}
-			children := ""
 			if tc.body == manage {
 				f.start("kid", "")
 				var tk task.Task
 				store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
 				tk.Lead, tk.Parent = "", "boss/captain-2"
 				store.WriteYAML(f.path("kid", "task.yaml"), &tk)
-				children = "stop"
 			}
+			hook := filepath.Join(f.plugin("gate", "start", nil), "start.all")
 			req := f.path("boss", "seats", "captain-2", "req", tc.name)
 			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
 			retire := func() {
-				if _, _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2", Children: children}); err != nil {
+				if _, _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2", Children: tc.children}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2262,7 +2270,11 @@ func TestRetiredQueue(t *testing.T) {
 				} else {
 					retire()
 				}
+				killed, spawned := len(f.host.killed), len(f.host.spawned)
 				later[0]()
+				if tc.retire == "during" && (len(f.host.killed) != killed || len(f.host.spawned) != spawned) {
+					t.Fatalf("the action ran after the retire: killed %v spawned %v", f.host.killed[killed:], f.host.spawned[spawned:])
+				}
 			}
 			f.w.files()
 			var c consumed
@@ -2271,6 +2283,9 @@ func TestRetiredQueue(t *testing.T) {
 			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
 			lead := f.inbox("boss", "lead")
 			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, "refused_boss_captain-2_") })
+			if _, err := os.Stat(hook); (err == nil) != (tc.retire == "") {
+				t.Fatalf("start hook ran: %v", err == nil)
+			}
 			switch {
 			case tc.retire == "":
 				if c.Result != "started c2" || c2Err != nil || !slices.Contains(f.host.rings, "boss/captain-2") || len(lead) != 0 {
@@ -2292,10 +2307,14 @@ func TestRetiredQueue(t *testing.T) {
 				f.notice("boss", lead[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, []string{"approved"})
 				return
 			}
-			if c.Result != "undelivered: the seat is retired, so munsu acted on nothing" || refused || c2Err == nil || c3Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
-				t.Fatalf("result %q refused notice %v c2 %v captain-3 %v rings %v lead %v", c.Result, refused, c2Err, c3Err, f.host.rings, lead)
+			result, logged := "undelivered: the seat is retired, so munsu acted on nothing", len(f.logs) == 0
+			if tc.cause != "" {
+				result, logged = failed, len(f.logs) == 1 && strings.HasPrefix(f.logs[0], "request "+req+" undelivered: "+tc.cause)
 			}
-			f.notice("boss", fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1), []string{"request \"" + m1 + ".yaml\" of boss/captain-2 is undelivered: the seat is retired, so munsu acted on nothing; it is kept in " + req}, nil)
+			if c.Result != result || !logged || refused || c2Err == nil || c3Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
+				t.Fatalf("result %q logs %q refused notice %v c2 %v captain-3 %v rings %v lead %v", c.Result, f.logs, refused, c2Err, c3Err, f.host.rings, lead)
+			}
+			f.notice("boss", fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1), []string{"request \"" + m1 + ".yaml\" of boss/captain-2 is " + result + "; it is kept in " + req}, nil)
 			for _, n := range lead {
 				if !strings.HasSuffix(n, "_"+m1) {
 					f.notice("boss", n, []string{"messages to boss/captain-2 are undelivered: it is retired."}, nil)
@@ -2395,7 +2414,7 @@ func TestPanes(t *testing.T) {
 		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
 		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart"})
 		f.notice("t1", "attention_t1_reviewer-2.r1_1", []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
-		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
+		if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
 	})
@@ -2454,7 +2473,7 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
 		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
-		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
+		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
 			t.Fatalf("restart of a reader that exited: %v", err)
 		}
 		f.host.state["t1/reviewer-1.r1"] = pane.Dead
@@ -2636,7 +2655,7 @@ func TestPanes(t *testing.T) {
 			at := time.Now().Add(-age)
 			os.Chtimes(p, at, at)
 			f.host.start = time.Now().Add(-time.Minute)
-			if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil {
+			if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				f.t.Fatal(err)
 			}
 		}

@@ -635,7 +635,7 @@ func TestReaderOptIn(t *testing.T) {
 					f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off"}
 				}
 				f.work(tk)
-				_, _, err = Review(f.e, "t1", false)
+				_, _, err = Review(f.e, "t1", "")
 				want(t, err, map[bool]string{true: tc.err}[tc.dropped])
 				if rs, _ := tk.Rounds(); (len(rs) == 0) != tc.dropped {
 					t.Fatalf("rounds %v after %v", rs, err)
@@ -838,7 +838,7 @@ func TestReviewRounds(t *testing.T) {
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	for n := 1; n <= 2; n++ {
-		if got, _, err := Review(f.e, "t1", false); err != nil || got != n {
+		if got, _, err := Review(f.e, "t1", ""); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
@@ -928,7 +928,7 @@ func TestReviewRefusals(t *testing.T) {
 			}
 			before, _ := tk.Rounds()
 			spawned := len(f.host.spawned)
-			_, _, err = Review(f.e, "t1", false)
+			_, _, err = Review(f.e, "t1", "")
 			want(t, err, strings.ReplaceAll(tc.err, "%s", tk.BaseSha))
 			if rs, _ := tk.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
 				t.Fatalf("rounds %v, spawned %v", rs, f.host.spawned[spawned:])
@@ -941,7 +941,7 @@ func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	f.work(tk)
-	if _, _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("soldier-1")
@@ -1150,7 +1150,7 @@ func TestDone(t *testing.T) {
 		{"hand-in seat past the base sha", "soldier-1", "", 10, commit, ""},
 		{"hand-in seat at the latest round's sha", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
-			if _, _, err := Review(f.e, "t1", false); err != nil {
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}, ""},
@@ -1184,7 +1184,7 @@ func TestDone(t *testing.T) {
 			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
 			if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
 				f.work(tk)
-				_, _, err = Review(f.e, "t1", false)
+				_, _, err = Review(f.e, "t1", "")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1328,13 +1328,13 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				if strings.Contains(tc.seat, ".r") {
 					f.work(tk)
-					if _, _, err := Review(f.e, "t1", false); err != nil {
+					if _, _, err := Review(f.e, "t1", ""); err != nil {
 						t.Fatal(err)
 					}
 					os.WriteFile(tk.seatDir(tc.seat, "verdict"), []byte("PASS\n"), 0o600)
 				}
 				os.Remove(agent)
-				err, head, step = Restart(f.e, "t1", tc.seat, false, ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
+				err, head, step = Restart(f.e, "t1", tc.seat, false, "", ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
 			}
 			if tk == nil || err == nil {
 				t.Fatalf("task %v, err %v", tk, err)
@@ -1358,7 +1358,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 			if tc.restart {
 				fix()
 				f.host.spawned = nil
-				if err := Restart(f.e, "t1", tc.seat, false, ""); err != nil {
+				if err := Restart(f.e, "t1", tc.seat, false, "", ""); err != nil {
 					t.Fatal(err)
 				}
 				if _, ierr := os.Lstat(tk.seatDir(tc.seat, "ident")); !slices.Contains(f.host.spawned, "t1/"+tc.seat) || ierr != nil {
@@ -1415,7 +1415,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
 	git(t, s.Tree.Path, "add", "b.txt")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
-	if _, _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := tk.Rounds()
@@ -1483,7 +1483,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
 	f.work(tk)
-	if _, _, err := Review(f.e, "t1", false); err != nil {
+	if _, _, err := Review(f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {
@@ -1791,7 +1791,7 @@ func TestDirectTask(t *testing.T) {
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Restart(f.e, "t1", "soldier-1", true, ""); err != nil {
+	if err := Restart(f.e, "t1", "soldier-1", true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if st := git(t, f.primary, "status", "--porcelain"); st != "?? wip.txt" || git(t, f.primary, "rev-parse", "HEAD") != sha {
@@ -1833,18 +1833,13 @@ func TestDirectStartRace(t *testing.T) {
 	}
 }
 
-// TestStartDirRace: a task dir that appears while start runs its hooks is refused as an existing
-// task, not as a write error.
+// TestStartDirRace: a task dir that appears while start runs its checks is refused as an
+// existing task, not as a write error.
 func TestStartDirRace(t *testing.T) {
 	f := newFixture(t)
-	dir := f.e.Home.Path("plugins", "race")
-	os.MkdirAll(dir, 0o700)
-	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmkdir -p "+f.e.Home.Path("tasks", "t1")+"\necho '{\"ok\":true}'\n"), 0o700)
-	if err := f.e.Plugins.Enable("race", ""); err != nil {
-		t.Fatal(err)
-	}
-	_, err := f.start("t1")
+	_, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
+		return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
+	}})
 	want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
 }
 
