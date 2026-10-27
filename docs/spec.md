@@ -632,15 +632,22 @@ body.
   without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
-- Unacked messages are rung again at 90s, three times.
+- Unacked messages are rung again at 90s, three times. The ladder starts over when new mail
+  lands and when the seat runs under a new generation, so a restart or resume rings the seat for
+  the mail that waited once its ring guards pass.
 - Then `undelivered` goes to the recipient's own task lead, up the tree to the root pane. It
   never goes back to the same seat, and at most once per seat per hour. Its key is the task
   id, the seat, the seat's generation and the first 12 hex digits of the sha256 of the sorted
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
   hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
-- A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
-  Only a pane lead gets `Notify`.
+- A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: the
+  seat exited on its own when the host kept its pane, else its pane is gone. The `undelivered`
+  notice says the mail waits for the restart that rings it. Only a pane lead gets `Notify`.
+- A seat that ended, retired or a reader of an ended round, escalates at once and past the
+  hourly cap, naming the sent mail it never read and counting munsu's notices, whose keys may
+  carry a seat's text. Its key adds `end`, so an earlier escalation of the same mail does not
+  hide it; each generation and set of unread mail is told once.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
@@ -670,7 +677,7 @@ the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
-| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own, hits a code, or goes quiet | lead |
+| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |

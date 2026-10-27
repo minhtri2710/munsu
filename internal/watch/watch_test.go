@@ -39,11 +39,12 @@ type fakeHost struct {
 	reports  []string // each sidebar call: "<tag> <summary>|<progress>", or "needs <text>"
 	report   error
 	start    time.Time
-	fail     string // a tag whose spawn fails
-	killFail string // a tag whose kill fails
-	readFail string // a tag whose screen read fails
-	failMsg  string // appended to that spawn's error
-	onNeeds  func() // runs once, inside the next ReportNeeds
+	fail     string   // a tag whose spawn fails
+	killFail string   // a tag whose kill fails
+	readFail string   // a tag whose screen read fails
+	gone     []string // tags whose pane is gone, not kept after an exit: Read answers pane.ErrGone
+	failMsg  string   // appended to that spawn's error
+	onNeeds  func()   // runs once, inside the next ReportNeeds
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
@@ -60,6 +61,9 @@ func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[t
 func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
 	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
 		return nil, errors.New("pane unreadable")
+	}
+	if slices.Contains(h.gone, tag) {
+		return nil, pane.ErrGone
 	}
 	return h.screen[tag], nil
 }
@@ -1824,7 +1828,9 @@ func TestHoldMode(t *testing.T) {
 		end              func(f *fixture)
 	}{
 		{"live", "", func(*fixture) {}},
-		{"dead", "its pane is gone", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
+		{"dead", "its pane is gone", func(f *fixture) {
+			f.host.state["t1/soldier-1"], f.host.gone = pane.Dead, []string{"t1/soldier-1"}
+		}},
 		{"retired", "it is retired", func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
@@ -2202,7 +2208,7 @@ func TestEndedReaderMail(t *testing.T) {
 	if len(lead) != 2 {
 		t.Fatalf("lead inbox %v", lead)
 	}
-	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again; its mail stays in " + f.path("t1", "seats", "reviewer-1.r1", "inbox") + "/ and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
+	f.notice("t1", lead[1], []string{"messages to t1/reviewer-1.r1 are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.path("t1", "seats", "reviewer-1.r1", "inbox") + "/: " + f.load("t1").UnackedMail("reviewer-1.r1")[0] + "."}, []string{"its pane is gone"})
 }
 
 // TestGC: the 30s pass runs git gc --auto in the primary.
@@ -2334,13 +2340,13 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("second undelivered within the hour: lead %v rings %d", n, len(f.host.rings))
 	}
 	f.clock = f.clock.Add(time.Hour)
-	f.host.state["t1/soldier-1"] = pane.Dead
+	f.host.state["t1/soldier-1"], f.host.gone = pane.Dead, []string{"t1/soldier-1"}
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m3"), []byte("from: lead\n\nx"), 0o600)
 	f.w.files()
 	if n := f.inbox("t1", "lead"); len(n) != 2 {
 		t.Fatalf("dead endpoint: lead %v", n)
 	}
-	f.notice("t1", slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return n == first })[0], []string{"messages to t1/soldier-1 are undelivered: its pane is gone."}, []string{"munsu attach"})
+	f.notice("t1", slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return n == first })[0], []string{"messages to t1/soldier-1 are undelivered: its pane is gone; it waits in"}, []string{"munsu attach"})
 	for _, m := range []string{"m1", "m2", "m3"} {
 		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", m), nil, 0o600)
 	}
@@ -2359,11 +2365,6 @@ func TestRungFour(t *testing.T) {
 	}{
 		{"dead", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
 		{"unknown", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }},
-		{"retired", func(f *fixture) {
-			st := f.seat("t1", "soldier-1")
-			st.Retired = true
-			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
-		}},
 		{"ident unreadable", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }},
 		{"host error", func(f *fixture) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
@@ -2388,10 +2389,10 @@ func TestRungFour(t *testing.T) {
 	}
 }
 
-// TestRetiredSeat: a retired seat is a dead endpoint, so its mail escalates at once, even
-// while its host is unreadable, at most once per seat per hour; a live seat's mail is rung,
-// and waits while its host is unreadable. A restarted seat's old mail rings again only once
-// new mail arrives.
+// TestRetiredSeat: a retired seat has ended, so its mail escalates at once, even while its host
+// is unreadable, naming what it never read, and new mail escalates again within the hour; a live
+// seat's mail is rung, and waits while its host is unreadable. A restarted seat is rung for the
+// mail that waited.
 func TestRetiredSeat(t *testing.T) {
 	for _, tc := range []struct {
 		row             string
@@ -2430,27 +2431,18 @@ func TestRetiredSeat(t *testing.T) {
 			if !tc.retire {
 				return
 			}
-			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, []string{"munsu attach"})
-			f.clock = f.clock.Add(59 * time.Minute)
-			mail("m2")
-			if n := f.inbox("boss", "lead"); len(n) != 1 {
-				t.Fatalf("second undelivered within the hour: lead %v", n)
-			}
+			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired. Never read, in " + f.path("boss", "seats", "captain-2", "inbox") + "/: 1 notice from munsu."}, []string{"munsu attach"})
 			f.clock = f.clock.Add(time.Minute)
-			mail("m3")
+			mail("m2")
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
-				t.Fatalf("after the hour: lead %v rings %v", n, f.host.rings)
+				t.Fatalf("new mail within the hour: lead %v rings %v", n, f.host.rings)
 			}
 			if err := task.Restart(f.e, "boss", "captain-2", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
-			if len(f.host.rings) != 0 {
-				t.Fatalf("old mail rung after restart: %v", f.host.rings)
-			}
-			mail("m4")
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 1 {
-				t.Fatalf("new mail after restart: lead %v rings %v", n, f.host.rings)
+				t.Fatalf("restart: lead %v rings %v", n, f.host.rings)
 			}
 		})
 	}
@@ -2666,22 +2658,105 @@ func TestRetiredClimb(t *testing.T) {
 
 // TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
 func TestBusyHold(t *testing.T) {
-	f := newFixture(t)
-	f.start("t1", "")
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
-	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
-	f.w.files()
-	f.clock = f.clock.Add(19 * time.Minute)
-	f.w.files()
-	if len(f.inbox("t1", "lead")) != 0 {
-		t.Fatal("escalated before silent_after")
+	for _, tc := range []struct {
+		row, seat, why string
+		end            func(f *fixture)
+	}{
+		{"live", "soldier-1", "", func(*fixture) {}},
+		{"then retired", "soldier-1", "it is retired.", func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.Retired = true
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}},
+		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", func(f *fixture) {
+			f.vote("t1", "reviewer-1.r1", "PASS")
+			f.vote("t1", "reviewer-2.r1", "PASS")
+		}},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			if tc.seat != "soldier-1" {
+				f.handIn("t1")
+				f.w.files()
+			}
+			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+			if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("x"), false); err != nil {
+				t.Fatal(err)
+			}
+			f.w.files()
+			lead := len(f.inbox("t1", "lead"))
+			f.clock = f.clock.Add(19 * time.Minute)
+			f.w.files()
+			if len(f.inbox("t1", "lead")) != lead {
+				t.Fatal("escalated before silent_after")
+			}
+			f.clock = f.clock.Add(time.Minute)
+			f.w.files()
+			n := f.inbox("t1", "lead")
+			if len(n) != lead+1 || len(f.host.rings) != 0 {
+				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
+			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
+			mail := f.load("t1").UnackedMail(tc.seat)
+			tc.end(f)
+			f.w.files()
+			f.w.files()
+			ends := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return !strings.HasSuffix(k, "_end") })
+			if tc.why == "" {
+				if len(ends) != 0 {
+					t.Fatalf("live seat ended: %v", ends)
+				}
+				return
+			}
+			if len(ends) != 1 {
+				t.Fatalf("lead %v", f.inbox("t1", "lead"))
+			}
+			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.path("t1", "seats", tc.seat, "inbox") + "/: " + mail[0] + "."}, nil)
+		})
 	}
-	f.clock = f.clock.Add(time.Minute)
-	f.w.files()
-	if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 0 {
-		t.Fatalf("lead %v rings %v", n, f.host.rings)
+}
+
+// TestExitReason: a seat whose pane the host kept exited on its own; a seat whose pane is gone
+// lost it. Its exit notice and its mail's undelivered notice give the same reason, the mail
+// waits, and a restart rings the seat for it once it can take it.
+func TestExitReason(t *testing.T) {
+	for _, tc := range []struct {
+		row, exit, why, not string
+		gone                bool
+	}{
+		{"pane kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", false},
+		{"pane gone", "the pane of seat t1/soldier-1 is gone.", "its pane is gone", "exited", true},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("t1", "")
+			f.host.state["t1/soldier-1"] = pane.Dead
+			if tc.gone {
+				f.host.gone = []string{"t1/soldier-1"}
+			}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			f.w.files()
+			f.w.panes()
+			n := f.inbox("t1", "lead")
+			undel := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
+			if len(n) != 2 || undel < 0 || !slices.Contains(n, "exit_t1_soldier-1_1") {
+				t.Fatalf("lead %v", n)
+			}
+			f.notice("t1", "exit_t1_soldier-1_1", []string{tc.exit}, []string{tc.not})
+			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once munsu restart t1/soldier-1 runs the seat again."}, []string{tc.not})
+			f.host.gone = nil
+			if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			f.host.screen["t1/soldier-1"] = []string{"READY"}
+			f.w.files()
+			if !slices.Equal(f.host.rings, []string{"t1/soldier-1"}) {
+				t.Fatalf("restarted seat not rung for its waiting mail: %v", f.host.rings)
+			}
+		})
 	}
-	f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/soldier-1"}, nil)
 }
 
 // TestPanes: attention sets seat.yaml and tells the lead; a reader at attention or past
@@ -4250,7 +4325,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
 		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail stays in " + f.path("t1", "seats", reader, "inbox") + "/ and is not carried to a new round, so send it again to the new round's reader."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.path("t1", "seats", reader, "inbox") + "/: " + f.load("t1").UnackedMail(reader)[0] + "."}, []string{"its pane is gone"})
 }
 
 // TestPostOpenReader: a notice is posted into a reader of the open round.
