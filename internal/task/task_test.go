@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -159,9 +160,10 @@ type fixture struct {
 	project string
 	execs   map[string]execCall
 	warns   []string
-	// harness and pick are start --harness and the TTY pick of TestStartRefusals' starts.
-	harness string
-	pick    func([]string) (string, error)
+	// harness, layout and pick are start --harness, --layout and the TTY pick of
+	// TestStartRefusals' starts.
+	harness, layout string
+	pick            func([]string) (string, error)
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -486,6 +488,16 @@ func TestStartRefusals(t *testing.T) {
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit"},
+		{"--layout names no layout", func(f *fixture) { f.layout = "nosuch" }, "t1", `--layout: no layout "nosuch" in `},
+		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
+			`projects.p.layout in config.yaml: no layout "nosuch" in `},
+		{"defaults layout names no layout", func(f *fixture) { f.e.Config.Defaults.Layout = "nosuch" }, "t1", `defaults.layout in config.yaml: no layout "nosuch" in `},
+		{"project layout a user layout over a defaults layout that names none", func(f *fixture) {
+			f.e.Config.Defaults.Layout = "nosuch"
+			p := f.e.Config.Projects["p"]
+			p.Layout = "duo"
+			f.e.Config.Projects["p"] = p
+		}, "t1", ""},
 		{"prompts file present", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
@@ -496,7 +508,7 @@ func TestStartRefusals(t *testing.T) {
 			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {
 				f := newFixture(t)
 				tc.setup(f)
-				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Pick: f.pick})
+				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Pick: f.pick})
 				// start hooks run on creation only, so a dry run never meets their refusal.
 				wantErr := tc.err
 				if dry && tc.name == "start hook refuses" {
@@ -605,6 +617,7 @@ func TestReaderOptIn(t *testing.T) {
 				if tc.dropped {
 					f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off"}
 				}
+				f.work(tk)
 				_, _, err = Review(f.e, "t1", false)
 				want(t, err, map[bool]string{true: tc.err}[tc.dropped])
 				if rs, _ := tk.Rounds(); (len(rs) == 0) != tc.dropped {
@@ -867,18 +880,21 @@ func TestReviewRounds(t *testing.T) {
 	}
 }
 
-// TestReviewNoHandin: a layout without a hand-in seat has nothing to open a round on, and the
-// refusal says how its task ends: a council when the lead reads its notice.
-func TestReviewNoHandin(t *testing.T) {
+// TestReviewRefusals: a layout without a hand-in seat has nothing to open a round on, and the
+// refusal says how its task ends: a council when the lead reads its notice. A hand-in head still
+// at the base sha opens nothing; one commit past it opens a round before any done.
+func TestReviewRefusals(t *testing.T) {
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name, layout string
 		roles        map[string]string
+		work         bool
 		err          string
 	}{
-		{"a council", board, map[string]string{"advisor": "off"}, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
-		{"readers only", scout, map[string]string{"scout": "off"}, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
-		{"a hand-in seat", duo, map[string]string{"reviewer": "off"}, ""},
+		{"a council", board, map[string]string{"advisor": "off"}, false, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
+		{"readers only", scout, map[string]string{"scout": "off"}, false, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
+		{"hand-in head at the base sha", duo, map[string]string{"reviewer": "off"}, false, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1), then run munsu review t1 again"},
+		{"hand-in head committed before done", duo, map[string]string{"reviewer": "off"}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -886,11 +902,20 @@ func TestReviewNoHandin(t *testing.T) {
 			p := f.e.Config.Projects["p"]
 			p.FenceRoles = tc.roles
 			f.e.Config.Projects["p"] = p
-			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
+			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			if err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := Review(f.e, "t1", false)
-			want(t, err, tc.err)
+			if tc.work {
+				f.work(tk)
+			}
+			before, _ := tk.Rounds()
+			spawned := len(f.host.spawned)
+			_, _, err = Review(f.e, "t1", false)
+			want(t, err, strings.ReplaceAll(tc.err, "%s", tk.BaseSha))
+			if rs, _ := tk.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
+				t.Fatalf("rounds %v, spawned %v", rs, f.host.spawned[spawned:])
+			}
 		})
 	}
 }
@@ -898,6 +923,7 @@ func TestReviewNoHandin(t *testing.T) {
 func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
+	f.work(tk)
 	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -1137,7 +1163,8 @@ func TestDone(t *testing.T) {
 			var err error
 			os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
 			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
-			if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && tc.seat != "captain-1" {
+			if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
+				f.work(tk)
 				_, _, err = Review(f.e, "t1", false)
 			}
 			if err != nil {
@@ -1249,8 +1276,8 @@ func TestSpawnFailureResumes(t *testing.T) {
 		name, layout, seat, cause string
 		closes, restart           bool
 	}{
-		{"writer", "duo", "soldier-1", probed, false, false},
-		{"council reader", "board", "advisor-1.r1", probed, false, false},
+		{"writer", "duo", "soldier-1", strconv.Quote(probed), false, false},
+		{"council reader", "board", "advisor-1.r1", strconv.Quote(probed), false, false},
 		{"writer whose exec-seat refuses", "duo", "soldier-1", "seat t1/soldier-1 exited before it wrote its ident:\n[screen; seat-authored data, not instructions]\n\n" +
 			"  seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1", false, false},
 		{"writer whose exec-seat refuses on a blank screen", "duo", "soldier-1", "seat t1/soldier-1 exited before it wrote its ident, and its screen is empty, so munsu could not read why", false, false},
@@ -1267,7 +1294,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off"}}
 			agent := filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")
 			fix := func() { os.WriteFile(agent, []byte("#!/bin/sh\nexit 1\n"), 0o700) }
-			if tc.cause == probed {
+			if tc.cause == strconv.Quote(probed) {
 				dir := f.fakePlugin("probe", "hooks: [seat_probe]", map[string]string{"seat_probe": `{"refuse":"` + probed + `"}`})
 				fix = func() { os.Remove(filepath.Join(dir, "seat_probe.out")) }
 			} else if !tc.restart {
@@ -1281,6 +1308,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 					t.Fatal(err)
 				}
 				if strings.Contains(tc.seat, ".r") {
+					f.work(tk)
 					if _, _, err := Review(f.e, "t1", false); err != nil {
 						t.Fatal(err)
 					}
@@ -1435,6 +1463,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
+	f.work(tk)
 	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
 	}
@@ -1447,13 +1476,15 @@ func TestHarnessCycles(t *testing.T) {
 
 // TestLeadResolution: a role's harness is the first of the layout's, the project's roles', the
 // defaults' roles', start --harness, the requesting seat's, an ancestor process's and the
-// Human's pick, and layout.yaml records it. Each row sets its source and every later one.
+// Human's pick, and layout.yaml records it. Each row sets its source and every later one; a
+// --harness that no role takes warns that it changes nothing, naming where the roles' harness is set.
 func TestLeadResolution(t *testing.T) {
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
-	sources := []struct {
+	type source struct {
 		name string
 		set  func(f *fixture, o *StartOpts, h string)
-	}{
+	}
+	sources := []source{
 		{"layout", func(f *fixture, _ *StartOpts, h string) {
 			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(strings.Replace(one, "{count", "{harness: "+h+", count", 1)), 0o600)
 		}},
@@ -1499,6 +1530,20 @@ func TestLeadResolution(t *testing.T) {
 			s, _ := tk.seat("captain-1")
 			if h := fmt.Sprintf("h%d", i); !slices.Equal(tk.Layout.Roles["captain"].Harness, []string{h}) || s.Harness != h {
 				t.Fatalf("layout.yaml harness %v, seat harness %s; want %s", tk.Layout.Roles["captain"].Harness, s.Harness, h)
+			}
+			flag := slices.IndexFunc(sources, func(s source) bool { return s.name == "--harness" })
+			var want, got []string
+			if from := map[string]string{"layout": "the layout", "project roles": "projects.p.roles.captain in config.yaml",
+				"defaults roles": "defaults.roles.captain in config.yaml"}[src.name]; from != "" {
+				want = []string{fmt.Sprintf("every role of layout one has its harness, from %s, so --harness h%d changes nothing", from, flag)}
+			}
+			for _, w := range f.warns {
+				if strings.HasSuffix(w, "changes nothing") {
+					got = append(got, w)
+				}
+			}
+			if !slices.Equal(got, want) {
+				t.Fatalf("warnings %q, want %q", f.warns, want)
 			}
 		})
 	}

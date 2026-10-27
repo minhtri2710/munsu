@@ -6,7 +6,9 @@ set -u
 USAGE='usage: pty-capture.sh -b BINARY -H FIXTURE_HOME -s COLSxROWS -o OUTDIR [-t SECONDS] STEP... [-- ARGS...]
 
   -b BINARY        absolute path of the munsu binary under test
-  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home
+  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home. The copy names the
+                   copy wherever the fixture named itself, and each project path the binary reads
+                   from the config of the copy must be absolute and inside the copy
   -s COLSxROWS     pane size, e.g. 100x30
   -o OUTDIR        existing directory that receives the captures
   -t SECONDS       deadline for each -w step and for settling (default 10)
@@ -192,10 +194,13 @@ case $REAL_RAW in /*) ;; *) refuse "cannot determine the real home" ;; esac
 REAL_HOME=$(cd "$REAL_RAW" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
 FIX=$(cd "$FIXTURE" && pwd -P) || refuse "fixture home is not readable: $FIXTURE"
 near_real_home "$FIX" && refuse "fixture home is, contains, or is inside the real home: $FIX"
-link=$(find "$FIX" -type l -print | sed -n 1p)
-[ -z "$link" ] || refuse "fixture home holds a symlink: $link"
+# A FIFO would block the scans below, which only ever open regular files.
+link=$(find "$FIX" ! -type f ! -type d -print | sed -n 1p)
+[ -z "$link" ] || refuse "fixture home holds a symlink or special file: $link"
 named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
 [ -z "$named" ] || refuse "fixture home names the real home: $named"
+# FIXL is the fixture home as given, so a config written with /tmp still matches /private/tmp.
+FIXL=$(cd "$FIXTURE" && pwd -L) || refuse "fixture home is not readable: $FIXTURE"
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
 
 TMUX_BIN=$(command -v tmux) || die "tmux not found"
@@ -222,8 +227,90 @@ mkdir "$ROOT/home" "$ROOT/tmux" "$ROOT/bin" "$ROOT/libexec" || die "cannot creat
 ln -s "$TMUX_BIN" "$ROOT/libexec/tmux" || die "cannot link tmux"
 cp "$(dirname "$0")/pty-tmux.sh" "$ROOT/bin/tmux" || die "cannot copy pty-tmux.sh"
 chmod 755 "$ROOT/bin/tmux"
-TPATH=$ROOT/bin:/bin:/usr/bin
 cp -R "$FIX/." "$ROOT/home/" || die "cannot copy the fixture home"
+FIX=$FIX FIXL=$FIXL TO=$ROOT/home perl -MFile::Find -e '
+	find({no_chdir => 1, wanted => sub {
+		return if -l || !-f;
+		my $f = $_;
+		open(my $in, "<", $f) or die "$f: $!\n";
+		my $s = do { local $/; <$in> };
+		close $in;
+		my $n = 0;
+		$n += $s =~ s{(?<![^\s"\x27\[{,:=])\Q$_\E(?=[/\s"\x27\]},:#]|$)}{$ENV{TO}}gm for $ENV{FIX}, $ENV{FIXL};
+		return unless $n;
+		open(my $out, ">", $f) or die "$f: $!\n";
+		print $out $s or die "$f: $!\n";
+		close $out or die "$f: $!\n";
+	}}, $ENV{TO});' || die "cannot point the copy at itself"
+# Seats run munsu and each harness command the copy names by name, so each gets a link in
+# $ROOT/bin rather than its dir on the pane PATH, which could hold herdr.
+TPATH=$ROOT/bin:/bin:/usr/bin:/usr/sbin:/sbin
+ln -s "$BIN" "$ROOT/bin/munsu" || die "cannot link the binary"
+for c in $(H=$ROOT/home/.munsu perl -e '
+	my %names;
+	my @files = ("$ENV{H}/config.yaml");
+	if (opendir(my $d, "$ENV{H}/layouts")) { push @files, map { "$ENV{H}/layouts/$_" } grep { /\.yaml$/ } readdir $d }
+	for my $f (@files) {
+		open(my $in, "<", $f) or next;
+		my $s = do { local $/; <$in> };
+		while ($s =~ /\bharness:[ \t]*(\[[^\]]*\]|[^\s#,}]+|(?:\n[ \t]*-[ \t]*[^\s#]+)+)/g) {
+			$names{$_} = 1 for grep { $_ ne "-" && !m{^\.|/} } $1 =~ /[^\s\[\],"\x27]+/g;
+		}
+	}
+	for my $n (sort keys %names) {
+		# A built-in adapter runs the command of its name.
+		my $c = $n;
+		if (open(my $in, "<", "$ENV{H}/harnesses/$n.yaml")) {
+			my $s = do { local $/; <$in> };
+			print "$1\n" while $s =~ /^(?:command|version_cmd):[ \t]*(?:\[[ \t]*|\n[ \t]*-[ \t]*)["\x27]?([^\s,\]"\x27]+)/mg;
+			next;
+		}
+		print "$c\n";
+	}' | sort -u); do
+	case $c in */*) continue ;; esac
+	[ ! -e "$ROOT/bin/$c" ] || continue
+	p=$(command -v "$c") || p=
+	case $p in
+	/*) ln -s "$p" "$ROOT/bin/$c" || die "cannot link $p" ;;
+	*)
+		printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c"
+		continue
+		;;
+	esac
+	# A script whose #! runs its interpreter through env needs that interpreter on the pane PATH.
+	i=$(head -c 256 "$p" | perl -ne 'print $1 if m{^#!\s*\S*/env(?:\s+-\S+)*\s+([^\s=]+)(?:\s|$)}; exit')
+	[ -z "$i" ] || PATH=$TPATH command -v "$i" >/dev/null ||
+		printf 'pty-capture: note: harness command %s runs %s, which is not on the pane PATH, so seats that run it cannot start\n' "$c" "$i"
+done
+# Decide from what the binary itself reads: a spelling the rewrite missed still names the
+# original here. munsu hands a relative path to git as is, which resolves it from the cwd.
+if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
+	doc=$(cd "$ROOT/home" && env -i HOME="$ROOT/home" PATH="$TPATH" TERM=dumb TMUX_TMPDIR="$ROOT/tmux" \
+		"$BIN" config show --json 2>"$ROOT/config.err" </dev/null) ||
+		refuse "the binary cannot read the copy's config: $(sed -n 1p "$ROOT/config.err")"
+	# A primary that is a linked worktree reaches its repo through the git common dir, so that
+	# must lie in the copy too.
+	away=$(printf '%s' "$doc" | H=$ROOT/home HOMES="$ROOT/home $(cd "$ROOT/home" && pwd -P)" TPATH=$TPATH perl -MJSON::PP -e '
+		my $d = decode_json(do { local $/; <STDIN> });
+		my @homes = split / /, $ENV{HOMES};
+		sub inside { my $p = shift; $p =~ m{^/} && $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } @homes }
+		open(STDERR, ">", "/dev/null");
+		for my $n (sort keys %{$d->{projects} || {}}) {
+			my $p = $d->{projects}{$n}{path};
+			if (!inside($p)) {
+				print "fixture config puts project $n at $p, not an absolute path inside the copy\n";
+				exit;
+			}
+			open(my $g, "-|", "env", "-i", "HOME=$ENV{H}", "PATH=$ENV{TPATH}", "git", "-c", "core.fsmonitor=false", "-C", $p,
+				"rev-parse", "--path-format=absolute", "--git-common-dir") or next;
+			chomp(my $c = <$g> // "");
+			close $g or next;
+			next if inside($c);
+			print "fixture config puts project $n at $p, whose git common dir $c lies outside the copy\n";
+			exit;
+		}') || refuse "cannot read the binary's config output"
+	[ -z "$away" ] || refuse "$away"
+fi
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock
 

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -379,7 +380,15 @@ func (a *app) inboxCmd() *cobra.Command {
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
 			again := strings.Join(append([]string{"munsu inbox"}, as...), " ")
+			if all {
+				again += " --all"
+			}
 			if !wait && c.Flags().Changed("timeout") {
+				if len(as) == 1 {
+					if err := task.CheckInbox(a.e, as[0]); err != nil {
+						return fmt.Errorf("--timeout only applies with --wait; %w", err)
+					}
+				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
 			var msgs []task.Message
@@ -667,7 +676,7 @@ func (a *app) watchCmd() *cobra.Command {
 				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
 			}
 			end, err := watch.Run(a.e, once)
-			if err == nil && once && end == watch.Held {
+			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
 				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
@@ -675,13 +684,22 @@ func (a *app) watchCmd() *cobra.Command {
 				}
 				note := holder + " holds " + a.e.Home.Path("watch.lock") + ", so no pass ran"
 				res["note"] = note
+				// A detached duplicate's output is watch.log, whose lines are stamped log lines.
+				if f, ok := a.out.(*os.File); ok {
+					fi, ferr := f.Stat()
+					li, lerr := os.Lstat(a.e.Home.Path("watch.log"))
+					if ferr == nil && lerr == nil && os.SameFile(fi, li) {
+						watch.Stamp(log.New(f, "", 0)).Print(note)
+						return nil
+					}
+				}
 				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
 				return nil
 			}
 			if err != nil || !a.tty {
 				return err
 			}
-			lipgloss.Fprintln(a.out, watchEnd(a.e.Home.Root, end))
+			lipgloss.Fprintln(a.out, watchEnd(end))
 			return nil
 		}}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
@@ -689,10 +707,8 @@ func (a *app) watchCmd() *cobra.Command {
 }
 
 // watchEnd is the TTY line for why a foreground munsu watch returned.
-func watchEnd(root string, end watch.End) string {
+func watchEnd(end watch.End) string {
 	switch end {
-	case watch.Held:
-		return ui.Dim("a watcher already runs for " + root)
 	case watch.Ran:
 		return ui.Good("watcher ran one pass")
 	case watch.Handover:
