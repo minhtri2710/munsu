@@ -304,7 +304,8 @@ hand-in seat (R-24); seat indices are never reused.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent.
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
-  (a managed stop, §4), `discard`, or else `stop`.
+  (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
+  §9), `discard`, or else `stop`.
 - `munsu gc` removes each `tasks/.done/<id>.<UTC seconds>` dir stamped longer ago than
   `--older` whose `task.yaml` names that id. It never removes one holding a pending-apply
   record, a name of another form, or a link. An `--older` that is negative or is not a

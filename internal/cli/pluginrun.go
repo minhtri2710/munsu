@@ -5,8 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -80,7 +82,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	}
 	var stopErr error
 	if r.OK && r.Then == "stop" {
-		stopErr = a.spin("stopping "+id, func() error { return task.Stop(a.e, id, task.StopOpts{}) })
+		stopErr = a.spin("stopping "+id, func() error { return task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)}) })
 	}
 	stopped := r.OK && r.Then == "stop" && stopErr == nil
 	notices := []plugin.Notice{}
@@ -93,12 +95,14 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	} else {
 		res["refuse"] = plugin.Strip(r.Refuse)
 	}
+	seats := append(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))...)
 	a.emit(res, func(w io.Writer) {
 		what := map[bool]string{true: ui.Good("ok"), false: ui.Bad("refused")}[r.OK]
 		fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(id), name, what, ui.Dim("(plugin "+r.Plugin+")"))
 		for _, n := range notices {
-			// Only a seat name the layout resolves, never a reader's (R-53): to is plugin text.
-			if role, err := t.Layout.SeatRole(n.To); err == nil && role != "lead" && t.Layout.Roles[role].Access != "read" {
+			// Only a writer or access none seat the task has, never the lead or a reader (R-53):
+			// to is plugin text.
+			if slices.Contains(seats, n.To) {
 				fmt.Fprintf(w, "%s\n", ui.Dim("to "+n.To))
 			}
 			fmt.Fprintf(w, "%s\n", n.Text)
