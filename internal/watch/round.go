@@ -68,7 +68,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		if st, _, _ := w.seat(t, hs); st.Provider == "direct" {
 			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, b)
 		} else {
-			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it; munsu never pushes.", b, t.BaseBranch)
+			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, t.BaseBranch)
 		}
 	}
 	if out == task.RoundStalled && t.Layout.Council {
@@ -131,7 +131,7 @@ func (w *watcher) retire(t *task.Task) {
 	if _, err := os.Lstat(filepath.Join(ack, name)); err != nil {
 		return
 	}
-	if _, err := task.Stop(w.e, t.ID, task.StopOpts{By: "council"}); err != nil {
+	if _, _, err := task.Stop(w.e, t.ID, task.StopOpts{By: "council"}); err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
 }

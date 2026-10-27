@@ -137,7 +137,7 @@ func (w *watcher) route(t *task.Task) {
 		outs[w.seatPath(t, s, "released")] = out{s, false}
 	}
 	for dir, o := range outs {
-		ents, _ := os.ReadDir(dir)
+		ents, _ := task.SendOrder(dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
 				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
@@ -355,7 +355,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		}
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
-			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
+			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+oneLine(err))
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
@@ -415,7 +415,7 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 		p := w.seatPath(t, s, "handin", req)
 		if err != nil {
 			first, _, _ := strings.Cut(err.Error(), "\n")
-			why := fmt.Sprintf("hand-in %s is not the tip of %s (%s); commit, then run munsu done again", h.Sha, t.Branch(s), first)
+			why := notTip(h.Sha, t.Branch(s), tip, " ("+first+")")
 			w.record(p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, key("refused", id, s, req), why)
 			return
@@ -423,6 +423,15 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 		w.record(p, handin{h, "ok"})
 		w.reportUp(t, s, req, h.Sha)
 	})
+}
+
+// notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
+// own rw/done, so only a full sha is quoted; any other names the tip instead.
+func notTip(sha, branch, tip, detail string) string {
+	if !task.ShaRE.MatchString(sha) {
+		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; commit, then run munsu done again", branch, cmp.Or(tip, "unreadable"))
+	}
+	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
 }
 
 // reportUp tells the seats a writer reports to about its hand-in.
@@ -499,7 +508,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	if h.Sha == t.BaseSha {
 		refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
 	} else if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
-		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
+		refusal = notTip(h.Sha, t.Branch(s), tip, "")
 	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
 		refusal = err.Error()
 	} else {
@@ -509,7 +518,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
 			w.pluginNotices(t, r)
 			if r.Refuse != "" {
-				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %s", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
+				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
 			retry = retry || r.Retry
 			if r.Failed != nil && r.Retry {
@@ -673,6 +682,8 @@ type startReq struct {
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one after the flock is released (§4 Seat requests).
 func (w *watcher) requests(t *task.Task, s string) {
+	var st task.Seat
+	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "req"))
 	for _, d := range ents {
 		name := d.Name()
@@ -688,24 +699,59 @@ func (w *watcher) requests(t *task.Task, s string) {
 		if got, err := store.ReadNoFollow(p, 64<<10); why == "" && (err != nil || !bytes.Equal(got, data)) {
 			why = "the request changed while it was consumed"
 		}
+		if _, ok := reqUUID(name); ok && st.Retired {
+			w.unacted(t, s, name)
+			continue
+		}
 		if why != "" {
 			w.answer(t, s, name, "refused", why)
 			continue
 		}
 		w.later = append(w.later, func() {
 			result, detail, err := act()
-			if err != nil {
-				result, detail = "refused", err.Error()
-			}
-			w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, result, detail) })
+			w.locked(t.ID, func(t *task.Task) {
+				var st task.Seat
+				store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+				switch {
+				// A manage action locks only its target, so one that failed is re-read here.
+				case errors.Is(err, task.ErrRetired), err != nil && result == "managed" && st.Retired:
+					w.unacted(t, s, name)
+				case err != nil:
+					w.answer(t, s, name, "refused", err.Error())
+				default:
+					w.answer(t, s, name, result, detail)
+				}
+			})
 		})
 	}
+}
+
+// reqUUID is the uuid of a request file named <uuid>.yaml.
+func reqUUID(name string) (string, bool) {
+	n, ok := strings.CutSuffix(name, ".yaml")
+	return n, ok && task.UUIDName.MatchString(n)
+}
+
+// unacted records a consumed request of a retired seat, named <uuid>.yaml, as not acted on, and
+// tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests).
+func (w *watcher) unacted(t *task.Task, s, name string) {
+	var st task.Seat
+	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+	n, _ := reqUUID(name)
+	p := w.seatPath(t, s, "req", name)
+	c := consumed{Result: "undelivered: the seat is retired, so munsu acted on nothing"}
+	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
+		c.Request = string(data)
+	}
+	w.record(p, c)
+	w.toLead(t, key("undelivered", t.ID, s, st.Gen, n),
+		fmt.Sprintf("request %q of %s/%s is undelivered: the seat is retired, so munsu acted on nothing; it is kept in %s", name, t.ID, s, p))
 }
 
 // validate checks a request's name, file, fields and grant, and returns the action a valid
 // one runs after the flock is released.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !task.UUIDName.MatchString(n) {
+	if _, ok := reqUUID(name); !ok {
 		return nil, nil, "the file name is not <uuid>.yaml"
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)
@@ -825,7 +871,7 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 		}
 		return "", err
 	case "stop":
-		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		_, _, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
 		return "", err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
@@ -836,19 +882,19 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 // every step munsu gives, a wrapped one too, follows a "; ". It then asks the lead; the lead's
 // log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
-	p := w.seatPath(t, s, "req", name)
+	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		why += "; ask the lead with munsu send lead"
+		text = "refused: " + why + "; ask the lead with munsu send lead"
 	}
-	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
+	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}
 	w.record(p, c)
-	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %s: %s", name, c.Result))
+	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
 // recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),
@@ -881,7 +927,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			if _, _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
 				w.log(err.Error())
 			}
 		}

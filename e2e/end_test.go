@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -41,12 +43,13 @@ func TestHostVerdict(t *testing.T) {
 }
 
 // TestEndProvesOwnership: end removes a root, killing the server, watcher and seat it
-// recorded and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
+// recorded, with the rest of the seat's process group, and ending its tmux lead session, only when its owner record proves the root is the run's to end. A record that
 // is unreadable, in another format or missing a field proves nothing, so all of it stays. A
 // recorded pid that now belongs to another process, by start time or program, is not killed.
 func TestEndProvesOwnership(t *testing.T) {
-	sleep := func() (*exec.Cmd, chan error) {
+	sleep := func(attr *syscall.SysProcAttr) (*exec.Cmd, chan error) {
 		c := exec.Command("sleep", "60")
+		c.SysProcAttr = attr
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
@@ -94,11 +97,11 @@ func TestEndProvesOwnership(t *testing.T) {
 	if tmuxErr != nil {
 		t.Log("UNVERIFIED: tmux is not on PATH, so no row checks the tmux session")
 	}
-	gone, exited := sleep()
+	gone, exited := sleep(nil)
 	goneRec := rec(gone.Process.Pid)
 	gone.Process.Kill()
 	<-exited
-	alive, _ := sleep()
+	alive, _ := sleep(nil)
 	laterStart := func(id pane.Ident) pane.Ident { id.Start = id.Start.Add(time.Second); return id }
 	otherProgram := func(id pane.Ident) pane.Ident { id.Program = "other"; return id }
 
@@ -132,9 +135,10 @@ func TestEndProvesOwnership(t *testing.T) {
 			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
 				tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")}
 		}
-		srv, srvExited := sleep()
-		watcher, watcherExited := sleep()
-		seat, seatExited := sleep()
+		srv, srvExited := sleep(nil)
+		watcher, watcherExited := sleep(nil)
+		seat, seatExited := sleep(&syscall.SysProcAttr{Setpgid: true})
+		_, memberExited := sleep(&syscall.SysProcAttr{Setpgid: true, Pgid: seat.Process.Pid})
 		recordAt(filepath.Join(root, "server"), srv.Process.Pid, tc.recycle)
 		recordAt(filepath.Join(root, "h", ".munsu", "watch.beat"), watcher.Process.Pid, tc.recycle)
 		recordAt(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), seat.Process.Pid, tc.recycle)
@@ -159,7 +163,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		for _, p := range []struct {
 			what   string
 			exited chan error
-		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}} {
+		}{{"server", srvExited}, {"watcher", watcherExited}, {"seat", seatExited}, {"a process in the seat's group", memberExited}} {
 			killed := false
 			select {
 			case <-p.exited:
@@ -210,24 +214,268 @@ func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
 	return id
 }
 
-// TestEndKeepsUnendedTmux: a root whose tmux session end cannot end stays, with its server.
+// TestEndKeepsUnendedTmux: a root without its bin, so without the tmux end runs, stays with its
+// server while that server answers on the root's socket, and ends once the server is gone and
+// only its stale sockets remain. Either way end kills the processes the root records.
 func TestEndKeepsUnendedTmux(t *testing.T) {
 	present(t, "tmux")
 	tmuxBin, _ := exec.LookPath("tmux")
-	root, err := os.MkdirTemp("", "end")
-	if err != nil {
+	for _, tc := range []struct {
+		name  string
+		stale bool
+	}{
+		{"server answers", false},
+		{"server gone, sockets stale", true},
+	} {
+		root, err := os.MkdirTemp("", "end")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		lead := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
+		seats := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")
+		if tc.stale {
+			for _, id := range []pane.Ident{lead, seats} {
+				syscall.Kill(id.PID, syscall.SIGKILL)
+				for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				}
+			}
+		}
+		srv := exec.Command("sleep", "60")
+		if err := srv.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { srv.Process.Kill() })
+		exited := make(chan struct{})
+		go func() { srv.Wait(); close(exited) }()
+		for _, err := range []error{record(filepath.Join(root, "owner"), os.Getpid()), record(filepath.Join(root, "server"), srv.Process.Pid),
+			os.RemoveAll(filepath.Join(root, "bin"))} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		err = end(root)
+		_, lerr := os.Lstat(root)
+		if kept := lerr == nil; kept == tc.stale || (err == nil) != tc.stale || !tc.stale && state(lead) != pane.Alive {
+			t.Errorf("%s: end: %v; root kept %v, lead server live %v", tc.name, err, kept, state(lead) == pane.Alive)
+		}
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the recorded server still runs after end", tc.name)
+		}
+	}
+}
+
+// TestEndSignals: end signals a recorded process's group only when that process, above pid 1,
+// leads it, and keeps the root when it cannot read the groups or a recorded process. It kills
+// a watcher that records itself while the root's tmux ends. The rows read the signals through
+// kill and pass on only those to the test's own processes, so none reaches pid 1 or another
+// group.
+func TestEndSignals(t *testing.T) {
+	var sent, ours []int
+	kill = func(pid int, sig syscall.Signal) error {
+		sent = append(sent, pid)
+		if slices.Contains(ours, pid) {
+			return syscall.Kill(pid, sig)
+		}
+		return nil
+	}
+	t.Cleanup(func() { kill = syscall.Kill })
+	sleep := func(attr *syscall.SysProcAttr) int {
+		c := exec.Command("sleep", "60")
+		c.SysProcAttr = attr
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go c.Wait()
+		t.Cleanup(func() { c.Process.Kill() })
+		return c.Process.Pid
+	}
+	ident := func(pid int, program string) []byte {
+		id, err := pane.Probe(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if program != "" {
+			id.Program = program
+		}
+		data, err := yaml.Marshal(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write := func(path string, data []byte) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seat := func(root string, data []byte) {
+		write(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), data)
+	}
+	loner := sleep(nil)
+	leader := sleep(&syscall.SysProcAttr{Setpgid: true})
+	watcher := sleep(nil)
+	unread := sleep(&syscall.SysProcAttr{Setpgid: true})
+	unprobed := sleep(nil)
+	// psFails puts first on PATH a ps that fails on the argument arg and passes every other call
+	// to /bin/ps: -A fails the groups read, a pid fails that pid's probe.
+	psFails := func(arg string) {
+		dir := t.TempDir()
+		write(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nfor a; do [ \"$a\" = "+arg+" ] && { echo ps: injected >&2; exit 1; }; done\nexec /bin/ps \"$@\"\n"))
+		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
+	}
+	path := os.Getenv("PATH")
+	for _, tc := range []struct {
+		name       string
+		ours, want []int
+		kept       bool
+		failPS     string
+		setup      func(root string)
+	}{
+		{"a seat recorded as pid 1", nil, []int{1}, true, "", func(root string) { seat(root, ident(1, "")) }},
+		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", func(root string) { seat(root, ident(loner, "sleep")) }},
+		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", func(root string) { seat(root, ident(leader, "sleep")) }},
+		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "-A", func(root string) { seat(root, ident(unread, "sleep")) }},
+		{"a seat whose probe fails", []int{unprobed}, nil, true, strconv.Itoa(unprobed), func(root string) { seat(root, ident(unprobed, "sleep")) }},
+		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
+			id, err := pane.Probe(watcher)
+			beat, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
+			if err == nil {
+				err = merr
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			write(prep, beat)
+			write(filepath.Join(root, "tmux", "lead"), nil)
+			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		root, err := os.MkdirTemp("", "end")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		tc.setup(root)
+		sent, ours = nil, tc.ours
+		if tc.failPS != "" {
+			psFails(tc.failPS)
+		}
+		err = end(root)
+		t.Setenv("PATH", path)
+		if _, lerr := os.Lstat(root); !slices.Equal(sent, tc.want) || (lerr == nil) != tc.kept {
+			t.Errorf("%s: end sent SIGKILL to %v and kept the root %v (%v); want %v and %v", tc.name, sent, lerr == nil, err, tc.want, tc.kept)
+		}
+	}
+}
+
+// TestEndMerge: the records read after the root's tmux ends add each process end does not hold
+// yet, by pid and start time, so a reused pid is still killed.
+func TestEndMerge(t *testing.T) {
+	at := time.Date(2026, 10, 27, 12, 0, 0, 0, time.UTC)
+	p := proc{pane.Ident{PID: 4242, Start: at, Program: "sleep"}, false}
+	reused := proc{pane.Ident{PID: 4242, Start: at.Add(time.Second), Program: "sleep"}, false}
+	for _, tc := range []struct {
+		name string
+		more []proc
+		want []proc
+	}{
+		{"a reused pid", []proc{reused}, []proc{p, reused}},
+		{"the same process", []proc{p}, []proc{p}},
+	} {
+		if got := merge([]proc{p}, tc.more); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: merge gives %v; want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestEndRun: a sweep ends each root of a gone run it can, through end, and the run once none
+// is left; it reports a root it cannot end and keeps the run. It leaves a live run alone. At its
+// own end a run whose dir still holds a root keeps the dir for leftovers to report.
+func TestEndRun(t *testing.T) {
+	sleep := func() *exec.Cmd {
+		c := exec.Command("sleep", "60")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		return c
+	}
+	gone := sleep()
+	server := exec.Command("sleep", "60")
+	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	srv := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
-	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+	t.Cleanup(func() { server.Process.Kill() })
+	exited := make(chan struct{})
+	go func() { server.Wait(); close(exited) }()
+	rec := func(path string, pid int) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := record(path, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// dir makes a run dir owned by owner, holding a root owned by owner when child is set.
+	dir := func(owner int, child bool) string {
+		d, err := os.MkdirTemp("", "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(d) })
+		rec(filepath.Join(d, "owner"), owner)
+		if child {
+			rec(filepath.Join(d, "root", "owner"), owner)
+		}
+		return d
+	}
+	goneRun := dir(gone.Process.Pid, true)
+	// a has no owner record, so nothing proves it may be ended; b's pane server still runs.
+	partRun := dir(gone.Process.Pid, false)
+	rec(filepath.Join(partRun, "b", "owner"), gone.Process.Pid)
+	rec(filepath.Join(partRun, "b", "server"), server.Process.Pid)
+	if err := os.Mkdir(filepath.Join(partRun, "a"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(filepath.Join(root, "bin", "tmux")); err != nil {
-		t.Fatal(err)
+	liveRun := dir(os.Getppid(), true)
+	gone.Process.Kill()
+	gone.Wait()
+	for _, tc := range []struct {
+		name        string
+		dir         string
+		sweep       bool
+		kept, fails bool
+	}{
+		{"a gone run, swept", goneRun, true, false, false},
+		{"a gone run with an unprovable root, swept", partRun, true, true, true},
+		{"a live run, swept", liveRun, true, true, true},
+		{"this run holding a root", dir(os.Getpid(), true), false, true, false},
+		{"this run holding no root", dir(os.Getpid(), false), false, false, false},
+	} {
+		err := endRun(tc.dir, tc.sweep)
+		if _, lerr := os.Lstat(tc.dir); (lerr == nil) != tc.kept || (err != nil) != tc.fails {
+			t.Errorf("%s: dir kept %v, err %v; want kept %v, an error %v", tc.name, lerr == nil, err, tc.kept, tc.fails)
+		}
 	}
-	err = end(root)
-	if _, lerr := os.Lstat(root); err == nil || lerr != nil || state(srv) != pane.Alive {
-		t.Fatalf("end: %v; root kept %v, tmux server live %v", err, lerr == nil, state(srv) == pane.Alive)
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Error("the sweep stopped at the unprovable root a and left b's pane server running")
+	}
+	if _, err := os.Lstat(filepath.Join(partRun, "b")); err == nil {
+		t.Error("the sweep left root b, which it could end")
 	}
 }

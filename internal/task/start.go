@@ -117,7 +117,16 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, configHost(err)
 	}
-	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); err != nil {
+	key := "defaults.layout in config.yaml"
+	switch {
+	case o.Layout != "":
+		key = "--layout"
+	case proj.Layout != "":
+		key = "projects." + o.Project + ".layout in config.yaml"
+	}
+	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); errors.Is(err, layout.ErrNoLayout) {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	} else if err != nil {
 		return nil, err
 	}
 	if o.Gate != nil {
@@ -226,9 +235,15 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	// sees the child or wins.
 	lk, err := store.LockTasks(e.Home, chain)
 	if err == nil && len(chain) > 1 {
+		_, seat, _ := strings.Cut(t.Parent, "/")
+		s := &Seat{}
 		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
-			lk.Unlock()
 			err = fmt.Errorf("parent task %s is gone", chain[0])
+		} else if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
+			err = ErrRetired
+		}
+		if err != nil {
+			lk.Unlock()
 		}
 	}
 	if err != nil {
@@ -349,6 +364,10 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	return t, errors.Join(errs...)
 }
 
+// ErrRetired stops a seat request's action when its seat retired after the watcher consumed
+// the request. It is checked under the requester task's flock, which retiring a seat takes.
+var ErrRetired = errors.New("the requesting seat is retired")
+
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
@@ -424,6 +443,19 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 		}
 	}
 	if len(need) == 0 {
+		if o.Harness != "" {
+			var from []string
+			for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+				f := "the layout"
+				if k := l.Roles[name].HarnessFrom; k != "" {
+					f = k + " in config.yaml"
+				}
+				if !slices.Contains(from, f) {
+					from = append(from, f)
+				}
+			}
+			e.warn(fmt.Sprintf("every role of layout %s has its harness, from %s, so --harness %s changes nothing", l.Name, strings.Join(from, " and "), o.Harness))
+		}
 		return nil, nil
 	}
 	h, from, err := leadHarness(e, o, e.Home.Path("harnesses"))
@@ -584,9 +616,8 @@ func (t *Task) level(e Env, role string) string {
 		Floor: t.FenceFloor, Reader: r.Access == "read"}, levels)
 }
 
-// optIn is the §2 rule for a seat of role that runs unfenced. A writer needs the project's
-// fence: off, or the Human's disable of the isolation plugin while none is active; a reader
-// needs its per-role opt-in.
+// optIn is the §2 rule for a seat of role that runs unfenced: a writer needs WritersOptedIn, a
+// reader its per-role opt-in.
 func (t *Task) optIn(e Env, role string) error {
 	p, r := e.Config.Projects[t.Project], t.Layout.Roles[role]
 	if r.Access == "read" {
@@ -595,12 +626,19 @@ func (t *Task) optIn(e Env, role string) error {
 		}
 		return &refusal{fmt.Sprintf("reader role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence-role %s=off", t.Project, role)}
 	}
-	active, _ := t.isolation(e)
-	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, p.DisabledPlugins))
-	if p.Fence == "off" || active == "" && disabled != "" {
+	if WritersOptedIn(e, t.Project) {
 		return nil
 	}
 	return &refusal{fmt.Sprintf("role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence off", t.Project)}
+}
+
+// WritersOptedIn is the §2 writers' opt-in of project p: its fence: off, or the Human's disable
+// of the isolation plugin while none is active.
+func WritersOptedIn(e Env, p string) bool {
+	pc := e.Config.Projects[p]
+	active, _ := e.Plugins.Isolation(e.Plugins.Active(p))
+	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, pc.DisabledPlugins))
+	return pc.Fence == "off" || active == "" && disabled != ""
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass

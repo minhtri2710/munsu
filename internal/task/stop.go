@@ -85,16 +85,21 @@ type Deleted struct {
 }
 
 // Stop retires one seat or the whole task (§3 Stop) and returns the branches it deleted, also
-// when a later step fails. A stopped task with a pending apply retries only the apply, and
-// stopping a stopped task does nothing. The merged and identity checks, children's included,
-// run before anything is touched (§4 Stopping with children); the cwd refusal follows the
-// kills, per task, as §3 orders it.
-func Stop(e Env, id string, o StopOpts) ([]Deleted, error) {
+// when a later step fails, and already: the task or seat was stopped before. A stopped task
+// with a pending apply retries only the apply, and stopping a stopped task or a retired seat
+// does nothing. The merged and identity checks, children's included, run before anything is
+// touched (§4 Stopping with children); the cwd refusal follows the kills, per task, as §3
+// orders it.
+func Stop(e Env, id string, o StopOpts) (gone []Deleted, already bool, err error) {
 	if err := checkID(id); err != nil {
-		return nil, err
+		return nil, false, err
+	}
+	if o.Children != "" && o.Children != "stop" && o.Children != "reparent" {
+		return nil, false, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-		return nil, retryApply(e, id)
+		err := retryApply(e, id, o)
+		return nil, err == nil, err
 	}
 	p, err := planStop(e, id, o)
 	if errors.As(err, new(childRefusal)) {
@@ -105,12 +110,13 @@ func Stop(e Env, id string, o StopOpts) ([]Deleted, error) {
 		if o.Discard {
 			cmd += " --discard"
 		}
-		return nil, fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
+		return nil, false, fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
 	}
-	if err != nil {
-		return nil, err
+	if err != nil || p == nil {
+		return nil, p == nil && err == nil, err
 	}
-	return p.run(e)
+	gone, err = p.run(e)
+	return gone, false, err
 }
 
 // childRefusal is a child task's refusal of its parent's --children stop.
@@ -129,6 +135,8 @@ type stopping struct {
 	lead  string
 }
 
+// planStop returns a nil plan for a --seat of a seat already retired that has no live children:
+// nothing is left to stop.
 func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil {
@@ -155,9 +163,15 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}}
+	if p.kids, err = t.kids(e, o.Seat); err != nil {
+		return nil, err
+	}
 	for _, name := range seats {
 		if p.ss[name], err = t.seat(name); err != nil {
 			return nil, err
+		}
+		if name == o.Seat && p.ss[name].Retired && len(p.kids) == 0 {
+			return nil, nil
 		}
 		id, err := t.ident(name)
 		if err == nil && host.Alive(t.tag(name), id) == pane.Unknown {
@@ -166,9 +180,6 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}
 		}
-	}
-	if p.kids, err = t.kids(e, o.Seat); err != nil {
-		return nil, err
 	}
 	switch o.Children {
 	case "":
@@ -190,8 +201,6 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 			return nil, err
 		}
 		p.lead = chain[len(chain)-1].Lead
-	default:
-		return nil, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
 	if !o.Discard {
 		if err := t.merged(e, p.ss); err != nil {
@@ -616,13 +625,37 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 	return &refusal{fmt.Sprintf("stop apply failed for %s", strings.Join(failed, ", ")), "retry it with munsu stop " + t.ID}
 }
 
-func retryApply(e Env, id string) error {
+// retryApply stops a task that is no longer live: it retries a pending apply, and refuses
+// --seat, --discard and --children, which have nothing left to change.
+func retryApply(e Env, id string, o StopOpts) error {
 	dir, stopped, err := pending(e.Home, id)
-	if err != nil || dir == "" {
-		if !stopped && err == nil {
-			err = store.NoTask(id)
-		}
+	switch {
+	case err != nil:
 		return err
+	case !stopped:
+		return store.NoTask(id)
+	}
+	var flags []string
+	for flag, set := range map[string]bool{"--seat": o.Seat != "", "--discard": o.Discard, "--children": o.Children != ""} {
+		if set {
+			flags = append(flags, flag)
+		}
+	}
+	if len(flags) > 0 {
+		why := ""
+		if r, _ := Stopped(e, id); r != nil && r.Why != "" {
+			why = " (" + r.Why + ")"
+		}
+		slices.Sort(flags)
+		list, verb := flags[0], "has"
+		if n := len(flags); n > 1 {
+			list, verb = strings.Join(flags[:n-1], ", ")+" and "+flags[n-1], "have"
+		}
+		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
+			"see its record with munsu ls " + id}
+	}
+	if dir == "" {
+		return nil
 	}
 	var p pendingApply
 	t := &Task{}

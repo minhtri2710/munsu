@@ -14,7 +14,12 @@ import (
 func TestDeadStep(t *testing.T) {
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	council := map[string]string{"advisor": "off"}
-	reviewed := func(f *fixture, tk *Task) { Review(f.e, "t1", false) }
+	reviewed := func(f *fixture, tk *Task) {
+		if rs, _ := tk.Rounds(); len(rs) == 0 {
+			f.work(tk)
+		}
+		Review(f.e, "t1", false)
+	}
 	verdict := func(seat, text string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
 			reviewed(f, tk)
@@ -53,7 +58,13 @@ func TestDeadStep(t *testing.T) {
 			Spawn(f.e, "t1", "worker", "", "lead")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(f.e, "t1", "worker", "", "lead")
-		}, "retire one with munsu stop t1 --seat S", false},
+		}, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-3, then revive it with munsu restart t1/worker-2", false},
+		{"a retired dynamic seat when an unreadable seat fills max_seats", fitted, "worker-2", open, func(f *fixture, tk *Task) {
+			Spawn(f.e, "t1", "worker", "", "lead")
+			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(f.e, "t1", "worker", "", "lead")
+			os.WriteFile(tk.seatDir("worker-3", "seat.yaml"), []byte("{"), 0o600)
+		}, "4 seats fill max_seats 4; munsu counts worker-3 of task t1 as live, since it cannot read their seat.yaml; raise limits.max_seats with munsu layout edit board --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", false},
 		{"a retired dynamic seat when a slot is free", fitted, "worker-2", open, func(f *fixture, tk *Task) {
 			Spawn(f.e, "t1", "worker", "", "lead")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})

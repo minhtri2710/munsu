@@ -828,6 +828,20 @@ func TestNotices(t *testing.T) {
 	}
 }
 
+// TestNoticesSendOrder: the notices pane lists a lead's notices in send order, as inbox does.
+func TestNoticesSendOrder(t *testing.T) {
+	h := store.Home{Root: t.TempDir()}
+	in := h.Path("tasks", "t2", "seats", "lead", "inbox")
+	write(t, filepath.Join(in, "exit_t2_a_1"), "from: munsu\n\nsent second\n")
+	write(t, filepath.Join(in, "exit_t2_b_1"), "from: munsu\n\nsent first\n")
+	if err := os.Chtimes(filepath.Join(in, "exit_t2_b_1"), time.Time{}, time.Now().Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := notices(h, Snapshot{Tasks: []Task{{ID: "t2"}}}), []string{"t2: sent first", "t2: sent second"}; !slices.Equal(got, want) {
+		t.Errorf("notices %q, want %q", got, want)
+	}
+}
+
 func TestTail(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "small"), "a\nb\n")

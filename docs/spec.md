@@ -77,9 +77,11 @@ for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
 `fence`, `fence_roles` and the role `fence:` key are core keys. `off` is the core's value;
 the isolation plugin declares every other level (§9 Isolation contract). Whenever no
 isolation plugin is active for a project, because none exists for the platform or the Human
-disabled it, `init` and `doctor` print the reader opt-in step, which never changes `doctor`'s
-exit; `fence` and each `fence_roles` value are `off` or a level of the project's active
-isolation plugin (§10 `init`, `doctor`, `check`).
+disabled it, `doctor` always says so and `init` says so while an opt-in is still missing; both
+name only the opt-ins still missing under the rules above, the writers' and those of the read
+roles of any layout, and `doctor`'s line never changes its exit; `fence` and each `fence_roles`
+value are `off` or a level of the project's active isolation plugin (§10 `init`, `doctor`,
+`check`).
 
 **What the core guarantees only while every seat reports `fenced: true`.** These rest on the
 isolation contract (§9), which a conforming plugin enforces:
@@ -272,6 +274,10 @@ verdicts are ignored, and ended rounds never respawn.
   first by this table, every reader with no verdict counted absent. Its outcome line and
   `n+1 sha open` are one write under the task flock; each such reader that was spawned gets
   `ABSENT superseded by round n+1`, and the lead gets no `decide` or `stalled` for it (W-97).
+- `munsu review`, from any caller, refuses while the hand-in seat's head is still the task's base
+  sha: no round opens, no reader spawns and no open round ends, and the refusal names the commit
+  that makes review possible. A head with any commit past the base may be reviewed, before `done`
+  too. A council's round on the base sha opens by its own path (§4 council) (R-90).
 - The lead gets `decide` or `stalled`; a FAIL also goes to the hand-in seat with every reason.
 
 **Integrate.** A PASS tells the lead which branch and sha passed, to integrate with its own
@@ -302,7 +308,10 @@ hand-in seat (R-24); seat indices are never reused.
   switching and says why. It never merges, forces, stashes, resets or rewrites history (W-64,
   W-65).
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
-  the apply. `stop` is idempotent.
+  the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
+  retired that has no live children, it changes nothing and says it was already stopped; a
+  retired seat with live children is stopped as §4 Stopping with children says. `--seat`,
+  `--discard` and `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
@@ -367,6 +376,10 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - The request is consumed by a move under the flock. The result is written into the consumed
   file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
+- A request named by its UUID is not acted on once its seat is retired, whether it was still in
+  `rw/req/` or was a `spawn` or `start` consumed before the retire: its result is
+  `undelivered`, and the lead of the seat's task gets an `undelivered` notice (§6). A `manage`
+  request whose action fails once its seat is retired is reported the same way.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
@@ -383,7 +396,9 @@ lists `<role>` in `can_spawn`.
   names it whenever it exists, else the task brief.
 - Recorded writers and dynamic seats, plus the summed reader counts, must fit in
   `max_seats`. Reader slots stay reserved, so rounds always spawn.
-- `max_depth` caps the spawn chain.
+- `max_depth` caps the spawn chain. The lead and the layout's own seats are at depth 0, and a
+  spawned seat is one deeper than its spawner. An omitted `max_depth`, or one of 0, is 1: the lead
+  and the layout's seats spawn, and the seats they spawn do not.
 - Readers, the hand-in role and a role the layout lacks cannot be spawned (R-32, W-97).
 
 **Validation** runs in `start` and `--dry-run`, and fails closed (R-27, R-28):
@@ -463,6 +478,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes (§7 Verification)
+~/.munsu/edits/                refused whole-file edits, kept until removed (§10 `config`)
 ~/.munsu/watch.*               probe, lock, pid, log, beat, needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
@@ -566,9 +582,11 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 - `send`, `--dry-run` included, and the watcher refuse a seat other than `lead` that its task
   has not spawned, one with no `seat.yaml`; the watcher logs it once, removes the file and
   makes no seat dir. A dynamic seat recorded but never spawned, and a reader whose spawn has
-  not yet written its `seat.yaml`, are refused the same way. A retired seat and a reader of an
-  ended round have a seat, so they are accepted, and `send` takes a bare seat name that has one
-  as it takes the qualified form (R-39).
+  not yet written its `seat.yaml`, are refused the same way. A reader of an ended round has a
+  seat, so it is accepted, and `send` takes a bare seat name that has one as it takes the
+  qualified form (R-39).
+- `send`, `--dry-run` included, refuses a retired seat and queues nothing. Mail queued before
+  the retire is still routed, and escalates as undelivered (R-39, W-110).
 - munsu writes no notice of its own into a reader of an ended round; a message the lead sends
   one is still accepted.
 - A name that is no seat of the layout is refused (R-26, W-97).
@@ -577,8 +595,9 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
 - `munsu inbox` prints the caller's messages and acks each one. A message is delivered only
-  once its ack exists. Each body is framed as seat-authored data, stripped of control bytes,
-  and capped at 2 KiB plus the file path.
+  once its ack exists. Each body a seat or the lead wrote is framed as seat-authored data; a
+  munsu notice carries munsu's own frame. Every body is stripped of control bytes and capped at
+  2 KiB plus the file path.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing
@@ -591,7 +610,7 @@ body.
   task starts nothing and keeps its error, an error from the start ends the wait with exit 1 before
   any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1 if the
   task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75). `--timeout`
-  without `--wait` is refused before anything is read (R-40).
+  without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
 - Unacked messages are rung again at 90s, three times.
@@ -1092,8 +1111,8 @@ text. Spinners draw on a TTY, never in JSON.
 
 **A config.yaml that does not load**, being unreadable, undecodable or holding a bad value,
 leaves `ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch` working with no config
-and no plugin host: never an empty, default or cached config. `check`, `skill`, `help` and
-`config edit --editor` need no config. Every other command refuses before it writes, and a
+and no plugin host: never an empty, default or cached config. `check`, `skill`, `help` and a
+whole-file `config edit` need no config. Every other command refuses before it writes, and a
 seat's request is not written; the set is closed, so a new command refuses by default (R-72).
 `send`, `status`, `done` and `inbox` warn once on stderr and otherwise behave the same; `ls`
 exits 0 and reads each plugin's state as `unknown`; `doctor` fails its `config` check and
@@ -1119,13 +1138,13 @@ skips the host, provider, plugin and fence checks; `watch` starts (§6 Watcher).
 Records the config and a project: host, provider, layout, fence and plugins; it is idempotent. Its
 fence flags write the target project's fence, never the defaults, and only after the call's plugins
 are enabled, so a plugin that fails to enable leaves no fence. When no isolation plugin is active
-for its project it prints the reader opt-in line, naming the writers' `--fence off` step only while
-the project has not set `fence: off`; when one is active and the project records `off` in `fence`
-or `fence_roles`, it prints the unfenced opt-in line. It refuses, before it writes anything: a
+for its project it prints the reader opt-in line, with the opt-ins still missing after the call,
+only while one is (§2); when one is active and the project records `off` in `fence` or
+`fence_roles`, it prints the unfenced opt-in line. It refuses, before it writes anything: a
 `--project` not recorded outside a git repository; a `--project` not recorded when the cwd
 repository is recorded under another name; a new project whose name records another path; `--fence`
 or `--fence-role` with no project, with a level the project does not take, or with an empty role or
-level (R-65).
+level; a `--layout` that names no built-in or user layout (R-65).
 
 ### `restart`
 
@@ -1154,18 +1173,19 @@ dead-seat step, and herdr's attach needs no terminal (R-62). R-5, R-49.
 ### `dashboard`
 
 A live `ls` view for the Human. It acks nothing, and without a TTY prints `ls`. Its keys run
-the lead's commands on the selected seat or task, `restart` and `stop` only after a yes; nothing
-is stopped for the Human, and a done task is one line (W-91). R-72.
+the lead's commands on the selected seat or task, `review`, `restart` and `stop` only after a
+yes; nothing is stopped for the Human, and a done task is one line (W-91). R-72.
 
 ### `layout`
 
 Lists, shows, creates, edits and removes layouts (§4). An edit keeps comments, an edit of a
-built-in writes the user file that overrides it, and `rm` removes only a user file. It refuses:
-`new` on a name a layout has; a name that does not match the §4 rule; `edit` without a TTY unless
-`--editor`, and `--editor` with neither `$VISUAL` nor `$EDITOR`; a write after which `check`
-reports an error it does not report now; a file that changed while it was edited; `rm` of a name
-with no user file; and `rm` while `config.yaml` names the layout and no built-in has its name
-(R-64).
+built-in writes the user file that overrides it, and `rm` removes only a user file. `edit` takes
+the whole file as `config edit` does (§10 `config`). It refuses: `new` on a name a layout has; a
+name that does not match the §4 rule; a form `edit` without a TTY, and `--editor` with neither
+`$VISUAL` nor `$EDITOR`; a whole file from both the editor and an input; a write after which
+`check` reports an error it does not report now; a file that changed while it was edited; `rm` of
+a name with no user file; and `rm` while `config.yaml` names the layout and no built-in has its
+name (R-64).
 
 ### `harness`
 
@@ -1183,36 +1203,45 @@ plugin is quarantined (W-88). R-55, R-58.
 
 ### `doctor`
 
-Checks the tools, host, provider and every plugin's `doctor`, then stuck state; it changes nothing
-and only reads the pane hosts. Stuck state is an unreported exit, a pane of a stopped task or
-retired seat, a pending-apply record, a watcher whose binary version is not its own while a task is
-live, each stray in `tasks/` (§5 Task entries), and, with no watcher, each live task, request with
-no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
+Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`) and every plugin's
+`doctor`, then stuck state; it changes nothing and only reads the pane hosts. Stuck state is an
+unreported exit, a pane of a stopped task or retired seat, a pending-apply record, a watcher whose
+binary version is not its own while a task is live, each stray in `tasks/` (§5 Task entries), and,
+with no watcher, each live task, request with no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
 identity and takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in
-line once, naming every project with no active isolation plugin (§2) and the writers' `--fence off`
-step only while one of those projects has not set `fence: off`, and the unconfined-seat line;
-neither, nor a seat's skipped pane checks, changes the exit (W-81, W-98). R-50.
+line once, naming every project with no active isolation plugin and the opt-ins still missing
+among them (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
+the exit (W-81, W-98). R-50.
 
 ### `check`
 
 Validates every user file in `~/.munsu` offline, running no harness, host or plugin, and exits 1 on
 any error. Errors: a file that does not parse or validate, a harness that is no adapter, a `roles`
-model or effort that is not a token, and a fence value that is not `off` or a level of the
+model or effort that is not a token, a `defaults.layout` or `projects.<p>.layout` that names no
+built-in or user layout (W-107), and a fence value that is not `off` or a level of the
 project's active isolation plugin (R-4), except two warnings: a level of an isolation plugin the
 global or project lists name but that is not active for the project, since a seat does not get that
 level until the plugin is active; and any other fence value while a plugin those lists name has a
 manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
 a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
-a built-in plugin's name (W-84), and a read role of a project's layout with no opt-in while no
-isolation plugin is active for the project (§2).
+a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
+role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
+with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
 
 ### `config`
 
 Prints `config.yaml` as munsu reads it, each value marked set or default, and edits it in the
-`init` form or in `$VISUAL` or `$EDITOR`. A write replaces the file whole (§5 Writes). It refuses,
-changing nothing: a write after which `check` reports an error it does not report now, keeping a
-refused `--editor` copy; an `--editor` file that changed since the edit began; `edit` without a TTY
-unless `--editor`; `--editor` with neither variable set; and a `--project` not in the file (R-63).
+`init` form, or whole in `$VISUAL` or `$EDITOR` or from an input file or stdin, which needs no
+terminal or editor. A write replaces the file whole (§5 Writes). Editor and input take one path:
+the same check and compare-and-write, and a refused whole file is kept in `~/.munsu/edits/` (a
+0700 dir inside the home, a new 0600 file, never followed through a link) with a step that names
+it and retrying from it; editor copies live there too, never in the system temp dir. A link at
+`edits` is replaced by a real dir and the user is told; its target is never followed or touched
+(W-111). munsu never
+changes the input file. It refuses, changing nothing: a write after which `check` reports an error
+it does not report now; a file that changed since the edit began; a form `edit` without a TTY;
+`--editor` with neither variable set; a whole file from both the editor and an input; and a
+`--project` not in the file (R-63).
 
 ### `skill`
 
@@ -1273,7 +1302,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
 | R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
 | R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
-| R-24 | `stop --seat` of a seat that is not dynamic | §3 Stop | Human | TestStopRefusals | W-26 |
+| R-24 | `stop --seat` of a seat that is not dynamic, and `stop` with `--seat`, `--discard` or `--children` of a stopped task | §3 Stop | Human | TestStopRefusals | W-26, W-106 |
 | R-25 | `gc --older` that is negative or not a duration with a known unit | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
 | R-27 | a layout that breaks the hand-in, reader, graph, seat, harness or standing rules | §4 Validation | Human | TestValidateRefusals | W-1 |
@@ -1288,7 +1317,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
 | R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
 | R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
-| R-39 | a message to a seat other than `lead` that its task has not spawned | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3 | TestSendRoutes, TestEndedReaderRefusal | W-98 |
+| R-39 | a message to a seat other than `lead` that its task has not spawned, and `send` or `--dry-run` to a retired seat | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3, council studies/council-trial11-2026-10-27.md 2/3, Human | TestSendRoutes, TestEndedReaderRefusal, TestRetiredQueue | W-98, W-110 |
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
@@ -1312,9 +1341,9 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
-| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditorKeepsRefusedEdit | W-53, W-84 |
-| R-64 | `layout new`, `edit` and `rm` refusals | §10 `layout` | Human | TestLayoutRefusals | W-83 |
-| R-65 | `init` of an unrecorded or conflicting project, or a fence flag with no project or a bad level | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73 |
+| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit | W-53, W-84, W-107, W-109 |
+| R-64 | `layout new`, `edit` and `rm` refusals, `edit` with both the editor and an input among them | §10 `layout` | Human | TestLayoutRefusals | W-83, W-109 |
+| R-65 | `init` of an unrecorded or conflicting project, a fence flag with no project or a bad level, or a `--layout` that names no layout | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73, W-107 |
 | R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |
 | R-67 | `notify` channels it cannot use safely, and token files others can read | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-58 |
 | R-68 | a `notify` token file that is a link or not a regular file | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals, TestTokenRefusalUnwraps | W-84 |
@@ -1338,6 +1367,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
+| R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1449,3 +1479,9 @@ they approve.
 | W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
+| W-106 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu stop T` trên task đã dừng vẫn OK và báo "already stopped". Nhưng `--seat`, `--discard`, `--children` thì từ chối, vì chẳng còn gì để đổi." | §3 Stop |
+| W-107 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`init --layout L` từ chối layout không có thật. `check`, `doctor` và `config edit` báo lỗi khi cấu hình trỏ tới layout không tồn tại." | §10 `init`, §10 `doctor`, §10 `check`, §10 `config` |
+| W-108 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu review T` từ chối khi seat nộp bài chưa có commit nào so với base. Đã có commit thì review được, kể cả trước `done`." | §3 Review round |
+| W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
+| W-110 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu send` (kể cả `--dry-run`) tới seat đã nghỉ bị từ chối ngay, không xếp hàng. Thư đã xếp hàng trước khi seat nghỉ vẫn được báo là không gửi được." | §6 Messages |
+| W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |

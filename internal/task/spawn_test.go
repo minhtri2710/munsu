@@ -44,7 +44,7 @@ func TestSpawnRefusals(t *testing.T) {
 	spawnWorker := func(f *fixture) { spawnAs(f, "lead") }
 	retire := func(f *fixture) {
 		spawnWorker(f)
-		if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
+		if _, _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -58,14 +58,20 @@ func TestSpawnRefusals(t *testing.T) {
 		{"reader role", fit, nil, "lead", "reviewer", "role reviewer is a read or hand-in role, which is never spawned", "", 0},
 		{"hand-in role", fit, nil, "lead", "soldier", "role soldier is a read or hand-in role, which is never spawned", "", 0},
 		{"unknown role", fit, nil, "lead", "nope", "layout crew has no role nope; spawn one of its roles", "", 0},
-		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat", "", 0},
-		{"max_depth unset", "limits: {max_seats: 4}\n", nil, "lead", "worker", "would be at spawn depth 1, past max_depth 0", "", 0},
+		{"max_seats unset", "limits: {max_depth: 1}\n", nil, "lead", "worker", "layout crew sets no max_seats, so it spawns no seat; set limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},
+		{"max_seats unset, built-in layout", "built-in fleet", nil, "lead", "captain", "layout fleet sets no max_seats, so it spawns no seat; set limits.max_seats with munsu layout edit fleet --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},
 		// The nearest valid row for each row above: a worker role with both limits set.
 		{"worker role, limits set", fit, nil, "lead", "worker", "", "worker-2", 1},
-		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat S", "", 0},
+		{"max_seats full", fit, spawnWorker, "lead", "worker", "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-2", "", 0},
+		{"max_seats filled by the layout's own seats", "limits: {max_seats: 3, max_depth: 1}\n", nil, "lead", "worker", "3 seats fill max_seats 3; only a spawned seat can be retired, and task t1 has none live; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", "", 0},
 		{"slot freed by a retired seat, index not reused", fit, retire, "lead", "worker", "", "worker-3", 1},
-		{"chain past max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1", "", 0},
-		{"chain within max_depth", "limits: {max_seats: 5, max_depth: 1}\n", spawnWorker, "worker-1", "worker", "", "worker-3", 1},
+		{"max_depth unset, the lead spawns at depth 1", "limits: {max_seats: 4}\n", nil, "lead", "worker", "", "worker-2", 1},
+		{"chain past the default max_depth 1", "limits: {max_seats: 5}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1 of layout crew; spawn it as the lead with munsu spawn t1 worker, at depth 1", "", 0},
+		{"chain within the default max_depth 1", "limits: {max_seats: 5}\n", spawnWorker, "worker-1", "worker", "", "worker-3", 1},
+		{"max_depth 0 written, the lead spawns at depth 1", "limits: {max_seats: 5, max_depth: 0}\n", nil, "lead", "worker", "", "worker-2", 1},
+		{"chain past a written max_depth 0, read as 1", "limits: {max_seats: 5, max_depth: 0}\n", spawnWorker, "worker-2", "worker", "a seat spawned by worker-2 would be at spawn depth 2, past max_depth 1 of layout crew; spawn it as the lead with munsu spawn t1 worker, at depth 1", "", 0},
+		{"chain past a written max_depth 2", "limits: {max_seats: 9, max_depth: 2}\n", func(f *fixture) { spawnWorker(f); spawnAs(f, "worker-2") }, "worker-3", "worker", "a seat spawned by worker-3 would be at spawn depth 3, past max_depth 2 of layout crew; spawn it as the lead with munsu spawn t1 worker, at depth 1", "", 0},
+		{"chain within a written max_depth 2", "limits: {max_seats: 9, max_depth: 2}\n", spawnWorker, "worker-2", "worker", "", "worker-3", 2},
 		{"three-link chain records depth 3", "limits: {max_seats: 9, max_depth: 3}\n", func(f *fixture) { spawnWorker(f); spawnAs(f, "worker-2") }, "worker-3", "worker", "", "worker-4", 3},
 		{"restart of a retired seat when full", fit, func(f *fixture) { retire(f); spawnWorker(f) }, "restart", "worker-2", "4 seats fill max_seats 4", "", 0},
 		{"restart of a retired seat after a slot frees", fit, retire, "restart", "worker-2", "", "worker-2", 1},
@@ -76,7 +82,13 @@ func TestSpawnRefusals(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.crew(tc.limits)
+			if name, ok := strings.CutPrefix(tc.limits, "built-in "); ok {
+				if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Layout: name, Harness: "fake"}); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.crew(tc.limits)
+			}
 			if tc.setup != nil {
 				tc.setup(f)
 			}
@@ -159,7 +171,8 @@ func TestSpawnedSeat(t *testing.T) {
 // readers still spawn while the host is over it (§3 Start, §4).
 func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	f := newFixture(t)
-	f.mustStart("t1")
+	tk := f.mustStart("t1")
+	f.work(tk)
 	f.load(1, 2, nil)
 	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
@@ -216,6 +229,7 @@ func TestTreeReaderRound(t *testing.T) {
 	} {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
+		f.work(tk)
 		for range 2 {
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)

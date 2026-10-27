@@ -114,20 +114,17 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	repo := filepath.Join(vdir, "repo")
 	e = scratchEnv(e, project, repo)
 
-	// One role per provider, level and args among the roles that run h, each with one seat of h.
-	// An access none role is verified as a writer, which gets a tree of the same provider.
-	roles, keys := map[string]layout.Role{}, map[string]harness.Key{}
-	for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
+	// Each verified role gets one seat of h. An access none role is verified as a writer, which
+	// gets a tree of the same provider.
+	roles, keys := map[string]layout.Role{}, t.verifyRoles(e, h)
+	for name := range keys {
 		r := l.Roles[name]
-		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
-		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
-			access := r.Access
-			if access == "none" {
-				access = "write"
-			}
-			roles[name], keys[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
-				Worktree: r.Worktree, Fence: r.Fence}, k
+		access := r.Access
+		if access == "none" {
+			access = "write"
 		}
+		roles[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
+			Worktree: r.Worktree, Fence: r.Fence}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
 	prompts := map[string][]byte{}
@@ -187,6 +184,20 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 			msg, h, h, rerun)
 	}
 	return passes, nil
+}
+
+// verifyRoles are the roles of t's layout that a live pass of h spawns, each with its key: one
+// per provider, level and args among the roles that run h.
+func (t *Task) verifyRoles(e Env, h string) map[string]harness.Key {
+	keys := map[string]harness.Key{}
+	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+		r := t.Layout.Roles[name]
+		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
+		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+			keys[name] = k
+		}
+	}
+	return keys
 }
 
 // scratchEnv makes repo the primary of project; levels and fences stay the project's.
@@ -402,7 +413,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 // Evidence frames the bottom 12 lines of a seat's screen as stripped data, with key-like
 // strings redacted, after a newline; a screen with no text gives "".
 func Evidence(screen []string) string {
-	body := redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n")))
+	body := Defang(redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n"))))
 	if strings.TrimSpace(body) == "" {
 		return ""
 	}
@@ -416,7 +427,7 @@ var (
 	bearerRE = regexp.MustCompile(`(?i)\b(bearer[ \t]+)([^\s"',;}]+)`)
 	prefixRE = regexp.MustCompile(`\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|hf_|xox[abprs]-|xapp-|AKIA|AIza)[A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
 	opaqueRE = regexp.MustCompile(`[A-Za-z0-9+=]{40,}`)
-	shaRE    = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	ShaRE    = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // redact replaces with [redacted] a value after a key label that is quoted or looks like a
@@ -440,7 +451,7 @@ func redact(s string) string {
 		return m
 	})
 	return opaqueRE.ReplaceAllStringFunc(s, func(m string) string {
-		if shaRE.MatchString(m) || !credential(m, 40, 0) {
+		if ShaRE.MatchString(m) || !credential(m, 40, 0) {
 			return m
 		}
 		return "[redacted]"

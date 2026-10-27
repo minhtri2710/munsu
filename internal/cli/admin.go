@@ -321,8 +321,8 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 	if l.Limits.MaxSeats > 0 {
 		limits = append(limits, [3]string{"max seats", strconv.Itoa(l.Limits.MaxSeats), src(true)})
 	}
-	if l.Limits.MaxDepth > 0 {
-		limits = append(limits, [3]string{"max depth", strconv.Itoa(l.Limits.MaxDepth), src(true)})
+	if l.Limits.MaxSeats > 0 || l.Limits.MaxDepth > 0 {
+		limits = append(limits, [3]string{"max depth", strconv.Itoa(cmp.Or(l.Limits.MaxDepth, 1)), src(l.Limits.MaxDepth != 0)})
 	}
 	silent := cmp.Or(l.Watch.SilentAfter, 20*time.Minute)
 	cells := []ui.Cell{a.panel("Limits", limits, &short), a.panel("Watch", [][3]string{

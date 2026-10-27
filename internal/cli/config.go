@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -31,13 +32,16 @@ func (a *app) configCmd() *cobra.Command {
 	var raw bool
 	show := yamlFlag(&cobra.Command{Use: "show", Short: "Print config.yaml as munsu reads it", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error { return a.configShow(raw) }}, &raw)
-	var project string
+	var project, file string
 	var editor bool
-	edit := &cobra.Command{Use: "edit", Short: "Edit the defaults or one project's keys in a form, or the whole file in $EDITOR",
+	edit := &cobra.Command{Use: "edit", Short: "Edit the defaults or one project's keys in a form, or the whole file in $EDITOR or from --file",
 		Args: args(0, 0),
-		// --editor can fix a config.yaml that does not parse, so it opens the home without it.
+		// --editor and --file can fix a config.yaml that does not parse, so they open the home without it.
 		PersistentPreRunE: func(*cobra.Command, []string) error {
-			if !editor {
+			if err := editFlags("munsu config edit", editor, file); err != nil {
+				return err
+			}
+			if !editor && file == "" {
 				return a.open()
 			}
 			h, err := store.Open()
@@ -45,13 +49,14 @@ func (a *app) configCmd() *cobra.Command {
 			return cmp.Or(err, os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots())))
 		},
 		RunE: func(*cobra.Command, []string) error {
-			if editor {
-				return a.configEditor(project)
+			if editor || file != "" {
+				return a.configFile(project, file)
 			}
 			return a.configForm(project)
 		}}
 	edit.Flags().StringVar(&project, "project", "", "project to edit (default: ask, or the defaults)")
 	edit.Flags().BoolVar(&editor, "editor", false, "edit the whole file in $VISUAL or $EDITOR")
+	edit.Flags().StringVar(&file, "file", "", "replace the whole file with PATH's contents, - for stdin")
 	return group("config", "Show or edit config.yaml", show, edit)
 }
 
@@ -328,7 +333,7 @@ func (a *app) configView(d configDoc) string {
 // the result.
 func (a *app) configForm(project string) error {
 	if !a.prompt {
-		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --editor")
+		return errors.New("munsu config edit asks in a form on a terminal; run it in one, or run munsu config edit --file PATH with the whole new file, or --editor")
 	}
 	c := a.e.Config
 	if err := c.HasProject(project); err != nil {
@@ -443,24 +448,27 @@ func (a *app) configForm(project string) error {
 	return nil
 }
 
-// configEditor opens config.yaml in the Human's editor through editFile. A config that does not
-// parse skips the --project check.
-func (a *app) configEditor(project string) error {
-	argv, err := editorArgv("munsu config edit")
-	if err != nil {
-		return err
+// configFile replaces config.yaml whole through editFile, from file or else the Human's editor.
+// A config that does not parse skips the --project check.
+func (a *app) configFile(project, file string) error {
+	var argv []string
+	if file == "" {
+		var err error
+		if argv, err = editorArgv("munsu config edit"); err != nil {
+			return err
+		}
 	}
 	path := a.e.Home.Path("config.yaml")
 	before, err := readFile(path)
 	if err != nil {
-		return fmt.Errorf("%w; make it a readable file, then run munsu config edit --editor", err)
+		return fmt.Errorf("%w; make it a readable file, then run %s", err, editAgain("munsu config edit", file))
 	}
 	if c, err := store.ParseConfig(a.e.Home, before); err == nil {
 		if err := c.HasProject(project); err != nil {
 			return err
 		}
 	}
-	changed, err := a.editFile(argv, path, before, before, a.checkConfig, "munsu config edit --editor")
+	changed, err := a.editFile(file, argv, path, before, before, a.checkConfig, "munsu config edit")
 	if err != nil {
 		return err
 	}
@@ -472,59 +480,140 @@ func (a *app) checkConfig(data []byte) (errs, warns []string) {
 	return task.CheckConfig(a.e.Home, data)
 }
 
-// editorArgv is $VISUAL or $EDITOR split into words; form is the command that asks instead.
-func editorArgv(form string) ([]string, error) {
+// editorArgv is $VISUAL or $EDITOR split into words; cmd is the edit command.
+func editorArgv(cmd string) ([]string, error) {
 	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
 	if len(argv) == 0 {
-		return nil, fmt.Errorf("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run %s", form)
+		return nil, fmt.Errorf("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run %s --file PATH with the whole new file, or %s on a terminal", cmd, cmd)
 	}
 	return argv, nil
 }
 
-// editFile opens a temp copy of start in editor argv and writes the edit to path only if check
-// passes on it and path still holds disk; a refused edit stays in the copy. again is the
-// command that runs this edit again.
-func (a *app) editFile(argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), again string) (bool, error) {
-	file := filepath.Base(path)
-	f, err := os.CreateTemp("", "munsu-"+strings.TrimSuffix(file, ".yaml")+"-*.yaml")
-	if err == nil {
-		_, err = f.Write(start)
-		if err = cmp.Or(err, f.Close()); err != nil {
-			os.Remove(f.Name())
+// editFlags refuses --file with --editor, since each gives the whole new file.
+func editFlags(cmd string, editor bool, file string) error {
+	if editor && file != "" {
+		return fmt.Errorf("--file and --editor each give the whole new file; run %s --file %s, or %s --editor", cmd, file, cmd)
+	}
+	return nil
+}
+
+// editAgain is cmd run again with file, or with --editor when file is empty.
+func editAgain(cmd, file string) string {
+	if file == "" {
+		return cmd + " --editor"
+	}
+	return cmd + " --file " + file
+}
+
+// editFile takes the whole new file for path from file, - for stdin, or else from editor argv
+// on a copy of start, and writes it only if check passes on it and path still holds disk. The
+// candidate is kept in ~/.munsu/edits/ until it is written, so a refused one stays there; file
+// itself is never changed. cmd is the edit command without --file or --editor.
+func (a *app) editFile(file string, argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (bool, error) {
+	name, again, after := filepath.Base(path), editAgain(cmd, file), start
+	if file != "" {
+		var err error
+		if file == "-" {
+			after, err = io.ReadAll(a.in)
+		} else {
+			after, err = os.ReadFile(file)
+		}
+		if err != nil {
+			return false, fmt.Errorf("%w; %s is unchanged; fix that, then run %s", err, name, again)
 		}
 	}
+	kept, err := a.keepEdit(name, after)
 	if err != nil {
-		return false, fmt.Errorf("copy %s for the editor: %w; %s is unchanged; set TMPDIR to a writable dir, then run %s", file, err, file, again)
+		return false, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Path("edits"), err, name, again)
 	}
-	cmd := exec.Command(argv[0], append(argv[1:], f.Name())...)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = a.in, a.out, a.err
-	if !a.tty {
-		cmd.Stdout = a.err
-	}
-	if err := cmd.Run(); err != nil {
-		os.Remove(f.Name())
-		if errors.Is(err, exec.ErrNotFound) {
-			return false, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
+	drop := func() { store.RemoveAll(a.e.Home.Path("edits"), kept) }
+	if file == "" {
+		c := exec.Command(argv[0], append(argv[1:], kept)...)
+		c.Stdin, c.Stdout, c.Stderr = a.in, a.out, a.err
+		if !a.tty {
+			c.Stdout = a.err
 		}
-		return false, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, file, again)
+		if err := c.Run(); err != nil {
+			drop()
+			if errors.Is(err, exec.ErrNotFound) {
+				return false, fmt.Errorf("editor %s is not installed; set $VISUAL or $EDITOR to one that is, then run %s", argv[0], again)
+			}
+			return false, fmt.Errorf("editor %s: %w; %s is unchanged, run %s again", argv[0], err, name, again)
+		}
+		if after, err = os.ReadFile(kept); err != nil {
+			return false, fmt.Errorf("read the edit back: %w; %s is unchanged, run %s again", err, name, again)
+		}
 	}
-	after, err := os.ReadFile(f.Name())
+	if bytes.Equal(start, after) {
+		drop()
+		return false, nil
+	}
+	retry := "then run " + cmd + " --file " + kept
+	if err := a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry); err != nil {
+		return false, err
+	}
+	if same, err := writeIfSame(a.e.Home, path, disk, after); err != nil {
+		return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, %s", err, name, kept, retry)
+	} else if !same {
+		return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; carry the new %s's changes into it, %s", name, kept, name, retry)
+	}
+	drop()
+	return true, nil
+}
+
+// keepEdit writes data to a new 0600 file with a random name in ~/.munsu/edits/, a 0700 dir,
+// and returns its path. A link at edits is removed, never followed, and replaced by a real dir.
+// The write goes through an os.Root opened on the dir Lstat proved real, so no link swapped in
+// later takes it anywhere else.
+func (a *app) keepEdit(name string, data []byte) (string, error) {
+	if err := os.MkdirAll(a.e.Home.Root, 0o700); err != nil {
+		return "", err
+	}
+	rt, err := os.OpenRoot(a.e.Home.Root)
 	if err != nil {
-		return false, fmt.Errorf("read the edit back: %w; %s is unchanged, run %s again", err, file, again)
+		return "", err
 	}
-	changed := !bytes.Equal(start, after)
-	if changed {
-		if err := a.passesCheck(path, check, after, "your edit is kept in "+f.Name()+"; fix it there, copy it over "+file+" and run munsu check"); err != nil {
-			return false, err
+	defer rt.Close()
+	edits := a.e.Home.Path("edits")
+	if fi, err := rt.Lstat("edits"); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
+		was, err := rt.Readlink("edits")
+		if err == nil {
+			err = rt.Remove("edits")
 		}
-		if same, err := writeIfSame(a.e.Home, path, disk, after); err != nil {
-			return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, copy it over %s and run munsu check", err, file, f.Name(), file)
-		} else if !same {
-			return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; run %s again and redo it there", file, f.Name(), again)
+		if err != nil {
+			return "", err
 		}
+		a.warn(fmt.Sprintf("removed the link %s to %q; munsu keeps edits in a real dir there", edits, was))
 	}
-	os.Remove(f.Name())
-	return changed, nil
+	if err := rt.Mkdir("edits", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	fi, err := rt.Lstat("edits")
+	if err != nil {
+		return "", err
+	}
+	if !fi.IsDir() {
+		return "", errors.New("it is not a directory")
+	}
+	dir, err := rt.OpenRoot("edits")
+	if err != nil {
+		return "", err
+	}
+	defer dir.Close()
+	if st, err := dir.Stat("."); err != nil || !os.SameFile(fi, st) {
+		return "", cmp.Or(err, errors.New("it is not a real dir"))
+	}
+	base := strings.TrimSuffix(name, ".yaml") + "-" + rand.Text()[:8] + ".yaml"
+	f, err := dir.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	_, err = f.Write(data)
+	if err = cmp.Or(err, f.Close()); err != nil {
+		dir.Remove(base)
+		return "", err
+	}
+	return filepath.Join(edits, base), nil
 }
 
 // writeIfSame writes after to path under store.LockConfig only if path still holds before, nil

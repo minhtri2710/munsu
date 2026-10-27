@@ -15,7 +15,8 @@ nothing reaches the remote or your session unless you act.
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
-   they set the defaults. When no isolation plugin is active, `--fence off` and
+   they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
+   any other before it writes. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
    (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
@@ -26,20 +27,26 @@ nothing reaches the remote or your session unless you act.
    `fence: off` it can run unfenced. With no `--project` outside a git repository it drops
    nothing and says so.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
-   `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
+   `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
+   fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
-   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
+   a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
+   While no isolation plugin is active it warns, without failing, for each reader role of any
+   layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
+   pass it names the `harness verify` to run and any opt-in that verify needs first.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
-   `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
-   `munsu check` before it writes.
+   `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
+   `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
+   writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its retry.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -104,8 +111,10 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
-   FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
+   with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
+   any committed head may be reviewed, before `done` too. Over a round still open it ends that
+   round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
+   so; the old round sends no notice.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
@@ -130,6 +139,10 @@ nothing reaches the remote or your session unless you act.
    whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`.
+   A stop of a stopped task, or `--seat` of a seat already retired with no live children,
+   changes nothing and says it was already stopped; a retired seat's live children still need
+   `--children stop` or `--children reparent`. `--seat`, `--discard` and `--children` on a
+   stopped task refuse, since nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
@@ -154,12 +167,17 @@ nothing reaches the remote or your session unless you act.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
   `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
-- A seat may send 10 messages a minute. The rest wait held, and you get a `held` notice naming
-  the seat; read them where it says, then `munsu release <id>/<seat>` delivers them.
+- A seat may send 10 messages a minute, counted over the last minute, not per batch. Its mail
+  goes out in send order: what fits under that count is delivered, the rest wait held, and you
+  get a `held` notice naming the seat; read them where it says, then
+  `munsu release <id>/<seat>` delivers them. Mail the seat sends after a hold can arrive before
+  the held mail you have not released.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
-  `send` refuses a seat the task has not spawned; `munsu ls <id>` lists its seats.
+  `send` refuses a seat the task has not spawned and a retired seat, queueing nothing;
+  `munsu ls <id>` lists its seats. Mail queued before a seat retired, and a request it left,
+  come back to you as `undelivered`.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
@@ -167,8 +185,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
   and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
-  `munsu layout edit <layout> --editor`. Only tasks started after the edit get it; a running
-  task's next round still gets a clone reader.
+  `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
+  after the edit get it; a running task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 
@@ -186,7 +204,9 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
   `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
   seat asks you with `munsu send lead`. `can_spawn` is a role's power to add seats in its own
-  task; `can_manage` is a captain's power over its child tasks, in a standing layout only.
+  task. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
+  seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
+  `can_manage` is a captain's power over its child tasks, in a standing layout only.
 - A refused request reaches the seat as its first clause only; the whole reason, with its
   step, is the `request ... refused:` line in `~/.munsu/watch.log`.
 
@@ -205,7 +225,8 @@ average per CPU over which every `start` of a new task and every `spawn`, yours 
 refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
-`captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.
+`captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
+with `--layout mine`.
 
 ## Plugin commands
 
@@ -222,8 +243,9 @@ would, and `munsu ls <id>` then names the plugin and command that stopped it; a 
 keeps its refusal. A refusal exits 1. Notices are printed to you only and never reach an inbox.
 munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
-you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
-plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change
+you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
+A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
+quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
 `munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command
 reads as unknown, and the error names the plugin and why its manifest does not load.
