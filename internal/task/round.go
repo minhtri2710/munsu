@@ -173,12 +173,12 @@ func (t *Task) convene(e Env) error {
 	return err
 }
 
-// OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, kills
-// the previous readers and releases their trees, and spawns each reader in a fresh tree.
-// A latest round still open ends first, by the §3 table with its verdict-less readers absent;
-// its outcome line and the new round's open line are one write, then each of those readers
-// gets an ABSENT verdict, and no notice goes out for it. That round is returned as superseded.
-// The caller holds the task flock.
+// OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, records the
+// new readers, kills the previous readers and releases their trees, and spawns each reader in a
+// fresh tree. A latest round still open ends first, by the §3 table with its verdict-less
+// readers absent; its outcome line and the new round's open line are one write, then each of
+// those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
+// superseded. The caller holds the task flock.
 func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error) {
 	host, err := e.Host(t.Host)
 	if err != nil {
@@ -216,6 +216,9 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 	}
 	if err := store.WriteFile(path, fmt.Appendf(data, "%d %s open\n", n, sha), 0o600); err != nil {
 		return 0, Round{}, err
+	}
+	if err := t.record(t.Readers(n)...); err != nil {
+		return n, superseded, err
 	}
 	for _, name := range absent {
 		if _, err := t.seat(name); errors.Is(err, fs.ErrNotExist) {

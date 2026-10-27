@@ -7,10 +7,8 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/signal"
 	"slices"
 	"strings"
-	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -66,15 +64,12 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if err != nil {
 		return fmt.Errorf("%w; run %s again", err, again)
 	}
-	// The plugin runs in its own process group, which a Ctrl-C does not reach: this kills it.
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	call := plugin.Call{Hook: name, Event: t.UUID + "/" + name + "/" + task.NewUUID(), Project: t.Project, Args: as, Context: tc}
 	var r plugin.Result
 	err = a.spin("running "+name+" on "+id, func() (err error) {
-		r, err = a.e.Plugins.Command(ctx, call)
+		r, err = a.e.Plugins.Command(context.Background(), call)
 		return err
 	})
-	stop()
 	switch {
 	case errors.Is(err, context.Canceled):
 		return fmt.Errorf("%s was interrupted, so its plugin's processes were killed and nothing more ran; run %s again", again, again)

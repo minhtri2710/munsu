@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -208,7 +209,14 @@ func Run(d Deps) error {
 	// Dark until the terminal answers Init's request: a query of ui's own would race the
 	// program's input reader.
 	ui.SetDark(true)
+	// A SIGINT or SIGTERM that ends a hook's run reaches this listener, not the default action,
+	// so munsu exits only once bubbletea has restored the terminal; End then kills the hook a
+	// key's action still runs, whether q or a signal ended the program.
+	sigs := make(chan os.Signal, 1)
+	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	defer signal.Stop(sigs)
 	m, err := tea.NewProgram(newModel(d)).Run()
+	plugin.End()
 	if err != nil {
 		return err
 	}

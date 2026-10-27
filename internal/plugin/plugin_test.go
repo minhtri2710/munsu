@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -644,6 +645,60 @@ func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
 	os.Remove(e.file("a", "run.hang"))
 	if rs := e.p.Run(context.Background(), []string{"a"}, Call{Hook: "tick"}); !rs[0].OK || e.c.Plugins.Pins["a"].Quarantine != "" {
 		t.Fatalf("timeout quarantined: %+v", rs)
+	}
+}
+
+// TestEnd: End kills the group of a hook in flight and returns once it is reaped, and that
+// hook's run never returns; the nearest valid case, a hook that returns before End, gives its
+// result. End is for good, so each case runs in a subprocess, this test binary rerun with
+// MUNSU_TEST_END.
+func TestEnd(t *testing.T) {
+	if mode := os.Getenv("MUNSU_TEST_END"); mode != "" {
+		e := newEnv(t)
+		e.install("a", "hooks: [tick]")
+		e.enable("a", "")
+		if mode == "hang" {
+			os.WriteFile(e.file("a", "run.hang"), nil, 0o600)
+		}
+		ran := make(chan []Result, 1)
+		go func() { ran <- e.p.Run(context.Background(), []string{"a"}, Call{Hook: "tick"}) }()
+		if mode == "returns" {
+			if rs := <-ran; len(rs) != 1 || !rs[0].OK {
+				t.Fatalf("results %+v", rs)
+			}
+			End()
+			return
+		}
+		var pid int
+		for deadline := time.Now().Add(10 * time.Second); pid == 0; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatal("the hook never started its child")
+			}
+			if data := e.read("a", "run.pid"); strings.HasSuffix(data, "\n") {
+				pid, _ = strconv.Atoi(strings.TrimSpace(data))
+			}
+		}
+		End()
+		for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("group child %d outlived End", pid)
+			}
+		}
+		select {
+		case rs := <-ran:
+			t.Fatalf("the ended hook's run returned %+v", rs)
+		case <-time.After(200 * time.Millisecond):
+		}
+		return
+	}
+	for _, mode := range []string{"hang", "returns"} {
+		t.Run(mode, func(t *testing.T) {
+			cmd := exec.Command(os.Args[0], "-test.run=^TestEnd$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "MUNSU_TEST_END="+mode)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+		})
 	}
 }
 

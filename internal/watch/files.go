@@ -471,7 +471,11 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 		if err != nil {
 			return
 		}
-		w.notice(lb, key("handin", t.ID, s, req), text("lead")+w.remember(t, s, req))
+		lt := text("lead")
+		if lb.seat == "lead" {
+			lt += w.remember(t, s, req)
+		}
+		w.notice(lb, key("handin", t.ID, s, req), lt)
 	}
 	for _, o := range t.Layout.Seats() {
 		if r, _ := t.Layout.SeatRole(o); r == up {

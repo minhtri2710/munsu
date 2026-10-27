@@ -1697,6 +1697,67 @@ func TestLeadBoxParent(t *testing.T) {
 	}
 }
 
+// TestChildOutcome: the seat that leads a child task gets each round outcome with no integrate
+// step and no ## Remember, and only steps its role can run; the root task's lead gets a PASS in
+// its own form and integrates it. A reparented child's lead is the root pane: one notice.
+func TestChildOutcome(t *testing.T) {
+	for _, tc := range []struct {
+		name, v1, v2, kind string
+		reparent           bool
+		seat, root         []string
+	}{
+		{"a child's PASS", "PASS", "PASS", "decide", false,
+			[]string{"task kid round 1 on ", ": PASS.\ntally: PASS 2,", "Branch munsu/kid-soldier-1 at ", " passed. The root task's lead integrates it, and munsu sent it this result; report to the lead with munsu send lead TEXT."},
+			[]string{": PASS. Its lead boss/captain-1 got this result too.\ntally: PASS 2,", "Integrate it with your own git, gh or gh-axi: push munsu/kid-soldier-1", "writer lesson"}},
+		{"a reparented child's PASS", "PASS", "PASS", "decide", true, nil, nil},
+		{"a child's STALLED", "BLOCKED", "PASS", "stalled", false,
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil},
+		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
+			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			if tc.reparent {
+				kid := f.load("kid")
+				kid.Parent, kid.Lead = "", "lead:%1"
+				store.WriteYAML(f.path("kid", "task.yaml"), kid)
+			}
+			f.handInWith("kid", "soldier-1", "summary\n## Remember\nwriter lesson")
+			f.w.files()
+			f.vote("kid", "reviewer-1.r1", tc.v1)
+			f.vote("kid", "reviewer-2.r1", tc.v2)
+			f.w.files()
+			k := key(tc.kind, "kid", 1)
+			seat, root, own := f.read("boss", "seats", "captain-1", "inbox", k), f.read("boss", "seats", "lead", "inbox", k), f.read("kid", "seats", "lead", "inbox", k)
+			if tc.reparent {
+				if seat != "" || root != "" || !strings.Contains(own, "Integrate it with your own git") || !strings.Contains(own, "writer lesson") {
+					t.Fatalf("reparented: captain %q, boss lead %q, kid lead %q", seat, root, own)
+				}
+				return
+			}
+			for _, w := range tc.seat {
+				if !strings.Contains(seat, w) {
+					t.Fatalf("captain's %s lacks %q: %q", k, w, seat)
+				}
+			}
+			for _, no := range []string{"push", "munsu never pushes", "## Remember", "writer lesson"} {
+				if strings.Contains(seat, no) {
+					t.Fatalf("captain's %s has %q: %q", k, no, seat)
+				}
+			}
+			for _, w := range tc.root {
+				if !strings.Contains(root, w) {
+					t.Fatalf("boss lead's %s lacks %q: %q", k, w, root)
+				}
+			}
+			if (tc.root == nil) != (root == "") || own != "" {
+				t.Fatalf("boss lead %q, kid lead %q", root, own)
+			}
+		})
+	}
+}
+
 // TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
 // ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
 // escalates its mail at once (§6).
@@ -1879,6 +1940,24 @@ func TestRemember(t *testing.T) {
 		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux"), "did it"}, []string{"\x1b", "merge\n[end"})
 		if c := strings.Count(f.read("t1", "seats", "lead", "inbox", n[0]), "need tmux"); c != 1 {
 			t.Fatalf("the lesson appears %d times", c)
+		}
+	})
+	t.Run("a child worker's hand-in to the seat that leads its task", func(t *testing.T) {
+		f := newFixture(t)
+		f.child()
+		os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
+		f.start("pk", "pair")
+		pk := f.load("pk")
+		pk.Parent, pk.Lead = "boss/captain-1", ""
+		store.WriteYAML(f.path("pk", "task.yaml"), pk)
+		f.handInWith("pk", "helper-1", "did it\n## Remember\nhelper lesson")
+		f.w.files()
+		n := f.inbox("boss", "captain-1")
+		if len(n) != 1 || !strings.HasPrefix(n[0], "handin_pk_helper-1_") {
+			t.Fatalf("captain %v", n)
+		}
+		if s := f.read("boss", "seats", "captain-1", "inbox", n[0]); !strings.Contains(s, "did it") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
+			t.Fatalf("the captain's notice: %q", s)
 		}
 	})
 	t.Run("a worker's hand-in to a seat", func(t *testing.T) {

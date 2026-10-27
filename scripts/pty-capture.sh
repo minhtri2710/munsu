@@ -46,41 +46,29 @@ near_real_home() {
 	return 1
 }
 
-# The ownership proof for a stray process is this run's unique root in its environment.
-# macOS hides the environment of Apple binaries (SIP), so there it finds the others, such as
-# munsu and tmux; /proc shows every process on Linux.
-if [ -r /proc/self/environ ]; then
-	env_pids() {
-		grep -lFxz -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux" /proc/[0-9]*/environ 2>/dev/null |
-			sed 's|^/proc/\([0-9]*\)/environ$|\1|'
-	}
-	env_match() {
-		tr '\0' '\n' < "/proc/$1/environ" 2>/dev/null |
-			grep -Fxq -e "HOME=$ROOT/home" -e "TMUX_TMPDIR=$ROOT/tmux"
-	}
-else
-	env_pids() {
-		ps -E -ww -A -o pid=,command= | while read -r pid rest; do
-			case " $rest " in
-			*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) echo "$pid" ;;
-			esac
+# The ownership proof for a stray process is this run's unique root in its arguments, as the
+# tmux servers' -S and libexec paths put it, or its cwd or an open file under the root, as every
+# pane, seat and watcher has. It reads no process environment, which may hold another agent's secrets.
+root_pids() {
+	{
+		ps -A -ww -o pid=,args= | while read -r pid rest; do
+			case $rest in *"$ROOT/"*) echo "$pid" ;; esac
 		done
-	}
-	env_match() {
-		case " $(ps -E -ww -p "$1" -o command= 2>/dev/null) " in
-		*" HOME=$ROOT/home "* | *" TMUX_TMPDIR=$ROOT/tmux "*) return 0 ;;
-		esac
-		return 1
-	}
-fi
+		lsof -t +D "$ROOT" 2>/dev/null
+	} | sort -u
+}
+root_match() {
+	case $(ps -ww -p "$1" -o args= 2>/dev/null) in *"$ROOT/"*) return 0 ;; esac
+	[ -n "$(lsof -t -a -p "$1" +D "$ROOT" 2>/dev/null)" ]
+}
 
 reap() {
 	i=0
 	while [ "$i" -lt 5 ]; do
-		pids=$(env_pids | grep -vx "$$")
+		pids=$(root_pids | grep -vx "$$")
 		[ -n "$pids" ] || return 0
 		for p in $pids; do
-			env_match "$p" && kill -KILL "$p" 2>/dev/null
+			root_match "$p" && kill -KILL "$p" 2>/dev/null
 		done
 		sleep 0.2
 		i=$((i + 1))
@@ -203,6 +191,7 @@ named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
 FIXL=$(cd "$FIXTURE" && pwd -L) || refuse "fixture home is not readable: $FIXTURE"
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
 
+command -v lsof >/dev/null || die "lsof not found"
 TMUX_BIN=$(command -v tmux) || die "tmux not found"
 case $TMUX_BIN in /*) ;; *) die "tmux is not an absolute path: $TMUX_BIN" ;; esac
 

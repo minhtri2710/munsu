@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -212,7 +214,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		p.lead = chain[len(chain)-1].Lead
 	}
 	if !o.Discard {
-		if err := t.merged(e, p.ss); err != nil {
+		if err := t.merged(e, p.ss, o.Seat); err != nil {
 			return nil, err
 		}
 	}
@@ -329,11 +331,13 @@ func (t *Task) leave(e Env, discard bool) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
-// merged refuses while a writer's work is not in the base branch.
-func (t *Task) merged(e Env, ss map[string]*Seat) error {
+// merged refuses while a writer's work is not in the base branch. A --seat stop of seat keeps
+// the hand-in seat's branch, so a tip with no commit off that branch and the base holds no
+// work of its own.
+func (t *Task) merged(e Env, ss map[string]*Seat, seat string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var open, forks []string
+	var open []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		if s.Branch == "" || s.Provider == "direct" {
@@ -355,34 +359,34 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		} else if len(tips) == 0 {
 			continue // the tree and the branch are both gone: no work is left
 		}
-		var tip string
+		read := err == nil
 		for _, c := range tips {
 			if err == nil {
-				tip = c
 				_, err = g.Run(ctx, "merge-base", "--is-ancestor", c, "refs/heads/"+t.BaseBranch)
 			}
 		}
-		if err != nil {
-			open = append(open, s.Branch)
-			if hs := t.HandinSeat(); hs != "" && hs != name && tip != "" {
-				if hb, herr := t.Tip(e, hs); herr == nil {
-					own, oerr := g.Run(ctx, "rev-list", "--count", tip, "^"+hb, "^refs/heads/"+t.BaseBranch)
-					if oerr == nil && own == "0" {
-						forks = append(forks, fmt.Sprintf("%s has no commit of its own: it forks from the hand-in seat's branch %s, which is not merged", s.Branch, t.Branch(hs)))
-					}
+		if err == nil {
+			continue
+		}
+		if hs := t.HandinSeat(); seat != "" && hs != "" && read {
+			if hb, herr := t.Tip(e, hs); herr == nil {
+				own, oerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
+				if oerr == nil && own == "0" {
+					continue
 				}
 			}
 		}
+		open = append(open, s.Branch)
 	}
 	if len(open) == 0 {
 		return nil
 	}
-	notes := ""
-	if len(forks) > 0 {
-		notes = "; " + strings.Join(forks, "; ")
+	discard := "munsu stop " + t.ID
+	if seat != "" {
+		discard += " --seat " + seat
 	}
-	return &refusal{fmt.Sprintf("%s not merged into %s%s", strings.Join(open, ", "), t.BaseBranch, notes),
-		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop " + t.ID + " --discard"}
+	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch),
+		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with " + discard + " --discard"}
 }
 
 // teardown is §3 Stop steps 1-5 and returns the branches it deleted, also when a later step
@@ -562,9 +566,12 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 	return p, nil
 }
 
-// release proves the seat's paths, then hands the proven tree back to its provider. A tree
-// that is gone has nothing to release.
+// release proves the seat's paths, then hands the proven tree back to its provider. A seat
+// that never got a tree, or whose tree is gone, has nothing to release.
 func (t *Task) release(e Env, name string, s *Seat) error {
+	if s.Tree.Path == "" {
+		return nil
+	}
 	_, p, err := t.provider(e, s.Provider, name)
 	var tree worktree.Tree
 	if err == nil {
@@ -683,10 +690,18 @@ func retryApply(e Env, id string, o StopOpts) error {
 }
 
 // unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
-// failed before writing it, and start resumes it.
+// failed before writing it, and start resumes it; a reader of a round not open yet is recorded
+// when its round opens.
 func (t *Task) unspawned(name string) error {
 	if _, dyn := t.Dynamic[name]; dyn {
 		return &refusal{t.ID + "/" + name + " never finished spawning", "resume it with munsu start " + t.ID}
+	}
+	if m := layout.SeatRE.FindStringSubmatch(name); m != nil && m[2] != "" {
+		n, _ := strconv.Atoi(m[2][2:])
+		if rs, _ := t.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
+			return &refusal{fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n),
+				fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
+		}
 	}
 	return &refusal{t.ID + "/" + name + " is not a spawned seat", "list the seats with munsu ls " + t.ID}
 }
