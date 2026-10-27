@@ -639,10 +639,12 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	return r
 }
 
-// exec runs the plugin once, in its own process group, which a Ctrl-C does not reach: a SIGINT
-// or SIGTERM to munsu kills the group as a timeout does, then a hook's munsu dies of it as it
-// would have. An interrupt, a timeout or a non-zero exit is an error; a contract violation is
-// returned as a quarantine cause.
+// exec runs the plugin once, in its own process group, which a Ctrl-C does not reach. A SIGINT
+// or SIGTERM to munsu while it runs, or End, kills the group as a timeout does; then a hook's
+// run never returns, so nothing after the hook runs: munsu dies of the signal as it would have,
+// or ends by itself. The one exception is a SIGINT that munsu inherited ignored, which fails the
+// call. An interrupt, a timeout or a non-zero exit is an error; a contract violation is returned
+// as a quarantine cause.
 func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
@@ -655,19 +657,25 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	if err != nil {
 		return Output{}, "", err
 	}
+	live.RLock()
 	run, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	run, interrupt := context.WithCancelCause(run)
-	defer interrupt(nil)
-	sigs := make(chan os.Signal, 1)
+	run, interrupt := context.WithCancel(run)
+	defer interrupt()
+	sigs, ran, joined := make(chan os.Signal, 1), make(chan struct{}), make(chan struct{})
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	defer signal.Stop(sigs)
+	var got os.Signal
+	ended := false
 	go func() {
+		defer close(joined)
 		select {
-		case s := <-sigs:
-			interrupt(signalled{s.(syscall.Signal)})
-		case <-run.Done():
+		case got = <-sigs:
+		case <-ending:
+			ended = true
+		case <-ran:
+			return
 		}
+		interrupt()
 	}()
 	cmd := exec.CommandContext(run, m.exec, append(slices.Clone(m.argv), args...)...)
 	cmd.Dir, cmd.Env, cmd.Stdin = m.dir, p.env(), bytes.NewReader(data)
@@ -676,10 +684,22 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	signal.Stop(sigs)
-	if s, ok := context.Cause(run).(signalled); ok && !command {
-		syscall.Kill(os.Getpid(), s.Signal)
+	close(ran)
+	<-joined
+	live.RUnlock()
+	if got == nil {
+		select {
+		case got = <-sigs:
+		default:
+		}
 	}
-	if errors.Is(run.Err(), context.Canceled) {
+	if !command && (got != nil || ended) && (got != os.Interrupt || !sigintIgnored) {
+		if got != nil {
+			syscall.Kill(os.Getpid(), got.(syscall.Signal))
+		}
+		select {}
+	}
+	if got != nil || ended || errors.Is(run.Err(), context.Canceled) {
 		return Output{}, "", fmt.Errorf("plugin %s %s was interrupted: %w", name, c.Hook, context.Canceled)
 	}
 	if run.Err() != nil {
@@ -695,9 +715,24 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	return o, cause, nil
 }
 
-type signalled struct{ syscall.Signal }
+// live is read-held by each plugin run and write-held for good by End; ending is closed by End.
+// sigintIgnored is read before any Notify, which clears what signal.Ignored reports.
+var (
+	live          sync.RWMutex
+	ending        = make(chan struct{})
+	endOnce       sync.Once
+	sigintIgnored = signal.Ignored(os.Interrupt)
+)
 
-func (s signalled) Error() string { return s.String() }
+// End is for a munsu that is about to exit by itself, as the dashboard does on quit: it kills
+// the group of each plugin run in flight and returns once each is reaped. No plugin run starts
+// after it.
+func End() {
+	endOnce.Do(func() {
+		close(ending)
+		live.Lock()
+	})
+}
 
 func timeout(m *Manifest, name string, command bool) time.Duration {
 	d, limit := m.Timeouts[name], time.Minute
