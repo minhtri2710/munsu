@@ -1704,8 +1704,9 @@ func TestLeadBoxParent(t *testing.T) {
 // TestChildOutcome: the seat that leads a child task gets each round outcome with no integrate
 // step and no ## Remember, and only steps its role can run; the root task's lead gets a PASS in
 // its own form and integrates it, from the child's primary. A reparented child's lead is the root
-// pane: one notice. captain replaces the captain role's can_manage; child "poll" is a council c2
-// under boss/captain-1, and "q" a duo c2 there in a second project whose primary is Q.
+// pane: one notice. captain replaces the captain role's can_manage, and noStart drops its
+// can_start; child "poll" is a council c2 under boss/captain-1, and "q" a duo c2 there in a
+// second project whose primary is Q.
 func TestChildOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, v1, v2, kind string
@@ -1713,24 +1714,27 @@ func TestChildOutcome(t *testing.T) {
 		seat, root         []string
 		captain            []string
 		child              string
+		noStart            bool // captain loses can_start
 	}{
 		{"a child's PASS", "PASS", "PASS", "decide", false,
 			[]string{"task kid round 1 on ", ": PASS.\ntally: PASS 2,", "Branch munsu/kid-soldier-1 at ", " passed. The root task's lead integrates it, and munsu sent it this result; report to the lead with munsu send lead TEXT."},
-			[]string{": PASS. Its lead boss/captain-1 got this result too.\ntally: PASS 2,", "Integrate it with your own git, gh or gh-axi: push munsu/kid-soldier-1 from the primary P, open a PR into main", "writer lesson"}, nil, ""},
+			[]string{": PASS. Its lead boss/captain-1 got this result too.\ntally: PASS 2,", "Integrate it with your own git, gh or gh-axi: push munsu/kid-soldier-1 from the primary P, open a PR into main", "writer lesson"}, nil, "", false},
 		{"a child's PASS in a second project", "PASS", "PASS", "decide", false,
 			[]string{"task c2 round 1 on ", "Branch munsu/c2-soldier-1 at "},
-			[]string{": PASS. Its lead boss/captain-1 got this result too.", "Integrate it with your own git, gh or gh-axi: push munsu/c2-soldier-1 from the primary Q, open a PR into main"}, nil, "q"},
-		{"a reparented child's PASS", "PASS", "PASS", "decide", true, nil, nil, nil, ""},
+			[]string{": PASS. Its lead boss/captain-1 got this result too.", "Integrate it with your own git, gh or gh-axi: push munsu/c2-soldier-1 from the primary Q, open a PR into main"}, nil, "q", false},
+		{"a reparented child's PASS", "PASS", "PASS", "decide", true, nil, nil, nil, "", false},
 		{"a child's STALLED", "BLOCKED", "PASS", "stalled", false,
-			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, nil, ""},
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, nil, "", false},
 		{"a child's STALLED, its seat without can_manage review", "BLOCKED", "PASS", "stalled", false,
-			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, ""},
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, "", false},
 		{"a council child's STALLED", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, end this council with munsu stop c2 and start it again with munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll"},
+			[]string{": STALLED.", "\nTo run it again, end this council with munsu stop c2 and start it again with munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll", false},
 		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart"}, "poll"},
+			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
+		{"a council child's STALLED, its seat with can_manage stop but no can_start", "", "", "council", false,
+			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart", "stop"}, "poll", true},
 		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
-			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil, nil, ""},
+			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil, nil, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -1738,7 +1742,7 @@ func TestChildOutcome(t *testing.T) {
 			if tc.captain != nil {
 				boss := f.load("boss")
 				r := boss.Layout.Roles["captain"]
-				r.CanManage = tc.captain
+				r.CanManage, r.CanStart = tc.captain, !tc.noStart
 				boss.Layout.Roles["captain"] = r
 				store.WriteYAML(f.path("boss", "layout.yaml"), boss.Layout)
 			}

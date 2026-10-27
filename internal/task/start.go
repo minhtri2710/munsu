@@ -260,6 +260,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
+	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
+	if err != nil {
+		return nil, err
+	}
+	defer sl.Close()
 	var errs []error
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
@@ -354,11 +359,17 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 			return nil, err
 		}
 	}
+	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
+	if err != nil {
+		return nil, err
+	}
 	var errs []error
 	for _, s := range t.seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, true)))
 	}
-	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
+	err = errors.Join(append(errs, t.convene(e))...)
+	sl.Close()
+	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
 		errs = nil
