@@ -316,8 +316,11 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	if err := os.Remove(t.seatDir(name, "ident")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+	// The saved screen belongs to the run that wrote it.
+	for _, f := range []string{"ident", "last.txt"} {
+		if err := os.Remove(t.seatDir(name, f)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
@@ -586,9 +589,10 @@ func Unspawned(err error) []error {
 // awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
 // whose process has already exited is the watcher's to report as an exit (§7). One whose pane
 // died with no ident never ran its harness: exec-seat refused, and the pane's last screen, its
-// wrapped lines joined where the host can, holds why. The pane, asked at most every
-// panePoll, is read before the ident, so a seat that wrote one and then exited is not taken
-// for one that never ran; an ident found is checked against a fresh ask.
+// wrapped lines joined where the host can, holds why, and is saved as the seat's last.txt, the
+// screen ls reads. The pane, asked at most every panePoll, is read before the ident, so a seat
+// that wrote one and then exited is not taken for one that never ran; an ident found is
+// checked against a fresh ask.
 func (t *Task) awaitIdent(host pane.Host, name string) error {
 	var died bool
 	var asked time.Time
@@ -618,6 +622,7 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
+			store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 			ev := Evidence(screen)
 			if ev == "" {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
