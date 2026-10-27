@@ -87,7 +87,7 @@ func unfencedLine(project string, pc store.Project) string {
 func (a *app) initCmd() *cobra.Command {
 	var project, host, wt, ly, fence string
 	var fenceRoles map[string]string
-	var plugins []string
+	var plugins, drop []string
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
@@ -207,25 +207,37 @@ func (a *app) initCmd() *cobra.Command {
 				}
 				changed = true
 			}
+			var notes []string
 			if err := write(func(c *store.Config) error {
-				if fence == "" && len(fenceRoles) == 0 {
+				// Without a project only a drop gets here; checkFence refused the rest.
+				if name == "" || fence == "" && len(fenceRoles) == 0 && len(drop) == 0 {
 					return nil
 				}
 				if err := c.HasProject(name); err != nil {
 					return err
 				}
 				pc := c.Projects[name]
+				for _, r := range drop {
+					if _, ok := pc.FenceRoles[r]; !ok {
+						notes = append(notes, fmt.Sprintf("nothing dropped for role %s: project %s has no fence_roles entry for it", r, name))
+					}
+				}
 				pc.Fence = cmp.Or(fence, pc.Fence)
 				if len(fenceRoles) > 0 && pc.FenceRoles == nil {
 					pc.FenceRoles = map[string]string{}
 				}
 				maps.Copy(pc.FenceRoles, fenceRoles)
+				for _, r := range drop {
+					delete(pc.FenceRoles, r)
+				}
 				c.Projects[name] = pc
 				return nil
 			}); err != nil {
 				return err
 			}
-			var notes []string
+			if name == "" && len(drop) > 0 {
+				notes = append(notes, "nothing dropped: --drop-fence-role needs a project and this directory is not a git repository; run munsu init --project NAME --drop-fence-role ROLE")
+			}
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
 				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --editor", name, pc.Path, top))
@@ -243,7 +255,7 @@ func (a *app) initCmd() *cobra.Command {
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"fence": pc.Fence, "fence_roles": pc.FenceRoles,
-				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
+				"plugins": names(a.e.Config.Plugins.Enabled), "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")
 				if changed {
 					head = ui.Good("wrote")
@@ -265,6 +277,7 @@ func (a *app) initCmd() *cobra.Command {
 	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
 	c.Flags().StringVar(&fence, "fence", "", "the project's fence level: off, or a level of its isolation plugin; off runs its writers unfenced with full credentials")
 	c.Flags().StringToStringVar(&fenceRoles, "fence-role", nil, "ROLE=LEVEL entry of the project's fence_roles, with the levels of --fence; ROLE=off lets that role run unfenced; repeatable")
+	c.Flags().StringSliceVar(&drop, "drop-fence-role", nil, "ROLE whose fence_roles entry to remove; the role then takes the strictest of the project's fence and its layout's, so a writer role can run unfenced under --fence off; wins over --fence-role; repeatable")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
 }
@@ -400,13 +413,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	}
 	for _, s := range listed {
 		if s.State == "quarantined" && (only == "" || s.Name == only) {
-			fix := "fix it, then run munsu plugin enable " + s.Name
-			for i := range cs {
-				if cs[i].group == "Plugins" && cs[i].label == s.Name {
-					cs[i].Fix = fix
-				}
-			}
-			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: fix, group: "Plugins", label: s.Name, meta: "quarantined"})
+			// The doctor hook of a quarantined plugin only repeats its quarantine.
+			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
+			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: "quarantined"})
 		}
 	}
 	if len(unfenced) > 0 {
