@@ -440,7 +440,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 // Evidence frames the bottom 12 lines of a seat's screen as stripped data, with key-like
 // strings redacted, after a newline; a screen with no text gives "".
 func Evidence(screen []string) string {
-	body := redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n")))
+	body := Defang(redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n"))))
 	if strings.TrimSpace(body) == "" {
 		return ""
 	}
@@ -454,7 +454,7 @@ var (
 	bearerRE = regexp.MustCompile(`(?i)\b(bearer[ \t]+)([^\s"',;}]+)`)
 	prefixRE = regexp.MustCompile(`\b(?:sk-|ghp_|gho_|ghs_|github_pat_|glpat-|hf_|xox[abprs]-|xapp-|AKIA|AIza)[A-Za-z0-9_-]{8,}|\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*`)
 	opaqueRE = regexp.MustCompile(`[A-Za-z0-9+=]{40,}`)
-	shaRE    = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+	ShaRE    = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
 )
 
 // redact replaces with [redacted] a value after a key label that is quoted or looks like a
@@ -478,7 +478,7 @@ func redact(s string) string {
 		return m
 	})
 	return opaqueRE.ReplaceAllStringFunc(s, func(m string) string {
-		if shaRE.MatchString(m) || !credential(m, 40, 0) {
+		if ShaRE.MatchString(m) || !credential(m, 40, 0) {
 			return m
 		}
 		return "[redacted]"

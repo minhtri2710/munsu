@@ -28,6 +28,16 @@ func (f *fixture) commit(dir, file string) string {
 	return git(f.t, dir, "rev-parse", "HEAD")
 }
 
+// work commits in the hand-in seat's tree, so Review has a head past the base.
+func (f *fixture) work(tk *Task) string {
+	f.t.Helper()
+	s, err := tk.seat(tk.HandinSeat())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return f.commit(s.Tree.Path, "work.txt")
+}
+
 // heads are the munsu branches in the primary at their tips, as Stop reports a deletion.
 func (f *fixture) heads() []Deleted {
 	var ds []Deleted
@@ -380,7 +390,7 @@ func TestSpawnContainment(t *testing.T) {
 				return fmt.Errorf("failed acquire left trees %v, seat.yaml %v, panes %v, worktrees %q", trees, serr, f.host.spawned, wt)
 			}
 			return err
-		}, "plugin tree worktree acquire: plugin tree worktree: exit status 1"},
+		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(f.e, "t1", "soldier-1", false, "")
@@ -765,6 +775,7 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			f.work(tk)
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}

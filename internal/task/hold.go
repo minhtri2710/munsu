@@ -35,7 +35,7 @@ func Release(e Env, addr string) (int, error) {
 		return 0, err
 	}
 	defer lk.Unlock()
-	ents, err := os.ReadDir(t.seatDir(seat, "held"))
+	ents, err := SendOrder(t.seatDir(seat, "held"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return 0, nil
 	}

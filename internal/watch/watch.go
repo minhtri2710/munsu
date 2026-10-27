@@ -116,7 +116,7 @@ func Run(e task.Env, once bool) (End, error) {
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
-	log.SetFlags(log.LstdFlags | log.LUTC)
+	Stamp(log.Default())
 	w := newWatcher(e)
 	w.e.Warn = func(s string) { w.log("warning: " + s) }
 	ours := true
@@ -336,13 +336,19 @@ func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
+// Stamp sets l to write watch.log lines, stamped in UTC like the notices, and returns it.
+func Stamp(l *log.Logger) *log.Logger {
+	l.SetFlags(log.LstdFlags | log.LUTC)
+	return l
+}
+
 // logTo appends a line to watch.log in the watcher's own log format.
 func logTo(h store.Home, line string) error {
 	out, err := openLog(h)
 	if err != nil {
 		return err
 	}
-	log.New(out, "", log.LstdFlags|log.LUTC).Print(line)
+	Stamp(log.New(out, "", 0)).Print(line)
 	return out.Close()
 }
 

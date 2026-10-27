@@ -164,6 +164,11 @@ func TestDiagnose(t *testing.T) {
 			store.WriteYAML(p, map[string]string{"request": "kind: spawn\n", "result": result})
 		}
 	}
+	reviewed := func(f *fixture) {
+		tk, _ := Load(f.e, "t1")
+		f.work(tk)
+		Review(f.e, "t1", false)
+	}
 	round := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
 			p := f.e.Home.Path("tasks", "t1", "round")
@@ -253,24 +258,24 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
 		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
 		{"every seat dead at once, unreported", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
 		{"two seats, one still alive", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
 		}, nil, unreported},
 		{"every seat dead, one already reported", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
 		{"two seats dead, one alive", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1"}},

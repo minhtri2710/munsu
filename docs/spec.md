@@ -274,6 +274,10 @@ verdicts are ignored, and ended rounds never respawn.
   first by this table, every reader with no verdict counted absent. Its outcome line and
   `n+1 sha open` are one write under the task flock; each such reader that was spawned gets
   `ABSENT superseded by round n+1`, and the lead gets no `decide` or `stalled` for it (W-97).
+- `munsu review`, from any caller, refuses while the hand-in seat's head is still the task's base
+  sha: no round opens, no reader spawns and no open round ends, and the refusal names the commit
+  that makes review possible. A head with any commit past the base may be reviewed, before `done`
+  too. A council's round on the base sha opens by its own path (§4 council) (R-90).
 - The lead gets `decide` or `stalled`; a FAIL also goes to the hand-in seat with every reason.
 
 **Integrate.** A PASS tells the lead which branch and sha passed, to integrate with its own
@@ -573,8 +577,9 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
 - `munsu inbox` prints the caller's messages and acks each one. A message is delivered only
-  once its ack exists. Each body is framed as seat-authored data, stripped of control bytes,
-  and capped at 2 KiB plus the file path.
+  once its ack exists. Each body a seat or the lead wrote is framed as seat-authored data; a
+  munsu notice carries munsu's own frame. Every body is stripped of control bytes and capped at
+  2 KiB plus the file path.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing
@@ -587,7 +592,7 @@ body.
   task starts nothing and keeps its error, an error from the start ends the wait with exit 1 before
   any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1 if the
   task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75). `--timeout`
-  without `--wait` is refused before anything is read (R-40).
+  without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
 - Unacked messages are rung again at 90s, three times.
@@ -1342,6 +1347,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
+| R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1454,4 +1460,5 @@ they approve.
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
 | W-107 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`init --layout L` từ chối layout không có thật. `check`, `doctor` và `config edit` báo lỗi khi cấu hình trỏ tới layout không tồn tại." | §10 `init`, §10 `doctor`, §10 `check`, §10 `config` |
+| W-108 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu review T` từ chối khi seat nộp bài chưa có commit nào so với base. Đã có commit thì review được, kể cả trước `done`." | §3 Review round |
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |

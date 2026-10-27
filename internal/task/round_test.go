@@ -69,13 +69,15 @@ func TestReviewSupersedes(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "tri.yaml"), []byte(tri), 0o600)
-			if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"}); err != nil {
+			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
+			if err != nil {
 				t.Fatal(err)
 			}
+			f.work(tk)
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}
-			tk, _ := Load(f.e, "t1")
+			tk, _ = Load(f.e, "t1")
 			if tc.unspawned != "" {
 				if err := os.RemoveAll(tk.seatDir(tc.unspawned)); err != nil {
 					t.Fatal(err)

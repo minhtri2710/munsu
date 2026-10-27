@@ -876,7 +876,7 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 		}
 		r := p.invoke(ctx, name, m, cause, pin, call, false)
 		if !r.OK {
-			return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %s", name, r.Refuse)
+			return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %q", name, r.Refuse)
 		}
 		for _, k := range slices.Sorted(maps.Keys(r.Env)) {
 			if _, core := ic.Env[k]; core {
@@ -900,7 +900,7 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 	m, cause, pin := p.check(iso)
 	r := p.invoke(ctx, iso, m, cause, pin, call, false)
 	if !r.OK {
-		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %s", iso, r.Refuse)
+		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %q", iso, r.Refuse)
 	}
 	if r.Level != ic.Level {
 		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap level %q differs from the resolved level %q", iso, r.Level, ic.Level)
@@ -915,7 +915,7 @@ func (p *Host) Probe(ctx context.Context, project, event string, plugins []strin
 	rs := p.Run(ctx, plugins, Call{Hook: "seat_probe", Event: event, Project: project, Context: ic})
 	for _, r := range rs {
 		if !r.OK {
-			return rs, fmt.Errorf("plugin %s seat_probe failed: %s", r.Plugin, r.Refuse)
+			return rs, fmt.Errorf("plugin %s seat_probe failed: %q", r.Plugin, r.Refuse)
 		}
 	}
 	return rs, nil
@@ -1000,7 +1000,7 @@ func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktr
 	arg["op"] = op
 	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
 	if !r.OK {
-		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %s", v.name, op, r.Refuse)
+		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %q", v.name, op, r.Refuse)
 	}
 	return r.Tree, nil
 }
