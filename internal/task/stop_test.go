@@ -28,6 +28,16 @@ func (f *fixture) commit(dir, file string) string {
 	return git(f.t, dir, "rev-parse", "HEAD")
 }
 
+// work commits in the hand-in seat's tree, so Review has a head past the base.
+func (f *fixture) work(tk *Task) string {
+	f.t.Helper()
+	s, err := tk.seat(tk.HandinSeat())
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return f.commit(s.Tree.Path, "work.txt")
+}
+
 // stopped returns the task's .done dirs.
 func (f *fixture) stopped(id string) []string {
 	dirs, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", id+".*"))
@@ -726,6 +736,7 @@ func TestRestartRefusals(t *testing.T) {
 			}
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			f.work(tk)
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)
 			}

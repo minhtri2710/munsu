@@ -272,6 +272,10 @@ verdicts are ignored, and ended rounds never respawn.
   first by this table, every reader with no verdict counted absent. Its outcome line and
   `n+1 sha open` are one write under the task flock; each such reader that was spawned gets
   `ABSENT superseded by round n+1`, and the lead gets no `decide` or `stalled` for it (W-97).
+- `munsu review`, from any caller, refuses while the hand-in seat's head is still the task's base
+  sha: no round opens, no reader spawns and no open round ends, and the refusal names the commit
+  that makes review possible. A head with any commit past the base may be reviewed, before `done`
+  too. A council's round on the base sha opens by its own path (§4 council) (R-90).
 - The lead gets `decide` or `stalled`; a FAIL also goes to the hand-in seat with every reason.
 
 **Integrate.** A PASS tells the lead which branch and sha passed, to integrate with its own
@@ -1331,6 +1335,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
+| R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1442,3 +1447,4 @@ they approve.
 | W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
+| W-108 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu review T` từ chối khi seat nộp bài chưa có commit nào so với base. Đã có commit thì review được, kể cả trước `done`." | §3 Review round |
