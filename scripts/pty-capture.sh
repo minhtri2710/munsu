@@ -272,8 +272,15 @@ for c in $(H=$ROOT/home/.munsu perl -e '
 	p=$(command -v "$c") || p=
 	case $p in
 	/*) ln -s "$p" "$ROOT/bin/$c" || die "cannot link $p" ;;
-	*) printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c" ;;
+	*)
+		printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c"
+		continue
+		;;
 	esac
+	# A script whose #! runs its interpreter through env needs that interpreter on the pane PATH.
+	i=$(head -c 256 "$p" | perl -ne 'print $1 if m{^#!\s*\S*/env(?:\s+-\S+)*\s+([^\s=]+)(?:\s|$)}; exit')
+	[ -z "$i" ] || PATH=$TPATH command -v "$i" >/dev/null ||
+		printf 'pty-capture: note: harness command %s runs %s, which is not on the pane PATH, so seats that run it cannot start\n' "$c" "$i"
 done
 # Decide from what the binary itself reads: a spelling the rewrite missed still names the
 # original here. munsu hands a relative path to git as is, which resolves it from the cwd.
@@ -281,16 +288,28 @@ if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
 	doc=$(cd "$ROOT/home" && env -i HOME="$ROOT/home" PATH="$TPATH" TERM=dumb TMUX_TMPDIR="$ROOT/tmux" \
 		"$BIN" config show --json 2>"$ROOT/config.err" </dev/null) ||
 		refuse "the binary cannot read the copy's config: $(sed -n 1p "$ROOT/config.err")"
-	away=$(printf '%s' "$doc" | HOMES="$ROOT/home $(cd "$ROOT/home" && pwd -P)" perl -MJSON::PP -e '
+	# A primary that is a linked worktree reaches its repo through the git common dir, so that
+	# must lie in the copy too.
+	away=$(printf '%s' "$doc" | H=$ROOT/home HOMES="$ROOT/home $(cd "$ROOT/home" && pwd -P)" TPATH=$TPATH perl -MJSON::PP -e '
 		my $d = decode_json(do { local $/; <STDIN> });
 		my @homes = split / /, $ENV{HOMES};
+		sub inside { my $p = shift; $p =~ m{^/} && $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } @homes }
+		open(STDERR, ">", "/dev/null");
 		for my $n (sort keys %{$d->{projects} || {}}) {
 			my $p = $d->{projects}{$n}{path};
-			next if $p =~ m{^/} && $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } @homes;
-			print "$n at $p\n";
+			if (!inside($p)) {
+				print "fixture config puts project $n at $p, not an absolute path inside the copy\n";
+				exit;
+			}
+			open(my $g, "-|", "env", "-i", "HOME=$ENV{H}", "PATH=$ENV{TPATH}", "git", "-c", "core.fsmonitor=false", "-C", $p,
+				"rev-parse", "--path-format=absolute", "--git-common-dir") or next;
+			chomp(my $c = <$g> // "");
+			close $g or next;
+			next if inside($c);
+			print "fixture config puts project $n at $p, whose git common dir $c lies outside the copy\n";
 			exit;
 		}') || refuse "cannot read the binary's config output"
-	[ -z "$away" ] || refuse "fixture config puts project $away, not an absolute path inside the copy"
+	[ -z "$away" ] || refuse "$away"
 fi
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock

@@ -662,7 +662,7 @@ func (a *app) watchCmd() *cobra.Command {
 					fi, ferr := f.Stat()
 					li, lerr := os.Lstat(a.e.Home.Path("watch.log"))
 					if ferr == nil && lerr == nil && os.SameFile(fi, li) {
-						log.New(f, "", log.LstdFlags).Print(note)
+						watch.Stamp(log.New(f, "", 0)).Print(note)
 						return nil
 					}
 				}

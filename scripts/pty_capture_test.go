@@ -62,7 +62,7 @@ type row struct {
 	name string
 	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
 	// script mode
-	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-relative, config-escaped, config-flow, config-inside
+	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-relative, config-escaped, config-flow, config-worktree, config-inside
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
 	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
@@ -101,6 +101,7 @@ var rows = []row{
 	{name: "fixture config names a relative path", mode: "script", fixture: "config-relative", refused: "not an absolute path inside the copy", late: true},
 	{name: "fixture config names an outside path in YAML escapes", mode: "script", fixture: "config-escaped", refused: "not an absolute path inside the copy", late: true},
 	{name: "fixture config names an outside path in a JSON-style flow", mode: "script", fixture: "config-flow", refused: "not an absolute path inside the copy", late: true},
+	{name: "fixture config names a linked worktree of an outside repo", mode: "script", fixture: "config-worktree", refused: "whose git common dir", late: true},
 	{name: "fixture config names paths inside the fixture home", mode: "script", fixture: "config-inside"},
 	{name: "fixture is unreadable", mode: "script", fixture: "unreadable", refused: "fixture home is not readable"},
 	{name: "fixture is readable", mode: "script", fixture: "temp"},
@@ -270,11 +271,22 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		}[kind]
 		write(t, filepath.Join(mkdir(t, filepath.Join(h, ".munsu")), "config.yaml"), body, 0o644)
 		return h
-	case "config-inside":
+	case "config-worktree", "config-inside":
 		h := tempHome(t)
 		m := mkdir(t, filepath.Join(h, ".munsu"))
-		write(t, filepath.Join(m, "config.yaml"), "defaults:\n    roles:\n        soldier:\n            harness:\n                - hx\nprojects:\n    app:\n        path: "+h+"/repo\n", 0o644)
-		write(t, filepath.Join(mkdir(t, filepath.Join(m, "harnesses")), "hx.yaml"), "name: hx\ncommand: [hx-cmd]\n", 0o644)
+		write(t, filepath.Join(m, "config.yaml"), "defaults:\n    roles:\n        soldier:\n            harness:\n                - hx\n        reviewer:\n            harness: [hy]\nprojects:\n    app:\n        path: "+h+"/repo\n", 0o644)
+		hs := mkdir(t, filepath.Join(m, "harnesses"))
+		write(t, filepath.Join(hs, "hx.yaml"), "name: hx\ncommand: [hx-cmd]\n", 0o644)
+		write(t, filepath.Join(hs, "hy.yaml"), "name: hy\ncommand: [hy-cmd]\n", 0o644)
+		repo := filepath.Join(h, "repo")
+		if kind == "config-worktree" {
+			orig := filepath.Join(t.TempDir(), "orig")
+			git(t, "init", "-q", orig)
+			git(t, "-C", orig, "commit", "-q", "--allow-empty", "-m", "init")
+			git(t, "-C", orig, "worktree", "add", "-q", repo)
+		} else {
+			git(t, "init", "-q", repo)
+		}
 		return h
 	case "unreadable":
 		return locked(t, mkdir(t, filepath.Join(t.TempDir(), "locked")))
@@ -300,6 +312,13 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		return h
 	}
 	return tempHome(t)
+}
+
+func git(t *testing.T, args ...string) {
+	t.Helper()
+	if out, err := exec.Command("git", append([]string{"-c", "user.name=t", "-c", "user.email=t@localhost"}, args...)...).CombinedOutput(); err != nil {
+		t.Fatalf("git %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
 }
 
 func run(cmd *exec.Cmd) (stdout, stderr string, code int) {
@@ -478,11 +497,14 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		detach = "1"
 	}
 	fixture := fixtureDir(t, r.fixture, real)
-	// config-inside's harness command shares its dir with a herdr, as ~/.local/bin can.
+	// config-inside's harness commands share their dir with a herdr, as ~/.local/bin can, and
+	// with hx-cmd's interpreter, which hy-cmd's sh is not.
 	path, hx := os.Getenv("PATH"), ""
 	if r.fixture == "config-inside" {
 		hx = mkdir(t, filepath.Join(t.TempDir(), "hx"))
-		write(t, filepath.Join(hx, "hx-cmd"), "#!/bin/sh\n", 0o755)
+		write(t, filepath.Join(hx, "hx-cmd"), "#!/usr/bin/env hx-interp\n", 0o755)
+		write(t, filepath.Join(hx, "hx-interp"), "#!/bin/sh\n", 0o755)
+		write(t, filepath.Join(hx, "hy-cmd"), "#!/usr/bin/env sh\n", 0o755)
 		write(t, filepath.Join(hx, "herdr"), "#!/bin/sh\n", 0o755)
 		path = hx + ":" + path
 	}
@@ -550,6 +572,9 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		b, err = os.ReadFile(marker + ".which")
 		if want := res.root + "/bin/munsu\n" + res.root + "/bin/hx-cmd\n"; err != nil || string(b) != want {
 			t.Fatalf("the pane resolves %q, %v; want %q", b, err, want)
+		}
+		if !strings.Contains(res.stdout, "harness command hx-cmd runs hx-interp, which is not on the pane PATH") || strings.Contains(res.stdout, "hy-cmd") {
+			t.Fatalf("want an interpreter note for hx-cmd and none for hy-cmd\nstdout:\n%s", res.stdout)
 		}
 	}
 	if r.refused != "" || r.hup {

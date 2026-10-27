@@ -213,7 +213,7 @@ func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
 
 // TestEndKeepsUnendedTmux: a root without its bin, so without the tmux end runs, stays with its
 // server while that server answers on the root's socket, and ends once the server is gone and
-// only its stale sockets remain.
+// only its stale sockets remain. Either way end kills the processes the root records.
 func TestEndKeepsUnendedTmux(t *testing.T) {
 	present(t, "tmux")
 	tmuxBin, _ := exec.LookPath("tmux")
@@ -238,16 +238,28 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 				}
 			}
 		}
-		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+		srv := exec.Command("sleep", "60")
+		if err := srv.Start(); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.RemoveAll(filepath.Join(root, "bin")); err != nil {
-			t.Fatal(err)
+		t.Cleanup(func() { srv.Process.Kill() })
+		exited := make(chan struct{})
+		go func() { srv.Wait(); close(exited) }()
+		for _, err := range []error{record(filepath.Join(root, "owner"), os.Getpid()), record(filepath.Join(root, "server"), srv.Process.Pid),
+			os.RemoveAll(filepath.Join(root, "bin"))} {
+			if err != nil {
+				t.Fatal(err)
+			}
 		}
 		err = end(root)
 		_, lerr := os.Lstat(root)
 		if kept := lerr == nil; kept == tc.stale || (err == nil) != tc.stale || !tc.stale && state(lead) != pane.Alive {
 			t.Errorf("%s: end: %v; root kept %v, lead server live %v", tc.name, err, kept, state(lead) == pane.Alive)
+		}
+		select {
+		case <-exited:
+		case <-time.After(5 * time.Second):
+			t.Errorf("%s: the recorded server still runs after end", tc.name)
 		}
 	}
 }

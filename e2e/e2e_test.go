@@ -217,19 +217,17 @@ func owned(root string) error {
 	return nil
 }
 
-// end ends a root only once owned proves it. It ends the root's tmux sessions first, then
-// kills each recorded process that still runs (the pane server, the watcher, the seats) and
-// waits until each is gone, reading the records again since a dying process can start a
-// watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
+// end ends a root only once owned proves it. It ends the root's tmux sessions first, then,
+// whether or not that worked, kills each recorded process that still runs (the pane server, the
+// watcher, the seats) and waits until each is gone, reading the records again since a dying
+// process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
 // record after the rest, so a removal that fails partway leaves a root a later end can still
 // end. Anything unproven is left alone and returned as an error.
 func end(root string) error {
 	if err := owned(root); err != nil {
 		return err
 	}
-	if err := endTmux(root); err != nil {
-		return err
-	}
+	tmuxErr := endTmux(root)
 	for round := 0; ; round++ {
 		var live []pane.Ident
 		for _, id := range recorded(root) {
@@ -241,7 +239,7 @@ func end(root string) error {
 			break
 		}
 		if round == 3 {
-			return fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID)
+			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
 		}
 		for _, id := range live {
 			syscall.Kill(id.PID, syscall.SIGKILL)
@@ -249,10 +247,13 @@ func end(root string) error {
 		for _, id := range live {
 			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
-					return fmt.Errorf("%s: pid %d did not exit", root, id.PID)
+					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d did not exit", root, id.PID))
 				}
 			}
 		}
+	}
+	if tmuxErr != nil {
+		return tmuxErr
 	}
 	ents, err := os.ReadDir(root)
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -90,8 +91,8 @@ func TestWatchInSeat(t *testing.T) {
 
 // TestWatchHeld: a lead's watch, with or without --once, beside a watcher that holds
 // watch.lock runs no pass, says so, names the holder's pid when watch.pid has one, and leaves
-// watch.pid as it was. A detached duplicate, whose output is watch.log, says so in a stamped
-// log line.
+// watch.pid as it was. A detached duplicate, whose output is watch.log, says so in a log line
+// stamped in UTC, whatever the local zone.
 func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct {
 		name, pid string
@@ -116,7 +117,9 @@ func TestWatchHeld(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				t.Cleanup(func() { f.Close() })
+				local := time.Local
+				time.Local = time.FixedZone("UTC+5", 5*3600)
+				t.Cleanup(func() { f.Close(); time.Local = local })
 				r.a.out = f
 			}
 			if code := r.run(tc.args...); code != 0 {
@@ -127,9 +130,14 @@ func TestWatchHeld(t *testing.T) {
 				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
 			}
 			if tc.toLog {
-				stamped := regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ` + regexp.QuoteMeta(want["note"].(string)) + "\n$")
-				if b, _ := os.ReadFile(logPath); !stamped.Match(b) {
-					t.Errorf("watch.log %q, want one stamped line %q", b, want["note"])
+				stamped := regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) ` + regexp.QuoteMeta(want["note"].(string)) + "\n$")
+				b, _ := os.ReadFile(logPath)
+				m := stamped.FindSubmatch(b)
+				if m == nil {
+					t.Fatalf("watch.log %q, want one stamped line %q", b, want["note"])
+				}
+				if at, err := time.ParseInLocation("2006/01/02 15:04:05", string(m[1]), time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
+					t.Errorf("stamp %q is not UTC now: %v", m[1], err)
 				}
 			} else {
 				var got map[string]any
