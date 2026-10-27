@@ -12,11 +12,11 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// TestNoTask: a lead command on a task with no dir refuses with the no-task sentence in JSON
-// and on a TTY, and on a stray dir with doctor's step; on a task that exists it gets past the
-// task lock to a later check.
+// TestNoTask: a lead command on a task with no dir refuses with the no-task sentence and its
+// verb's step in JSON and on a TTY, and on a stray dir with doctor's step; on a task that exists
+// it gets past the task lock to a later check.
 func TestNoTask(t *testing.T) {
-	const noTask = "no task nosuch; start it with munsu start nosuch -m TEXT"
+	const noTask = "no task nosuch; list the tasks with munsu ls"
 	const stray = "/tasks/half is not a task; munsu doctor names the step"
 	for _, c := range []struct {
 		name string
@@ -29,11 +29,12 @@ func TestNoTask(t *testing.T) {
 		{"release a task", []string{"release", "fix.login/soldier-1"}, ""},
 		{"restart no task", []string{"restart", "nosuch/soldier-1", "--harness", "nope"}, noTask},
 		{"restart a task", []string{"restart", "fix.login/soldier-1", "--harness", "nope"}, "harness nope is not in role soldier's list"},
-		{"spawn no task", []string{"spawn", "nosuch", "soldier"}, noTask},
+		{"spawn no task", []string{"spawn", "nosuch", "soldier"}, "no task nosuch; start it first with munsu start nosuch -m TEXT, then spawn into it"},
 		{"spawn a task", []string{"spawn", "fix.login", "nope"}, "layout solo has no role nope, and none of its roles can be spawned: a spawned role is a write role that does not hand in"},
 		{"review no task", []string{"review", "nosuch"}, noTask},
 		{"review a task", []string{"review", "fix.login"}, "reader role reviewer would run unfenced"},
-		{"stop no task", []string{"stop", "nosuch"}, noTask},
+		{"stop no task", []string{"stop", "nosuch"}, "no task nosuch, so there is nothing to stop; list the tasks with munsu ls"},
+		{"stop --seat no task", []string{"stop", "nosuch", "--seat", "soldier-2"}, "no task nosuch, so there is nothing to stop; list the tasks with munsu ls"},
 		{"stop a task", []string{"stop", "fix.login", "--seat", "nosuch"}, "nosuch is not a seat of layout solo"},
 		{"stop a stray", []string{"stop", "half"}, stray},
 		{"ls a stray", []string{"ls", "half"}, stray},
@@ -131,7 +132,7 @@ func TestStyleGolden(t *testing.T) {
 		{"start-brief", nil, []string{"start", "t2", "--brief", "/nonexistent"}},
 		{"init-plugin", nil, []string{"init", "--host", "tmux", "--worktree", "direct", "--layout", "solo", "--plugin", "nosuch"}},
 		{"editor-missing", func(t *testing.T, _ *rig) { t.Setenv("VISUAL", "nosuch-editor") }, []string{"config", "edit", "--editor"}},
-		{"layout-new", passes, []string{"layout", "new", "team"}},
+		{"layout-new", pinned, []string{"layout", "new", "team"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -184,10 +185,11 @@ func noTasks(t *testing.T, r *rig) {
 	}
 }
 
-func passes(t *testing.T, r *rig) {
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
-		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
-		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"))
+// pinned gives solo's roles harnesses in config.yaml and opts project app in to run them unfenced.
+func pinned(t *testing.T, r *rig) {
+	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
+		Defaults: store.Defaults{Host: "tmux", Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
+		Projects: map[string]store.Project{"app": {Path: "/src/app", Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
 }
 
 func initOnce(t *testing.T, r *rig) {

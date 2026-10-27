@@ -194,11 +194,12 @@ func verifySteps(name string, hp ...string) []string {
 // TestLayoutWrites: new copies a layout with its comments under the new name into a 0700 dir
 // as 0600, the form edits roles in place with the comments kept and copies a prompt to
 // customize, --editor over a built-in writes the override, and rm removes the user file. Each
-// write lists harness verify per project and per harness its roles then run, the adapters with
-// a pass standing in for a role with none.
+// write lists harness verify per project that can start the layout, web but not app, which has
+// no fence opt-in, and per harness its roles get from it or config.yaml; a role with neither
+// adds none.
 func TestLayoutWrites(t *testing.T) {
 	r := newRig(t, false)
-	dir := layoutHome(t, r, "")
+	dir := layoutHome(t, r, "projects: {app: {path: /src/app}, web: {path: /src/web, fence: \"off\", fence_roles: {r: \"off\", reviewer: \"off\"}, roles: {r: {harness: omp}}}}\n")
 	os.RemoveAll(dir)
 
 	out := runLayout(t, r, "new", "team")
@@ -212,7 +213,7 @@ func TestLayoutWrites(t *testing.T) {
 	if st, err := os.Stat(filepath.Join(dir, "team.yaml")); err != nil || st.Mode().Perm() != 0o600 {
 		t.Errorf("team.yaml %v %v", st.Mode(), err)
 	}
-	if want := verifySteps("team", "app", "claude", "app", "pi", "web", "claude", "web", "pi"); !out.Changed || !reflect.DeepEqual(out.Next, want) {
+	if want := []string{}; !out.Changed || !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("new: %+v, want next %q", out, want)
 	}
 
@@ -241,7 +242,7 @@ roles:
 	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
 		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
 	}
-	if want := verifySteps("mine", "app", "claude", "app", "pi", "web", "claude", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+	if want := verifySteps("mine", "web", "claude", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit: next %q, want %q", out.Next, want)
 	}
 
@@ -265,7 +266,7 @@ roles:
 	if data, _ := os.ReadFile(filepath.Join(dir, "solo.yaml")); string(data) != solo {
 		t.Errorf("solo.yaml override:\n%s", data)
 	}
-	if want := verifySteps("solo", "app", "claude", "app", "pi", "web", "claude", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+	if want := verifySteps("solo", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit --editor: next %q, want %q", out.Next, want)
 	}
 

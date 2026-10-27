@@ -223,7 +223,7 @@ func loadAt(dir, id string) (*Task, error) {
 	t := &Task{dir: dir}
 	if err := store.ReadYAML(filepath.Join(t.dir, "task.yaml"), 1<<20, t); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			return nil, store.NoTask(id)
+			return nil, &store.NoTask{ID: id}
 		}
 		return nil, err
 	}
