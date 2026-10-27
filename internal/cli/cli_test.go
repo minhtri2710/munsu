@@ -192,6 +192,7 @@ func TestLsGolden(t *testing.T) {
 		{"ls-seat-120.tty.golden", true, 120, false, []string{"ls", "fix.login/soldier-1"}},
 		{"ls-seat.json.golden", true, 0, false, []string{"ls", "fix.login/soldier-1", "--json"}},
 		{"ls-transcript.tty.golden", true, 80, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
+		{"ls-transcript.json.golden", false, 0, false, []string{"ls", "fix.login/soldier-1", "--transcript"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if c.color {
