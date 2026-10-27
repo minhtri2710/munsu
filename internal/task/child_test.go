@@ -44,17 +44,23 @@ func (f *fixture) kid(by, id, layout string) *Task {
 	return k
 }
 
-// retiredParent spawns boss/captain-2, retires it, then starts its child k2, as a start request
-// the watcher consumes after the retirement does.
+// retiredParent leaves boss/captain-2 retired with a live child k2. Start refuses a retired
+// parent seat, so it marks the seat retired after k2 starts.
 func (f *fixture) retiredParent() {
 	f.t.Helper()
 	if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 		f.t.Fatal(err)
 	}
-	if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2"}); err != nil {
+	f.kid("boss/captain-2", "k2", "duo")
+	b, err := Load(f.e, "boss")
+	if err != nil {
 		f.t.Fatal(err)
 	}
-	f.kid("boss/captain-2", "k2", "duo")
+	s := must(b.seat("captain-2"))
+	s.Retired = true
+	if err := store.WriteYAML(b.seatDir("captain-2", "seat.yaml"), s); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // live lists the live task ids.

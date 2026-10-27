@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 // endRound gives t1's open round an outcome, so its readers belong to an ended round.
@@ -21,6 +22,33 @@ func endRound(f *fixture, tk *Task) {
 	}
 	data, _ := os.ReadFile(filepath.Join(tk.dir, "round"))
 	if err := os.WriteFile(filepath.Join(tk.dir, "round"), fmt.Appendf(data, "%d %s PASS\n", r.N, r.Sha), 0o600); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// dynamic records soldier-2 as a spawned dynamic seat of task id, retired or live, with a free
+// slot in max_seats.
+func dynamic(id string, retired bool) func(*fixture, *Task) {
+	return func(f *fixture, _ *Task) {
+		tk, err := Load(f.e, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		tk.Dynamic = map[string]int{"soldier-2": 1}
+		tk.Layout.Limits.MaxSeats = 9
+		data, err := yaml.Marshal(tk.Layout)
+		os.MkdirAll(tk.seatDir("soldier-2"), 0o700)
+		if err := errors.Join(err, tk.save(), os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), data, 0o600), store.WriteYAML(tk.seatDir("soldier-2", "seat.yaml"), Seat{Role: "soldier", Retired: retired})); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+// stopT3 leaves a stopped task t3: its dir moved to a tasks/.done record.
+func stopT3(f *fixture, _ *Task) {
+	f.mustStart("t3")
+	os.MkdirAll(f.e.Home.Path("tasks", ".done"), 0o700)
+	if err := os.Rename(f.e.Home.Path("tasks", "t3"), f.e.Home.Path("tasks", ".done", "t3.1700000000")); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -50,16 +78,16 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"child lead to the child's unspawned writer", "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", nil},
-		{"lead to a retired seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
-			s, err := tk.seat("soldier-1")
-			if err != nil {
-				f.t.Fatal(err)
-			}
-			s.Retired = true
-			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s); err != nil {
-				f.t.Fatal(err)
-			}
-		}},
+		{"lead to a retired dynamic seat", "", "", "t1/soldier-2", "t1/soldier-2 is retired, so nothing is queued for it; revive it with munsu restart t1/soldier-2", "", "t1/seats/lead/outbox", dynamic("t1", true)},
+		{"lead to a live dynamic seat", "", "", "t1/soldier-2", "", "lead", "t1/seats/lead/outbox", dynamic("t1", false)},
+		{"child lead to the child's retired writer", "t1", "soldier-1", "t2/soldier-2", "t2/soldier-2 is retired, so nothing is queued for it; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", dynamic("t2", true)},
+		{"lead to a writer role's name", "", "", "t1/soldier", "soldier is a role of layout duo, not a seat; name one of its seats, such as t1/soldier-1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader role's name", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; name one of its seats, such as t1/reviewer-1.r1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader role's name with no open round", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", endRound},
+		{"reader to a writer role's name", "t1", "reviewer-1.r1", "soldier", "soldier is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"lead to a stopped task", "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
+		{"seat to a stopped task", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
+		{"seat to a missing task", "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},
 		{"lead by bare name to a dynamic seat never spawned", "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
 			tk.Dynamic = map[string]int{"soldier-2": 1}
 			if err := tk.save(); err != nil {

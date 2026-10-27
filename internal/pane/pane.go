@@ -172,6 +172,38 @@ func Probe(pid int) (Ident, error) {
 	return parsePS(pid, out)
 }
 
+// Proc is one process table row: the process's identity, with its command name as Program,
+// and its process group.
+type Proc struct {
+	Ident
+	PGID int
+}
+
+// Procs reads every process's pid, process group, start time and command name, never its
+// arguments.
+func Procs() (map[int]Proc, error) {
+	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
+	c.Env = append(os.Environ(), "LC_ALL=C")
+	out, err := c.Output()
+	if err != nil {
+		return nil, fmt.Errorf("read process table: %w", err)
+	}
+	ps := map[int]Proc{}
+	for l := range strings.Lines(string(out)) {
+		f := strings.Fields(l)
+		if len(f) < 3 {
+			continue
+		}
+		pid, perr := strconv.Atoi(f[0])
+		pgid, gerr := strconv.Atoi(f[1])
+		id, ierr := parsePS(pid, []byte(strings.Join(f[2:], " ")))
+		if perr == nil && gerr == nil && ierr == nil {
+			ps[pid] = Proc{id, pgid}
+		}
+	}
+	return ps, nil
+}
+
 // Ancestry lists the commands of this process's ancestors, nearest first, from one read of
 // the process table.
 func Ancestry() ([]string, error) {
