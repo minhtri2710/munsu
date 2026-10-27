@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"syscall"
 	"testing"
@@ -89,15 +90,18 @@ func TestWatchInSeat(t *testing.T) {
 
 // TestWatchHeld: a lead's watch, with or without --once, beside a watcher that holds
 // watch.lock runs no pass, says so, names the holder's pid when watch.pid has one, and leaves
-// watch.pid as it was.
+// watch.pid as it was. A detached duplicate, whose output is watch.log, says so in a stamped
+// log line.
 func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct {
 		name, pid string
 		args      []string
+		toLog     bool
 	}{
-		{"no watch.pid", "", []string{"watch", "--once"}},
-		{"watch.pid names the holder", "4242\n", []string{"watch", "--once"}},
-		{"watch without --once names the holder", "4242\n", []string{"watch"}},
+		{"no watch.pid", "", []string{"watch", "--once"}, false},
+		{"watch.pid names the holder", "4242\n", []string{"watch", "--once"}, false},
+		{"watch without --once names the holder", "4242\n", []string{"watch"}, false},
+		{"a detached duplicate logs a stamped line", "4242\n", []string{"watch"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -106,6 +110,15 @@ func TestWatchHeld(t *testing.T) {
 			if tc.pid != "" {
 				write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
 			}
+			logPath := filepath.Join(root, "watch.log")
+			if tc.toLog {
+				f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { f.Close() })
+				r.a.out = f
+			}
 			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
@@ -113,9 +126,16 @@ func TestWatchHeld(t *testing.T) {
 			if tc.pid != "" {
 				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
 			}
-			var got map[string]any
-			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
-				t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
+			if tc.toLog {
+				stamped := regexp.MustCompile(`^\d{4}/\d\d/\d\d \d\d:\d\d:\d\d ` + regexp.QuoteMeta(want["note"].(string)) + "\n$")
+				if b, _ := os.ReadFile(logPath); !stamped.Match(b) {
+					t.Errorf("watch.log %q, want one stamped line %q", b, want["note"])
+				}
+			} else {
+				var got map[string]any
+				if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+					t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
+				}
 			}
 			if b, _ := os.ReadFile(filepath.Join(root, "watch.pid")); string(b) != tc.pid {
 				t.Errorf("left watch.pid %q, want %q", b, tc.pid)

@@ -14,15 +14,18 @@ import (
 	"time"
 )
 
-// The fake takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
+// Run as "config show", the fake is the munsu next to it, which pty-capture.sh asks for the
+// config it parsed. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
 // "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
 // "1" to leave detached processes behind, and the path of a binary that sleeps when run with
 // "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
 // before the capture.
 const fakeBinary = `#!/bin/sh
+case "$1 $2" in "config show") exec "$(dirname "$0")/munsu" "$@" ;; esac
 printf ran > "$1"
 env > "$1.env"
 cat "$HOME/.munsu/config.yaml" > "$1.config" 2>/dev/null
+command -v munsu hx-cmd > "$1.which"
 command -v herdr > "$1.herdr" 2>&1
 case $2 in
 -) ;;
@@ -59,7 +62,7 @@ type row struct {
 	name string
 	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
 	// script mode
-	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-inside
+	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-relative, config-escaped, config-flow, config-inside
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
 	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
@@ -75,6 +78,7 @@ type row struct {
 	// both
 	refused string // empty: the fake must run; otherwise the output substring
 	ranFake bool   // the refusal comes after the fake started
+	late    bool   // the refusal comes after the root is made, before the fake starts
 	// the exit code of a row that is not refused
 	wantCode int
 }
@@ -93,7 +97,10 @@ var rows = []row{
 	{name: "fixture holds a FIFO", mode: "script", fixture: "inner-fifo", refused: "holds a symlink or special file"},
 	{name: "fixture file names the real home", mode: "script", fixture: "names-real", refused: "fixture home names the real home"},
 	{name: "fixture file names a temp path", mode: "script", fixture: "names-temp"},
-	{name: "fixture config names a path outside the fixture home", mode: "script", fixture: "config-outside", refused: "fixture config names a path outside the fixture home"},
+	{name: "fixture config names a path outside the fixture home", mode: "script", fixture: "config-outside", refused: "not an absolute path inside the copy", late: true},
+	{name: "fixture config names a relative path", mode: "script", fixture: "config-relative", refused: "not an absolute path inside the copy", late: true},
+	{name: "fixture config names an outside path in YAML escapes", mode: "script", fixture: "config-escaped", refused: "not an absolute path inside the copy", late: true},
+	{name: "fixture config names an outside path in a JSON-style flow", mode: "script", fixture: "config-flow", refused: "not an absolute path inside the copy", late: true},
 	{name: "fixture config names paths inside the fixture home", mode: "script", fixture: "config-inside"},
 	{name: "fixture is unreadable", mode: "script", fixture: "unreadable", refused: "fixture home is not readable"},
 	{name: "fixture is readable", mode: "script", fixture: "temp"},
@@ -252,9 +259,16 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		h := tempHome(t)
 		write(t, filepath.Join(h, "config.yaml"), "path: "+h+"/repo\n", 0o644)
 		return h
-	case "config-outside":
+	case "config-outside", "config-relative", "config-escaped", "config-flow":
 		h := tempHome(t)
-		write(t, filepath.Join(mkdir(t, filepath.Join(h, ".munsu")), "config.yaml"), "projects:\n    app:\n        path: "+t.TempDir()+"/repo\n", 0o644)
+		out := t.TempDir() + "/repo"
+		body := map[string]string{
+			"config-outside":  "projects:\n    app:\n        path: " + out + "\n",
+			"config-relative": "projects:\n    app:\n        path: ../repo\n",
+			"config-escaped":  `projects: {app: {path: "` + strings.ReplaceAll(out, "/", `\x2F`) + `"}}` + "\n",
+			"config-flow":     `projects: {"app": {"path":` + out + "}}\n",
+		}[kind]
+		write(t, filepath.Join(mkdir(t, filepath.Join(h, ".munsu")), "config.yaml"), body, 0o644)
 		return h
 	case "config-inside":
 		h := tempHome(t)
@@ -353,6 +367,10 @@ func TestPtyCapture(t *testing.T) {
 		t.Fatalf("tmux is required: %v", err)
 	}
 	real := realHome(t)
+	munsu = filepath.Join(t.TempDir(), "munsu")
+	if out, err := exec.Command("go", "build", "-o", munsu, "github.com/minhtri2710/munsu").CombinedOutput(); err != nil {
+		t.Fatalf("build munsu: %v\n%s", err, out)
+	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
 			var res result
@@ -412,6 +430,9 @@ func shortTmp(t *testing.T, size int) string {
 	return mkdir(t, filepath.Join(base, strings.Repeat("d", size-len(resolved)-1-len(tail))))
 }
 
+// munsu is the binary TestPtyCapture builds, which each fake runs as "config show".
+var munsu string
+
 func runScript(t *testing.T, r row, real string) (res result) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -419,6 +440,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	}
 	marker := filepath.Join(t.TempDir(), "marker")
 	bin := write(t, filepath.Join(t.TempDir(), "fake"), fakeBinary, 0o755)
+	symlink(t, munsu, filepath.Join(filepath.Dir(bin), "munsu"))
 	switch r.bin {
 	case "relative":
 		bin = filepath.Base(bin)
@@ -456,12 +478,13 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		detach = "1"
 	}
 	fixture := fixtureDir(t, r.fixture, real)
-	// The pane PATH holds the binary's dir and, for config-inside, its harness command's.
-	path, panePath := os.Getenv("PATH"), filepath.Dir(bin)
+	// config-inside's harness command shares its dir with a herdr, as ~/.local/bin can.
+	path, hx := os.Getenv("PATH"), ""
 	if r.fixture == "config-inside" {
-		hx := mkdir(t, filepath.Join(t.TempDir(), "hx"))
+		hx = mkdir(t, filepath.Join(t.TempDir(), "hx"))
 		write(t, filepath.Join(hx, "hx-cmd"), "#!/bin/sh\n", 0o755)
-		path, panePath = hx+":"+path, panePath+":"+hx
+		write(t, filepath.Join(hx, "herdr"), "#!/bin/sh\n", 0o755)
+		path = hx + ":" + path
 	}
 	cmd := exec.Command("/bin/sh", script(t, "pty-capture.sh"),
 		"-b", bin, "-H", fixture, "-s", "40x16", "-o", out, "-t", "10",
@@ -477,7 +500,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		cmd.Env = append(cmd.Env, "TMPDIR="+shortTmp(t, 103))
 	case r.tmpdir == "long":
 		cmd.Env = append(cmd.Env, "TMPDIR="+shortTmp(t, 104))
-	case r.refused != "" && !r.ranFake:
+	case r.refused != "" && !r.ranFake && !r.late:
 		// A pre-flight that stops refusing dies at mktemp, before it can copy anything.
 		cmd.Env = append(cmd.Env, "TMPDIR="+filepath.Join(t.TempDir(), "absent"))
 	default:
@@ -491,7 +514,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	res.ran = marker
 
 	m := regexp.MustCompile(`(?m)^pty-capture: root (.+)$`).FindStringSubmatch(res.stdout)
-	if r.refused != "" && !r.ranFake {
+	if r.refused != "" && !r.ranFake && !r.late {
 		if m != nil {
 			t.Fatalf("refusal came after the root was made:\n%s", res.stdout)
 		}
@@ -501,7 +524,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		t.Fatalf("no root line\nstdout:\n%s\nstderr:\n%s", res.stdout, res.stderr)
 	}
 	res.root = m[1]
-	res.wantPath = res.root + "/bin:" + panePath + ":/bin:/usr/bin:/usr/sbin:/sbin"
+	res.wantPath = res.root + "/bin:/bin:/usr/bin:/usr/sbin:/sbin"
 	if _, err := os.Stat(res.root); !os.IsNotExist(err) {
 		t.Fatalf("root %s survived the script: %v", res.root, err)
 	}
@@ -523,6 +546,10 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		b, err := os.ReadFile(marker + ".config")
 		if err != nil || !strings.Contains(string(b), "path: "+res.root+"/home/repo\n") || strings.Contains(string(b), fixture) {
 			t.Fatalf("the copied config does not name the copy: %q, %v", b, err)
+		}
+		b, err = os.ReadFile(marker + ".which")
+		if want := res.root + "/bin/munsu\n" + res.root + "/bin/hx-cmd\n"; err != nil || string(b) != want {
+			t.Fatalf("the pane resolves %q, %v; want %q", b, err, want)
 		}
 	}
 	if r.refused != "" || r.hup {

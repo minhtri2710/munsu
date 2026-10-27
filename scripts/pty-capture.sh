@@ -6,8 +6,9 @@ set -u
 USAGE='usage: pty-capture.sh -b BINARY -H FIXTURE_HOME -s COLSxROWS -o OUTDIR [-t SECONDS] STEP... [-- ARGS...]
 
   -b BINARY        absolute path of the munsu binary under test
-  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home. Its .munsu/config.yaml
-                   may name absolute paths only inside it, and the copy names the copy instead
+  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home. The copy names the
+                   copy wherever the fixture named itself, and each project path the binary reads
+                   from the config of the copy must be absolute and inside the copy
   -s COLSxROWS     pane size, e.g. 100x30
   -o OUTDIR        existing directory that receives the captures
   -t SECONDS       deadline for each -w step and for settling (default 10)
@@ -200,19 +201,6 @@ named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
 [ -z "$named" ] || refuse "fixture home names the real home: $named"
 # FIXL is the fixture home as given, so a config written with /tmp still matches /private/tmp.
 FIXL=$(cd "$FIXTURE" && pwd -L) || refuse "fixture home is not readable: $FIXTURE"
-CONFIG=$FIX/.munsu/config.yaml
-if [ -f "$CONFIG" ]; then
-	# Each absolute path in the config, such as a project path, must lie in the fixture home,
-	# since the copy rewrites only those to the copy and the binary acts on what the config names.
-	away=$(FIX=$FIX FIXL=$FIXL perl -ne '
-		while (m{(?<![^\s"\x27\[{,])(/[^\s"\x27\]},#]*)}g) {
-			my $p = $1;
-			next if $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } $ENV{FIX}, $ENV{FIXL};
-			print "$p\n";
-			exit;
-		}' "$CONFIG") || refuse "cannot read the fixture config: $CONFIG"
-	[ -z "$away" ] || refuse "fixture config names a path outside the fixture home: $away"
-fi
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
 
 TMUX_BIN=$(command -v tmux) || die "tmux not found"
@@ -254,8 +242,10 @@ FIX=$FIX FIXL=$FIXL TO=$ROOT/home perl -MFile::Find -e '
 		print $out $s or die "$f: $!\n";
 		close $out or die "$f: $!\n";
 	}}, $ENV{TO});' || die "cannot point the copy at itself"
-# The pane runs the binary by name too, and seats run each harness command the copy names.
-TPATH=$ROOT/bin:$(dirname "$BIN")
+# Seats run munsu and each harness command the copy names by name, so each gets a link in
+# $ROOT/bin rather than its dir on the pane PATH, which could hold herdr.
+TPATH=$ROOT/bin:/bin:/usr/bin:/usr/sbin:/sbin
+ln -s "$BIN" "$ROOT/bin/munsu" || die "cannot link the binary"
 for c in $(H=$ROOT/home/.munsu perl -e '
 	my %names;
 	my @files = ("$ENV{H}/config.yaml");
@@ -272,17 +262,36 @@ for c in $(H=$ROOT/home/.munsu perl -e '
 		my $c = $n;
 		if (open(my $in, "<", "$ENV{H}/harnesses/$n.yaml")) {
 			my $s = do { local $/; <$in> };
-			$c = $1 if $s =~ /^command:[ \t]*(?:\[[ \t]*|\n[ \t]*-[ \t]*)["\x27]?([^\s,\]"\x27]+)/m;
+			print "$1\n" while $s =~ /^(?:command|version_cmd):[ \t]*(?:\[[ \t]*|\n[ \t]*-[ \t]*)["\x27]?([^\s,\]"\x27]+)/mg;
+			next;
 		}
 		print "$c\n";
-	}'); do
+	}' | sort -u); do
+	case $c in */*) continue ;; esac
+	[ ! -e "$ROOT/bin/$c" ] || continue
 	p=$(command -v "$c") || p=
 	case $p in
-	/*) TPATH=$TPATH:$(dirname "$p") ;;
+	/*) ln -s "$p" "$ROOT/bin/$c" || die "cannot link $p" ;;
 	*) printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c" ;;
 	esac
 done
-TPATH=$TPATH:/bin:/usr/bin:/usr/sbin:/sbin
+# Decide from what the binary itself reads: a spelling the rewrite missed still names the
+# original here. munsu hands a relative path to git as is, which resolves it from the cwd.
+if [ -f "$ROOT/home/.munsu/config.yaml" ]; then
+	doc=$(cd "$ROOT/home" && env -i HOME="$ROOT/home" PATH="$TPATH" TERM=dumb TMUX_TMPDIR="$ROOT/tmux" \
+		"$BIN" config show --json 2>"$ROOT/config.err" </dev/null) ||
+		refuse "the binary cannot read the copy's config: $(sed -n 1p "$ROOT/config.err")"
+	away=$(printf '%s' "$doc" | HOMES="$ROOT/home $(cd "$ROOT/home" && pwd -P)" perl -MJSON::PP -e '
+		my $d = decode_json(do { local $/; <STDIN> });
+		my @homes = split / /, $ENV{HOMES};
+		for my $n (sort keys %{$d->{projects} || {}}) {
+			my $p = $d->{projects}{$n}{path};
+			next if $p =~ m{^/} && $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } @homes;
+			print "$n at $p\n";
+			exit;
+		}') || refuse "cannot read the binary's config output"
+	[ -z "$away" ] || refuse "fixture config puts project $away, not an absolute path inside the copy"
+fi
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock
 

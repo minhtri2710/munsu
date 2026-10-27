@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -656,6 +657,15 @@ func (a *app) watchCmd() *cobra.Command {
 				}
 				note := holder + " holds " + a.e.Home.Path("watch.lock") + ", so no pass ran"
 				res["note"] = note
+				// A detached duplicate's output is watch.log, whose lines are stamped log lines.
+				if f, ok := a.out.(*os.File); ok {
+					fi, ferr := f.Stat()
+					li, lerr := os.Lstat(a.e.Home.Path("watch.log"))
+					if ferr == nil && lerr == nil && os.SameFile(fi, li) {
+						log.New(f, "", log.LstdFlags).Print(note)
+						return nil
+					}
+				}
 				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
 				return nil
 			}

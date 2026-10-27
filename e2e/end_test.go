@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -210,74 +211,122 @@ func tmuxSession(t *testing.T, tmuxBin, root, rel, name string) pane.Ident {
 	return id
 }
 
-// TestEndKeepsUnendedTmux: a root whose tmux session end cannot end stays, with its server.
+// TestEndKeepsUnendedTmux: a root without its bin, so without the tmux end runs, stays with its
+// server while that server answers on the root's socket, and ends once the server is gone and
+// only its stale sockets remain.
 func TestEndKeepsUnendedTmux(t *testing.T) {
 	present(t, "tmux")
 	tmuxBin, _ := exec.LookPath("tmux")
-	root, err := os.MkdirTemp("", "end")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(root) })
-	srv := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
-	if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(filepath.Join(root, "bin", "tmux")); err != nil {
-		t.Fatal(err)
-	}
-	err = end(root)
-	if _, lerr := os.Lstat(root); err == nil || lerr != nil || state(srv) != pane.Alive {
-		t.Fatalf("end: %v; root kept %v, tmux server live %v", err, lerr == nil, state(srv) == pane.Alive)
+	for _, tc := range []struct {
+		name  string
+		stale bool
+	}{
+		{"server answers", false},
+		{"server gone, sockets stale", true},
+	} {
+		root, err := os.MkdirTemp("", "end")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		lead := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
+		seats := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")
+		if tc.stale {
+			for _, id := range []pane.Ident{lead, seats} {
+				syscall.Kill(id.PID, syscall.SIGKILL)
+				for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive && time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+				}
+			}
+		}
+		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.RemoveAll(filepath.Join(root, "bin")); err != nil {
+			t.Fatal(err)
+		}
+		err = end(root)
+		_, lerr := os.Lstat(root)
+		if kept := lerr == nil; kept == tc.stale || (err == nil) != tc.stale || !tc.stale && state(lead) != pane.Alive {
+			t.Errorf("%s: end: %v; root kept %v, lead server live %v", tc.name, err, kept, state(lead) == pane.Alive)
+		}
 	}
 }
 
-// TestEndRun: a sweep ends a gone run's roots and then the run, and leaves a live run alone; at
-// its own end a run whose dir still holds a root keeps the dir for leftovers to report.
+// TestEndRun: a sweep ends each root of a gone run it can, through end, and the run once none
+// is left; it reports a root it cannot end and keeps the run. It leaves a live run alone. At its
+// own end a run whose dir still holds a root keeps the dir for leftovers to report.
 func TestEndRun(t *testing.T) {
-	gone := exec.Command("sleep", "60")
-	if err := gone.Start(); err != nil {
+	sleep := func() *exec.Cmd {
+		c := exec.Command("sleep", "60")
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+		return c
+	}
+	gone := sleep()
+	server := exec.Command("sleep", "60")
+	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { gone.Process.Kill() })
+	t.Cleanup(func() { server.Process.Kill() })
+	exited := make(chan struct{})
+	go func() { server.Wait(); close(exited) }()
+	rec := func(path string, pid int) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := record(path, pid); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// dir makes a run dir owned by owner, holding a root owned by owner when child is set.
 	dir := func(owner int, child bool) string {
 		d, err := os.MkdirTemp("", "run")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { os.RemoveAll(d) })
-		paths := []string{d}
+		rec(filepath.Join(d, "owner"), owner)
 		if child {
-			paths = append(paths, filepath.Join(d, "root"))
-		}
-		for _, p := range paths {
-			if err := os.MkdirAll(p, 0o700); err != nil {
-				t.Fatal(err)
-			}
-			if err := record(filepath.Join(p, "owner"), owner); err != nil {
-				t.Fatal(err)
-			}
+			rec(filepath.Join(d, "root", "owner"), owner)
 		}
 		return d
 	}
 	goneRun := dir(gone.Process.Pid, true)
+	// a has no owner record, so nothing proves it may be ended; b's pane server still runs.
+	partRun := dir(gone.Process.Pid, false)
+	rec(filepath.Join(partRun, "b", "owner"), gone.Process.Pid)
+	rec(filepath.Join(partRun, "b", "server"), server.Process.Pid)
+	if err := os.Mkdir(filepath.Join(partRun, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	liveRun := dir(os.Getppid(), true)
 	gone.Process.Kill()
 	gone.Wait()
 	for _, tc := range []struct {
-		name  string
-		dir   string
-		sweep bool
-		kept  bool
+		name        string
+		dir         string
+		sweep       bool
+		kept, fails bool
 	}{
-		{"a gone run, swept", goneRun, true, false},
-		{"a live run, swept", liveRun, true, true},
-		{"this run holding a root", dir(os.Getpid(), true), false, true},
-		{"this run holding no root", dir(os.Getpid(), false), false, false},
+		{"a gone run, swept", goneRun, true, false, false},
+		{"a gone run with an unprovable root, swept", partRun, true, true, true},
+		{"a live run, swept", liveRun, true, true, true},
+		{"this run holding a root", dir(os.Getpid(), true), false, true, false},
+		{"this run holding no root", dir(os.Getpid(), false), false, false, false},
 	} {
-		endRun(tc.dir, tc.sweep)
-		if _, err := os.Lstat(tc.dir); (err == nil) != tc.kept {
-			t.Errorf("%s: dir kept %v, want %v", tc.name, err == nil, tc.kept)
+		err := endRun(tc.dir, tc.sweep)
+		if _, lerr := os.Lstat(tc.dir); (lerr == nil) != tc.kept || (err != nil) != tc.fails {
+			t.Errorf("%s: dir kept %v, err %v; want kept %v, an error %v", tc.name, lerr == nil, err, tc.kept, tc.fails)
 		}
+	}
+	select {
+	case <-exited:
+	case <-time.After(5 * time.Second):
+		t.Error("the sweep stopped at the unprovable root a and left b's pane server running")
+	}
+	if _, err := os.Lstat(filepath.Join(partRun, "b")); err == nil {
+		t.Error("the sweep left root b, which it could end")
 	}
 }
