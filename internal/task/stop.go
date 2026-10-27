@@ -334,15 +334,24 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		if err != nil {
 			return stepped{fmt.Errorf("%w, then run munsu stop again", err)}
 		}
-		var tip string
-		_, err = os.Lstat(tree.Path)
-		if tree.Path != "" && err == nil {
-			tip, err = e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
-		} else if tip, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); err != nil {
+		// The tree's HEAD and the branch teardown deletes can differ, as in a detached tree.
+		var tips []string
+		if _, lerr := os.Lstat(tree.Path); tree.Path != "" && lerr == nil {
+			var head string
+			head, err = e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+			tips = append(tips, head)
+		}
+		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
+			tips = append(tips, b)
+		} else if len(tips) == 0 {
 			continue // the tree and the branch are both gone: no work is left
 		}
-		if err == nil {
-			_, err = g.Run(ctx, "merge-base", "--is-ancestor", tip, "refs/heads/"+t.BaseBranch)
+		var tip string
+		for _, c := range tips {
+			if err == nil {
+				tip = c
+				_, err = g.Run(ctx, "merge-base", "--is-ancestor", c, "refs/heads/"+t.BaseBranch)
+			}
 		}
 		if err != nil {
 			open = append(open, s.Branch)

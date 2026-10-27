@@ -316,7 +316,7 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 	// a trust_gate, which holds it until answered.
 	gated, warned := false, false
 	wait := func(done func() bool) error {
-		err := waitFor(func() (bool, error) {
+		err := waitFor(verifyWait, verifyTick, func() (bool, error) {
 			screen, _ = host.Read(t.tag(name), 50)
 			code, ok := a.Attention(screen, harness.Window{})
 			if gated = ok && code == "trust_gate"; ok && !gated {
@@ -376,45 +376,23 @@ func (t *Task) replied(name string) bool {
 	return false
 }
 
-func waitFor(f func() (bool, error)) error {
-	for end := time.Now().Add(verifyWait); ; time.Sleep(verifyTick) {
+// errNotWithin is waitFor's error when f is not done within its wait.
+var errNotWithin = errors.New("not within")
+
+// waitFor calls f every tick until f is done or fails, for at most wait.
+func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
+	for end := time.Now().Add(wait); ; time.Sleep(tick) {
 		if ok, err := f(); ok || err != nil {
 			return err
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("not within %s", verifyWait)
+			return fmt.Errorf("%w %s", errNotWithin, wait)
 		}
 	}
 }
 
-// killGroup ends every process of the process group led by pid.
-var killGroup = func(pid int) error {
-	if err := syscall.Kill(-pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
-		return err
-	}
-	return nil
-}
-
-// endGroup ends what a seat started: the processes in the group of the seat's pid, which a
-// seat that ignored its pane's hangup leaves running in its tree. It signals only while the
-// recorded identity proves the pid is still the seat's process; a pid that is gone or held by
-// another process proves nothing about its group.
-func (t *Task) endGroup(name string) error {
-	id, err := t.ident(name)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	if pane.Running(id, probe) != pane.Alive {
-		return nil
-	}
-	return killGroup(id.PID)
-}
-
 // discard tears the verify task's seats down, then removes vdir whole. A seat whose
 // identity cannot be read is refused, as stop refuses it, and vdir stays for the next run.
-// Verify spawned every seat in vdir, so it ends their process groups first.
 func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 	ss := map[string]*Seat{}
 	ents, _ := os.ReadDir(filepath.Join(t.dir, "seats"))
@@ -424,11 +402,6 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 		}
 		if id, err := t.ident(d.Name()); err == nil && host.Alive(t.tag(d.Name()), id) == pane.Unknown {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)}
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(ss)) {
-		if err := t.endGroup(name); err != nil {
-			return fmt.Errorf("seat %s: %w", t.tag(name), err)
 		}
 	}
 	if _, err := t.teardown(e, host, ss, again); err != nil {

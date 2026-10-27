@@ -208,7 +208,6 @@ func TestVerify(t *testing.T) {
 			primary := filepath.Join(t.TempDir(), "no-primary")
 			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
-			noGroupKill(t)
 			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
@@ -292,7 +291,6 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	f.e.Config.Projects["p"] = store.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
 	verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
-	noGroupKill(t)
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	// A seat's process runs the harness command, as exec-seat records it in ident.
 	read := probe
@@ -308,17 +306,6 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 		return h, nil
 	}
 	return h
-}
-
-// endedGroups are the pids noGroupKill's stand-in was asked to end.
-var endedGroups []int
-
-// noGroupKill stands in for killGroup, whose pids here are the test process's own.
-func noGroupKill(t *testing.T) {
-	orig := killGroup
-	endedGroups = nil
-	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
-	t.Cleanup(func() { killGroup = orig })
 }
 
 // verifyRun runs one verify, every seat taking every step, and returns the cwds its seats
@@ -387,8 +374,9 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 			crashRun(t, f)
 			if tc.now != nil {
 				live, n := probe, 0
+				// Kill reads the earlier run's seat twice: before its pane closes and after.
 				probe = func(pid int) (pane.Ident, error) {
-					if n++; n == 1 {
+					if n++; n <= 2 {
 						return tc.now(pid)
 					}
 					return live(pid)

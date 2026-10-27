@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -96,6 +98,17 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			return StopOpts{}
+		}, ""},
+		{"branch tip unmerged, tree detached at merged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main"},
+		{"branch tip merged, tree detached at merged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
 			return StopOpts{}
 		}, ""},
 		{"squash merge by hand", func(f *fixture, w *Seat) StopOpts {
@@ -895,6 +908,206 @@ func TestRestartSession(t *testing.T) {
 			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
 		}
+	}
+}
+
+const (
+	// hupTrap is a seat that ignores its pane's hangup.
+	hupTrap = `trap "" HUP; while :; do sleep 1; done`
+	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
+	hupChild = `(trap "" HUP; while :; do sleep 1; done) & wait`
+	// hupSlow is a seat that takes a second to exit on the hangup, then writes the file $0.
+	hupSlow = `trap 'sleep 1; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
+	// hupFork is hupChild whose member forks during the hangup wait; the trailing true keeps
+	// dash from execing the last command in place of the member.
+	hupFork = `(trap "" HUP; sleep 2; sleep 30; true) & wait`
+	// hupTail is hupFork without the true: bash forks the last command, dash execs it.
+	hupTail = `(trap "" HUP; sleep 2; sleep 30) & wait`
+	// hupExec is hupChild whose member execs during the hangup wait, on every shell.
+	hupExec = `sh -c 'trap "" HUP; sleep 2; exec sleep 30' & wait`
+	// hupLeave is hupChild whose member moves to a group of its own during the hangup wait.
+	hupLeave = `perl -e '$SIG{HUP} = "IGNORE"; sleep 2; setpgrp(0, 0); sleep 30' & wait`
+)
+
+// TestCloseEndsSeatGroup: stop, restart, a round's supersede and verify's teardown give the
+// group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
+// left, a group member and what it forked included once the seat itself exited. A seat that
+// exits in time is never signalled, nor is a group no proven member is left in. A member whose pid now names another process, a failed close, and a
+// failed process table read signal nothing.
+func TestCloseEndsSeatGroup(t *testing.T) {
+	task := func(seat string) func(f *fixture) (*Task, string, string) {
+		return func(f *fixture) (*Task, string, string) {
+			tk := f.mustStart("t1")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", f.work(tk))
+			if _, _, err := Review(f.e, "t1", false); err != nil {
+				f.t.Fatal(err)
+			}
+			return tk, seat, "sh"
+		}
+	}
+	// verify's earlier run left its seat alive; the next run tears it down. verifyHost reads
+	// every process as the harness command.
+	crashed := func(f *fixture) (*Task, string, string) {
+		crashRun(f.t, f)
+		id, seat, _ := strings.Cut(f.host.spawned[0], "/")
+		tk, err := Load(f.e, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return tk, seat, "fakeagent"
+	}
+	stop := func(f *fixture) error { _, _, err := Stop(f.e, "t1", StopOpts{}); return err }
+	restart := func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "") }
+	for _, tc := range []struct {
+		name  string
+		cmd   string
+		setup func(f *fixture) (*Task, string, string)
+		close func(f *fixture) error
+		// reused reads the members' pids as other processes once the pane is closed.
+		reused, closeFails bool
+		// alone: the seat's group is never signalled as a group.
+		alone bool
+		// failRead is the process table read that fails, counted from the snapshot.
+		failRead int
+		err      string
+		// ended: nothing of the group is left; exited: the seat finished its hangup handler
+		// unsignalled; kept: nothing was signalled and the group still runs.
+		want string
+	}{
+		{name: "stop", cmd: hupTrap, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "restart", cmd: hupTrap, setup: task("soldier-1"), close: restart, want: "ended"},
+		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", false); return err }, want: "ended"},
+		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
+		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "stop, a member runs its last command during the hangup wait", cmd: hupTail, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "stop, a member execs during the hangup wait", cmd: hupExec, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "stop, a member leaves the group during the hangup wait", cmd: hupLeave, setup: task("soldier-1"), close: stop, alone: true, want: "ended"},
+		{name: "stop, the seat exits slowly on the hangup", cmd: hupSlow, setup: task("soldier-1"), close: stop, want: "exited"},
+		{name: "stop, the members' pids name other processes", cmd: hupChild, setup: task("soldier-1"), close: stop, reused: true, want: "kept"},
+		{name: "restart, the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, closeFails: true, err: "close failed", want: "kept"},
+		{name: "restart, the read before the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, failRead: 1, err: "seat t1/soldier-1: ps failed", want: "kept"},
+		{name: "restart, the read after the close fails", cmd: hupChild, setup: task("soldier-1"), close: restart, failRead: 2, err: "seat t1/soldier-1: ps failed", want: "kept"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk, seat, program := tc.setup(f)
+			marker := filepath.Join(t.TempDir(), "exited")
+			cmd := exec.Command("sh", "-c", tc.cmd, marker)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pid, exited := cmd.Process.Pid, make(chan struct{})
+			go func() { cmd.Wait(); close(exited) }()
+			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
+			// The seat's group, read from the real process table; nothing else is visible.
+			mine := func() map[int]pane.Proc {
+				ps, err := pane.Procs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
+				return ps
+			}
+			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupTail: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("seat group %v never started", mine())
+				}
+			}
+			// The other seats read as gone, so only the harness seat's group is waited for.
+			ents, _ := os.ReadDir(tk.seatDir(""))
+			for _, d := range ents {
+				var id pane.Ident
+				if store.ReadYAML(tk.seatDir(d.Name(), "ident"), 1<<20, &id) == nil && d.Name() != seat {
+					id.Start = time.Unix(1, 0)
+					store.WriteYAML(tk.seatDir(d.Name(), "ident"), id)
+				}
+			}
+			id, err := pane.Probe(pid)
+			if id.Program = program; err == nil {
+				err = store.WriteYAML(tk.seatDir(seat, "ident"), id)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tag := tk.ID + "/" + seat
+			live := probe
+			probe = func(p int) (pane.Ident, error) {
+				if p == pid {
+					return pane.Probe(p)
+				}
+				return live(p)
+			}
+			reads := 0
+			// ours is the real table of what is or was in the seat's group, a member that left it
+			// included.
+			seen := map[int]pane.Proc{}
+			ours := func() map[int]pane.Proc {
+				ps, err := pane.Procs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				maps.DeleteFunc(ps, func(k int, p pane.Proc) bool {
+					was, ok := seen[k]
+					return p.PGID != pid && !(ok && was.Start.Equal(p.Start))
+				})
+				maps.Copy(seen, ps)
+				return ps
+			}
+			procs = func() (map[int]pane.Proc, error) {
+				if reads++; reads == tc.failRead {
+					return nil, errors.New("ps failed")
+				}
+				ps := ours()
+				for k, p := range ps {
+					if tc.reused && slices.Contains(f.host.killed, tag) {
+						p.Start = p.Start.Add(time.Hour)
+					}
+					ps[k] = p
+				}
+				return ps, nil
+			}
+			signalled := false
+			killGroup = func(p int) error {
+				if p != pid {
+					return nil
+				}
+				signalled = true
+				return realKillGroup(p)
+			}
+			hangupWait = realHangupWait
+			f.host.hup = pid
+			if tc.closeFails {
+				f.host.killErr = errors.New("close failed")
+			}
+			ours()
+			err = tc.close(f)
+			want(t, err, tc.err)
+			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
+				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
+			}
+			switch tc.want {
+			case "ended":
+				for end := time.Now().Add(2 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatalf("seat %s's group %v outlived its pane", tag, ours())
+					}
+				}
+				if tc.alone && signalled {
+					t.Fatalf("seat %s's group was signalled with no proven member left in it", tag)
+				}
+			case "exited":
+				if _, err := os.Lstat(marker); err != nil || signalled {
+					t.Fatalf("seat %s was signalled (%v) before its hangup handler finished: %v", tag, signalled, err)
+				}
+			case "kept":
+				time.Sleep(time.Second)
+				if left := mine(); len(left) == 0 || signalled {
+					t.Fatalf("a process was signalled with no proof that it is the seat's: group %v, group signalled %v", left, signalled)
+				}
+			}
+		})
 	}
 }
 
