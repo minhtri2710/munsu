@@ -43,6 +43,8 @@ type Snapshot struct {
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
 	Screen      []string `json:"screen,omitempty"`
+	// ScreenNote says why a seat that is not alive has no screen.
+	ScreenNote string `json:"screen_note,omitempty"`
 	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.
 	Transcript     []string `json:"transcript,omitempty"`
 	TranscriptNote string   `json:"transcript_note,omitempty"`

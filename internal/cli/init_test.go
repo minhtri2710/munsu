@@ -405,13 +405,13 @@ func TestInitProjectNeverAsks(t *testing.T) {
 	}
 }
 
-// TestDoctorOptInOnce: doctor prints the reader opt-in note once for all the projects, and it
-// never changes the exit code.
-func TestDoctorOptInOnce(t *testing.T) {
+// TestDoctorOptInPerProject: doctor prints one reader opt-in note per project with no active
+// isolation plugin, naming only the opt-ins that project lacks, and it never changes the exit code.
+func TestDoctorOptInPerProject(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
-		Projects: map[string]store.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
+		Projects: map[string]store.Project{"app": {Path: "/src/app", FenceRoles: map[string]string{"advisor": "off"}}, "web": {Path: "/src/web"}}})
 	if code := r.run("doctor"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
@@ -425,7 +425,8 @@ func TestDoctorOptInOnce(t *testing.T) {
 			lines = append(lines, n)
 		}
 	}
-	if len(lines) != 1 || !strings.HasPrefix(lines[0], "reader opt-in: projects app, web have no active isolation plugin, so their seats run unfenced") {
+	if len(lines) != 2 || !strings.HasPrefix(lines[0], "reader opt-in: project app has no active isolation plugin, so its seats run unfenced") ||
+		strings.Contains(lines[0], "advisor=off") || !strings.HasPrefix(lines[1], "reader opt-in: project web ") || !strings.Contains(lines[1], "--project web --fence-role advisor=off") {
 		t.Errorf("notes %q", out.Notes)
 	}
 }
