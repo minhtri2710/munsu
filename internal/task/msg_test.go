@@ -44,6 +44,14 @@ func dynamic(id string, retired bool) func(*fixture, *Task) {
 	}
 }
 
+// trioT4 starts task t4 of layout trio, whose helper reports to soldier.
+func trioT4(f *fixture, _ *Task) {
+	os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
+	if _, err := Start(f.e, StartOpts{ID: "t4", Brief: "do it", Project: "p", Layout: "trio"}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // stopT3 leaves a stopped task t3: its dir moved to a tasks/.done record.
 func stopT3(f *fixture, _ *Task) {
 	f.mustStart("t3")
@@ -88,6 +96,8 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a stopped task", "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
 		{"seat to a stopped task", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
 		{"seat to a missing task", "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},
+		{"worker to a missing task", "t4", "helper-1", "t9/soldier-1", "no task t9; send to soldier-1 instead", "", "t4/seats/helper-1/rw/outbox", trioT4},
+		{"worker to the seat it reports to", "t4", "helper-1", "t4/soldier-1", "", "t4/helper-1", "t4/seats/helper-1/rw/outbox", trioT4},
 		{"lead by bare name to a dynamic seat never spawned", "", "", "soldier-2", "t1/soldier-2 never finished spawning; resume it with munsu start t1", "", "t1/seats/lead/outbox", func(f *fixture, tk *Task) {
 			tk.Dynamic = map[string]int{"soldier-2": 1}
 			if err := tk.save(); err != nil {

@@ -201,8 +201,10 @@ func (l *Layout) Validate(f Facts) error {
 		if r.ProjectConfig && r.Access != "write" {
 			bad("role %s: project_config needs access write", name)
 		}
-		if _, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
+		if t, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
 			bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
+		} else if ok && t.Access == "read" && (r.Access == "write" || r.Access == "none") {
+			bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
 		}
 		for _, s := range r.CanSpawn {
 			if t, ok := l.Roles[s]; !ok {
@@ -316,6 +318,16 @@ func (l *Layout) Route(from, to string) (bool, string) {
 		return true, tr + " reports to " + fr
 	}
 	return false, "no reports_to edge between " + fr + " and " + tr
+}
+
+// Up is the seat that seat reports to, as munsu send names it: lead, or the first seat of its
+// reports_to role, which count keeps and no stop retires.
+func (l *Layout) Up(seat string) string {
+	role, _ := l.SeatRole(seat)
+	if p := l.parent(role); p != lead {
+		return p + "-1"
+	}
+	return lead
 }
 
 func (l *Layout) parent(role string) string {

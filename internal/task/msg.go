@@ -18,6 +18,25 @@ import (
 
 const preview = 2 << 10
 
+// Up is the seat the caller, a seat, reports to (§4 Routing), which its steps name. A task that
+// does not load names lead; no send from the seat runs then.
+func (e Env) Up() string {
+	t, err := Load(e, e.Task)
+	if err != nil {
+		return "lead"
+	}
+	return t.Layout.Up(e.Seat)
+}
+
+// Step is a step that reaches up: how names it with %s, the lead as "the lead", then the send.
+func Step(up, how string) string {
+	who := up
+	if up == "lead" {
+		who = "the lead"
+	}
+	return fmt.Sprintf(how, who) + " with munsu send " + up + " TEXT"
+}
+
 // Send writes a message into the sender's outbox for the watcher to route (§6 Messages): a
 // from and a to line, a blank line, then the whole body. dryRun only explains the route.
 func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
@@ -36,7 +55,7 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 		}
 		if e.Seat != "" {
 			why, _, _ := strings.Cut(err.Error(), "; ")
-			err = fmt.Errorf("%s; send to lead instead", why)
+			err = fmt.Errorf("%s; send to %s instead", why, e.Up())
 		}
 		return "", err
 	}
@@ -48,7 +67,7 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	case e.Seat != "" && e.Task == id:
 		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, t.seatDir(e.Seat, "rw", "outbox")
 	case e.Seat != "":
-		return "", fmt.Errorf("%s/%s has no route to task %s: it neither belongs to it nor leads it; send to lead instead", e.Task, e.Seat, id)
+		return "", fmt.Errorf("%s/%s has no route to task %s: it neither belongs to it nor leads it; send to %s instead", e.Task, e.Seat, id, e.Up())
 	}
 	route := func(s string) (bool, string) {
 		ok, why := t.Layout.Route(from, s)
@@ -71,7 +90,7 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 		if s, _ := t.seat(seat); s.Retired {
 			step, _ := t.DeadStep(seat)
 			if e.Seat != "" {
-				step = "send to lead instead"
+				step = "send to " + e.Up() + " instead"
 			}
 			return "", fmt.Errorf("%s/%s is retired, so nothing is queued for it; %s", id, seat, step)
 		}

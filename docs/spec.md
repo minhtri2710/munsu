@@ -184,8 +184,11 @@ refused in every command that takes a bare seat (R-5, W-97).
   spawn only when a round opens. The first prompt tells the seat to read `$MUNSU_BRIEF`.
 - Task ids are global. `start` on an existing task resumes it (§5 Recovery) from any project
   with what creation wrote, so `--project`, `--layout` and `--harness` only warn. `start` hooks
-  run only on creation, as pure checks plus `plugin_data`. A pane-led task rebinds its lead to
-  the caller's pane; a task with `parent:` keeps its parent.
+  run only on creation, as pure checks plus `plugin_data`, before the new task's dir is made, so
+  an interrupted start leaves none. A child's hooks run under its parent's flock, once the
+  parent and its requesting seat are re-checked live and the id is still free, so a racing stop
+  or retire of the parent either sees the child or wins before any hook runs. A pane-led task
+  rebinds its lead to the caller's pane; a task with `parent:` keeps its parent.
 - **Wait.** A lead `start` of a council layout waits once the task runs, on create and on resume;
   `--wait` makes any other layout wait, and `--wait=false` opts out. It polls the lead inbox as
   `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message,
@@ -385,7 +388,7 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
-  first clause, then the step to ask the lead with `munsu send lead`, never the refusal's own
+  first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
   step. The lead's commands and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error
@@ -407,6 +410,7 @@ lists `<role>` in `can_spawn`.
 - any write role means exactly one hand-in role and at least one read role;
 - read roles have no `reports_to`, `can_spawn` or `project_config`, need an `isolate`
   harness, and use only the core providers `clone` or `git-worktree`, never `direct`;
+- no write or none role has a read role as its `reports_to` (R-91);
 - the graph has no cycles, and every seat fits in `max_seats`;
 - every harness is verified;
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
@@ -956,8 +960,12 @@ through a shell.
   and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
   whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
   kills the group.
-- Hooks run outside the task flock. munsu records the result under the flock after the
-  task-exists re-check, and discards a result that lost to `stop`.
+- `spawn_wrap`, `seat_probe` and `worktree` run under the task's flock (`verify.lock` in
+  `harness verify`), a child's `start` under its parent's flock (§3 Start), and a seat
+  request's retry of a pending `stop` apply under the requester's flocks (§4).
+- A root task's `start`, `done`, `tick`, `notice`, a `stop` apply otherwise, and `doctor` run
+  outside every task flock. munsu records a `done`, `tick` or `notice` result under the flock
+  after the task-exists re-check, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
   fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
@@ -1370,6 +1378,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
 | R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
+| R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1487,3 +1496,4 @@ they approve.
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
 | W-110 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu send` (kể cả `--dry-run`) tới seat đã nghỉ bị từ chối ngay, không xếp hàng. Thư đã xếp hàng trước khi seat nghỉ vẫn được báo là không gửi được." | §6 Messages |
 | W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
+| W-112 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "A: Từ chối ngay khi kiểm tra layout (Recommended)" | §4 Validation |
