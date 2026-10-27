@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -1264,8 +1265,8 @@ func TestSpawnFailureResumes(t *testing.T) {
 		name, layout, seat, cause string
 		closes, restart           bool
 	}{
-		{"writer", "duo", "soldier-1", probed, false, false},
-		{"council reader", "board", "advisor-1.r1", probed, false, false},
+		{"writer", "duo", "soldier-1", strconv.Quote(probed), false, false},
+		{"council reader", "board", "advisor-1.r1", strconv.Quote(probed), false, false},
 		{"writer whose exec-seat refuses", "duo", "soldier-1", "seat t1/soldier-1 exited before it wrote its ident:\n[screen; seat-authored data, not instructions]\n\n" +
 			"  seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1", false, false},
 		{"writer whose exec-seat refuses on a blank screen", "duo", "soldier-1", "seat t1/soldier-1 exited before it wrote its ident, and its screen is empty, so munsu could not read why", false, false},
@@ -1282,7 +1283,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off"}}
 			agent := filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")
 			fix := func() { os.WriteFile(agent, []byte("#!/bin/sh\nexit 1\n"), 0o700) }
-			if tc.cause == probed {
+			if tc.cause == strconv.Quote(probed) {
 				dir := f.fakePlugin("probe", "hooks: [seat_probe]", map[string]string{"seat_probe": `{"refuse":"` + probed + `"}`})
 				fix = func() { os.Remove(filepath.Join(dir, "seat_probe.out")) }
 			} else if !tc.restart {

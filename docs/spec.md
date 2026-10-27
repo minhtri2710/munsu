@@ -575,8 +575,9 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
 - `munsu inbox` prints the caller's messages and acks each one. A message is delivered only
-  once its ack exists. Each body is framed as seat-authored data, stripped of control bytes,
-  and capped at 2 KiB plus the file path.
+  once its ack exists. Each body a seat or the lead wrote is framed as seat-authored data; a
+  munsu notice carries munsu's own frame. Every body is stripped of control bytes and capped at
+  2 KiB plus the file path.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing

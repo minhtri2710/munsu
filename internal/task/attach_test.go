@@ -58,7 +58,7 @@ func TestDeadStep(t *testing.T) {
 			Spawn(f.e, "t1", "worker", "", "lead")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(f.e, "t1", "worker", "", "lead")
-		}, "retire one with munsu stop t1 --seat S", false},
+		}, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-3, then revive it with munsu restart t1/worker-2", false},
 		{"a retired dynamic seat when a slot is free", fitted, "worker-2", open, func(f *fixture, tk *Task) {
 			Spawn(f.e, "t1", "worker", "", "lead")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
