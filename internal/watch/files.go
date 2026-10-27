@@ -555,16 +555,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	})
 }
 
-// unopened logs a round that did not open, and tells the lead once; the hand-in stays
-// pending, so the first pass after the cause is fixed opens the round.
+// unopened logs a round that did not open, and tells the lead, once per task, round and sha:
+// an error text can differ per pass, as a temp file's name does. The hand-in stays pending, so
+// the first pass after the cause is fixed opens the round.
 func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
-	k := fmt.Sprintf("round %s %d %s %v", t.ID, n, sha, err)
+	k := fmt.Sprintf("round %s %d %s", t.ID, n, sha)
 	if w.logged[k] {
 		return
 	}
 	w.once(k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
-	sum := sha256.Sum256([]byte(err.Error()))
-	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])),
+	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), sha),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, plugin.Strip(err.Error())))
 }
 

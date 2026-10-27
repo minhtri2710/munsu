@@ -68,39 +68,53 @@ func newWatcher(e task.Env) *watcher {
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{}}
 }
 
+// End is why Run returned.
+type End int
+
+const (
+	// Held: another watcher holds watch.lock, so no pass ran.
+	Held End = iota
+	// Ran: the one pass of once ran, or a pass failed.
+	Ran
+	// Idle: no task was live, so it exited.
+	Idle
+	// Handover: its executable changed, so it exited and a successor of the new binary started.
+	Handover
+)
+
 // Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
-// and polls files every 1s and panes and tick hooks every 30s. once runs one pass. ran is
-// false when another watcher holds watch.lock. Otherwise it returns after the first pass that
-// began with tasks/ idle, once its notice hooks are done and tasks/ is still idle, or after the
-// pass whose beat found its executable at one new version for the second beat in a row, once
-// its notice hooks are done; then a successor starts when a task is live. Every return after it
-// writes watch.pid removes it before it frees watch.lock, so a successor's pid is never removed.
-func Run(e task.Env, once bool) (ran bool, err error) {
+// and polls files every 1s and panes and tick hooks every 30s. once runs one pass. Otherwise it
+// returns after the first pass that began with tasks/ idle, once its notice hooks are done and
+// tasks/ is still idle, or after the pass whose beat found its executable at one new version for
+// the second beat in a row, once its notice hooks are done; then a successor starts when a task
+// is live. Every return after it writes watch.pid removes it before it frees watch.lock, so a
+// successor's pid is never removed.
+func Run(e task.Env, once bool) (End, error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return false, err
+		return Held, err
 	}
 	f, err := os.OpenFile(h.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return false, fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
+		return Held, fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
 	}
 	f.Close()
 	lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
-		return false, err
+		return Held, err
 	}
 	defer lk.Close()
 	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return false, nil
+		return Held, nil
 	} else if err != nil {
-		return false, err
+		return Held, err
 	}
 	id, err := probe(os.Getpid())
 	if err != nil {
-		return true, err
+		return Ran, err
 	}
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
-		return true, err
+		return Ran, err
 	}
 	w := newWatcher(e)
 	start := version()
@@ -125,7 +139,7 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 		beating := !t.Before(next)
 		if beating {
 			if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: t}); err != nil {
-				return true, err
+				return Ran, err
 			}
 			next = t.Add(panePoll)
 			v := fresh()
@@ -146,7 +160,7 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 		}
 		if once {
 			w.hooks.Wait()
-			return true, nil
+			return Ran, nil
 		}
 		switch {
 		case over != "":
@@ -163,13 +177,16 @@ func Run(e task.Env, once bool) (ran bool, err error) {
 		}
 		unpid()
 		if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
-			return true, err
+			return Ran, err
 		}
 		released()
 		if idle(h) {
-			return true, nil
+			return Idle, nil
 		}
-		return true, detach(h)
+		if over != "" {
+			return Handover, detach(h)
+		}
+		return Idle, detach(h)
 	}
 }
 
@@ -249,13 +266,21 @@ func Ensure(e task.Env) error {
 		if err := logTo(h, fmt.Sprintf("watcher pid %d replaced: version %s -> %s", b.Ident.PID, b.Version, version())); err != nil {
 			return err
 		}
-		if err := syscall.Kill(b.Ident.PID, syscall.SIGTERM); err != nil {
+		if err := syscall.Kill(b.Ident.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
 			return err
 		}
-		for end := now().Add(5 * time.Second); running(h); sleep(100 * time.Millisecond) {
+		for end := now().Add(5 * time.Second); ; sleep(100 * time.Millisecond) {
+			got, err := probe(b.Ident.PID)
+			if errors.Is(err, pane.ErrNoProcess) || err == nil && (!got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program) {
+				break
+			}
 			if now().After(end) {
 				return fmt.Errorf("watcher pid %d did not exit after SIGTERM", b.Ident.PID)
 			}
+		}
+		// A watcher it handed over to may hold the lock already.
+		if running(h) {
+			return nil
 		}
 	}
 	return detach(h)

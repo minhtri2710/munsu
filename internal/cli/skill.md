@@ -25,7 +25,8 @@ nothing reaches the remote or your session unless you act.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
-   munsu build; its step, `munsu inbox <id> --wait`, restarts it.
+   munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
+   restarts it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
@@ -153,8 +154,11 @@ nothing reaches the remote or your session unless you act.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
-- A reader stopped at claude's folder trust dialog counts absent. Run claude once in the
-  project's checkout and accept, then `munsu review <id>`; every later reader inherits that trust.
+- A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
+  the project's checkout and accept; a `clone` reader is its own repo root, so first give its role
+  `worktree: git-worktree` with `munsu layout edit <layout>`, which reaches tasks started after it.
+  Then run `munsu review <id>`, or for a council `munsu stop <id>` and
+  `munsu start <id> --layout <layout> --project <project> -m BRIEF`.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 

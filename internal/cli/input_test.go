@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/watch"
 )
 
 // capStream is an endless stream of text that fails the test once it is read past the send cap
@@ -117,6 +118,22 @@ func TestWatchOnceHeld(t *testing.T) {
 				t.Errorf("left watch.pid %q, want %q", b, tc.pid)
 			}
 		})
+	}
+}
+
+// TestWatchEnd: a foreground munsu watch on a TTY says why the watcher returned: no task was
+// live, or the binary changed and a new watcher took over.
+func TestWatchEnd(t *testing.T) {
+	for _, tc := range []struct {
+		end       watch.End
+		want, not string
+	}{
+		{watch.Idle, "the watcher exited once no task was live; a lead call starts it again", "handed over"},
+		{watch.Handover, "the munsu binary changed, so the watcher handed over to a new watcher that runs it", "no task was live"},
+	} {
+		if got := watchEnd("/h", tc.end); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
+			t.Errorf("end %v: %q, want %q", tc.end, got, tc.want)
+		}
 	}
 }
 

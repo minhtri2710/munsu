@@ -469,6 +469,42 @@ func TestStartRefusals(t *testing.T) {
 	}
 }
 
+// TestStartWaitsForCreate: a start of an id whose dir a create holds waits for that create;
+// a finished one resumes, and a dir still without task.yaml is then a stray.
+func TestStartWaitsForCreate(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		finished bool
+		err      string
+	}{
+		{"create finishes", true, ""},
+		{"create leaves no task.yaml", false, "tasks/t1 is not a task, so task t1 cannot start there; munsu doctor names the step"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			yml := filepath.Join(tk.dir, "task.yaml")
+			os.Rename(yml, yml+".x")
+			lk, err := store.LockTasks(f.e.Home, []string{"t1"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				time.Sleep(300 * time.Millisecond)
+				if tc.finished {
+					os.Rename(yml+".x", yml)
+				}
+				lk.Unlock()
+			}()
+			_, err = Start(f.e, StartOpts{ID: "t1"})
+			<-done
+			want(t, err, tc.err)
+		})
+	}
+}
+
 // TestReaderOptIn is the reader pair of the §2 opt-in: start, dry run or not, refuses a layout
 // whose reader lacks the per-role opt-in before anything is written, never on the project's
 // fence: off alone, and a round open refuses a reader whose opt-in went after the start.

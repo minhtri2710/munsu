@@ -476,8 +476,9 @@ code path knows the words general, captain, sergeant or soldier.
 ```
 
 **Task entries.** A task is a name in `tasks/` without a leading dot that is a real dir, not a
-link, holding `task.yaml`. Every reader of `tasks/` skips any other entry, a stray; `doctor`
-reports each stray, and munsu never removes one.
+link, holding `task.yaml`. Every reader of `tasks/` skips any other entry. A dir without
+`task.yaml` whose flock a start holds is a task being made; any other entry is a stray, which
+`doctor` reports and munsu never removes.
 
 **Writes.** Each task has one writer at a time, under its flock.
 - The watcher re-checks that the task exists, so a racing `stop` wins.
@@ -629,7 +630,7 @@ the task's seats (R-41).
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
-| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open for a reader's opt-in (§2) | the requester's lead |
+| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
@@ -852,7 +853,7 @@ only `clone` or `git-worktree`.
 | `clone` (opt-in) | `git clone --shared --no-checkout` (never hardlinked), then munsu checks out the round sha | reads the primary through alternates and writes only its own store. Writer branches reach the primary by a watcher fetch plus a tip check |
 
 - munsu runs git as `git -c core.hooksPath=/dev/null -c core.fsmonitor=false`, without cache
-  variables, and only in the primary, in writer trees, and in a reader clone it has just made
+  variables, and only in the primary, in writer trees, and in a reader tree it has just made
   and not yet handed to a seat.
 - munsu and every plugin exec with `PATH` stripped of relative entries and of entries under a
   seat-writable root.
@@ -1132,8 +1133,8 @@ rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none. When every asked seat reads dead at
 once it never claims the pane server is gone, since the host cannot tell. It shows the watcher's
-binary version and says when it is not its own. A stopped id reports its newest `.done` record,
-exit 0. R-36.
+binary version and, while a task is live, says when it is not its own. A stopped id reports its
+newest `.done` record, exit 0. R-36.
 
 ### `attach`
 
@@ -1175,13 +1176,13 @@ plugin is quarantined (W-88). R-55, R-58.
 
 Checks the tools, host, provider and every plugin's `doctor`, then stuck state; it changes nothing
 and only reads the pane hosts. Stuck state is an unreported exit, a pane of a stopped task or
-retired seat, a pending-apply record, a watcher whose binary version is not its own, each stray
-in `tasks/` (§5 Task entries), and, with no watcher, each live task, request with no result and
-round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process identity and
-takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in line once,
-naming every project with no active isolation plugin (§2) and the writers' `--fence off` step only
-while one of those projects has not set `fence: off`, and the unconfined-seat line; neither, nor a
-seat's skipped pane checks, changes the exit (W-81, W-98). R-50.
+retired seat, a pending-apply record, a watcher whose binary version is not its own while a task is
+live, each stray in `tasks/` (§5 Task entries), and, with no watcher, each live task, request with
+no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
+identity and takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in
+line once, naming every project with no active isolation plugin (§2) and the writers' `--fence off`
+step only while one of those projects has not set `fence: off`, and the unconfined-seat line;
+neither, nor a seat's skipped pane checks, changes the exit (W-81, W-98). R-50.
 
 ### `check`
 
@@ -1192,8 +1193,9 @@ project's active isolation plugin (R-4), except two warnings: a level of an isol
 global or project lists name but that is not active for the project, since a seat does not get that
 level until the plugin is active; and any other fence value while a plugin those lists name has a
 manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
-a model or effort its resolved harness has no key for, a role no layout has, and a plugins dir with
-a built-in plugin's name (W-84).
+a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
+a built-in plugin's name (W-84), and a read role of a project's layout with no opt-in while no
+isolation plugin is active for the project (§2).
 
 ### `config`
 

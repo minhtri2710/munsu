@@ -67,6 +67,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if strings.TrimSpace(o.Brief) == "" {
 		o.Brief = ""
 	}
+	// A create in flight holds its dir's flock until task.yaml is written or the dir is gone.
+	if Starting(e.Home, o.ID) {
+		if lk, err := store.LockTasks(e.Home, []string{o.ID}); err == nil {
+			lk.Unlock()
+		}
+	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
 		if !IsTask(e.Home, o.ID) {
 			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}

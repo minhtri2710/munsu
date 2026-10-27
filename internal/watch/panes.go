@@ -216,12 +216,34 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 		next = s + " is now absent, and absence is final."
 	}
 	if read && code == "trust_gate" {
-		next += fmt.Sprintf(" To pass the trust gate, run %s once in %s and accept, then munsu review %s.", st.Harness, w.e.Config.Projects[t.Project].Path, t.ID)
+		next += " " + w.trustStep(t, s, st)
 	}
 	w.toLead(t, key("attention", t.ID, s, st.Gen), head+"\n"+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
+}
+
+// trustStep is the Human's way past reader s's trust gate. A git-worktree reader shares the
+// primary's repo root, so trusting the primary once covers every later reader of it. A clone is
+// its own root, so its role must move to git-worktree, which only a task started after the
+// layout edit picks up, since a task keeps the layout it started with. A council has no round
+// to review again, so it is stopped and started again.
+func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
+	primary := w.e.Config.Projects[t.Project].Path
+	trust := fmt.Sprintf("run %s once in %s and accept", st.Harness, primary)
+	rerun := "munsu review " + t.ID
+	if t.Layout.Council {
+		rerun = fmt.Sprintf("end this council with munsu stop %s and start it again with munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.ID, t.Layout.Name, t.Project)
+	}
+	if st.Provider != "clone" {
+		return fmt.Sprintf("To pass the trust gate, %s, then %s.", trust, rerun)
+	}
+	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s, %s", s, primary, st.Role, t.Layout.Name, trust)
+	if t.Layout.Council {
+		return step + ", then " + rerun + "."
+	}
+	return fmt.Sprintf("%s; the edit reaches tasks started after it, and task %s keeps the layout it started with.", step, t.ID)
 }
 
 // acked reports an ack written since the seat's process started, so an earlier
