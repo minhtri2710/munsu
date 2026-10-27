@@ -357,13 +357,14 @@ func (t *Task) kids(e Env, seat string) ([]*Task, error) {
 	return out, err
 }
 
-func (t *Task) ancestors(e Env) ([]*Task, error) {
+// ancestors returns t and its parents up to the root, or up to the child of task top.
+func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 	chain := []*Task{t}
 	for range 32 {
-		if t.Parent == "" {
+		id, _, _ := strings.Cut(t.Parent, "/")
+		if id == "" || id == top {
 			return chain, nil
 		}
-		id, _, _ := strings.Cut(t.Parent, "/")
 		var err error
 		if t, err = Load(e, id); err != nil {
 			return nil, err
@@ -373,46 +374,57 @@ func (t *Task) ancestors(e Env) ([]*Task, error) {
 	return nil, fmt.Errorf("task %s: the parent chain is over 32 links", chain[0].ID)
 }
 
+// beforeLock lets tests change a task between lockFor's first walk and its flocks.
+var beforeLock = func() {}
+
 // lockFor flocks task id for the action of a seat's manage request, by "<task>/<seat>", or of
 // the lead's own command when by is "". A managed action flocks every live task from by's task
 // down to id, which retiring that seat and reparenting a child take, and acts only while the
-// seat is not retired and id still descends from it. rec is the tasks/.done record of a stopped
-// id, whose parent links it reads, or "" for a live id.
+// seat is not retired and the chain it re-reads under the flocks is the one it flocked. rec is
+// the tasks/.done record of a stopped id, whose parent links it reads, or "" for a live id.
 func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	if by == "" {
 		return store.LockTasks(e.Home, []string{id})
 	}
-	load := func() (*Task, error) {
-		if rec != "" {
-			return loadAt(rec, id)
-		}
-		return Load(e, id)
-	}
-	// from is t and its ancestors down from the child of by's task; empty when t does not descend.
-	from := func(t *Task) []*Task {
-		a, _ := t.ancestors(e)
-		return a[:slices.IndexFunc(a, func(k *Task) bool { return k.Parent == by })+1]
-	}
 	pid, seat, _ := strings.Cut(by, "/")
-	chain := []string{pid}
-	if t, err := load(); err == nil {
-		for _, k := range slices.Backward(from(t)) {
+	// chain is by's task, then id and its ancestors below it, root first and a stopped id left
+	// out; nil when id does not descend from by or a link cannot be read.
+	chain := func() ([]string, error) {
+		t, err := Load(e, id)
+		if rec != "" {
+			t, err = loadAt(rec, id)
+		}
+		if err != nil {
+			return nil, err
+		}
+		a, err := t.ancestors(e, pid)
+		if err != nil || a[len(a)-1].Parent != by {
+			return nil, nil
+		}
+		ids := []string{pid}
+		for _, k := range slices.Backward(a) {
 			if k.ID != id || rec == "" {
-				chain = append(chain, k.ID)
+				ids = append(ids, k.ID)
 			}
 		}
+		return ids, nil
 	}
-	lk, err := store.LockTasks(e.Home, chain)
+	held, _ := chain()
+	if held == nil {
+		held = []string{pid}
+	}
+	beforeLock()
+	lk, err := store.LockTasks(e.Home, held)
 	if err != nil {
 		return nil, err
 	}
-	t, err := load()
+	now, err := chain()
 	s := &Seat{}
 	switch {
 	case store.ReadYAML(e.Home.Path("tasks", pid, "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired:
 		err = ErrRetired
 	case err != nil:
-	case len(from(t)) == 0:
+	case !slices.Equal(now, held):
 		err = fmt.Errorf("task %s does not descend from %s", id, by)
 	}
 	if err != nil {
@@ -428,7 +440,7 @@ func Descends(e Env, id, seat string) bool {
 	if err != nil {
 		return false
 	}
-	chain, _ := t.ancestors(e)
+	chain, _ := t.ancestors(e, "")
 	return slices.ContainsFunc(chain, func(a *Task) bool { return a.Parent == seat })
 }
 
