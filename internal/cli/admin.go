@@ -705,8 +705,9 @@ func (a *app) pluginCmd() *cobra.Command {
 				return err
 			}
 			res := map[string]string{"plugin": as[0], "project": project, "state": use + "d"}
+			again := "unless the plugin is fixed first, the next call quarantines it again"
 			if was != "" {
-				res["was_quarantined"] = was
+				res["was_quarantined"], res["note"] = was, again
 			}
 			a.emit(res, func(w io.Writer) {
 				scope := ui.Dim(" for " + map[bool]string{true: "all projects", false: "project " + plugin.Strip(project)}[project == ""])
@@ -716,7 +717,7 @@ func (a *app) pluginCmd() *cobra.Command {
 				}
 				fmt.Fprintf(w, "%s plugin %s%s\n", ui.Mark(ui.OK, "enabled"), ui.Bold(n), scope)
 				if was != "" {
-					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(plugin.Strip(was))+"; unless the plugin is fixed first, the next tick quarantines it again"))
+					fmt.Fprintf(w, "%s\n", ui.Mark(ui.Warning, "it was quarantined: "+ui.Tilde(plugin.Strip(was))+"; "+again))
 				}
 				fmt.Fprintf(w, "%s\n", ui.Mark(ui.Info, "check it with munsu plugin doctor "+n))
 			})

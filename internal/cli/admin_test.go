@@ -50,6 +50,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80},
 		{"admin-plugin-enable.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
 		{"admin-plugin-enable-quarantined.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
+		{"admin-plugin-enable-quarantined.json.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
 		{"admin-plugin-enable-repin.tty.golden", []string{"plugin", "enable", "p1"}, 0, false, 0},
 		{"admin-plugin-enable-installed.tty.golden", []string{"plugin", "enable", "p4"}, 0, false, 0},
 		{"admin-plugin-enable-missing.tty.golden", []string{"plugin", "enable", "p9"}, 1, false, 0},
@@ -60,7 +61,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-plugin-doctor-other.tty.golden", []string{"plugin", "doctor", "p9"}, 0, false, 0},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, true)
+			r := newRig(t, strings.HasSuffix(c.name, ".tty.golden"))
 			r.a.width = c.width
 			bin := t.TempDir()
 			for name, v := range map[string]string{"claude": "2.1.400 (Claude Code)", "pi": "0.9.1"} {
@@ -79,7 +80,8 @@ func TestAdminGolden(t *testing.T) {
 			}
 			// A cause a hook recorded, and a pin mismatch that enable pins again.
 			if cause := map[string]string{"admin-plugin-enable-quarantined.tty.golden": `output field "v" is not allowed`,
-				"admin-plugin-enable-repin.tty.golden": "manifest does not match its pin"}[c.name]; cause != "" {
+				"admin-plugin-enable-quarantined.json.golden": `output field "v" is not allowed`,
+				"admin-plugin-enable-repin.tty.golden":        "manifest does not match its pin"}[c.name]; cause != "" {
 				cfg.Plugins.Pins = map[string]store.Pin{"p1": {Quarantine: cause}}
 			}
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), cfg)
