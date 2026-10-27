@@ -28,6 +28,9 @@ nothing reaches the remote or your session unless you act.
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   While no isolation plugin is active it warns, without failing, for each reader role of any
+   layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
+   pass it names the `harness verify` to run and any opt-in that verify needs first.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
    starts it until `munsu harness verify <name> --project P` passes, which needs the

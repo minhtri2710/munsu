@@ -424,6 +424,9 @@ func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 		}
 	}
 	if len(need) == 0 {
+		if o.Harness != "" {
+			e.warn(fmt.Sprintf("every role of layout %s sets its harness, so --harness %s changes nothing", l.Name, o.Harness))
+		}
 		return nil, nil
 	}
 	h, from, err := leadHarness(e, o, e.Home.Path("harnesses"))

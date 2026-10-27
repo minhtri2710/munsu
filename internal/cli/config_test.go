@@ -358,18 +358,24 @@ func TestDoctorGolden(t *testing.T) {
 }
 
 // TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
-// wraps at spaces, so no flag breaks at its hyphens; with several projects it names none.
+// wraps at spaces, so no flag breaks at its hyphens; with several projects it names none. It
+// names each reader role of any layout, a user's included, that lacks its opt-in.
 func TestDoctorOptInNote(t *testing.T) {
+	const others = "advisor: \"off\", reviewer: \"off\", scout: \"off\""
 	for _, c := range []struct {
 		name, projects, want string
 	}{
 		{"one project", "{app: {path: /src/app}}", "--project app --fence off"},
 		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off"},
+		{"user layout reader without opt-in", "{app: {path: /src/app, fence: \"off\", fence_roles: {" + others + "}}}",
+			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off."},
+		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = 80
 			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "layouts", "lay2.yaml"), []byte("name: lay2\nroles:\n  coder: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {count: 2, access: read, prompt: reviewer.md}\n"))
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprojects: "+c.projects+"\n"))
 			r.run("doctor")
 			out := r.out.String()
