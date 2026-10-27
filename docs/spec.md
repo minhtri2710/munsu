@@ -590,7 +590,7 @@ body.
   task starts nothing and keeps its error, an error from the start ends the wait with exit 1 before
   any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1 if the
   task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75). `--timeout`
-  without `--wait` is refused before anything is read (R-40).
+  without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
 - Unacked messages are rung again at 90s, three times.

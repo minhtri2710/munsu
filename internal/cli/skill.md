@@ -231,8 +231,9 @@ would, and `munsu ls <id>` then names the plugin and command that stopped it; a 
 keeps its refusal. A refusal exits 1. Notices are printed to you only and never reach an inbox.
 munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
-you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
-plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change
+you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
+A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
+quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
 `munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command
 reads as unknown, and the error names the plugin and why its manifest does not load.
