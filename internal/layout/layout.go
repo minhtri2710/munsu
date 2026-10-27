@@ -44,9 +44,9 @@ type Role struct {
 	Worktree      string      `yaml:",omitempty"`
 	ProjectConfig bool        `yaml:"project_config,omitempty"`
 	Fence         string      `yaml:",omitempty"`
-	// ModelFrom and EffortFrom name the config.yaml key Apply took Model or Effort from; empty
-	// when the layout set it.
-	ModelFrom, EffortFrom string `yaml:"-" json:"-"`
+	// HarnessFrom, ModelFrom and EffortFrom name the config.yaml key Apply took Harness, Model or
+	// Effort from; empty when the layout set it.
+	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`
 }
 
 // KeyMissing is the refusal for r's model or effort (key) on harness h, which has no key for
@@ -347,8 +347,8 @@ func (l *Layout) Apply(c *store.Config, project string) {
 			role store.Role
 			key  string
 		}{{c.Projects[project].Roles[name], "projects." + project + ".roles." + name}, {c.Defaults.Roles[name], "defaults.roles." + name}} {
-			if len(r.Harness) == 0 {
-				r.Harness = slices.Clone(o.role.Harness)
+			if len(r.Harness) == 0 && len(o.role.Harness) > 0 {
+				r.Harness, r.HarnessFrom = slices.Clone(o.role.Harness), o.key
 			}
 			if r.Model == "" && o.role.Model != "" {
 				r.Model, r.ModelFrom = o.role.Model, o.key

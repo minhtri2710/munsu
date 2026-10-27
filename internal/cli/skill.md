@@ -15,7 +15,8 @@ nothing reaches the remote or your session unless you act.
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
-   they set the defaults. When no isolation plugin is active, `--fence off` and
+   they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
+   any other before it writes. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
    (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
@@ -26,12 +27,14 @@ nothing reaches the remote or your session unless you act.
    `fence: off` it can run unfenced. With no `--project` outside a git repository it drops
    nothing and says so.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
-   `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
+   `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
+   fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
-   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
+   a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    While no isolation plugin is active it warns, without failing, for each reader role of any
    layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
    pass it names the `harness verify` to run and any opt-in that verify needs first.
@@ -108,8 +111,10 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
-   FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
+   with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
+   any committed head may be reviewed, before `done` too. Over a round still open it ends that
+   round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
+   so; the old round sends no notice.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
@@ -134,6 +139,10 @@ nothing reaches the remote or your session unless you act.
    whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`.
+   A stop of a stopped task, or `--seat` of a seat already retired with no live children,
+   changes nothing and says it was already stopped; a retired seat's live children still need
+   `--children stop` or `--children reparent`. `--seat`, `--discard` and `--children` on a
+   stopped task refuse, since nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
@@ -158,8 +167,10 @@ nothing reaches the remote or your session unless you act.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
   `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
-- A seat may send 10 messages a minute. The rest wait held, and you get a `held` notice naming
-  the seat; read them where it says, then `munsu release <id>/<seat>` delivers them.
+- A seat may send 10 messages a minute. Each batch keeps send order: the first 10 are delivered,
+  the rest wait held, and you get a `held` notice naming the seat; read them where it says, then
+  `munsu release <id>/<seat>` delivers them. Mail the seat sends after a hold can arrive before
+  the held mail you have not released.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
@@ -227,8 +238,9 @@ would, and `munsu ls <id>` then names the plugin and command that stopped it; a 
 keeps its refusal. A refusal exits 1. Notices are printed to you only and never reach an inbox.
 munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
-you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
-plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change
+you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
+A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
+quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
 `munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command
 reads as unknown, and the error names the plugin and why its manifest does not load.

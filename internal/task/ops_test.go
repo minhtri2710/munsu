@@ -164,6 +164,11 @@ func TestDiagnose(t *testing.T) {
 			store.WriteYAML(p, map[string]string{"request": "kind: spawn\n", "result": result})
 		}
 	}
+	reviewed := func(f *fixture) {
+		tk, _ := Load(f.e, "t1")
+		f.work(tk)
+		Review(f.e, "t1", false)
+	}
 	round := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
 			p := f.e.Home.Path("tasks", "t1", "round")
@@ -253,24 +258,24 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
 		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
 		{"every seat dead at once, unreported", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
 		{"two seats, one still alive", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
 		}, nil, unreported},
 		{"every seat dead, one already reported", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", "exit_t1_soldier-1_1"), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
 		{"two seats dead, one alive", pane.Alive, func(f *fixture) {
-			Review(f.e, "t1", false)
+			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1"}},
@@ -527,6 +532,44 @@ func TestCheckConfigFence(t *testing.T) {
 			}
 			if !slices.Equal(fenceWarns, wantWarns) {
 				t.Errorf("warnings %q, want %q", fenceWarns, wantWarns)
+			}
+		})
+	}
+}
+
+// TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
+// reader without its opt-in and names no opt-in before a verify; while none is, it does both.
+func TestCheckActiveIsolation(t *testing.T) {
+	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
+	for _, tc := range []struct {
+		name   string
+		iso    bool
+		reader bool
+		verify string
+	}{
+		{"isolation plugin active", true, false, "harness h2 has no live pass; run munsu harness verify h2 --project p"},
+		{"no isolation plugin", false, true,
+			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(chk), 0o600)
+			if tc.iso {
+				f.fakePlugin("fence", isoManifest, nil)
+			}
+			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				p := c.Projects["p"]
+				p.Layout = "chk"
+				c.Projects["p"] = p
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, warns := CheckFiles(f.e.Home)
+			reader := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would run unfenced") })
+			if reader != tc.reader || !slices.Contains(warns, tc.verify) {
+				t.Fatalf("warnings %q; want reader warnings %v and %q", warns, tc.reader, tc.verify)
 			}
 		})
 	}
