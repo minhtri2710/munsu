@@ -184,8 +184,10 @@ refused in every command that takes a bare seat (R-5, W-97).
   spawn only when a round opens. The first prompt tells the seat to read `$MUNSU_BRIEF`.
 - Task ids are global. `start` on an existing task resumes it (§5 Recovery) from any project
   with what creation wrote, so `--project`, `--layout` and `--harness` only warn. `start` hooks
-  run only on creation, as pure checks plus `plugin_data`. A pane-led task rebinds its lead to
-  the caller's pane; a task with `parent:` keeps its parent.
+  run only on creation, as pure checks plus `plugin_data`, under the new task's flock and a
+  child's parent flock, once the parent and its requesting seat are re-checked live, so a racing
+  stop or retire of the parent either sees the child or wins before any hook runs. A pane-led
+  task rebinds its lead to the caller's pane; a task with `parent:` keeps its parent.
 - **Wait.** A lead `start` of a council layout waits once the task runs, on create and on resume;
   `--wait` makes any other layout wait, and `--wait=false` opts out. It polls the lead inbox as
   `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message,
@@ -956,8 +958,9 @@ through a shell.
   and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
   whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
   kills the group.
-- Hooks run outside the task flock. munsu records the result under the flock after the
-  task-exists re-check, and discards a result that lost to `stop`.
+- `done`, `tick`, `notice` and `stop` run outside the task flock. munsu records the result
+  under the flock after the task-exists re-check, and discards a result that lost to `stop`.
+  `start` runs under it (§3 Start).
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
   fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
