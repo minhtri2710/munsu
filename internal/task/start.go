@@ -58,9 +58,8 @@ func taskExists(e Env, id string) error {
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write, except those under the new task's flock: the
-// parent's re-check, the start hooks and a direct task's re-check, which remove what they
-// wrote; a seat that fails to spawn after that is retried by resuming.
+// §5). Every refusal runs before the first write, except a direct task's re-check, which
+// removes what it wrote; a seat that fails to spawn after that is retried by resuming.
 func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -217,43 +216,47 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	} else if t.Lead, err = adopt(host); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Mkdir(t.dir, 0o700); err != nil {
-		return nil, taskExists(e, o.ID)
-	}
-	// A child's start hooks run and it is written under its parent's flock too, so a racing stop
-	// or retire of the parent either sees the child or wins before any hook runs.
-	lk, err := store.LockTasks(e.Home, chain)
-	if err != nil {
-		os.Remove(t.dir)
-		return nil, err
-	}
-	defer lk.Unlock()
+	// A child's start hooks run and it is written under its parent's flock, so a racing stop or
+	// retire of the parent either sees the child or wins before any hook runs.
 	if len(chain) > 1 {
+		lk, err := store.LockTasks(e.Home, chain[:1])
+		if err != nil {
+			return nil, err
+		}
+		defer lk.Unlock()
 		_, seat, _ := strings.Cut(t.Parent, "/")
 		s := &Seat{}
-		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
-			err = fmt.Errorf("parent task %s is gone", chain[0])
-		} else if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
-			err = ErrRetired
+		if _, err := os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
+			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
-		if err != nil {
-			os.Remove(t.dir)
-			return nil, err
+		if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
+			return nil, ErrRetired
+		}
+		if _, err := os.Lstat(t.dir); err == nil {
+			return nil, taskExists(e, o.ID)
 		}
 	}
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
 		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
 		if !r.OK {
-			os.Remove(t.dir)
 			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
 		}
 		if r.PluginData != nil {
 			t.PluginData[r.Plugin] = r.PluginData
 		}
 	}
+	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(t.dir, 0o700); err != nil {
+		return nil, taskExists(e, o.ID)
+	}
+	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	if err != nil {
+		os.Remove(t.dir)
+		return nil, err
+	}
+	defer lk.Unlock()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
