@@ -722,27 +722,48 @@ func (t *Task) group(name string) ([]pane.Ident, error) {
 	return g, err
 }
 
-// endGroup ends the seat's process group while its identity still proves its pid, then each
-// member of group, the snapshot taken before the close, whose pid still has the same start
-// and name: a seat that exited on the hangup proves nothing about its group, but its members
-// keep their identity. A member forked after the snapshot is missed once the seat is gone.
+// hangupWait bounds how long a closed seat's group gets to exit on the hangup.
+var hangupWait = 3 * time.Second
+
+// endGroup gives the seat's group hangupWait to exit on the hangup, then ends what is left:
+// the seat's process group while its identity still proves its pid, and each member of group,
+// the snapshot taken before the close, whose pid still has the same start and name. A seat
+// that exited on the hangup proves nothing about its group, but its members keep their
+// identity. A member forked after the snapshot is missed once the seat is gone.
 func (t *Task) endGroup(name string, group []pane.Ident) error {
-	id, ok, err := t.proven(name)
-	if ok {
-		err = killGroup(id.PID)
-	}
-	if err != nil || len(group) == 0 {
-		return err
-	}
-	ps, err := procs()
-	if err != nil {
-		return err
-	}
-	for _, m := range group {
-		if p, live := ps[m.PID]; live && p.Start.Equal(m.Start) && p.Program == m.Program {
-			if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				return err
+	var id pane.Ident
+	var ok bool
+	var left []pane.Ident
+	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
+		var err error
+		if id, ok, err = t.proven(name); err != nil {
+			return false, err
+		}
+		left = nil
+		if len(group) > 0 {
+			ps, err := procs()
+			if err != nil {
+				return false, err
 			}
+			for _, m := range group {
+				if p, live := ps[m.PID]; live && p.Start.Equal(m.Start) && p.Program == m.Program {
+					left = append(left, m)
+				}
+			}
+		}
+		return !ok && len(left) == 0, nil
+	})
+	if err != nil && !errors.Is(err, errNotWithin) {
+		return err
+	}
+	if ok {
+		if err := killGroup(id.PID); err != nil {
+			return err
+		}
+	}
+	for _, m := range left {
+		if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
 		}
 	}
 	return nil

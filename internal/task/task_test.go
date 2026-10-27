@@ -259,13 +259,16 @@ func newFixture(t *testing.T) *fixture {
 	endedGroups = nil
 	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
 	procs = func() (map[int]pane.Proc, error) { return nil, nil }
+	// Every seat here reads alive, so none would exit on the hangup.
+	hangupWait = 0
 	t.Cleanup(func() {
 		probe, execve, identWait, killGroup, procs = pane.Probe, realExec, 10*time.Second, realKillGroup, pane.Procs
+		hangupWait = realHangupWait
 	})
 	return f
 }
 
-var realExec, realKillGroup = execve, killGroup
+var realExec, realKillGroup, realHangupWait = execve, killGroup, hangupWait
 
 // endedGroups are the pids the fixture's killGroup was asked to end.
 var endedGroups []int

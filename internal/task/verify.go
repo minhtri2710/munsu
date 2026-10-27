@@ -305,7 +305,7 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 	// a trust_gate, which holds it until answered.
 	gated, warned := false, false
 	wait := func(done func() bool) error {
-		err := waitFor(func() (bool, error) {
+		err := waitFor(verifyWait, verifyTick, func() (bool, error) {
 			screen, _ = host.Read(t.tag(name), 50)
 			code, ok := a.Attention(screen, harness.Window{})
 			if gated = ok && code == "trust_gate"; ok && !gated {
@@ -365,13 +365,17 @@ func (t *Task) replied(name string) bool {
 	return false
 }
 
-func waitFor(f func() (bool, error)) error {
-	for end := time.Now().Add(verifyWait); ; time.Sleep(verifyTick) {
+// errNotWithin is waitFor's error when f is not done within its wait.
+var errNotWithin = errors.New("not within")
+
+// waitFor calls f every tick until f is done or fails, for at most wait.
+func waitFor(wait, tick time.Duration, f func() (bool, error)) error {
+	for end := time.Now().Add(wait); ; time.Sleep(tick) {
 		if ok, err := f(); ok || err != nil {
 			return err
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("not within %s", verifyWait)
+			return fmt.Errorf("%w %s", errNotWithin, wait)
 		}
 	}
 }
