@@ -1961,19 +1961,33 @@ func TestStartInterrupted(t *testing.T) {
 				t.Fatalf("a killed start left tasks/c1: %v", err)
 			}
 			os.Remove(filepath.Join(dir, "block"))
-			var err error
-			if tc.child {
-				_, err = Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
-			} else {
-				_, err = f.start("c1")
-			}
-			if err != nil {
-				t.Fatalf("the rerun refused: %v", err)
-			}
-			if tc.child {
-				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
-					t.Fatalf("the parent's stop refused: %v", err)
+			if !tc.child {
+				if _, err := f.start("c1"); err != nil {
+					t.Fatalf("the rerun refused: %v", err)
 				}
+				return
+			}
+			// The killed start's hook still runs sleep 30, so a parent flock leaked into it holds
+			// the rerun and the parent's stop past this bound.
+			rerun := make(chan error, 1)
+			go func() {
+				if _, err := Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"}); err != nil {
+					rerun <- fmt.Errorf("the rerun refused: %w", err)
+					return
+				}
+				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+					rerun <- fmt.Errorf("the parent's stop refused: %w", err)
+					return
+				}
+				rerun <- nil
+			}()
+			select {
+			case err := <-rerun:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatal("the rerun and the parent's stop took over 10s: the killed start's hook holds the parent's flock")
 			}
 		})
 	}
