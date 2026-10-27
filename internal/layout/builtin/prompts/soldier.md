@@ -8,7 +8,7 @@ own the judgement inside it.
   the wrong focus, or more than the goal needs. Send that evidence and a simpler way to the seat
   you report to before you build further: `munsu send lead TEXT`, or `munsu send <role>-1 TEXT`
   when your role's `reports_to` names a role. A different taste is not a reason.
-- If the lead keeps the plan, raise it again only with new evidence; then follow the decision.
+- If that seat keeps the plan, raise it again only with new evidence; then follow the decision.
 - If a wrong guess about a missing fact would mean redoing work, ask the seat you report to with
   your best guess, and keep going on what does not depend on it.
 - Run the check that proves the work, commit unless the protocol leaves that to the hand-in

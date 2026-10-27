@@ -203,7 +203,7 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 - `munsu hold` and `munsu release` refuse in a seat. `munsu start`, `spawn`, `review`, `restart` and
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
   `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
-  seat asks you with `munsu send lead`. `can_spawn` is a role's power to add seats in its own
+  seat asks the seat it reports to. `can_spawn` is a role's power to add seats in its own
   task. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
   `can_manage` is a captain's power over its child tasks, in a standing layout only.
@@ -220,7 +220,7 @@ You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task wi
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
 refused. `max_tasks` (default 16) caps only those child starts, never your own `munsu start`,
 and counts every task in `~/.munsu/tasks`, finished ones not yet stopped included; a captain it
-refuses asks you with `munsu send lead`. `max_load`, unset by default, is a 1-minute load
+refuses asks the seat it reports to. `max_load`, unset by default, is a 1-minute load
 average per CPU over which every `start` of a new task and every `spawn`, yours included,
 refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
@@ -233,7 +233,7 @@ with `--layout mine`.
 A plugin command bridges munsu to an outside tool, such as a forge or CI. A plugin's manifest
 lists its commands under `commands:`, and `munsu plugin list` names them; `timeouts:` sets one
 per command, 30s by default and at most 10m. You run one as `munsu <name> <id> [args]` on a live
-task; a seat cannot, and asks you with `munsu send lead`. munsu runs
+task; a seat cannot, and asks the seat it reports to. munsu runs
 `<exec> command <name> <args>` with no shell, in the plugin's own dir, and writes one JSON
 object to its stdin: `v`, `command`, `event`, `config`, `git_argv`, and `context` with the
 task, project, primary, base branch, the hand-in seat's branch when there is one, and the round rows (n, sha, outcome). The

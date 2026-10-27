@@ -35,9 +35,11 @@ func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--jso
 // config either.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if os.Getenv("MUNSU_SEAT") != "" {
-		h, _ := store.Open()
-		e := task.Env{Home: h, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT")}
-		return addTo(unknown, errors.New("a seat runs no plugin command; "+task.Step(e.Up(), "ask %s to run it")))
+		up := "lead"
+		if h, err := store.Open(); err == nil {
+			up = task.Env{Home: h, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT")}.Up()
+		}
+		return addTo(unknown, errors.New("a seat runs no plugin command; "+task.Step(up, "ask %s to run it")))
 	}
 	if len(as) > 0 && (as[0] == "-h" || as[0] == "--help") {
 		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", name, name)
