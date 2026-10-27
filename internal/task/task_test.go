@@ -1921,6 +1921,18 @@ func TestStartDirRace(t *testing.T) {
 	}
 }
 
+// TestStartLockFails: a create whose start.lock cannot be taken leaves no task dir.
+func TestStartLockFails(t *testing.T) {
+	f := newFixture(t)
+	beforeStartLock = func() { os.Mkdir(f.e.Home.Path("tasks", "t1", "start.lock"), 0o700) }
+	t.Cleanup(func() { beforeStartLock = func() {} })
+	_, err := f.start("t1")
+	want(t, err, "start.lock")
+	if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); !os.IsNotExist(err) {
+		t.Fatalf("tasks/t1: %v, want none", err)
+	}
+}
+
 // TestStartInterrupted: a start killed while its start hook runs leaves no task dir, so the
 // rerun starts, and a killed child leaves its parent free to stop; a SIGINT or SIGHUP also ends
 // the hook's processes, and munsu dies of a signal that lands as late as the reap of a hook that
