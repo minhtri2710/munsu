@@ -959,7 +959,7 @@ through a shell.
 - Each plugin runs in its own process group. Timeouts are declared per hook in the manifest
   and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
   whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
-  kills the group, and so does a SIGINT or SIGTERM to munsu before munsu ends.
+  kills the group, and so does a SIGINT, SIGTERM or SIGHUP to munsu before munsu ends.
 - `spawn_wrap`, `seat_probe` and `worktree` run under the task's flock (`verify.lock` in
   `harness verify`), a child's `start` under its parent's flock (§3 Start), and a seat
   request's retry of a pending `stop` apply under the requester's flocks (§4).

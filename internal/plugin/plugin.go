@@ -639,8 +639,8 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 	return r
 }
 
-// exec runs the plugin once, in its own process group, which a Ctrl-C does not reach. A SIGINT
-// or SIGTERM to munsu while it runs, or End, kills the group as a timeout does; then a hook's
+// exec runs the plugin once, in its own process group, which a Ctrl-C does not reach. One of
+// Signals to munsu while it runs, or End, kills the group as a timeout does; then a hook's
 // run never returns, so nothing after the hook runs: munsu dies of the signal as it would have,
 // or ends by itself. The one exception is a SIGINT that munsu inherited ignored, which fails the
 // call. An interrupt, a timeout or a non-zero exit is an error; a contract violation is returned
@@ -663,7 +663,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	run, interrupt := context.WithCancel(run)
 	defer interrupt()
 	sigs, ran, joined := make(chan os.Signal, 1), make(chan struct{}), make(chan struct{})
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, Signals()...)
 	var got os.Signal
 	ended := false
 	go func() {
@@ -687,7 +687,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	close(ran)
 	<-joined
 	live.RUnlock()
-	if got == nil {
+	if got == nil || got == os.Interrupt && sigintIgnored {
 		select {
 		case got = <-sigs:
 		default:
@@ -716,13 +716,24 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 }
 
 // live is read-held by each plugin run and write-held for good by End; ending is closed by End.
-// sigintIgnored is read before any Notify, which clears what signal.Ignored reports.
+// sigintIgnored and sighupIgnored are read before any Notify, which clears what signal.Ignored
+// reports.
 var (
 	live          sync.RWMutex
 	ending        = make(chan struct{})
 	endOnce       sync.Once
 	sigintIgnored = signal.Ignored(os.Interrupt)
+	sighupIgnored = signal.Ignored(syscall.SIGHUP)
 )
+
+// Signals are those that kill a plugin run's group. A SIGHUP that munsu inherited ignored, as
+// under nohup, is not one: listening for it would stop ignoring it.
+func Signals() []os.Signal {
+	if sighupIgnored {
+		return []os.Signal{os.Interrupt, syscall.SIGTERM}
+	}
+	return []os.Signal{os.Interrupt, syscall.SIGTERM, syscall.SIGHUP}
+}
 
 // End is for a munsu that is about to exit by itself, as the dashboard does on quit: it kills
 // the group of each plugin run in flight and returns once each is reaped. No plugin run starts
