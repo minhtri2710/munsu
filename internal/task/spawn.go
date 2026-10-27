@@ -56,6 +56,9 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if s, err := t.seat(by); err == nil && s.Retired {
+		return "", ErrRetired
+	}
 	r, ok := t.Layout.Roles[role]
 	lim, next := t.Layout.Limits, r.Count
 	for s := range t.Dynamic {

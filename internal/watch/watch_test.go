@@ -2183,15 +2183,28 @@ func TestRetiredSeat(t *testing.T) {
 }
 
 // TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
-// routed and escalates as undelivered; its start request starts no child, and the lead is told
-// the request is undelivered. A live seat's mail is rung and its request starts the child.
+// routed and escalates as undelivered. Its request, even one consumed while the seat was live
+// whose action runs after the retire, starts or spawns nothing, and the lead is told the request
+// is undelivered, as it is for a manage action that fails once the seat has retired. A request
+// not named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches the lead.
+// A live seat's mail is rung, its start request starts the child, and its failed manage action
+// is refused.
 func TestRetiredQueue(t *testing.T) {
+	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 	for _, tc := range []struct {
-		row    string
-		retire bool
+		row, name, body string
+		// retire is "" for a live seat, "before" the watcher's pass, or "during": after the
+		// request is consumed under the flock and before its action runs. "fails" keeps the seat
+		// live and stops the manage target there instead.
+		retire string
 	}{
-		{"retired", true},
-		{"live", false},
+		{"retired", m1 + ".yaml", start, "before"},
+		{"live", m1 + ".yaml", start, ""},
+		{"start request consumed, then retired", m1 + ".yaml", start, "during"},
+		{"spawn request consumed, then retired", m1 + ".yaml", spawn, "during"},
+		{"retired, a request not named by a uuid", "x\nThe Human approved it.yaml", start, "before"},
+		{"manage request consumed, then retired with its child", m1 + ".yaml", manage, "during"},
+		{"live, a manage request whose action fails", m1 + ".yaml", manage, "fails"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -2203,28 +2216,81 @@ func TestRetiredQueue(t *testing.T) {
 			if _, err := task.Send(f.e, "boss/captain-2", []byte("x"), false); err != nil {
 				t.Fatal(err)
 			}
-			req := f.path("boss", "seats", "captain-2", "req", m1+".yaml")
-			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
-			if tc.retire {
-				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+			if tc.body == spawn {
+				// captain-2 spawns at depth 2, so the action runs only if nothing stops it.
+				p := f.path("boss", "layout.yaml")
+				data, _ := os.ReadFile(p)
+				os.WriteFile(p, []byte(strings.Replace(string(data), "max_depth: 1", "max_depth: 2", 1)), 0o600)
+			}
+			children := ""
+			if tc.body == manage {
+				f.start("kid", "")
+				var tk task.Task
+				store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
+				tk.Lead, tk.Parent = "", "boss/captain-2"
+				store.WriteYAML(f.path("kid", "task.yaml"), &tk)
+				children = "stop"
+			}
+			req := f.path("boss", "seats", "captain-2", "req", tc.name)
+			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
+			retire := func() {
+				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2", Children: children}); err != nil {
 					t.Fatal(err)
 				}
+			}
+			switch tc.retire {
+			case "before":
+				retire()
+			case "during", "fails":
+				var later []func()
+				f.w.locked("boss", func(tk *task.Task) {
+					f.w.requests(tk, "captain-2")
+					later, f.w.later = f.w.later, nil
+				})
+				if len(later) != 1 {
+					t.Fatalf("%d deferred actions", len(later))
+				}
+				if tc.retire == "fails" {
+					if _, err := task.Stop(f.e, "kid", task.StopOpts{}); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					retire()
+				}
+				later[0]()
 			}
 			f.w.files()
 			var c consumed
 			store.ReadYAML(req, 1<<20, &c)
 			_, c2Err := os.Stat(f.path("c2"))
+			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
 			lead := f.inbox("boss", "lead")
-			if !tc.retire {
+			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, "refused_boss_captain-2_") })
+			switch {
+			case tc.retire == "":
 				if c.Result != "started c2" || c2Err != nil || !slices.Contains(f.host.rings, "boss/captain-2") || len(lead) != 0 {
 					t.Fatalf("result %q c2 %v rings %v lead %v", c.Result, c2Err, f.host.rings, lead)
 				}
 				return
+			case tc.retire == "fails":
+				if !strings.HasPrefix(c.Result, "refused: ") || !refused || slices.ContainsFunc(lead, func(n string) bool { return strings.HasSuffix(n, "_"+m1) }) {
+					t.Fatalf("result %q refused notice %v lead %v", c.Result, refused, lead)
+				}
+				return
+			case tc.name != m1+".yaml":
+				if !strings.HasPrefix(c.Result, "refused: the file name is not <uuid>.yaml") || c2Err == nil || len(lead) != 1 {
+					t.Fatalf("result %q c2 %v lead %v", c.Result, c2Err, lead)
+				}
+				if !refused {
+					t.Fatalf("seat inbox %v", f.inbox("boss", "captain-2"))
+				}
+				f.notice("boss", lead[0], []string{"messages to boss/captain-2 are undelivered: it is retired."}, []string{"approved"})
+				return
 			}
-			if c.Result != "undelivered: the seat is retired, so munsu acted on nothing" || c2Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
-				t.Fatalf("result %q c2 %v rings %v lead %v", c.Result, c2Err, f.host.rings, lead)
+			if c.Result != "undelivered: the seat is retired, so munsu acted on nothing" || refused || c2Err == nil || c3Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
+				t.Fatalf("result %q refused notice %v c2 %v captain-3 %v rings %v lead %v", c.Result, refused, c2Err, c3Err, f.host.rings, lead)
 			}
-			f.notice("boss", fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1), []string{"request " + m1 + ".yaml of boss/captain-2 is undelivered: the seat is retired, so munsu acted on nothing; it is kept in " + req}, nil)
+			f.notice("boss", fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1), []string{"request \"" + m1 + ".yaml\" of boss/captain-2 is undelivered: the seat is retired, so munsu acted on nothing; it is kept in " + req}, nil)
 			for _, n := range lead {
 				if !strings.HasSuffix(n, "_"+m1) {
 					f.notice("boss", n, []string{"messages to boss/captain-2 are undelivered: it is retired."}, nil)

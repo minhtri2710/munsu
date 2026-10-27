@@ -84,6 +84,7 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a writer role's name", "", "", "t1/soldier", "soldier is a role of layout duo, not a seat; name one of its seats, such as t1/soldier-1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"lead to a reader role's name", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; name one of its seats, such as t1/reviewer-1.r1, or list them with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"lead to a reader role's name with no open round", "", "", "t1/reviewer", "reviewer is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", endRound},
+		{"reader to a writer role's name", "t1", "reviewer-1.r1", "soldier", "soldier is a role of layout duo, not a seat; list the seats of t1 with munsu ls t1", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
 		{"lead to a stopped task", "", "", "t3/soldier-1", "task t3 stopped; munsu ls t3 shows its record", "", "t3/seats/lead/outbox", stopT3},
 		{"seat to a stopped task", "t1", "soldier-1", "t3/soldier-1", "task t3 stopped; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", stopT3},
 		{"seat to a missing task", "t1", "soldier-1", "t9/soldier-1", "no task t9; send to lead instead", "", "t1/seats/soldier-1/rw/outbox", nil},

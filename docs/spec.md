@@ -371,8 +371,10 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - The request is consumed by a move under the flock. The result is written into the consumed
   file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
-- A request still in a retired seat's `rw/req/` is consumed and not acted on: its result is
-  `undelivered`, and the lead of the seat's task gets an `undelivered` notice (§6).
+- A request named by its UUID is not acted on once its seat is retired, whether it was still in
+  `rw/req/` or was a `spawn` or `start` consumed before the retire: its result is
+  `undelivered`, and the lead of the seat's task gets an `undelivered` notice (§6). A `manage`
+  request whose action fails once its seat is retired is reported the same way.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
