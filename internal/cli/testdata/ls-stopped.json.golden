@@ -8,7 +8,20 @@
       "state": "stopped",
       "done": false,
       "unacked": 0,
-      "seats": [],
+      "seats": [
+        {
+          "name": "scout-1.r1",
+          "role": "scout",
+          "harness": "claude",
+          "state": "stopped",
+          "unacked": 0,
+          "level": "off",
+          "fenced": false,
+          "dynamic": false,
+          "hold": false,
+          "held": 0
+        }
+      ],
       "rounds": [
         {
           "n": 1,

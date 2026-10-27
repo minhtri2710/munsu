@@ -69,9 +69,17 @@ func TestLocalLoop(t *testing.T) {
 			if tc.merge {
 				r.git(r.repo, "merge", "-q", "--no-edit", branch)
 			}
-			_, err := r.munsu("stop", "loop1")
+			out, err := r.munsu("stop", "loop1")
 			if (err != nil) != tc.refused || tc.refused && !strings.Contains(err.Error(), "--discard") {
 				t.Fatalf("%s: %v", tc.name, err)
+			}
+			var stopped struct {
+				Stopped string
+				Deleted []struct{ Branch, Sha, Repo string }
+			}
+			if err := json.Unmarshal([]byte(out), &stopped); !tc.refused && (err != nil || stopped.Stopped != "loop1" || len(stopped.Deleted) != 1 ||
+				stopped.Deleted[0] != struct{ Branch, Sha, Repo string }{branch, sha, r.repo}) {
+				t.Fatalf("%s printed %s (%v), want %s deleted at %s in %s", tc.name, out, err, branch, sha, r.repo)
 			}
 		}
 		if _, ok := r.task("loop1"); ok {

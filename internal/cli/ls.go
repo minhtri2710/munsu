@@ -46,7 +46,15 @@ func (a *app) lsCmd() *cobra.Command {
 			}
 			s, err := a.snapshot(id, seat)
 			if err == nil && tr {
-				s.Screen, err = transcript(a.e.Home, id, seat)
+				// The snapshot holds at most id's task; a task ls does not list, such as a harness
+				// verify task, has no transcript under tasks/.
+				dir := a.e.Home.Path("tasks", id)
+				for _, t := range s.Tasks {
+					if t.Stopped != nil {
+						dir = t.Stopped.Path
+					}
+				}
+				s.Screen, err = transcript(filepath.Join(dir, "seats", seat), id+"/"+seat)
 			}
 			if err != nil {
 				return err
@@ -62,8 +70,9 @@ func (a *app) lsCmd() *cobra.Command {
 	return c
 }
 
-// snapshot reads every live task, or one, and with seat that seat's screen. Unconfined is
-// home-wide: it counts every live task's seats (§2).
+// snapshot reads every live task, or one, and with seat that seat's screen. A stopped id is
+// read from its newest record, its seats included. Unconfined is home-wide: it counts every
+// live task's seats (§2).
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e.Home)]}
 	if s.Watcher == "" {
@@ -72,21 +81,29 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if b, err := task.ReadBeat(a.e.Home); err == nil && s.Watcher == "running" {
 		s.WatcherVersion = b.Version
 	}
+	ts, err := task.List(a.e)
+	if err != nil {
+		return s, err
+	}
+	// Whether id is live comes from ts, the list the views below are read from.
 	var rec *task.Record
-	if id != "" {
+	if id != "" && !slices.ContainsFunc(ts, func(t *task.Task) bool { return t.ID == id }) {
 		if _, err := task.Load(a.e, id); err != nil {
 			var serr error
 			if rec, serr = task.Stopped(a.e, id); serr != nil || rec == nil {
 				return s, cmp.Or(serr, err)
 			}
-			if seat != "" {
-				return s, noSeat(id, seat)
-			}
 		}
 	}
-	ts, err := task.List(a.e)
-	if err != nil {
-		return s, err
+	// one keeps only the asked seat of v, whose seat dirs are under dir, and reads its screen.
+	one := func(v *dashboard.Task, dir string, host pane.Host) error {
+		i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
+		if i < 0 {
+			return noSeat(id, seat)
+		}
+		v.Seats = v.Seats[i : i+1]
+		s.Screen = screen(filepath.Join(dir, "seats", seat), id+"/"+seat, v.Seats[0].State, host)
+		return nil
 	}
 	var statuses []plugin.Status
 	if a.cfgErr != nil {
@@ -114,17 +131,21 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 			v.Older = olderList(old)
 		}
 		if seat != "" {
-			i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
-			if i < 0 {
-				return s, noSeat(id, seat)
+			if err := one(&v, a.e.Home.Path("tasks", t.ID), host); err != nil {
+				return s, err
 			}
-			v.Seats = v.Seats[i : i+1]
-			s.Screen = screen(a.e.Home, t, seat, v.Seats[0].State, host)
 		}
 		s.Tasks = append(s.Tasks, v)
 	}
 	if rec != nil {
-		s.Tasks = append(s.Tasks, stoppedView(rec))
+		v := stoppedView(rec)
+		if seat != "" {
+			v.Older = nil
+			if err := one(&v, rec.Dir, nil); err != nil {
+				return s, err
+			}
+		}
+		s.Tasks = append(s.Tasks, v)
 	}
 	switch live := liveIDs(s.Tasks); {
 	case len(live) == 0:
@@ -160,12 +181,26 @@ func olderList(rs []task.DoneRecord) []dashboard.Older {
 	return out
 }
 
-// stoppedView is a task that is no longer live, from its newest tasks/.done record.
+// stoppedView is a task that is no longer live, from its newest tasks/.done record: each seat
+// that ran, stopped, with its last status.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
 		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
 		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir},
 		Older:   olderList(r.Older)}
+	ents, _ := os.ReadDir(filepath.Join(r.Dir, "seats"))
+	for _, d := range ents {
+		var st task.Seat
+		dir := filepath.Join(r.Dir, "seats", d.Name())
+		if d.Name() == "lead" || store.ReadYAML(filepath.Join(dir, "seat.yaml"), 1<<20, &st) != nil {
+			continue
+		}
+		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced, State: "stopped"}
+		_, sv.Dynamic = r.Dynamic[d.Name()]
+		status := task.ReadStatus(dir)
+		sv.Status, sv.Percent = status.Text, status.Percent
+		v.Seats = append(v.Seats, sv)
+	}
 	rs, _ := r.Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N, func(elem ...string) string { return filepath.Join(append([]string{r.Dir}, elem...)...) })})
@@ -197,7 +232,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
 		sv.Hold, sv.Held = err == nil, len(held)
-		status := task.ReadStatus(a.e.Home, t.ID, d.Name())
+		status := task.ReadStatus(dir("seats", d.Name()))
 		sv.Status, sv.Percent, sv.Next = status.Text, status.Percent, task.NextLines(task.LatestBody(a.e.Home, t.ID, d.Name()))
 		var id pane.Ident
 		switch {
@@ -316,14 +351,15 @@ func reason(body string) string {
 	return ""
 }
 
-// screen reads a live seat's pane, else its saved last.txt, stripped of control bytes.
-func screen(h store.Home, t *task.Task, seat, state string, host pane.Host) []string {
+// screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir,
+// stripped of control bytes.
+func screen(dir, tag, state string, host pane.Host) []string {
 	var lines []string
 	if state == "alive" {
-		lines, _ = host.Read(t.ID+"/"+seat, 200)
+		lines, _ = host.Read(tag, 200)
 	}
 	if lines == nil {
-		b, _ := store.ReadNoFollow(h.Path("tasks", t.ID, "seats", seat, "last.txt"), 1<<20)
+		b, _ := store.ReadNoFollow(filepath.Join(dir, "last.txt"), 1<<20)
 		lines = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 	}
 	for i := range lines {

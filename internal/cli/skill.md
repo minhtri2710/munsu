@@ -128,13 +128,17 @@ nothing reaches the remote or your session unless you act.
    ```
    `--discard` drops only this task's unmerged work. A live child's unmerged work refuses the
    whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
+   Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
+   it; `--json` lists them under `deleted`.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
    with `munsu review <id>`, and send again any mail meant for the old reader, because it stays
    in that reader's inbox.
    A dead reader can be restarted until its round's `review_timeout`.
-   `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
+   `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
+   that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
+   that seat's saved screen or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
    `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. Preview with
