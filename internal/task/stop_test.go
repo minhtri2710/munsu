@@ -853,8 +853,13 @@ const (
 	hupChild = `(trap "" HUP; while :; do sleep 1; done) & wait`
 	// hupSlow is a seat that takes a second to exit on the hangup, then writes the file $0.
 	hupSlow = `trap 'sleep 1; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
-	// hupFork is hupChild whose member forks during the hangup wait.
-	hupFork = `(trap "" HUP; sleep 2; sleep 30) & wait`
+	// hupFork is hupChild whose member forks during the hangup wait; the trailing true keeps
+	// dash from execing the last command in place of the member.
+	hupFork = `(trap "" HUP; sleep 2; sleep 30; true) & wait`
+	// hupTail is hupFork without the true: bash forks the last command, dash execs it.
+	hupTail = `(trap "" HUP; sleep 2; sleep 30) & wait`
+	// hupExec is hupChild whose member execs during the hangup wait, on every shell.
+	hupExec = `sh -c 'trap "" HUP; sleep 2; exec sleep 30' & wait`
 	// hupLeave is hupChild whose member moves to a group of its own during the hangup wait.
 	hupLeave = `perl -e '$SIG{HUP} = "IGNORE"; sleep 2; setpgrp(0, 0); sleep 30' & wait`
 )
@@ -909,6 +914,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
 		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "stop, a member runs its last command during the hangup wait", cmd: hupTail, setup: task("soldier-1"), close: stop, want: "ended"},
+		{name: "stop, a member execs during the hangup wait", cmd: hupExec, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "stop, a member leaves the group during the hangup wait", cmd: hupLeave, setup: task("soldier-1"), close: stop, alone: true, want: "ended"},
 		{name: "stop, the seat exits slowly on the hangup", cmd: hupSlow, setup: task("soldier-1"), close: stop, want: "exited"},
 		{name: "stop, the members' pids name other processes", cmd: hupChild, setup: task("soldier-1"), close: stop, reused: true, want: "kept"},
@@ -937,7 +944,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
 				return ps
 			}
-			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupTail: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("seat group %v never started", mine())
 				}

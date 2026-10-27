@@ -726,39 +726,45 @@ func (t *Task) group(name string) ([]pane.Ident, error) {
 var hangupWait = 3 * time.Second
 
 // endGroup gives the seat's group hangupWait to exit on the hangup, then ends what is left,
-// on the last read: the seat's process group while a proof of it remains, the seat's identity
-// or a member of group, the snapshot taken before the close, that keeps its start and name and
-// is still in the seat's group, since a group id is not reused while the group exists; then
-// each such member, one that left the group included. A late fork is missed only when no
-// proven member is left in its group.
+// on the last read: the seat's process group while its identity proves it, or while a member
+// of group, the snapshot taken before the close, keeps its start time and is still in the
+// seat's group, an exec'd one included, since it keeps the seat's pid in use as a group id;
+// then, by pid, each member that keeps its start time and name, one that left the group
+// included. Missed: a member that left the group and exec'd, and a late fork whose group holds
+// no member.
 func (t *Task) endGroup(name string, group []pane.Ident) error {
 	var id pane.Ident
-	var ok bool
-	var left []pane.Proc
+	var ok, held bool
+	var left []pane.Ident
 	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
 		var err error
 		if id, ok, err = t.proven(name); err != nil {
 			return false, err
 		}
-		left = nil
+		held, left = false, nil
 		if len(group) > 0 {
 			ps, err := procs()
 			if err != nil {
 				return false, err
 			}
 			for _, m := range group {
-				if p, live := ps[m.PID]; live && p.Start.Equal(m.Start) && p.Program == m.Program {
-					left = append(left, p)
+				p, live := ps[m.PID]
+				if !live || !p.Start.Equal(m.Start) {
+					continue
+				}
+				// An ident gone since the snapshot reads pid 0, and kill(0) is munsu's own group.
+				held = held || id.PID > 0 && p.PGID == id.PID
+				if p.Program == m.Program {
+					left = append(left, m)
 				}
 			}
 		}
-		return !ok && len(left) == 0, nil
+		return !ok && !held && len(left) == 0, nil
 	})
 	if err != nil && !errors.Is(err, errNotWithin) {
 		return err
 	}
-	// An ident gone since the snapshot reads pid 0, and kill(0) is munsu's own group.
-	if ok || id.PID > 0 && slices.ContainsFunc(left, func(p pane.Proc) bool { return p.PGID == id.PID }) {
+	if ok || held {
 		if err := killGroup(id.PID); err != nil {
 			return err
 		}

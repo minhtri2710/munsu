@@ -494,9 +494,9 @@ naming it, and a host error reads as unknown.
   the pid, start time and command name of each process in the seat's process group, never its
   arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then
   ends the group while the seat's identity, or a recorded process that kept its start time and
-  name and is still in the group, proves it, and ends each recorded process that kept both. A
-  seat that exits within the grace is never signalled; a failed close or process table read
-  signals nothing.
+  is still in the group, proves it, and ends each recorded process that kept its start time
+  and name. A seat that exits within the grace is never signalled; a failed close or process
+  table read signals nothing.
 
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
