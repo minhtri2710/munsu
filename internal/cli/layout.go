@@ -44,7 +44,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 			return err
 		}
 		if slices.Contains(layout.List(dir()), name) {
-			return fmt.Errorf("layout %s exists; pick another name, or change it with munsu layout edit %s", name, name)
+			return fmt.Errorf("layout %s exists; pick another name, or change it with munsu layout edit %[1]s --file PATH, PATH holding the whole new layout, or with --editor", name)
 		}
 		data, _, err := layout.Source(from, dir())
 		if errors.Is(err, layout.ErrNoLayout) {

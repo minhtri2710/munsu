@@ -1155,6 +1155,8 @@ func TestDone(t *testing.T) {
 			}
 		}, ""},
 		{"worker at the base sha", "helper-1", "", 10, nil, ""},
+		{"worker tree gone", "helper-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
+			"/helper-1 no longer exists, so there is nothing to hand in; tell soldier-1 with munsu send soldier-1 TEXT"},
 		{"writer's second hand-in replaces the first", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
 			doneAs("soldier-1", "", "one")(t, f, tree)

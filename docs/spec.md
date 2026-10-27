@@ -388,7 +388,7 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
-  first clause, then the step to ask the lead with `munsu send lead`, never the refusal's own
+  first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
   step. The lead's commands and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error

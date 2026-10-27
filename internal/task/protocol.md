@@ -15,7 +15,8 @@
   lead can send back to you, and a `## Remember` section of short lasting lessons. The lead or
   the Human decides what to keep; never write a lesson anywhere yourself.
 - A seat that can start tasks runs `munsu ls` after a restart.
-- Questions go to `munsu send lead`, never to an ask-the-user tool.
+- Questions go to the seat you report to, never to an ask-the-user tool: `munsu send lead TEXT`,
+  or `munsu send <role>-1 TEXT` when your role's `reports_to` names a role.
 
 # Task
 
