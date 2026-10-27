@@ -1211,7 +1211,9 @@ Prints `config.yaml` as munsu reads it, each value marked set or default, and ed
 terminal or editor. A write replaces the file whole (§5 Writes). Editor and input take one path:
 the same check and compare-and-write, and a refused whole file is kept in `~/.munsu/edits/` (a
 0700 dir inside the home, a new 0600 file, never followed through a link) with a step that names
-it and retrying from it; editor copies live there too, never in the system temp dir. munsu never
+it and retrying from it; editor copies live there too, never in the system temp dir. A link at
+`edits` is replaced by a real dir and the user is told; its target is never followed or touched
+(W-111). munsu never
 changes the input file. It refuses, changing nothing: a write after which `check` reports an error
 it does not report now; a file that changed since the edit began; a form `edit` without a TTY;
 `--editor` with neither variable set; a whole file from both the editor and an input; and a
@@ -1453,3 +1455,4 @@ they approve.
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
+| W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
