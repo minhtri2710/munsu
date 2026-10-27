@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -41,8 +42,9 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 }
 
 // tally ends the round on its first outcome: the line is written once, the readers are
-// killed, and the lead gets decide or stalled, the hand-in seat too on FAIL. A council waits
-// for every advisor, and its lead gets council instead. The caller holds the flock.
+// killed, and the lead gets decide or stalled, the hand-in seat too on FAIL, and on a child's
+// PASS the root task's lead too. A council waits for every advisor, and its lead gets council
+// instead. The caller holds the flock.
 func (w *watcher) tally(t *task.Task, rd task.Round) {
 	readers := t.Readers(rd.N)
 	pass, fail, in, reasons := w.count(t, readers)
@@ -89,18 +91,52 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if out == task.RoundFail && hs != "" {
 		leadHead += " The hand-in seat " + hs + " got these reasons too."
 	}
-	lead := leadHead + "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
+	body := "\n" + w.tallyLine(t, readers) + rest + w.remembers(t, readers)
 	if req := w.opened(t, hs, rd.Sha); req != "" {
-		lead += w.remember(t, hs, req)
+		body += w.remember(t, hs, req)
 	}
 	tail := ""
 	if t.Layout.Council {
 		kind, tail = "council", concluded(t)
 	}
-	w.toLead(t, key(kind, t.ID, rd.N), capNotice(t, lead, tail))
+	k := key(kind, t.ID, rd.N)
+	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
+		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, rd.Sha, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
+		if out == task.RoundPass && hs != "" {
+			if root, err := w.rootLead(t); err != nil {
+				w.once("notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+			} else {
+				w.notice(root, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
+			}
+		}
+	} else {
+		w.toLead(t, k, capNotice(t, leadHead+body, tail))
+	}
 	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
 	}
+}
+
+// seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
+// step and no ## Remember, only steps the seat's role can run (§4 Seat requests). The root
+// task's lead gets a PASS in its own form and integrates it.
+func seatOutcome(lb box, t *task.Task, out task.Outcome, sha, head string, reasons []string) string {
+	role, _ := lb.t.Layout.SeatRole(lb.seat)
+	r, up := lb.t.Layout.Roles[role], lb.t.Layout.Up(lb.seat)
+	msg := head
+	switch {
+	case out == task.RoundPass && t.HandinSeat() != "":
+		msg += fmt.Sprintf("\nBranch %s at %s passed. The root task's lead integrates it, and munsu sent it this result; %s.", t.Branch(t.HandinSeat()), sha, task.Step(up, "report to %s"))
+	case out == task.RoundStalled && t.Layout.Council && r.CanStart && slices.Contains(r.CanManage, "stop"):
+		msg += "\nTo run it again, " + councilRerun(t) + "."
+	case out == task.RoundStalled && t.Layout.Council:
+		msg += "\nTo run it again, " + task.Step(up, "ask %s") + "."
+	case out == task.RoundStalled && slices.Contains(r.CanManage, "review"):
+		msg += fmt.Sprintf("\nOpen a new round with munsu review %s, or %s.", t.ID, task.Step(up, "ask %s to stop the task"))
+	case out == task.RoundStalled:
+		msg += "\n" + task.Step(up, "Ask %s to open a new round or stop the task") + "."
+	}
+	return msg + "\n\n" + strings.Join(reasons, "\n\n")
 }
 
 // opened is the hand-in seat's request whose hand-in opened a round on sha, or "" when none

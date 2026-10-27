@@ -84,7 +84,20 @@ func TestSendRoutes(t *testing.T) {
 		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
 		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
 		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
-		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
+		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is a reader of round 2, which has not opened; it spawns when round 2 opens; munsu ls t1 lists the open round's readers", "", "t1/seats/lead/outbox", nil},
+		{"hand-in seat to a sibling start has not spawned yet", "t4", "soldier-1", "t4/helper-1", "", "t4/soldier-1", "t4/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {
+			f.host.spawning = func(tag string) {
+				e := f.e
+				e.Task, e.Seat = "t4", "soldier-1"
+				if tag != "t4/soldier-1" {
+					return
+				}
+				if _, err := Send(e, "t4/helper-1", []byte("hi"), true); err != nil {
+					f.t.Fatalf("send while start spawns t4/soldier-1: %v", err)
+				}
+			}
+			trioT4(f, tk)
+		}},
 		{"child lead to the child's unspawned writer", "t1", "soldier-1", "t2/soldier-9", "t2/soldier-9 is not a spawned seat; list the seats with munsu ls t2", "", "t1/seats/soldier-1/rw/outbox", nil},
 		{"lead to a retired dynamic seat", "", "", "t1/soldier-2", "t1/soldier-2 is retired, so nothing is queued for it; revive it with munsu restart t1/soldier-2", "", "t1/seats/lead/outbox", dynamic("t1", true)},
 		{"lead to a live dynamic seat", "", "", "t1/soldier-2", "", "lead", "t1/seats/lead/outbox", dynamic("t1", false)},

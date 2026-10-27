@@ -12,10 +12,12 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -383,11 +385,12 @@ func (t *Task) leave(e Env, discard bool) {
 }
 
 // merged refuses while a writer's work is not in the base branch. Its --discard step reruns o,
-// and its other step again.
+// and its other step again. A --seat stop keeps the hand-in seat's branch, so a tip with no
+// commit off that branch and the base holds no work of its own.
 func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var open, forks []string
+	var open []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		if s.Branch == "" || s.Provider == "direct" {
@@ -409,34 +412,30 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		} else if len(tips) == 0 {
 			continue // the tree and the branch are both gone: no work is left
 		}
-		var tip string
+		read := err == nil
 		for _, c := range tips {
 			if err == nil {
-				tip = c
 				_, err = g.Run(ctx, "merge-base", "--is-ancestor", c, "refs/heads/"+t.BaseBranch)
 			}
 		}
-		if err != nil {
-			open = append(open, s.Branch)
-			if hs := t.HandinSeat(); hs != "" && hs != name && tip != "" {
-				if hb, herr := t.Tip(e, hs); herr == nil {
-					own, oerr := g.Run(ctx, "rev-list", "--count", tip, "^"+hb, "^refs/heads/"+t.BaseBranch)
-					if oerr == nil && own == "0" {
-						forks = append(forks, fmt.Sprintf("%s has no commit of its own: it forks from the hand-in seat's branch %s, which is not merged", s.Branch, t.Branch(hs)))
-					}
+		if err == nil {
+			continue
+		}
+		if hs := t.HandinSeat(); o.Seat != "" && hs != "" && read {
+			if hb, herr := t.Tip(e, hs); herr == nil {
+				own, oerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
+				if oerr == nil && own == "0" {
+					continue
 				}
 			}
 		}
+		open = append(open, s.Branch)
 	}
 	if len(open) == 0 {
 		return nil
 	}
-	notes := ""
-	if len(forks) > 0 {
-		notes = "; " + strings.Join(forks, "; ")
-	}
 	o.Discard = true
-	return &refusal{fmt.Sprintf("%s not merged into %s%s", strings.Join(open, ", "), t.BaseBranch, notes),
+	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch),
 		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with " + o.cmd(t.ID)}
 }
 
@@ -617,9 +616,12 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 	return p, nil
 }
 
-// release proves the seat's paths, then hands the proven tree back to its provider. A tree
-// that is gone has nothing to release.
+// release proves the seat's paths, then hands the proven tree back to its provider. A seat
+// that never got a tree, or whose tree is gone, has nothing to release.
 func (t *Task) release(e Env, name string, s *Seat) error {
+	if s.Tree.Path == "" {
+		return nil
+	}
 	_, p, err := t.provider(e, s.Provider, name)
 	var tree worktree.Tree
 	if err == nil {
@@ -738,10 +740,18 @@ func retryApply(e Env, id string, o StopOpts) error {
 }
 
 // unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
-// failed before writing it, and start resumes it.
+// failed before writing it, and start resumes it; a reader of a round not open yet is recorded
+// when its round opens.
 func (t *Task) unspawned(name string) error {
 	if _, dyn := t.Dynamic[name]; dyn {
 		return &refusal{t.ID + "/" + name + " never finished spawning", "resume it with munsu start " + t.ID}
+	}
+	if m := layout.SeatRE.FindStringSubmatch(name); m != nil && m[2] != "" {
+		n, _ := strconv.Atoi(m[2][2:])
+		if rs, _ := t.Rounds(); n > len(rs) && slices.Contains(t.Readers(n), name) {
+			return &refusal{fmt.Sprintf("%s/%s is a reader of round %d, which has not opened", t.ID, name, n),
+				fmt.Sprintf("it spawns when round %d opens; munsu ls %s lists the open round's readers", n, t.ID)}
+		}
 	}
 	return &refusal{t.ID + "/" + name + " is not a spawned seat", "list the seats with munsu ls " + t.ID}
 }

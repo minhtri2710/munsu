@@ -94,7 +94,6 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", err
 	}
 	seat := fmt.Sprintf("%s-%d", role, next+1)
-	s := &Seat{Role: role}
 	if err := os.MkdirAll(t.seatDir(seat), 0o700); err != nil {
 		return "", err
 	}
@@ -115,13 +114,31 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		t.Dynamic = map[string]int{}
 	}
 	t.Dynamic[seat] = depth
-	if err := cmp.Or(t.save(), store.WriteYAML(t.seatDir(seat, "seat.yaml"), s)); err != nil {
+	if err := cmp.Or(t.save(), t.record(seat)); err != nil {
 		return "", err
 	}
 	if err := t.spawn(e, host, seat, false); err != nil {
 		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
 	}
 	return seat, nil
+}
+
+// record writes each seat's role-only seat.yaml before any of them spawns, so mail to it queues
+// until it runs, and a failed spawn is retried by resuming.
+func (t *Task) record(seats ...string) error {
+	for _, s := range seats {
+		role, _, err := t.role(s)
+		if err == nil {
+			err = os.MkdirAll(t.seatDir(s), 0o700)
+		}
+		if err == nil {
+			err = store.WriteYAML(t.seatDir(s, "seat.yaml"), &Seat{Role: role})
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // full refuses one more live seat when the layout's slots and the live dynamic seats fill
