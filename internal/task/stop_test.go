@@ -69,8 +69,15 @@ func (f *fixture) stopped(id string) []string {
 
 // TestStopRefusals holds one blocking row and its nearest valid row per stop refusal. A
 // refusal deletes nothing; a whole-task stop clears every tree, branch and pane and moves
-// the task to tasks/.done.
+// the task to tasks/.done. A stop of a stopped task or a retired seat changes nothing.
 func TestStopRefusals(t *testing.T) {
+	stopFirst := func(f *fixture, o StopOpts) StopOpts {
+		if _, _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
+			f.t.Fatal(err)
+		}
+		f.host.killed = nil
+		return o
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture, w *Seat) StopOpts
@@ -162,6 +169,36 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
 		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+				f.t.Fatal(err)
+			}
+			f.host.killed = nil
+			return StopOpts{Seat: "worker-2"}
+		}, ""},
+		{"--seat on a retired dynamic seat with --children keep", func(f *fixture, w *Seat) StopOpts {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+				f.t.Fatal(err)
+			}
+			if _, _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+				f.t.Fatal(err)
+			}
+			f.host.killed = nil
+			return StopOpts{Seat: "worker-2", Children: "keep"}
+		}, `--children takes stop or reparent, not "keep"`},
+		{"stop of a stopped task", func(f *fixture, w *Seat) StopOpts { return stopFirst(f, StopOpts{}) }, ""},
+		{"--seat on a stopped task", func(f *fixture, w *Seat) StopOpts { return stopFirst(f, StopOpts{Seat: "worker-1"}) },
+			"task t1 is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls t1"},
+		{"--discard on a stopped task", func(f *fixture, w *Seat) StopOpts { return stopFirst(f, StopOpts{Discard: true}) },
+			"task t1 is already stopped (stopped with munsu stop), so --discard has nothing left to change; see its record with munsu ls t1"},
+		{"--children on a stopped task", func(f *fixture, w *Seat) StopOpts { return stopFirst(f, StopOpts{Children: "stop"}) },
+			"task t1 is already stopped (stopped with munsu stop), so --children has nothing left to change; see its record with munsu ls t1"},
+		{"--seat, --discard and --children on a stopped task", func(f *fixture, w *Seat) StopOpts {
+			return stopFirst(f, StopOpts{Seat: "worker-1", Discard: true, Children: "stop"})
+		}, "task t1 is already stopped (stopped with munsu stop), so --children, --discard and --seat have nothing left to change; see its record with munsu ls t1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -184,12 +221,21 @@ func TestStopRefusals(t *testing.T) {
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
 			st := f.host.state["t1/soldier-1"]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
-			before := f.heads()
+			before, recs := f.heads(), f.stopped("t1")
 			f.warns = nil
-			gone, err := Stop(f.e, "t1", o)
+			gone, already, err := Stop(f.e, "t1", o)
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, tc.err)
+			if len(recs) != 0 {
+				if gone != nil || already != (tc.err == "") || !slices.Equal(f.stopped("t1"), recs) || len(f.host.killed) != 0 {
+					t.Fatalf("stop of a stopped task: deleted %+v, already %v, records %v, was %v, killed %v", gone, already, f.stopped("t1"), recs, f.host.killed)
+				}
+				return
+			}
+			if retired := strings.Contains(tc.name, "retired") && tc.err == ""; already != retired {
+				t.Fatalf("already %v on a live task", already)
+			}
 			_, terr := os.Lstat(tk.dir)
 			_, wterr := os.Lstat(w.Tree.Path)
 			// A clone writer's branch lives in its clone.
@@ -214,7 +260,11 @@ func TestStopRefusals(t *testing.T) {
 				t.Fatalf("warns %q, want %q", f.warns, warns)
 			}
 			if o.Seat != "" {
-				if s, _ := tk.seat(o.Seat); !s.Retired || terr != nil || !slices.Equal(f.host.killed, []string{"t1/" + o.Seat}) {
+				killed := []string{"t1/" + o.Seat}
+				if already {
+					killed = nil
+				}
+				if s, _ := tk.seat(o.Seat); !s.Retired || terr != nil || !slices.Equal(f.host.killed, killed) {
 					t.Fatalf("retired seat %+v, task %v, killed %v", s, terr, f.host.killed)
 				}
 				return
@@ -231,7 +281,7 @@ func TestStopRefusals(t *testing.T) {
 			if ran != slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
-			_, err = Stop(f.e, "t1", StopOpts{})
+			_, _, err = Stop(f.e, "t1", StopOpts{})
 			want(t, err, "")
 		})
 	}
@@ -320,7 +370,7 @@ func TestStopContainment(t *testing.T) {
 			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
+			_, _, err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
 			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
@@ -441,7 +491,7 @@ func TestSpawnContainment(t *testing.T) {
 			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
 			f.treePlugin(f.e.Home.Path("trees", "t1", "elsewhere"))
 			f.mustStart("t1")
-			_, err := Stop(f.e, "t1", StopOpts{Discard: true})
+			_, _, err := Stop(f.e, "t1", StopOpts{Discard: true})
 			return err
 		}, ""},
 		{"git-worktree tree's .git names another git dir at adoption", func(f *fixture, out string) error {
@@ -569,7 +619,7 @@ func TestStopSeatRetires(t *testing.T) {
 	if err := Hold(f.e, "t1/worker-2", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+	if _, _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := tk.seat("worker-2")
@@ -606,7 +656,7 @@ func TestStopApplyRetry(t *testing.T) {
 	w, _ := tk.seat("soldier-1")
 	f.commit(w.Tree.Path, "b.txt")
 	before := f.heads()
-	gone, err := Stop(f.e, "t1", StopOpts{Discard: true})
+	gone, _, err := Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1")
 	if f.wantGone(before, gone); len(gone) != 1 {
 		t.Fatalf("a failed apply after a discard reports %+v, want the discarded branch", gone)
@@ -621,11 +671,15 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
-	_, err = Stop(f.e, "t1", StopOpts{})
+	_, _, err = Stop(f.e, "t1", StopOpts{})
 	want(t, err, "stop apply failed for forge")
 	os.Remove(filepath.Join(badDir, "stop.out"))
-	_, err = Stop(f.e, "t1", StopOpts{})
-	want(t, err, "")
+	_, _, err = Stop(f.e, "t1", StopOpts{Discard: true})
+	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
+	_, already, err := Stop(f.e, "t1", StopOpts{})
+	if want(t, err, ""); !already {
+		t.Fatal("the retried apply of a stopped task is not already stopped")
+	}
 	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
 		t.Fatal("pending-apply.yaml kept after the retry passed")
 	}
@@ -638,11 +692,11 @@ func TestStopApplyRetry(t *testing.T) {
 	if !strings.Contains(string(forge), `"discard":true`) {
 		t.Fatalf("retry lost discard: %s", forge)
 	}
-	_, err = Stop(f.e, "t1", StopOpts{})
+	_, _, err = Stop(f.e, "t1", StopOpts{})
 	want(t, err, "")
-	_, err = Stop(f.e, "t9", StopOpts{})
+	_, _, err = Stop(f.e, "t9", StopOpts{})
 	want(t, err, "no task t9")
-	_, err = Stop(f.e, "T1", StopOpts{})
+	_, _, err = Stop(f.e, "T1", StopOpts{})
 	want(t, err, `task id "T1" is not valid`)
 }
 
@@ -667,7 +721,7 @@ func TestStopped(t *testing.T) {
 			if r, err := Stopped(f.e, "t1"); r != nil || err != nil {
 				t.Fatalf("a live task has the record %+v: %v", r, err)
 			}
-			_, err := Stop(f.e, "t1", tc.o)
+			_, _, err := Stop(f.e, "t1", tc.o)
 			want(t, err, "")
 			if tc.unmark {
 				os.Remove(filepath.Join(f.stopped("t1")[0], whyFile))
@@ -900,7 +954,7 @@ func TestStopDirect(t *testing.T) {
 			o := tc.setup(f)
 			tip := git(t, f.primary, "rev-parse", "feat")
 			f.warns = nil
-			_, err := Stop(f.e, "t1", o)
+			_, _, err := Stop(f.e, "t1", o)
 			want(t, err, "")
 			var warns []string
 			for _, w := range tc.warns {
