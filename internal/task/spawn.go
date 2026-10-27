@@ -533,11 +533,16 @@ func Unspawned(err error) []error {
 }
 
 // awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
-// whose process has already exited is the watcher's to report as an exit (§7).
+// whose process has already exited is the watcher's to report as an exit (§7). One whose pane
+// died with no ident never ran its harness: exec-seat refused, and the pane's last screen
+// holds why. The pane is read before the ident, so a seat that wrote one and then exited is
+// not taken for one that never ran.
 func (t *Task) awaitIdent(host pane.Host, name string) error {
 	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
+		pid, perr := host.PanePID(t.tag(name))
+		died := errors.Is(perr, pane.ErrGone) || perr == nil && pid == 0
 		if id, err := t.ident(name); err == nil {
-			pid, err := host.PanePID(t.tag(name))
+			err = perr
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
@@ -547,6 +552,13 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 				}
 			}
 			return err
+		}
+		if died {
+			screen, err := host.Read(t.tag(name), 200)
+			if err != nil || len(screen) == 0 {
+				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane is gone", t.ID, name)
+			}
+			return fmt.Errorf("seat %s/%s exited before it wrote its ident:\n%s", t.ID, name, Evidence(screen))
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, identWait, t.ID, name)
@@ -592,7 +604,7 @@ func ExecSeat(e Env, id, name string) error {
 	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
-		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)
+		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu start %s", t.ID, name, argv[0], t.ID)
 	}
 	me, err := probe(os.Getpid())
 	if err != nil {

@@ -2662,6 +2662,30 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	}
 }
 
+// TestRunBeatsFirst: a watcher that holds watch.lock has written its beat before it reads
+// config.yaml, so ls and doctor never read a starting watcher as stopped.
+func TestRunBeatsFirst(t *testing.T) {
+	f := newFixture(t)
+	cfg, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
+	os.Remove(f.e.Home.Path("config.yaml"))
+	if err := syscall.Mkfifo(f.e.Home.Path("config.yaml"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error)
+	go func() { _, err := Run(f.e, true); done <- err }()
+	b, err := task.ReadBeat(f.e.Home)
+	for end := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(end); b, err = task.ReadBeat(f.e.Home) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	// Opening the fifo for writing lets the watcher's read of config.yaml go on.
+	if err := os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rerr := <-done; err != nil || b.Ident.PID != os.Getpid() || rerr != nil {
+		t.Fatalf("beat %+v, %v while reading config.yaml; run %v", b, err, rerr)
+	}
+}
+
 // TestRunProbe: the watcher exits at once when it cannot create watch.probe.
 func TestRunProbe(t *testing.T) {
 	for _, blocked := range []bool{true, false} {
@@ -3038,8 +3062,9 @@ func TestRunIdleClears(t *testing.T) {
 
 // TestEnsure: a running watcher of the same version is left alone; another version is
 // signalled, after a watch.log line, only when its identity matches, and once its pid is gone a
-// new one starts unless a watcher it handed over to holds watch.lock; none running starts one;
-// a seat never starts it. The old watcher holds watch.lock itself, so the lock frees as it dies.
+// new one starts unless a watcher it handed over to holds watch.lock, and the caller is warned
+// with both versions; none running starts one; a seat never starts it. The old watcher holds
+// watch.lock itself, so the lock frees as it dies.
 func TestEnsure(t *testing.T) {
 	for _, tc := range []struct {
 		row            string
@@ -3107,15 +3132,21 @@ func TestEnsure(t *testing.T) {
 			}
 			e := f.e
 			e.Seat = tc.seat
+			var warns []string
+			e.Warn = func(s string) { warns = append(warns, s) }
 			sleep = func(time.Duration) { time.Sleep(10 * time.Millisecond) }
 			now = time.Now
 			err := Ensure(e)
 			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) || started != tc.started {
 				t.Fatalf("err %v started %v", err, started)
 			}
+			replaced := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
 			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != (tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)) {
+			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != replaced {
 				t.Fatalf("watch.log %q", logged)
+			}
+			if want := fmt.Sprintf("the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1", old.Process.Pid); slices.Equal(warns, []string{want}) != replaced || !replaced && len(warns) > 0 {
+				t.Fatalf("warnings %q, want %q: %v", warns, want, replaced)
 			}
 			if tc.ver == "v0" && tc.match && !tc.dead {
 				select {

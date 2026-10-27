@@ -113,11 +113,16 @@ func Run(e task.Env, once bool) (End, error) {
 	if err != nil {
 		return Ran, err
 	}
+	// The first beat comes before anything slow, so ls and doctor, which judge the watcher by
+	// its beat and take no lock, find one for every lock holder.
+	start := version()
+	if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: now()}); err != nil {
+		return Ran, err
+	}
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
 	w := newWatcher(e)
-	start := version()
 	exe, _ := os.Executable()
 	w.log(fmt.Sprintf("watcher pid %d version %s started (%s)", id.PID, start, exe))
 	ours := true
@@ -277,6 +282,9 @@ func Ensure(e task.Env) error {
 			if now().After(end) {
 				return fmt.Errorf("watcher pid %d did not exit after SIGTERM", b.Ident.PID)
 			}
+		}
+		if e.Warn != nil {
+			e.Warn(fmt.Sprintf("the watcher (pid %d) ran munsu version %s, so munsu replaced it with version %s", b.Ident.PID, b.Version, version()))
 		}
 		// A watcher it handed over to may hold the lock already.
 		if running(h) {

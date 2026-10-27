@@ -5,6 +5,5 @@
 │ ✕ ~/.munsu/config.yaml:   line 1: field max_lode not found in type store.Config                                      │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! harness fake has no live pass; run munsu harness      │ │ → fix the errors, then run munsu check                   │
-│   verify fake                                           │ │                                                          │
+│ ! harness fake has no live pass                         │ │ → fix the errors, then run munsu check                   │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

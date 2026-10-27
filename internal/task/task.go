@@ -196,12 +196,20 @@ func suggest(id string) string {
 	return s
 }
 
+// Load loads task id. A stray in its tasks/ entry (§5 Task entries) is refused as start
+// refuses it, naming doctor.
 func Load(e Env, id string) (*Task, error) {
 	dir, err := e.taskDir(id)
 	if err != nil {
 		return nil, err
 	}
-	return loadAt(dir, id)
+	t, err := loadAt(dir, id)
+	if err != nil && dir == e.Home.Path("tasks", id) && !IsTask(e.Home, id) && !Starting(e.Home, id) {
+		if _, lerr := os.Lstat(dir); lerr == nil {
+			return nil, &refusal{dir + " is not a task", "munsu doctor names the step"}
+		}
+	}
+	return t, err
 }
 
 // loadAt loads the task id from dir: tasks/<id>, or a tasks/.done record of it.

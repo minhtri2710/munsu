@@ -254,7 +254,11 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		} else if err != nil {
 			named(filepath.Join(hdir, n+".yaml"), err)
 		} else if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }) {
-			warns = append(warns, fmt.Sprintf("harness %s has no live pass; run munsu harness verify %s", n, n))
+			w := "harness " + n + " has no live pass"
+			if cerr == nil {
+				w += verifyStep(e, loaded, n)
+			}
+			warns = append(warns, w)
 		}
 	}
 	errs = append(errs, PromptErrors(h, c)...)
@@ -366,6 +370,39 @@ func PromptErrors(h store.Home, c *store.Config) (errs []string) {
 		}
 	}
 	return errs
+}
+
+// verifyStep ends check's no-live-pass warning for harness h with a munsu harness verify that
+// runs as given: in the first project whose own layout runs h, else with the first layout that
+// runs it in a project.
+func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
+	ps := slices.Sorted(maps.Keys(e.Config.Projects))
+	if len(ps) == 0 {
+		return "; record a project with munsu init, then run munsu check"
+	}
+	runsIn := func(p, ln string) bool {
+		l := loaded[ln]
+		if l == nil {
+			return false
+		}
+		applied := *l
+		applied.Roles = maps.Clone(l.Roles)
+		applied.Apply(e.Config, p)
+		return slices.ContainsFunc(slices.Collect(maps.Values(applied.Roles)), func(r layout.Role) bool { return runs(e, r, h) })
+	}
+	for _, p := range ps {
+		if runsIn(p, cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout)) {
+			return "; run munsu harness verify " + h + " --project " + p
+		}
+	}
+	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
+		for _, p := range ps {
+			if runsIn(p, ln) {
+				return fmt.Sprintf("; run munsu harness verify %s --layout %s --project %s", h, ln, p)
+			}
+		}
+	}
+	return ", and no layout's role runs it"
 }
 
 // configProjects are the projects of c, or the defaults alone when it has none.
