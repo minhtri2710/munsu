@@ -262,11 +262,8 @@ func (t *Task) unstarted(err error) error {
 		}
 		errs = append(errs, fmt.Errorf("%s did not start: %w%s", t.tag(f.Seat), f, at))
 	}
-	return fmt.Errorf("task %s is live, but %w\n%s", t.ID, errors.Join(append(errs, Unspawned(err)...)...), respawn(t.ID))
+	return fmt.Errorf("task %s is live, but %w\nfix it, then run munsu start %s, which respawns it", t.ID, errors.Join(append(errs, Unspawned(err)...)...), t.ID)
 }
-
-// respawn is the step for a seat that did not start: resuming its task respawns it.
-func respawn(id string) string { return "fix it, then run munsu start " + id + ", which respawns it" }
 
 // written writes a new task and removes its dir on failure. A direct one writes, re-checks the
 // primary and is removed under spawn.lock, taken after the task flocks as spawn takes it, so

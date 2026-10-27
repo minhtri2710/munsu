@@ -539,19 +539,17 @@ func Unspawned(err error) []error {
 // died with no ident never ran its harness: exec-seat refused, and the pane's last screen, its
 // wrapped lines joined where the host can, holds why. The pane, asked at most every
 // panePoll, is read before the ident, so a seat that wrote one and then exited is not taken
-// for one that never ran.
+// for one that never ran; an ident found is checked against a fresh ask.
 func (t *Task) awaitIdent(host pane.Host, name string) error {
-	var pid int
-	var perr error
 	var died bool
 	var asked time.Time
 	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
 		if time.Since(asked) >= panePoll {
-			pid, perr = host.PanePID(t.tag(name))
-			died, asked = errors.Is(perr, pane.ErrGone) || perr == nil && pid == 0, time.Now()
+			pid, err := host.PanePID(t.tag(name))
+			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
 		}
 		if id, err := t.ident(name); err == nil {
-			err = perr
+			pid, err := host.PanePID(t.tag(name))
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}

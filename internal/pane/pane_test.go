@@ -64,6 +64,9 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 				}
 				return "%0 0 4242 \n%1 0 11 other\n" + seat + "\n", listErr
 			case "capture-pane":
+				if a[len(a)-1] == "-J" {
+					return "a\nb  \nc \nd\n\n\n", nil
+				}
 				return "a\nb\nc\nd\n\n\n", nil
 			}
 			return "", nil
@@ -330,6 +333,11 @@ func TestRead(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, []string{"b", "c", "d"}) {
 			t.Errorf("%s Read = %q, %v; want the last 3 non-blank-tail lines", kind, got, err)
 		}
+	}
+	// -J keeps trailing spaces, which ReadJoined trims.
+	h, _ := fakeHost(t, "tmux", 1, nil, nil, nil)
+	if got, err := h.(JoinedReader).ReadJoined(seatTag, 3); err != nil || !reflect.DeepEqual(got, []string{"b", "c", "d"}) {
+		t.Errorf("tmux ReadJoined = %q, %v; want the last 3 lines without trailing spaces", got, err)
 	}
 }
 

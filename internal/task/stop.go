@@ -666,7 +666,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 		return err
 	}
 	if err := t.spawn(e, host, name, false); err != nil {
-		return fmt.Errorf("%w\n%s", spawnErr(name, err), respawn(t.ID))
+		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
 	}
 	return nil
 }
