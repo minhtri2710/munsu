@@ -2,6 +2,7 @@ package scripts
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"os"
 	"os/exec"
@@ -17,7 +18,8 @@ import (
 // Run as "config show", the fake is the munsu next to it, which pty-capture.sh asks for the
 // config it parsed. Otherwise it takes the marker path, a tmux socket to talk to ("-" none, "@root" the pane's own,
 // "env:<path>" through $TMUX instead of -S, "label:<name>" through -L),
-// "1" to leave detached processes behind, and the path of a binary that sleeps when run with
+// "cwd" to leave detached processes behind that their cwd ties to the root, one with an empty
+// environment, "argv" to leave ones that only their argv ties to it, and the path of a binary that sleeps when run with
 // "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
 // before the capture.
 const fakeBinary = `#!/bin/sh
@@ -36,11 +38,20 @@ env:*) TMUX="${2#env:},1,0" tmux list-sessions > "$1.tmux" 2>&1 ;;
 label:*) tmux -L "${2#label:}" list-sessions > "$1.tmux" 2>&1 ;;
 *) tmux -S "$2" list-sessions > "$1.tmux" 2>&1 ;;
 esac
-if [ "$3" = 1 ]; then
-	perl -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
+case $3 in
+cwd)
+	env -i "$(command -v perl)" -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
 	echo $! > "$1.pids"
 	tmux -L munsu new-session -d -s x 'sleep 301'
 	tmux -L munsu display-message -p -t x '#{pid} #{pane_pid}' >> "$1.pids"
+	;;
+argv)
+	(cd / && exec env -i "$(command -v perl)" -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper "$HOME/argv") </dev/null >/dev/null 2>&1 &
+	echo $! > "$1.pids"
+	tmux -S "$TMUX_TMPDIR/sock" display-message -p '#{pid}' >> "$1.pids"
+	;;
+esac
+if [ -f "$1.pids" ]; then
 	sleep 1
 	for p in $(cat "$1.pids"); do kill -0 "$p" && echo "$p up" >> "$1.alive"; done
 fi
@@ -68,8 +79,8 @@ type row struct {
 	outdir  string // ok, missing, unreadable
 	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
 	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label-munsu for a plain -L label
-	detach  bool
-	hup     bool // send SIGHUP once the detached processes are up
+	detach  string // cwd or argv: what alone ties the fake's detached processes to the root
+	hup     bool   // send SIGHUP once the detached processes are up
 	// guard mode
 	env string // clean, herdr, herdr-on-path, home-unset, home-real, home-wrong, tmpdir-outside
 	// wrapper mode: @out is a socket outside the root, @in one under it, @outdir and @indir their
@@ -126,8 +137,9 @@ var rows = []row{
 	{name: "-L label without a slash", mode: "script", sock: "label-munsu", tmpdir: "tmp"},
 	{name: "TMUX names a server outside the root", mode: "script", sock: "decoy-env", refused: "tmux socket outside the root", ranFake: true},
 	{name: "TMUX names the pane server", mode: "script", sock: "root-env"},
-	{name: "binary leaves detached processes", mode: "script", detach: true},
-	{name: "script receives SIGHUP mid-wait", mode: "script", detach: true, hup: true, wantCode: 129},
+	{name: "binary leaves detached processes", mode: "script", detach: "cwd"},
+	{name: "binary leaves processes only their argv ties to the root", mode: "script", detach: "argv"},
+	{name: "script receives SIGHUP mid-wait", mode: "script", detach: "cwd", hup: true, wantCode: 129},
 	{name: "-S outside the root", mode: "wrapper", args: []string{"-S", "@out", "list-panes"}, refused: "tmux socket outside the root"},
 	{name: "-S under the root", mode: "wrapper", args: []string{"-S", "@in", "list-panes"}},
 	{name: "-S attached, outside the root", mode: "wrapper", args: []string{"-S@out", "list-panes"}, refused: "tmux socket outside the root"},
@@ -474,7 +486,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	case "unreadable":
 		locked(t, out)
 	}
-	sock, detach := "-", "0"
+	sock, detach := "-", cmp.Or(r.detach, "0")
 	switch r.sock {
 	case "root":
 		sock = "@root"
@@ -493,9 +505,6 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	text := "TRUECOLOR-OK"
 	if r.hup {
 		text = "NEVER"
-	}
-	if r.detach {
-		detach = "1"
 	}
 	fixture := fixtureDir(t, r.fixture, real)
 	// config-inside's harness commands share their dir with a herdr, as ~/.local/bin can, and
@@ -562,8 +571,8 @@ func runScript(t *testing.T, r row, real string) (res result) {
 			t.Fatalf("the binary did not reach the pane's own server: %q", b)
 		}
 	}
-	if r.detach {
-		assertDetachedGone(t, marker)
+	if r.detach != "" {
+		assertDetachedGone(t, marker, map[string]int{"cwd": 3, "argv": 2}[r.detach])
 	}
 	if r.fixture == "config-inside" {
 		b, err := os.ReadFile(marker + ".config")
@@ -628,7 +637,7 @@ func runHup(t *testing.T, cmd *exec.Cmd, marker string) (stdout, stderr string, 
 	return o.String(), e.String(), code
 }
 
-func assertDetachedGone(t *testing.T, marker string) {
+func assertDetachedGone(t *testing.T, marker string, want int) {
 	t.Helper()
 	if _, err := exec.LookPath("perl"); err != nil {
 		t.Fatalf("perl is required to start a session leader: %v", err)
@@ -639,8 +648,8 @@ func assertDetachedGone(t *testing.T, marker string) {
 	}
 	pids := strings.Fields(string(b))
 	alive, _ := os.ReadFile(marker + ".alive")
-	if len(pids) != 3 || strings.Count(string(alive), " up") != 3 {
-		t.Fatalf("the fake did not start 3 live processes: pids %q, alive %q", b, alive)
+	if len(pids) != want || strings.Count(string(alive), " up") != want {
+		t.Fatalf("the fake did not start %d live processes: pids %q, alive %q", want, b, alive)
 	}
 	for _, f := range pids {
 		pid, err := strconv.Atoi(f)
@@ -653,7 +662,7 @@ func assertDetachedGone(t *testing.T, marker string) {
 		}
 		if syscall.Kill(pid, 0) == nil {
 			syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("pid %d survived the script", pid)
+			t.Errorf("pid %d survived the script", pid)
 		}
 	}
 }
