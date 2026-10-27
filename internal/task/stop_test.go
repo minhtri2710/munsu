@@ -1078,7 +1078,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				signalled = true
 				return realKillGroup(p)
 			}
-			hangupWait = realHangupWait
+			// Only a seat or member that acts during the wait needs the whole of it.
+			hangupWait = time.Second
+			if tc.cmd != hupTrap && tc.cmd != hupChild {
+				hangupWait = realHangupWait
+			}
 			f.host.hup = pid
 			if tc.closeFails {
 				f.host.killErr = errors.New("close failed")
