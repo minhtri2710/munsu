@@ -201,8 +201,10 @@ func (l *Layout) Validate(f Facts) error {
 		if r.ProjectConfig && r.Access != "write" {
 			bad("role %s: project_config needs access write", name)
 		}
-		if _, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
+		if t, ok := l.Roles[r.ReportsTo]; r.ReportsTo != "" && r.ReportsTo != lead && !ok {
 			bad("role %s: reports_to %s is neither lead nor a role", name, r.ReportsTo)
+		} else if ok && t.Access == "read" && (r.Access == "write" || r.Access == "none") {
+			bad("role %s: reports_to %s is a read role; a read role takes no reports", name, r.ReportsTo)
 		}
 		for _, s := range r.CanSpawn {
 			if t, ok := l.Roles[s]; !ok {

@@ -410,6 +410,7 @@ lists `<role>` in `can_spawn`.
 - any write role means exactly one hand-in role and at least one read role;
 - read roles have no `reports_to`, `can_spawn` or `project_config`, need an `isolate`
   harness, and use only the core providers `clone` or `git-worktree`, never `direct`;
+- no write or none role has a read role as its `reports_to` (R-91);
 - the graph has no cycles, and every seat fits in `max_seats`;
 - every harness is verified;
 - a role's `model` or `effort` is a token of at most 64 bytes, starting with a letter or digit,
@@ -1377,6 +1378,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
 | R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
+| R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1494,3 +1496,4 @@ they approve.
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
 | W-110 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu send` (kể cả `--dry-run`) tới seat đã nghỉ bị từ chối ngay, không xếp hàng. Thư đã xếp hàng trước khi seat nghỉ vẫn được báo là không gửi được." | §6 Messages |
 | W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
+| W-112 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "A: Từ chối ngay khi kiểm tra layout (Recommended)" | §4 Validation |
