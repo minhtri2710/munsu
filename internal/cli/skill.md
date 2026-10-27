@@ -140,12 +140,13 @@ nothing reaches the remote or your session unless you act.
    counts work as merged only when the sha is an ancestor of the base branch, so a squash or
    rebase merge reads as unmerged: once its content is on the base, drop the branch with
    `munsu stop <id> --discard`.
-7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged work needs
-   `--discard`, which drops it. A direct task never needs `--discard`: its commits stay on the
-   branch, and stop switches your checkout back to the project's base branch when it can.
-   A spawned seat with no commit outside the hand-in seat's branch and the base retires with
-   `munsu stop <id> --seat <seat>`, no `--discard`; a layout's own seats stop only with the
-   task.
+7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged or
+   uncommitted work needs `--discard`, which drops it. A direct task never needs `--discard`: its
+   commits stay on the branch, and stop switches your checkout back to the project's base branch
+   when it can.
+   A spawned seat with a clean tree and no commit outside the hand-in seat's branch and the base
+   retires with `munsu stop <id> --seat <seat>`, no `--discard`; a layout's own seats stop only
+   with the task.
    ```sh
 {{ex "munsu stop"}}
    ```

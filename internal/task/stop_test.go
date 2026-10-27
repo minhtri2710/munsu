@@ -80,6 +80,15 @@ func TestStopRefusals(t *testing.T) {
 		f.host.killed = nil
 		return o
 	}
+	spawned := func(f *fixture) *Seat {
+		if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			f.t.Fatal(err)
+		}
+		tk, _ := Load(f.e, "t1")
+		k, _ := tk.seat("worker-2")
+		return k
+	}
+	const dirty = "uncommitted changes in t1/worker-2's tree <trees>/worker-2; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture, w *Seat) StopOpts
@@ -93,6 +102,27 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, ""},
 		{"unmerged work discarded", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{Discard: true} }, ""},
+		{"uncommitted changes", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{}
+		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard"},
+		{"uncommitted changes in a reader's tree", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.work(tk)
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			r, _ := tk.seat("reviewer-1.r1")
+			if err := os.WriteFile(filepath.Join(r.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644); err != nil {
+				f.t.Fatal(err)
+			}
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			return StopOpts{}
+		}, ""},
+		{"uncommitted changes discarded", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Discard: true}
+		}, ""},
 		{"clone writer with unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} }, "not merged into main"},
 		{"clone writer with merged work", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
@@ -189,6 +219,39 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
 		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --seat worker-2 --discard"},
+		{"--seat on a dynamic seat with a modified tracked file", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, dirty},
+		{"--seat on a dynamic seat with a modified tracked file discarded", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2", Discard: true}
+		}, ""},
+		{"--seat on a dynamic seat with only an untracked file", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, dirty},
+		{"--seat on a dynamic seat with only an ignored file", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(f.primary, ".git", "info", "exclude"), []byte("edit.txt\n"), 0o644)
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, ""},
+		{"--seat on a dynamic seat forked from the base with a dirty tree", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, dirty},
+		{"clone writer, --seat on a dynamic seat with only an untracked file", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, dirty},
+		{"--seat on a dynamic seat whose tree git cannot read", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(spawned(f).Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
+			return StopOpts{Seat: "worker-2"}
+		}, "git status in t1/worker-2's tree <trees>/worker-2 failed ("},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -230,7 +293,7 @@ func TestStopRefusals(t *testing.T) {
 				p.Worktree = "clone"
 				f.e.Config.Projects["p"] = p
 			}
-			if strings.HasPrefix(tc.name, "--seat") {
+			if strings.Contains(tc.name, "--seat") {
 				os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
 				f.e.Config.Defaults.Layout = "crew"
 			}
@@ -247,7 +310,7 @@ func TestStopRefusals(t *testing.T) {
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, tc.err)
+			want(t, err, strings.ReplaceAll(tc.err, "<trees>", tk.treesDir(f.e)))
 			if len(recs) != 0 {
 				if gone != nil || already != (tc.err == "") || !slices.Equal(f.stopped("t1"), recs) || len(f.host.killed) != 0 {
 					t.Fatalf("stop of a stopped task: deleted %+v, already %v, records %v, was %v, killed %v", gone, already, f.stopped("t1"), recs, f.host.killed)
@@ -269,6 +332,13 @@ func TestStopRefusals(t *testing.T) {
 				}
 				if terr != nil || wterr != nil || len(branch) == 0 || killed || len(f.stopped("t1")) != 0 || gone != nil {
 					t.Fatalf("refusal deleted something: task %v tree %v branch %q killed %v deleted %+v", terr, wterr, branch, f.host.killed, gone)
+				}
+				if k, err := tk.seat(o.Seat); o.Seat != "" && err == nil && k.Branch != "" {
+					_, kterr := os.Lstat(k.Tree.Path)
+					kberr := exec.Command("git", "-C", map[bool]string{false: f.primary, true: k.Tree.Path}[clone], "rev-parse", "--verify", "-q", "refs/heads/"+k.Branch).Run()
+					if k.Retired || kterr != nil || kberr != nil {
+						t.Fatalf("refusal touched seat %s: retired %v tree %v branch %v", o.Seat, k.Retired, kterr, kberr)
+					}
 				}
 				return
 			}
@@ -299,7 +369,11 @@ func TestStopRefusals(t *testing.T) {
 			if _, err := os.Lstat(w.Tmp); err == nil {
 				t.Fatalf("TMPDIR %s kept", w.Tmp)
 			}
-			if ran != slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			kills := []string{"t1/soldier-1"}
+			if tc.name == "uncommitted changes in a reader's tree" {
+				kills = []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1", "t1/soldier-1"}
+			}
+			if ran != slices.Equal(f.host.killed, kills) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
 			_, err = Stop(f.e, "t1", StopOpts{})
