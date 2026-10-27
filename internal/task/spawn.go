@@ -584,7 +584,11 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
-			return fmt.Errorf("seat %s/%s exited before it wrote its ident:\n%s", t.ID, name, Evidence(screen))
+			ev := Evidence(screen)
+			if ev == "" {
+				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its screen is empty, so munsu could not read why", t.ID, name)
+			}
+			return fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
 		}
 		if time.Now().After(end) {
 			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, identWait, t.ID, name)
@@ -630,7 +634,7 @@ func ExecSeat(e Env, id, name string) error {
 	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
-		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu start %s", t.ID, name, argv[0], t.ID)
+		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)
 	}
 	me, err := probe(os.Getpid())
 	if err != nil {

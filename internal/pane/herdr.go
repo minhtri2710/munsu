@@ -136,10 +136,11 @@ func (h *herdr) panes(ws string) ([]hpane, error) {
 	return r.Panes, err
 }
 
-// wsGone reports herdr's answer for a workspace that no longer exists. herdr closes a workspace
-// with its last pane, so one that workspace list named can be gone by the next call.
-func wsGone(err error) bool {
-	return err != nil && strings.Contains(err.Error(), `"code":"workspace_not_found"`)
+// answered reports herdr's error code: workspace_not_found or pane_not_found for one that no
+// longer exists. herdr closes a pane with its process and a workspace with its last pane, so
+// one a list named can be gone by the next call.
+func answered(err error, code string) bool {
+	return err != nil && strings.Contains(err.Error(), `"code":"`+code+`"`)
 }
 
 func (h *herdr) resolve(tag string) (hpane, error) {
@@ -158,7 +159,7 @@ func (h *herdr) resolve(tag string) (hpane, error) {
 		}
 	}
 	ps, err := h.panes(ws)
-	if wsGone(err) {
+	if answered(err, "workspace_not_found") {
 		return hpane{}, ErrGone
 	}
 	if err != nil {
@@ -178,6 +179,9 @@ func (h *herdr) pid(id string) (int, error) {
 			ShellPID *int `json:"shell_pid"`
 		} `json:"process_info"`
 	}](h, "pane", "process-info", "--pane", id)
+	if answered(err, "pane_not_found") {
+		return 0, ErrGone
+	}
 	if err != nil {
 		return 0, err
 	}
@@ -194,7 +198,7 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) error {
 	}
 	var ps []hpane
 	if ws != "" {
-		if ps, err = h.panes(ws); wsGone(err) {
+		if ps, err = h.panes(ws); answered(err, "workspace_not_found") {
 			ws = ""
 		} else if err != nil {
 			return err
@@ -318,6 +322,9 @@ func (h *herdr) Kill(tag string, id Ident) error {
 		return err
 	}
 	pid, err := h.pid(p.PaneID)
+	if errors.Is(err, ErrGone) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}

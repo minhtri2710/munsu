@@ -2305,7 +2305,7 @@ func TestPanes(t *testing.T) {
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.w.panes()
-		f.notice("t1", "exit_t1_soldier-1_1", []string{"seat t1/soldier-1 exited on its own."}, []string{"counts it absent"})
+		f.notice("t1", "exit_t1_soldier-1_1", []string{"seat t1/soldier-1 exited on its own.\nRestart it with munsu restart t1/soldier-1"}, []string{"counts it absent"})
 		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
@@ -2548,15 +2548,18 @@ func TestPanes(t *testing.T) {
 	})
 	t.Run("silent", func(t *testing.T) {
 		f := newFixture(t)
+		f.clock = f.clock.In(time.FixedZone("UTC+5", 5*3600))
 		f.start("t1", "")
 		f.host.screen["t1/soldier-1"] = []string{"working"}
 		f.w.panes()
 		f.clock = f.clock.Add(20 * time.Minute)
 		f.w.panes()
 		f.w.panes()
-		if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], "silent_t1_soldier-1_1_") {
+		n := f.inbox("t1", "lead")
+		if len(n) != 1 || !strings.HasPrefix(n[0], "silent_t1_soldier-1_1_") {
 			t.Fatalf("lead %v", n)
 		}
+		f.notice("t1", n[0], []string{"quiet since 2026-10-19T12:00:00Z"}, nil)
 		if l := f.read("t1", "seats", "soldier-1", "last.txt"); l != "working\n" {
 			t.Fatalf("last.txt %q", l)
 		}
@@ -2709,6 +2712,31 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	if string(pid) != fmt.Sprintf("%d\n", os.Getpid()) {
 		t.Fatalf("the apply saw watch.pid %q", pid)
 	}
+}
+
+// TestRunLogsWarnings: a warning from a seat the watcher spawns is a watch.log line, stamped in
+// UTC like the notices, whatever the local zone.
+func TestRunLogsWarnings(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	f.handIn("t1")
+	var logs strings.Builder
+	log.SetOutput(&logs)
+	local := time.Local
+	time.Local = time.FixedZone("UTC+5", 5*3600)
+	t.Cleanup(func() { log.SetOutput(os.Stderr); time.Local = local })
+	if end, err := Run(f.e, true); end != Ran || err != nil {
+		t.Fatal(end, err)
+	}
+	for _, l := range strings.Split(logs.String(), "\n") {
+		if stamp, rest, ok := strings.Cut(l, " warning: "); ok && strings.HasPrefix(rest, "seat t1/reviewer-1.r1 runs unfenced") {
+			if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
+				t.Fatalf("stamp %q: %v", stamp, err)
+			}
+			return
+		}
+	}
+	t.Fatalf("no warning line in %q", logs.String())
 }
 
 // TestRunBeatsFirst: a watcher that holds watch.lock has written its beat before it reads
