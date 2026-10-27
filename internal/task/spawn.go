@@ -725,15 +725,16 @@ func (t *Task) group(name string) ([]pane.Ident, error) {
 // hangupWait bounds how long a closed seat's group gets to exit on the hangup.
 var hangupWait = 3 * time.Second
 
-// endGroup gives the seat's group hangupWait to exit on the hangup, then ends what is left:
-// the seat's process group while its identity still proves its pid, and each member of group,
-// the snapshot taken before the close, whose pid still has the same start and name. A seat
-// that exited on the hangup proves nothing about its group, but its members keep their
-// identity. A member forked after the snapshot is missed once the seat is gone.
+// endGroup gives the seat's group hangupWait to exit on the hangup, then ends what is left,
+// on the last read: the seat's process group while a proof of it remains, the seat's identity
+// or a member of group, the snapshot taken before the close, that keeps its start and name and
+// is still in the seat's group, since a group id is not reused while the group exists; then
+// each such member, one that left the group included. A late fork is missed only when no
+// proven member is left in its group.
 func (t *Task) endGroup(name string, group []pane.Ident) error {
 	var id pane.Ident
 	var ok bool
-	var left []pane.Ident
+	var left []pane.Proc
 	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
 		var err error
 		if id, ok, err = t.proven(name); err != nil {
@@ -747,7 +748,7 @@ func (t *Task) endGroup(name string, group []pane.Ident) error {
 			}
 			for _, m := range group {
 				if p, live := ps[m.PID]; live && p.Start.Equal(m.Start) && p.Program == m.Program {
-					left = append(left, m)
+					left = append(left, p)
 				}
 			}
 		}
@@ -756,7 +757,8 @@ func (t *Task) endGroup(name string, group []pane.Ident) error {
 	if err != nil && !errors.Is(err, errNotWithin) {
 		return err
 	}
-	if ok {
+	// An ident gone since the snapshot reads pid 0, and kill(0) is munsu's own group.
+	if ok || id.PID > 0 && slices.ContainsFunc(left, func(p pane.Proc) bool { return p.PGID == id.PID }) {
 		if err := killGroup(id.PID); err != nil {
 			return err
 		}
