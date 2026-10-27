@@ -98,6 +98,10 @@ func TestInitProjectRefusals(t *testing.T) {
 			`--fence-role scout: \"strict\" is not one of off for project`, ""},
 		{"fence role without a level", true, "", "", nil, []string{"--fence-role", "scout="}, "--fence-role takes ROLE=LEVEL, such as scout=off", ""},
 		{"fence role off", true, "", "", nil, []string{"--fence-role", "scout=off"}, "", ""},
+		{"project layout that names no layout", true, "", "", nil, []string{"--project", "web", "--layout", "nosuch"},
+			`--layout \"nosuch\" names no built-in or user layout in`, ""},
+		{"defaults layout that names no layout", true, "", "", nil, []string{"--layout", "nosuch"}, `--layout \"nosuch\" names no built-in or user layout in`, ""},
+		{"project layout a built-in", true, "", "", nil, []string{"--project", "web", "--layout", "squad"}, "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.typed != "")
@@ -220,7 +224,7 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"project flags change a recorded project and keep its path", true, "", []string{"--project", "app", "--layout", "fleet"},
-			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *store.Config, _ string) {
 				if got := c.Projects["app"]; got.Layout != "fleet" || got.Path != "/src/app" || len(c.Projects) != 1 {
 					t.Errorf("projects %+v", c.Projects)
@@ -248,7 +252,7 @@ func TestInitProjectFlags(t *testing.T) {
 				}
 			}},
 		{"drop removes a role's opt-in", true, "", []string{"--project", "app", "--drop-fence-role", "scout"},
-			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --editor",
+			"project app keeps its recorded path /src/app, not this repository $repo; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor",
 			func(t *testing.T, c *store.Config, _ string) {
 				if p := c.Projects["app"]; len(p.FenceRoles) != 0 {
 					t.Errorf("project app %+v", p)
@@ -334,25 +338,33 @@ func TestInitFenceOutput(t *testing.T) {
 }
 
 // TestInitOptInNote: with no isolation plugin the reader opt-in note names the --fence off step
-// for writers until the project has set it, and each reader role of any layout that still lacks
-// its opt-in after the call; with nothing left to opt in it prints no note. A config.yaml with no
-// plugins key prints plugins as [].
+// for writers until they hold their opt-in, fence off or a disabled isolation plugin, and each
+// reader role of any layout that still lacks its opt-in after the call; with nothing left to opt
+// in it prints no note. A config.yaml with no plugins key prints plugins as [].
 func TestInitOptInNote(t *testing.T) {
 	const line = "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; "
 	for _, c := range []struct {
 		name string
 		args []string
 		want string
+		// disabled installs the isolation plugin iso and records the Human's disable of it.
+		disabled bool
 	}{
-		{"writers not opted in", nil, line + "writers start only with munsu init --project web --fence off, and reader roles advisor, reviewer, scout only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off"},
-		{"fence off set", []string{"--fence", "off"}, line + "reader roles advisor, reviewer, scout start only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off"},
-		{"one reader opted in by this call", []string{"--fence", "off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, line + "reader role advisor starts only with munsu init --project web --fence-role advisor=off"},
-		{"every reader opted in by this call", []string{"--fence", "off", "--fence-role", "advisor=off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, ""},
+		{"writers not opted in", nil, line + "writers start only with munsu init --project web --fence off, and reader roles advisor, reviewer, scout only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off", false},
+		{"fence off set", []string{"--fence", "off"}, line + "reader roles advisor, reviewer, scout start only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off", false},
+		{"one reader opted in by this call", []string{"--fence", "off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, line + "reader role advisor starts only with munsu init --project web --fence-role advisor=off", false},
+		{"every reader opted in by this call", []string{"--fence", "off", "--fence-role", "advisor=off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, "", false},
+		{"writers opted in by the disabled isolation plugin", []string{"--fence-role", "advisor=off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, "", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := cwd(t, true)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {web: {path: "+repo+"}}\n"))
+			cfg := "projects: {web: {path: " + repo + "}}\n"
+			if c.disabled {
+				r.installIso(t, "iso")
+				cfg += "plugins: {disabled: [iso]}\n"
+			}
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cfg))
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}

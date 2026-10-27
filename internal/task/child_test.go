@@ -44,6 +44,25 @@ func (f *fixture) kid(by, id, layout string) *Task {
 	return k
 }
 
+// retiredParent leaves boss/captain-2 retired with a live child k2. Start refuses a retired
+// parent seat, so it marks the seat retired after k2 starts.
+func (f *fixture) retiredParent() {
+	f.t.Helper()
+	if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+		f.t.Fatal(err)
+	}
+	f.kid("boss/captain-2", "k2", "duo")
+	b, err := Load(f.e, "boss")
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	s := must(b.seat("captain-2"))
+	s.Retired = true
+	if err := store.WriteYAML(b.seatDir("captain-2", "seat.yaml"), s); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
 // live lists the live task ids.
 func (f *fixture) live() []string {
 	ts, err := List(f.e)
@@ -192,7 +211,7 @@ func TestStopChildren(t *testing.T) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
-			if _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+			if _, _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
@@ -237,6 +256,18 @@ func TestStopChildren(t *testing.T) {
 				f.t.Error("captain-2 not retired")
 			}
 		}},
+		{"--seat of a retired seat with live children", func(f *fixture) (string, StopOpts) {
+			f.retiredParent()
+			return "boss", StopOpts{Seat: "captain-2"}
+		}, "boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
+		{"--seat of a retired seat with --children stop", func(f *fixture) (string, StopOpts) {
+			f.retiredParent()
+			return "boss", StopOpts{Seat: "captain-2", Children: "stop"}
+		}, "", []string{"boss", "kid"}, func(f *fixture) {
+			if r, err := Stopped(f.e, "k2"); err != nil || r == nil || r.Why != "stopped with its parent task, munsu stop boss --children stop" {
+				f.t.Errorf("k2 record %+v, %v; want it stopped with its parent", r, err)
+			}
+		}},
 		{"reparent", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			k.PluginData, k.FenceFloor = map[string]any{"forge": map[string]any{"pr": 7}}, "strict"
@@ -276,7 +307,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
 			before := f.heads()
-			gone, err := Stop(f.e, id, o)
+			gone, _, err := Stop(f.e, id, o)
 			want(t, err, tc.err)
 			f.wantGone(before, gone)
 			if got := f.live(); !slices.Equal(got, tc.live) {
@@ -430,7 +461,7 @@ func TestCouncilChild(t *testing.T) {
 	}
 	conclude(t, f, c)
 	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
-	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+	if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {

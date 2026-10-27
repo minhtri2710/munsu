@@ -145,6 +145,9 @@ func TestLayoutRefusals(t *testing.T) {
 				if code != 0 {
 					t.Fatalf("exit %d: %s", code, r.err.String())
 				}
+				if cand, ok := c.files["../../cand.yaml"]; ok && readDir(t, dir)["mine.yaml"] != cand {
+					t.Errorf("mine.yaml is not the --file input:\n%s", readDir(t, dir)["mine.yaml"])
+				}
 				return
 			}
 			if errOut := strings.ReplaceAll(got.Error, r.home, "$HOME"); code != 1 || !strings.Contains(errOut, c.refusal) {
@@ -247,6 +250,13 @@ roles:
 	if out = runLayout(t, r, "edit", "mine"); out.Changed || out.Next == nil || len(out.Next) != 0 {
 		t.Errorf("unchanged edit: %+v", out)
 	}
+
+	// The form cannot edit a file that does not parse, and names the whole-file edits.
+	write(t, filepath.Join(dir, "broken.yaml"), []byte("{"))
+	if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), "fix it with munsu layout edit broken --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check") {
+		t.Errorf("form on a broken file: exit %d %s", code, r.err.String())
+	}
+	os.Remove(filepath.Join(dir, "broken.yaml"))
 
 	r.a.in, r.a.prompt, r.a.accessible = strings.NewReader(""), false, false
 	solo := "# mine now\nname: solo\nroles:\n  soldier: {harness: pi, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n"

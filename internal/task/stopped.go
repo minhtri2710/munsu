@@ -3,6 +3,7 @@ package task
 import (
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -77,18 +78,29 @@ func Stopped(e Env, id string) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Task: t, Dir: dir, At: recs[0].At, Older: recs[1:]}
-	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 4<<10)
-	reason := strings.TrimSpace(string(why))
+	var reason string
+	if f, err := store.OpenNoFollow(filepath.Join(dir, whyFile)); err == nil {
+		why, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+		f.Close()
+		reason = strings.TrimSpace(string(why))
+	}
 	r.Why = whys[reason]
+	// A command too long for the 4 KiB read leaves its quote open, so only the plugin scans.
 	var name, command string
-	if n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n == 2 {
-		r.Why = plugin.Strip(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
+	switch n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n {
+	case 1:
+		r.Why = oneLine("stopped by plugin " + name)
+	case 2:
+		r.Why = oneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
 	}
 	if parent, _, _ := strings.Cut(t.Parent, "/"); reason == "parent" {
 		r.Why = strings.ReplaceAll(r.Why, "<parent>", parent)
 	}
 	return r, nil
 }
+
+// oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
+func oneLine(s string) string { return strings.Join(strings.Fields(plugin.Strip(s)), " ") }
 
 // mailNotice is the refusal of a lead read of a stopped task: it is not live, and its lead mail
 // stays in the record.

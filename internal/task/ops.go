@@ -243,6 +243,13 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			for _, hn := range hs {
 				harnesses[hn] = true
 			}
+			if l.Limits.MaxSeats == 0 || l.Limits.MaxSeats == l.Slots() {
+				for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+					if len(l.Roles[rn].CanSpawn) > 0 {
+						warns = append(warns, fmt.Sprintf("%s: role %s can spawn, but max_seats %d leaves no seat past the layout's own %d; raise limits.max_seats with %s", path, rn, l.Limits.MaxSeats, l.Slots(), (&Task{Layout: l}).layoutEdit()))
+					}
+				}
+			}
 		}
 	}
 	files, _ := filepath.Glob(filepath.Join(hdir, "*.yaml"))
@@ -263,6 +270,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		}
 	}
 	errs = append(errs, PromptErrors(h, c)...)
+	for _, l := range DanglingLayouts(c, names) {
+		bad(h.Path("config.yaml"), errors.New(l+"; "+DanglingLayoutStep))
+	}
 	for i, p := range c.Prompts {
 		at := fmt.Sprintf("%s: prompts[%d] (%s)", h.Path("config.yaml"), i, p.File)
 		for _, r := range p.Roles {
@@ -366,6 +376,25 @@ func PromptErrors(h store.Home, c *store.Config) (errs []string) {
 		}
 	}
 	return errs
+}
+
+// DanglingLayoutStep ends check's error for a layout key that names no layout.
+const DanglingLayoutStep = "pick one from munsu layout list and set it with munsu config edit"
+
+// DanglingLayouts are the defaults.layout and projects.<p>.layout values of c that name no
+// layout in names, one line each.
+func DanglingLayouts(c *store.Config, names []string) []string {
+	keys := map[string]string{"defaults.layout": c.Defaults.Layout}
+	for p, pc := range c.Projects {
+		keys["projects."+p+".layout"] = pc.Layout
+	}
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		if v := keys[k]; v != "" && !slices.Contains(names, v) {
+			out = append(out, fmt.Sprintf("%s %q names no built-in or user layout", k, v))
+		}
+	}
+	return out
 }
 
 // verifyStep ends check's no-live-pass warning for harness h with a munsu harness verify that

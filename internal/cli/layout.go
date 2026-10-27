@@ -180,7 +180,7 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 		doc, err = layoutDoc(data, nil)
 	}
 	if err != nil {
-		return fmt.Errorf("layout %s: %w; fix it with %s --editor, then run munsu check", name, err, again)
+		return fmt.Errorf("layout %s: %w; fix it with %s --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check", name, err, again)
 	}
 	dir := a.e.Home.Path("layouts")
 	var copies []string

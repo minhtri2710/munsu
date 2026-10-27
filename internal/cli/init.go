@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -41,28 +42,28 @@ func atTop(path, top string) bool {
 
 // optInLine is the reader opt-in note for projects, which have no active isolation plugin, with
 // the steps for writers and the reader roles in readers that still lack an opt-in.
-func optInLine(projects []string, known map[string]store.Project, readers []string) string {
+func optInLine(e task.Env, projects []string, readers []string) string {
 	subject, verb, its := "project "+projects[0], "has", "its"
 	if len(projects) > 1 {
 		subject, verb, its = "projects "+strings.Join(projects, ", "), "have", "their"
 	}
 	line := fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials", subject, verb, its)
-	if steps := optInSteps(projects, known, readers); steps != "" {
+	if steps := optInSteps(e, projects, readers); steps != "" {
 		line += "; " + steps
 	}
 	return line
 }
 
-// optInSteps names the init flags that opt in writers, while one of the projects has not set
-// fence off, and the reader roles in readers: the project's name when there is one, else the
+// optInSteps names the init flags that opt in writers, while those of one of the projects lack
+// their opt-in, and the reader roles in readers: the project's name when there is one, else the
 // <project> placeholder. It is empty when nothing needs an opt-in.
-func optInSteps(projects []string, known map[string]store.Project, readers []string) string {
+func optInSteps(e task.Env, projects []string, readers []string) string {
 	p := "<project>"
 	if len(projects) == 1 {
 		p = projects[0]
 	}
 	var steps []string
-	if slices.ContainsFunc(projects, func(n string) bool { return known[n].Fence != "off" }) {
+	if slices.ContainsFunc(projects, func(n string) bool { return !task.WritersOptedIn(e, n) }) {
 		steps = append(steps, fmt.Sprintf("writers start only with munsu init --project %s --fence off", p))
 	}
 	if len(readers) > 0 {
@@ -180,6 +181,10 @@ func (a *app) initCmd() *cobra.Command {
 				return err
 			}
 			if err := write(func(c *store.Config) error {
+				// Under the config lock, so layout rm cannot remove the layout before it is recorded.
+				if ldir := a.e.Home.Path("layouts"); ly != "" && !slices.Contains(layout.List(ldir), ly) {
+					return fmt.Errorf("--layout %q names no built-in or user layout in %s/; pick one from munsu layout list", ly, ldir)
+				}
 				d := &c.Defaults
 				for _, k := range []struct {
 					key      *string
@@ -260,13 +265,13 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
-				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --editor", name, pc.Path, top))
+				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", name, pc.Path, top))
 			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
-				if readers := task.UnoptedReaders(a.e, name); optInSteps([]string{name}, now.Projects, readers) != "" {
-					notes = append(notes, optInLine([]string{name}, now.Projects, readers))
+				if readers := task.UnoptedReaders(a.e, name); optInSteps(a.e, []string{name}, readers) != "" {
+					notes = append(notes, optInLine(a.e, []string{name}, readers))
 				}
 			} else if line := unfencedLine(name, pc); line != "" {
 				notes = append(notes, line)
@@ -386,6 +391,13 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				}
 				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
+			if refs := task.DanglingLayouts(c, layout.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
+				fix := task.DanglingLayoutStep + ", then run munsu check"
+				if a.e.Seat != "" {
+					fix = "tell the lead with munsu send lead"
+				}
+				cs = append(cs, check{Name: "layouts", Detail: plugin.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
+			}
 		}
 		seen := map[string]bool{}
 		for _, p := range projects {
@@ -450,7 +462,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	}
 	slices.Sort(readers)
 	if len(unfenced) > 0 {
-		notes = append(notes, optInLine(unfenced, c.Projects, readers))
+		notes = append(notes, optInLine(a.e, unfenced, readers))
 	}
 	unconfined := false
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
@@ -492,7 +504,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		if len(unfenced) > 0 {
 			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
 			line := plugin.Strip(strings.Join(unfenced, ", ")) + ": no active isolation plugin, so " + its + " seats run unfenced with full credentials"
-			if steps := optInSteps(unfenced, c.Projects, readers); steps != "" {
+			if steps := optInSteps(a.e, unfenced, readers); steps != "" {
 				line += "; " + plugin.Strip(steps)
 			}
 			tty = append(tty, line+".")

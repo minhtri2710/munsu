@@ -537,6 +537,69 @@ func TestCheckConfigFence(t *testing.T) {
 	}
 }
 
+// TestCheckLayoutSpawnRoom: a role with can_spawn in a layout whose max_seats leaves no seat
+// past its own is a warning, never an error.
+func TestCheckLayoutSpawnRoom(t *testing.T) {
+	const step = "; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it"
+	for _, tc := range []struct{ name, limits, warn string }{
+		{"max_seats unset", "", "role worker can spawn, but max_seats 0 leaves no seat past the layout's own 3" + step},
+		{"max_seats the layout's own seats", "limits: {max_seats: 3}\n", "role worker can spawn, but max_seats 3 leaves no seat past the layout's own 3" + step},
+		{"max_seats past the layout's own seats", "limits: {max_seats: 4}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.e.Home.Path("layouts", "crew.yaml")
+			errs, warns := CheckLayout(f.e.Home, "crew", []byte(crew+tc.limits))
+			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.HasPrefix(w, path+": ") })
+			var want []string
+			if tc.warn != "" {
+				want = []string{path + ": " + tc.warn}
+			}
+			if len(errs) != 0 || !slices.Equal(warns, want) {
+				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
+			}
+		})
+	}
+}
+
+// TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
+// reader without its opt-in and names no opt-in before a verify; while none is, it does both.
+func TestCheckActiveIsolation(t *testing.T) {
+	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
+	for _, tc := range []struct {
+		name   string
+		iso    bool
+		reader bool
+		verify string
+	}{
+		{"isolation plugin active", true, false, "harness h2 has no live pass; run munsu harness verify h2 --project p"},
+		{"no isolation plugin", false, true,
+			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(chk), 0o600)
+			if tc.iso {
+				f.fakePlugin("fence", isoManifest, nil)
+			}
+			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				p := c.Projects["p"]
+				p.Layout = "chk"
+				c.Projects["p"] = p
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			_, warns := CheckFiles(f.e.Home)
+			reader := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would run unfenced") })
+			if reader != tc.reader || !slices.Contains(warns, tc.verify) {
+				t.Fatalf("warnings %q; want reader warnings %v and %q", warns, tc.reader, tc.verify)
+			}
+		})
+	}
+}
+
 // TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
 // file and the role.
 func TestCheckLayoutHarness(t *testing.T) {

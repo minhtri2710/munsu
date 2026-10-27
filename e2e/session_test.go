@@ -381,11 +381,18 @@ func TestSessionDiff(t *testing.T) {
 	}
 }
 
-// TestE2EBinary: only paths under the runs dir, as given or under /private, are e2e binaries.
+// TestE2EBinary: only paths under this run's dir, as given or under /private, are e2e binaries;
+// another run's are not.
 func TestE2EBinary(t *testing.T) {
+	other, err := newRun()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(other) })
 	for exe, want := range map[string]bool{
 		runs + "/abc/bin/munsu":             true,
 		"/private" + runs + "/abc/bin/fake": true,
+		other + "/abc/bin/munsu":            false,
 		runs + "x/bin/munsu":                false,
 		"/Users/h/.local/bin/munsu":         false,
 		"/opt/homebrew/bin/tmux":            false,
