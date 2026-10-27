@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -27,6 +28,7 @@ var fakeHooks = []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "s
 // Its land command fast-forwards the base branch in the primary to the last PASS round's
 // sha and answers then: stop. Files in its dir change one call:
 //   - fail.<name> exits 1, and fail.<name>.once does so once;
+//   - hang.<name> writes the plugin's pid to pid and then sleeps a minute;
 //   - nomerge makes land answer without merging;
 //   - retry.done.once answers retry once;
 //   - env.<KEY> adds KEY to the spawn_wrap env;
@@ -60,6 +62,12 @@ func fakePlugin() int {
 	if _, err := os.Lstat("fail." + call); err == nil || os.Remove("fail."+call+".once") == nil {
 		fmt.Fprintln(os.Stderr, "fail."+call)
 		return 1
+	}
+	if _, err := os.Lstat("hang." + call); err == nil {
+		if err := os.WriteFile("pid.tmp", []byte(strconv.Itoa(os.Getpid())), 0o600); err == nil {
+			os.Rename("pid.tmp", "pid")
+		}
+		time.Sleep(time.Minute)
 	}
 	git := func(args ...string) error {
 		out, err := exec.Command("git", append(slices.Clone(in.GitArgv), args...)...).CombinedOutput()
