@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
@@ -22,8 +23,8 @@ roles:
 `
 
 // layoutHome writes config (projects app and web, web's r role on omp unless config is
-// given), passes for claude and pi, and the user layout mine. PATH holds no harness, so no
-// models_cmd runs.
+// given), passes for claude and pi, one of claude's for web's writer key, and the user layout
+// mine. PATH holds no harness, so no models_cmd runs.
 func layoutHome(t *testing.T, r *rig, config string) string {
 	t.Helper()
 	munsu := filepath.Join(r.home, ".munsu")
@@ -33,7 +34,8 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 	write(t, filepath.Join(munsu, "config.yaml"), []byte(config))
 	write(t, filepath.Join(munsu, "verified.yaml"), []byte("rows:\n"+
 		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
-		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"))
+		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
+		"- {harness: claude, version: \"0\", provider: direct, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-23\"}\n"))
 	write(t, filepath.Join(munsu, "layouts", "mine.yaml"), []byte(mineYAML))
 	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
 	t.Setenv("VISUAL", "")
@@ -195,8 +197,9 @@ func verifySteps(name string, hp ...string) []string {
 // as 0600, the form edits roles in place with the comments kept and copies a prompt to
 // customize, --editor over a built-in writes the override, and rm removes the user file. Each
 // write lists harness verify per project that can start the layout, web but not app, which has
-// no fence opt-in, and per harness its roles get from it or config.yaml; a role with neither
-// adds none.
+// no fence opt-in, and per harness its roles get from it or config.yaml, unless a pass at any
+// version covers every key verify would record, as claude's does for web's writer; a role with
+// neither adds none.
 func TestLayoutWrites(t *testing.T) {
 	r := newRig(t, false)
 	dir := layoutHome(t, r, "projects: {app: {path: /src/app}, web: {path: /src/web, fence: \"off\", fence_roles: {r: \"off\", reviewer: \"off\"}, roles: {r: {harness: omp}}}}\n")
@@ -242,7 +245,7 @@ roles:
 	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
 		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
 	}
-	if want := verifySteps("mine", "web", "claude", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+	if want := verifySteps("mine", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit: next %q, want %q", out.Next, want)
 	}
 

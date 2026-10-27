@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -23,6 +25,10 @@ const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
 	rings  = 4 // the first ring and three re-rings
+	// paneGone and exitedOwn are why a seat stopped: its pane is gone, or the host kept it after
+	// the seat exited.
+	paneGone  = "its pane is gone"
+	exitedOwn = "it exited on its own"
 	// mailCap is the messages a seat may send a minute; the rest are held until released.
 	mailCap = 10
 )
@@ -129,7 +135,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
 	case ok:
-		w.attention(t, s, st, code, screen, false)
+		w.attention(t, s, st, code, screen, "")
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
@@ -158,11 +164,14 @@ func silentAfter(t *task.Task) time.Duration {
 	return cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 }
 
-// exited handles a seat that exited on its own (§7). It saves the screen when the pane still
-// reads, and matches the markers once more: a code goes through attention. Otherwise the lead
+// exited handles a seat whose process is gone (§7). A pane the host kept, as tmux does, means
+// the seat exited on its own: the screen is saved from it. A pane that is gone was closed, by
+// hand or by a host that closes it with its process, as herdr does: the last saved screen
+// stands in. The markers match once more: a code goes through attention. Otherwise the lead
 // gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
 // review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
-// the pane the host kept.
+// the pane the host kept. The reason is kept in seats/<s>/exit, so a restarted watcher, which
+// finds the pane it closed gone, still gives the one the lead was told.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
 	defer func() {
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
@@ -170,6 +179,12 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		}
 	}()
 	last, err := host.Read(t.ID+"/"+s, 200)
+	why := cmp.Or(w.exitWhy(t, s, st.Gen), whyFrom(err))
+	store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", st.Gen, why)), 0o600)
+	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
+	if why == paneGone {
+		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
+	}
 	if err == nil && len(last) > 0 {
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(last, "\n")+"\n"), 0o600)
 	} else {
@@ -177,13 +192,13 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
-		w.attention(t, s, st, code, last, true)
+		w.attention(t, s, st, code, last, why)
 		return
 	}
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
 		return
 	}
-	text := fmt.Sprintf("seat %s/%s exited on its own.%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s)
+	text := fmt.Sprintf("%s%s\nRestart it with munsu restart %s/%s", head, task.Evidence(last), t.ID, s)
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
 		if fi, err := os.Stat(w.path(t, "round")); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
@@ -193,22 +208,27 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 }
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
-// evidence; munsu never restarts it.
-func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited bool) {
+// evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
+// a live one.
+func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) {
 	st.Attention = code
 	w.saveSeat(t, s, st)
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
-	if exited {
+	switch exited {
+	case "":
+	case paneGone:
+		head = fmt.Sprintf("the pane of seat %s is gone; %s last showed %s.", tag, st.Harness, code)
+	default:
 		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
 	}
 	if code == "session_not_found" {
 		restart += " --fresh"
-	} else if !exited {
+	} else if exited == "" {
 		restart += " once it is answered"
 	}
 	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
-	if exited {
+	if exited != "" {
 		next = "Run " + restart + "."
 	}
 	read := t.Layout.Roles[st.Role].Access == "read"
@@ -314,8 +334,9 @@ func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
 }
 
 type bell struct {
-	n, rings    int
-	first, next time.Time
+	n, rings, gen int
+	ended         bool // the lead was told which mail the ended seat never read
+	first, next   time.Time
 }
 
 type ringState int
@@ -325,12 +346,12 @@ const (
 	rang
 	busy
 	dead
-	retired
 )
 
 // doorbells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring
 // ladder). A held seat's live pane is never rung, and its ladder starts over when the hold
-// ends.
+// ends, when new mail lands, and when the seat runs again under a new generation. A seat that
+// ends with unacked mail tells the lead which mail it never read.
 func (w *watcher) doorbells(t *task.Task) {
 	var boxes []box
 	if t.Parent == "" {
@@ -346,22 +367,25 @@ func (w *watcher) doorbells(t *task.Task) {
 			delete(w.bells, b.addr())
 			continue
 		}
-		if bl == nil || n > bl.n {
-			bl = &bell{first: now()}
+		st, _, _ := w.seat(b.t, b.seat)
+		if bl == nil || n > bl.n || st.Gen != bl.gen {
+			bl = &bell{first: now(), gen: st.Gen}
 			w.bells[b.addr()] = bl
 		}
 		bl.n = n
-		if now().Before(bl.next) || bl.rings > rings {
+		if why := ended(b, st); why != "" {
+			if !bl.ended {
+				w.undelivered(b, why, false, true)
+				bl.ended = true
+			}
 			continue
 		}
-		if round, ended := b.t.EndedRound(b.seat); ended {
-			w.undelivered(b, fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail stays in %s/ and is not carried to a new round, so send it again to the new round's reader", round, w.inbox(b)), false)
-			bl.rings = rings + 1
+		if now().Before(bl.next) || bl.rings > rings {
 			continue
 		}
 		if bl.rings == rings {
 			_, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack", s == pane.Alive)
+			w.undelivered(b, "rung four times without an ack", s == pane.Alive, false)
 			bl.rings++
 			continue
 		}
@@ -370,14 +394,13 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			bl.next = now().Add(reRing)
 		case dead:
-			w.undelivered(b, "its pane is gone", false)
-			bl.rings = rings + 1
-		case retired:
-			w.undelivered(b, "it is retired", false)
+			if b.seat != "lead" {
+				w.undelivered(b, w.gone(b, st.Gen)+"; "+w.waits(b), false, false)
+			}
 			bl.rings = rings + 1
 		case busy:
 			if now().Sub(bl.first) >= silentAfter(t) {
-				w.undelivered(b, "it stayed busy for "+silentAfter(t).String(), true)
+				w.undelivered(b, "it stayed busy for "+silentAfter(t).String(), true, false)
 				bl.rings = rings + 1
 				continue
 			}
@@ -386,6 +409,73 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(panePoll)
 		}
 	}
+}
+
+// ended is why seat b never reads its mail again: its round is over, or it is retired; "" while
+// it may still read it.
+func ended(b box, st *task.Seat) string {
+	if round, ok := b.t.EndedRound(b.seat); ok {
+		return fmt.Sprintf("it belongs to ended round %d, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader", round)
+	}
+	if st.Retired {
+		return "it is retired"
+	}
+	return ""
+}
+
+// gone is why seat b's process is gone: as its exit notice said, or, before its exit is
+// handled, as its pane reads.
+func (w *watcher) gone(b box, gen int) string {
+	if why := w.exitWhy(b.t, b.seat, gen); why != "" {
+		return why
+	}
+	host, err := w.e.Host(b.t.Host)
+	if err == nil {
+		_, err = host.Read(b.addr(), 1)
+	}
+	return whyFrom(err)
+}
+
+// exitWhy is the reason seat s's exit of generation gen was handled with, "" before that.
+func (w *watcher) exitWhy(t *task.Task, s string, gen int) string {
+	data, _ := store.ReadNoFollow(w.seatPath(t, s, "exit"), 256)
+	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
+	if g != strconv.Itoa(gen) || why != paneGone && why != exitedOwn {
+		return ""
+	}
+	return why
+}
+
+// whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
+// gone; one it kept means the seat exited on its own.
+func whyFrom(err error) string {
+	if errors.Is(err, pane.ErrGone) {
+		return paneGone
+	}
+	return exitedOwn
+}
+
+// waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
+// revives it, else named to the lead once the seat ends; then the step Restart's rules give.
+func (w *watcher) waits(b box) string {
+	step, revives := b.t.DeadStep(b.seat)
+	if revives {
+		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
+	}
+	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
+}
+
+// unread names the sent mail, named by a uuid, and counts munsu's notices, whose keys may carry
+// a seat's text.
+func unread(mail []string) string {
+	names := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return !task.UUIDName.MatchString(m) })
+	switch n := len(mail) - len(names); {
+	case n == 1:
+		names = append(names, "1 notice from munsu")
+	case n > 1:
+		names = append(names, fmt.Sprintf("%d notices from munsu", n))
+	}
+	return strings.Join(names, ", ")
 }
 
 // held reports a seat on hold whose pane is neither dead nor retired; those still escalate
@@ -413,8 +503,6 @@ func (w *watcher) ring(b box) ringState {
 	}
 	host, st, s := w.alive(b)
 	switch {
-	case st.Retired:
-		return retired
 	case s == pane.Dead:
 		return dead
 	case s == pane.Unknown:
@@ -458,9 +546,11 @@ func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.State) {
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
-// same seat, and at most once per seat per hour.
-func (w *watcher) undelivered(b box, why string, live bool) {
-	if last, ok := w.undel[b.addr()]; b.seat == "lead" || ok && now().Sub(last) < time.Hour {
+// same seat, and at most once per seat per hour. A seat that ended escalates past the hour,
+// naming the mail it never read, under its own key, so an earlier escalation of the same mail
+// does not hide it.
+func (w *watcher) undelivered(b box, why string, live, end bool) {
+	if last, ok := w.undel[b.addr()]; b.seat == "lead" || !end && ok && now().Sub(last) < time.Hour {
 		return
 	}
 	lb, err := w.leadBox(b.t)
@@ -468,13 +558,21 @@ func (w *watcher) undelivered(b box, why string, live bool) {
 		return
 	}
 	w.undel[b.addr()] = now()
+	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
+	if end {
+		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), unread(mail))
+	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()
 	}
 	// The key comes from the mail itself, so a restarted watcher links the same one and runs
 	// no notice hook again.
 	st, _, _ := w.seat(b.t, b.seat)
-	sum := sha256.Sum256([]byte(strings.Join(b.t.UnackedMail(b.seat), "\n")))
-	w.notice(lb, b.t.NoticeKey("undelivered", b.seat, st.Gen, hex.EncodeToString(sum[:6])), msg)
+	sum := sha256.Sum256([]byte(strings.Join(mail, "\n")))
+	parts := []any{b.seat, st.Gen, hex.EncodeToString(sum[:6])}
+	if end {
+		parts = append(parts, "end")
+	}
+	w.notice(lb, b.t.NoticeKey("undelivered", parts...), msg)
 }

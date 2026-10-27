@@ -382,6 +382,7 @@ func TestSeatRequests(t *testing.T) {
 		{[]string{"restart", "child/soldier-1", "--fresh"}, map[string]any{"kind": "manage", "verb": "restart", "target": "child/soldier-1", "fresh": true, "harness": ""}},
 		{[]string{"stop", "child", "--discard"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "discard": true}},
 		{[]string{"stop", "child", "--children", "stop"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "children": "stop"}},
+		{[]string{"stop", "child", "--dry-run"}, map[string]any{"kind": "manage", "verb": "stop", "target": "child", "seat": "", "dry_run": true}},
 	} {
 		dir := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
 		ents, _ := os.ReadDir(dir)
@@ -417,8 +418,9 @@ func TestSeatRequests(t *testing.T) {
 }
 
 // TestStopChildrenFlag: the lead's munsu stop reaches the live-children check and passes
-// --children through to it; a reparent reports each child and the lead it went to, in JSON and
-// as text.
+// --children through to it; a reparent reports each child and the lead it went to, and a
+// --children stop each child it stopped, in JSON and as text, also when a later step fails. A dry
+// run refuses as the stop does, and reports the same while changing nothing.
 func TestStopChildrenFlag(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -426,36 +428,87 @@ func TestStopChildrenFlag(t *testing.T) {
 	l, _ := layout.Load("solo", "")
 	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "kid", UUID: "u2", Project: "app", Host: "tmux", Parent: "fix.login/soldier-1"})
 	write(t, filepath.Join(d, "layout.yaml"), l)
+	live := "fix.login has live children kid; stop them too with munsu stop fix.login --children stop, or hand them to the lead of root task fix.login (general, pane lead:%1) with munsu stop fix.login --children reparent"
 	for args, want := range map[string]string{
-		"stop fix.login":                 "fix.login has live children kid; stop them too with munsu stop fix.login --children stop, or hand them to the lead of root task fix.login (general, pane lead:%1) with munsu stop fix.login --children reparent",
+		"stop fix.login":                 live,
+		"stop fix.login --dry-run":       live,
 		"stop fix.login --children keep": "--children takes stop or reparent, not \\\"keep\\\"",
 	} {
 		if code := r.run(strings.Fields(args)...); code != 1 || !strings.Contains(r.err.String(), want) {
 			t.Errorf("%s: exit %d %s", args, code, r.err.String())
 		}
 	}
-	for tty, want := range map[bool]string{false: `"kid2": "the lead of root task lone (general, pane lead:%1)"`, true: "kid2 handed to the lead of root task lone (general, pane lead:%1)\n"} {
+	// lone is a root task with the live child kid2.
+	lone := func(tty bool, plugins ...string) *rig {
 		r := newRig(t, tty)
 		r.fixture(t)
-		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"},
+		for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: plugins},
 			"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
 			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"), k)
 			write(t, filepath.Join(r.home, ".munsu", "tasks", id, "layout.yaml"), l)
 		}
-		if code := r.run("stop", "lone", "--children", "reparent"); code != 0 || !strings.Contains(r.out.String(), want) {
-			t.Errorf("reparent, tty %v: exit %d, want %q in %s%s", tty, code, want, r.out.String(), r.err.String())
+		return r
+	}
+	for _, c := range []struct {
+		args string
+		tty  bool
+		want string
+	}{
+		{"stop lone --children reparent", false, `"kid2": "the lead of root task lone (general, pane lead:%1)"`},
+		{"stop lone --children reparent", true, "kid2 handed to the lead of root task lone (general, pane lead:%1)\n"},
+		{"stop lone --children stop", false, `"stopped_children": [` + "\n    \"kid2\"\n  ]"},
+		{"stop lone --children stop", true, "lone stopped\nkid2 stopped with its parent\n"},
+		{"stop lone --children stop --dry-run", false, `"dry_run": true`},
+		{"stop lone --children stop --dry-run", true, "lone would stop\nkid2 would stop with its parent\ndry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with munsu stop lone --children stop\n"},
+		{"stop lone --children reparent --dry-run", true, "lone would stop\nkid2 would be handed to the lead of root task lone (general, pane lead:%1)\n"},
+	} {
+		r := lone(c.tty)
+		code := r.run(strings.Fields(c.args)...)
+		if code != 0 || !strings.Contains(r.out.String(), c.want) {
+			t.Errorf("%s, tty %v: exit %d, want %q in %s%s", c.args, c.tty, code, c.want, r.out.String(), r.err.String())
+		}
+		ids, _ := os.ReadDir(filepath.Join(r.home, ".munsu", "tasks"))
+		var names []string
+		for _, e := range ids {
+			names = append(names, e.Name())
+		}
+		if dry := strings.Contains(c.args, "--dry-run"); dry != slices.Contains(names, "lone") {
+			t.Errorf("%s: tasks %v after the stop", c.args, names)
+		}
+		if k, err := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", "kid2", "task.yaml")); strings.Contains(c.args, "--dry-run") && !strings.Contains(string(k), "lone/soldier-1") {
+			t.Errorf("%s: kid2 %s, %v", c.args, k, err)
 		}
 	}
-	r = newRig(t, false)
-	r.fixture(t)
-	for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{"acme"}},
-		"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
-		write(t, filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"), k)
-		write(t, filepath.Join(r.home, ".munsu", "tasks", id, "layout.yaml"), l)
+	for _, c := range []struct{ args, want string }{
+		{"stop lone --children reparent", "kid2 handed to the lead of root task lone (general, pane lead:%1)"},
+		{"stop lone --children stop", "kid2 stopped with its parent"},
+	} {
+		r := lone(false, "acme")
+		if code := r.run(strings.Fields(c.args)...); code != 1 || !strings.Contains(r.err.String(), c.want) ||
+			!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone") {
+			t.Errorf("%s, then the stop apply fails: exit %d %s", c.args, code, r.err.String())
+		}
 	}
-	if code := r.run("stop", "lone", "--children", "reparent"); code != 1 || !strings.Contains(r.err.String(), "kid2 handed to the lead of root task lone (general, pane lead:%1)") ||
-		!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone") {
-		t.Errorf("reparent, then the stop apply fails: exit %d %s", code, r.err.String())
+	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
+	for _, c := range []struct{ args, seat, role string }{
+		{"stop lone --children stop --discard --dry-run", "soldier-1", "soldier"},
+		{"stop lone --children stop --dry-run", "reviewer-1.r1", "reviewer"},
+		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
+	} {
+		r := lone(false)
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), task.Seat{Role: c.role, Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
+		cache := filepath.Join(r.home, ".munsu", "cache", "lone", c.seat)
+		os.MkdirAll(filepath.Dir(cache), 0o700)
+		if err := os.Symlink(r.home, cache); err != nil {
+			t.Fatal(err)
+		}
+		code := r.run(strings.Fields(c.args)...)
+		k, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", "kid2", "task.yaml"))
+		_, lerr := os.Stat(filepath.Join(r.home, ".munsu", "tasks", "lone", "task.yaml"))
+		if code != 1 || !strings.Contains(r.err.String(), "seat lone/"+c.seat+": ") || strings.Contains(r.err.String(), "stopped with its parent") ||
+			strings.Contains(r.err.String(), "handed to") || strings.Contains(r.err.String(), "deleted branch") || lerr != nil || !strings.Contains(string(k), "lone/soldier-1") {
+			t.Errorf("%s: exit %d, lone %v, kid2 %s, stderr %s", c.args, code, lerr, k, r.err.String())
+		}
 	}
 }
 

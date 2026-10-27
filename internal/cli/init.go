@@ -40,31 +40,22 @@ func atTop(path, top string) bool {
 	return path == top || err == nil && real == top
 }
 
-// optInLine is the reader opt-in note for projects, which have no active isolation plugin, with
-// the steps for writers and the reader roles in readers that still lack an opt-in.
-func optInLine(e task.Env, projects []string, readers []string) string {
-	subject, verb, its := "project "+projects[0], "has", "its"
-	if len(projects) > 1 {
-		subject, verb, its = "projects "+strings.Join(projects, ", "), "have", "their"
-	}
-	line := fmt.Sprintf("reader opt-in: %s %s no active isolation plugin, so %s seats run unfenced with full credentials", subject, verb, its)
-	if steps := optInSteps(e, projects, readers); steps != "" {
+// optInLine is the reader opt-in note for project, which has no active isolation plugin, with
+// the steps for its writers and the reader roles in readers that still lack an opt-in.
+func optInLine(e task.Env, project string, readers []string) string {
+	line := fmt.Sprintf("reader opt-in: project %s has no active isolation plugin, so its seats run unfenced with full credentials", project)
+	if steps := optInSteps(e, project, readers); steps != "" {
 		line += "; " + steps
 	}
 	return line
 }
 
-// optInSteps names the init flags that opt in writers, while those of one of the projects lack
-// their opt-in, and the reader roles in readers: the project's name when there is one, else the
-// <project> placeholder. It is empty when nothing needs an opt-in.
-func optInSteps(e task.Env, projects []string, readers []string) string {
-	p := "<project>"
-	if len(projects) == 1 {
-		p = projects[0]
-	}
+// optInSteps names the init flags that opt in project's writers, while they lack their opt-in,
+// and the reader roles in readers. It is empty when nothing needs an opt-in.
+func optInSteps(e task.Env, project string, readers []string) string {
 	var steps []string
-	if slices.ContainsFunc(projects, func(n string) bool { return !task.WritersOptedIn(e, n) }) {
-		steps = append(steps, fmt.Sprintf("writers start only with munsu init --project %s --fence off", p))
+	if !task.WritersOptedIn(e, project) {
+		steps = append(steps, fmt.Sprintf("writers start only with munsu init --project %s --fence off", project))
 	}
 	if len(readers) > 0 {
 		flags := make([]string, len(readers))
@@ -78,7 +69,7 @@ func optInSteps(e task.Env, projects []string, readers []string) string {
 		if len(steps) > 0 {
 			role, verb = "and "+role, ""
 		}
-		steps = append(steps, fmt.Sprintf("%s %sonly with munsu init --project %s %s", role, verb, p, strings.Join(flags, " ")))
+		steps = append(steps, fmt.Sprintf("%s %sonly with munsu init --project %s %s", role, verb, project, strings.Join(flags, " ")))
 	}
 	return strings.Join(steps, ", ")
 }
@@ -270,8 +261,8 @@ func (a *app) initCmd() *cobra.Command {
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
-				if readers := task.UnoptedReaders(a.e, name); optInSteps(a.e, []string{name}, readers) != "" {
-					notes = append(notes, optInLine(a.e, []string{name}, readers))
+				if readers := task.UnoptedReaders(a.e, name); optInSteps(a.e, name, readers) != "" {
+					notes = append(notes, optInLine(a.e, name, readers))
 				}
 			} else if line := unfencedLine(name, pc); line != "" {
 				notes = append(notes, line)
@@ -452,17 +443,10 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: "quarantined"})
 		}
 	}
-	var readers []string
+	readers := map[string][]string{}
 	for _, p := range unfenced {
-		for _, r := range task.UnoptedReaders(a.e, p) {
-			if !slices.Contains(readers, r) {
-				readers = append(readers, r)
-			}
-		}
-	}
-	slices.Sort(readers)
-	if len(unfenced) > 0 {
-		notes = append(notes, optInLine(a.e, unfenced, readers))
+		readers[p] = task.UnoptedReaders(a.e, p)
+		notes = append(notes, optInLine(a.e, p, readers[p]))
 	}
 	unconfined := false
 	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
@@ -501,10 +485,9 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
 		var tty []string
-		if len(unfenced) > 0 {
-			its := map[bool]string{true: "its", false: "their"}[len(unfenced) == 1]
-			line := plugin.Strip(strings.Join(unfenced, ", ")) + ": no active isolation plugin, so " + its + " seats run unfenced with full credentials"
-			if steps := optInSteps(a.e, unfenced, readers); steps != "" {
+		for _, p := range unfenced {
+			line := plugin.Strip(p) + ": no active isolation plugin, so its seats run unfenced with full credentials"
+			if steps := optInSteps(a.e, p, readers[p]); steps != "" {
 				line += "; " + plugin.Strip(steps)
 			}
 			tty = append(tty, line+".")

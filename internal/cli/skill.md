@@ -43,8 +43,8 @@ nothing reaches the remote or your session unless you act.
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
-   `munsu help plugin` sketches the manifest with every hook name; `timeouts:` is 30s by default,
-   at most 60s for a hook and 10m for a command.
+   `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
+   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
@@ -77,6 +77,12 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu start"}}
    ```
+   Apart from that wait, `munsu start` returns once it has spawned each seat, without waiting
+   for a harness to be ready; while a start is still spawning, `munsu ls` reads each seat it
+   has not spawned yet as `starting`. When a seat fails to spawn, start still prints the task
+   as started, then the error, and exits 1, and the task stays live: fix the cause, then
+   respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
+   `munsu start <id>`.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
@@ -92,7 +98,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu at the path the watcher started from, a watcher of this version or later moves to it by itself in about a minute; an older one is replaced by your next `start`, `send`, `spawn`, `review`, `restart` or `inbox --wait`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu at the path the watcher started from, a watcher of this version or later moves to it by itself in about a minute; an older one is replaced by your next `start`, `send`, `spawn`, `review`, `restart` or `inbox --wait`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -121,7 +127,9 @@ nothing reaches the remote or your session unless you act.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
-   dissent, and what would reopen it.
+   dissent, and what would reopen it. Once you read that notice, munsu stops the council
+   itself, whatever its outcome, so it needs no `munsu stop`; to run it again, start the same id
+   afresh with `munsu start <id> --layout <layout> --project <project>` and a brief.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -142,10 +150,15 @@ nothing reaches the remote or your session unless you act.
    ```sh
 {{ex "munsu stop"}}
    ```
-   `--discard` drops only this task's unmerged work. A live child's unmerged work refuses the
-   whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
+   `--discard` drops only this task's unmerged work and its writers' uncommitted changes. A live
+   child's unmerged work or uncommitted changes refuse the whole stop until you run
+   `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
-   it; `--json` lists them under `deleted`.
+   it; `--json` lists them under `deleted`, and the children a `--children stop` stopped under
+   `stopped_children`. `--dry-run` runs the checks before the kills and prints what the stop
+   would stop, delete and hand off, or its refusal, stopping and deleting nothing. The cwd
+   check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
+   seat's branch into the primary.
    A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
    was already stopped. `--seat`, `--discard` and `--children` on a stopped task refuse, since
    nothing is left to change.
@@ -190,8 +203,10 @@ nothing reaches the remote or your session unless you act.
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
 - A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
-  the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
-  and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
+  end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
+  notice, which stops it once you read it; then start it again with
+  `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
   `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
   after the edit get it; a running task's next round still gets a clone reader.
@@ -232,11 +247,15 @@ You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task wi
 and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`);
 reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
-refused. `max_tasks` (default 16) caps only those child starts, never your own `munsu start`,
-and counts every task in `~/.munsu/tasks`, finished ones not yet stopped included; a captain it
-refuses asks the seat it reports to. `max_load`, unset by default, is a 1-minute load
-average per CPU over which every `start` of a new task and every `spawn`, yours included,
-refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
+refused. A child runs in the parent's project unless its `--project` names another, and that
+project must be in the parent layout's `children.projects`, which defaults to the parent's own;
+to let a captain start children in other projects, list them there in a copy of the layout.
+When a child with a hand-in seat passes, the PASS also reaches you, naming the branch, its sha
+and the primary to push it from. `max_tasks` (default 16) caps only those child starts, never
+your own `munsu start`, and counts every task in `~/.munsu/tasks`, finished ones not yet
+stopped included; a captain it refuses asks the seat it reports to. `max_load`, unset by
+default, is a 1-minute load average per CPU over which every `start` of a new task and every
+`spawn`, yours included, refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
 `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
