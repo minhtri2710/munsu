@@ -735,5 +735,9 @@ func (m *model) footerText() string {
 	}
 	m.help.ShowAll = (m.w >= 120 && m.h >= 30) != m.flip
 	m.help.SetWidth(max(m.w, 0))
-	return clip(m.help.View(keys), m.w)
+	km := keys
+	if m.sel != "" && !strings.Contains(m.sel, "/") {
+		km.Stop.SetHelp("x", "stop task")
+	}
+	return clip(m.help.View(km), m.w)
 }

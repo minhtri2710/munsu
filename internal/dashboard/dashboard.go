@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -272,8 +273,8 @@ func tail(path string, n int64) []string {
 	return lines
 }
 
-// notices lists the first line of each unacked notice in each lead's inbox. A notice's name is
-// its key, which holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
+// notices lists the line of each unacked notice in each lead's inbox. A notice's name is its key,
+// which holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
 func notices(h store.Home, s Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
@@ -283,24 +284,32 @@ func notices(h store.Home, s Snapshot) []string {
 		ents, _ := os.ReadDir(lead("inbox"))
 		for _, d := range ents {
 			if _, err := os.Lstat(lead("ack", d.Name())); err != nil && strings.Contains(d.Name(), "_") {
-				out = append(out, t.ID+": "+firstLine(lead("inbox", d.Name())))
+				out = append(out, t.ID+": "+noticeLine(lead("inbox", d.Name())))
 			}
 		}
 	}
 	return out
 }
 
-// firstLine is the first line of a message's text, after its header, or why it is unreadable.
-func firstLine(path string) string {
+// noticeLine is a notice's first non-blank text line after its header, a plugin's after the
+// plugin's frame line and name, its key when it has no text, or why it is unreadable.
+func noticeLine(path string) string {
 	f, err := store.OpenNoFollow(path)
 	if err != nil {
-		return err.Error()
+		return plugin.Strip(err.Error())
 	}
 	defer f.Close()
 	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
 	_, body, _ := strings.Cut(string(b), "\n\n")
-	line, _, _ := strings.Cut(body, "\n")
-	return plugin.Strip(line)
+	by, text := "", plugin.Strip(body)
+	if name, rest, ok := plugin.Unframe(text); ok {
+		by, text = "plugin "+name+": ", rest
+	}
+	lines := slices.DeleteFunc(strings.Split(text, "\n"), func(l string) bool { return strings.TrimSpace(l) == "" })
+	if len(lines) == 0 {
+		return plugin.Strip(filepath.Base(path))
+	}
+	return by + lines[0]
 }
 
 // execFn runs a command that takes over the terminal while the dashboard is paused.

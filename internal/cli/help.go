@@ -248,7 +248,7 @@ func title(s string) string { return "  " + ui.Bold(strings.ToUpper(s)) }
 // usageError keeps the refusal text one line; on a TTY the error also shows the command's examples.
 type usageError struct{ c *cobra.Command }
 
-func (e usageError) Error() string { return "usage: " + e.c.UseLine() }
+func (e usageError) Error() string { return "usage: " + usageLine(e.c) }
 
 // fail prints err as JSON, or on a TTY styled with the next command to try: c's --help unless c
 // is nil or hidden.

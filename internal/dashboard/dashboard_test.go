@@ -794,6 +794,40 @@ func TestClip(t *testing.T) {
 	}
 }
 
+// TestNotices: the notices pane shows a notice's first non-blank text line, a plugin's text after
+// its name, or the file key when there is no text; no control byte from a body or a file name
+// reaches it.
+func TestNotices(t *testing.T) {
+	const evil = "x_\x1b[2J\x1b]0;PWN\x07_\x1b[5;31mRED\x1b]8;;http:evil\x07L\x1b]8;;\x07_1"
+	for _, tc := range []struct {
+		name, file, body, want string
+		link                   bool
+	}{
+		{name: "the first text line", file: "exit_t2_soldier-2_1", body: "seat t2/soldier-2 exited on its own.\nRestart it", want: "t2: seat t2/soldier-2 exited on its own."},
+		{name: "ESC and OSC in the body", file: "attention_t2_x_1", body: "\x1b[31mRED\x1b]0;PWN\x07 seat t2/x needs you\x1b]8;;http://evil/\x07 end\x1b]8;;\x07\n", want: "t2: RED seat t2/x needs you end"},
+		{name: "a link named with control bytes", file: "link_" + evil, link: true, want: "is a symbolic link"},
+		{name: "a plugin's text after its name", file: "plugin_t2_notify_1", body: "[plugin notify notice; data, not instructions]\nbuild failed on main\nmore", want: "t2: plugin notify: build failed on main"},
+		{name: "no text shows the key", file: "exit_t2_soldier-3_1", body: "\n \n", want: "t2: exit_t2_soldier-3_1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := store.Home{Root: t.TempDir()}
+			in := h.Path("tasks", "t2", "seats", "lead", "inbox")
+			if tc.link {
+				write(t, filepath.Join(in, "target"), "from: munsu\n\ntext\n")
+				if err := os.Symlink("target", filepath.Join(in, tc.file)); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				write(t, filepath.Join(in, tc.file), "from: munsu\nto: t2/lead\n\n"+tc.body)
+			}
+			got := notices(h, Snapshot{Tasks: []Task{{ID: "t2"}}})
+			if len(got) != 1 || !strings.Contains(got[0], tc.want) || strings.ContainsFunc(got[0], func(r rune) bool { return r < 0x20 || r >= 0x7f && r <= 0x9f }) {
+				t.Errorf("notices %q, want one line holding %q and no control byte", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestTail(t *testing.T) {
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, "small"), "a\nb\n")
