@@ -296,8 +296,10 @@ hand-in seat (R-24); seat indices are never reused.
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary at stop time, so a
   hand-made squash or rebase merge still needs it. A `--seat` stop keeps the hand-in seat's
   branch, so there a seat's work is also merged when its tips have no commit outside that branch
-  and the base branch; other seats' branches do not count, and a git error refuses. Council and
-  standing tasks never need it, nor does a direct writer, whose work is on the base branch.
+  and the base branch; other seats' branches do not count, and a git error refuses. Both stops
+  also count uncommitted changes in a writer's tree, untracked files included, as work; a
+  reader's tree never counts. Council and standing tasks never need it, nor does a direct writer,
+  whose work is on the base branch.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
@@ -1338,7 +1340,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-20 | a direct hand-in whose first-parent line holds another committer's commit | §3 Hand-in | Human | TestHandinRefusals | W-66 |
 | R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
 | R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
-| R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human, council studies/council-trial12-2026-10-27.md 3/3 | TestStopRefusals | W-1 |
+| R-23 | `stop` of unmerged work or of a writer's tree with uncommitted changes without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human, council studies/council-trial12-2026-10-27.md 3/3 | TestStopRefusals | W-1, W-113, W-114 |
 | R-24 | `stop --seat` of a seat that is not dynamic, and `stop` with `--seat`, `--discard` or `--children` of a stopped task | §3 Stop | Human | TestStopRefusals | W-26, W-106 |
 | R-25 | `gc --older` that is negative or not a duration with a known unit | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
@@ -1524,3 +1526,5 @@ they approve.
 | W-110 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu send` (kể cả `--dry-run`) tới seat đã nghỉ bị từ chối ngay, không xếp hàng. Thư đã xếp hàng trước khi seat nghỉ vẫn được báo là không gửi được." | §6 Messages |
 | W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
 | W-112 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "A: Từ chối ngay khi kiểm tra layout (Recommended)" | §4 Validation |
+| W-113 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Từ chối nếu còn thay đổi (Recommended)" | §3 Stop |
+| W-114 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Áp dụng cùng luật (Recommended)" | §3 Stop |

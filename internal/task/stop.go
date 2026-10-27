@@ -236,11 +236,50 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 		}
 	}
 	if !o.Discard {
+		if err := t.clean(e, p.ss, o, again); err != nil {
+			return nil, err
+		}
 		if err := t.merged(e, p.ss, o, again); err != nil {
 			return nil, err
 		}
 	}
 	return p, nil
+}
+
+// clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
+// untracked files included; a git error refuses too. A direct writer's tree is the primary,
+// which the stop keeps, and a reader's is a fresh checkout every spawn, so neither counts.
+func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error {
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	var dirty []string
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		s := ss[name]
+		if _, r, _ := t.role(name); r.Access != "write" || s.Provider == "direct" {
+			continue
+		}
+		tree, err := t.owned(e, name, s)
+		if err != nil {
+			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+		}
+		if _, err := os.Lstat(tree.Path); tree.Path == "" || err != nil {
+			continue
+		}
+		at := fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path)
+		out, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
+		if err != nil {
+			o.Discard = true
+			return &refusal{fmt.Sprintf("git status in %s failed (%v), so its changes are not proven committed", at, err),
+				"commit them there, or drop them with " + o.cmd(t.ID)}
+		}
+		if out != "" {
+			dirty = append(dirty, at)
+		}
+	}
+	if len(dirty) == 0 {
+		return nil
+	}
+	o.Discard = true
+	return &refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}
 }
 
 func (p *stopping) childless(e Env) error {
