@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,18 +25,19 @@ const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
 	rings  = 4 // the first ring and three re-rings
-	// paneGone is why a seat stopped when its pane is gone, not kept by the host after an exit.
-	paneGone = "its pane is gone"
+	// paneGone and exitedOwn are why a seat stopped: its pane is gone, or the host kept it after
+	// the seat exited.
+	paneGone  = "its pane is gone"
+	exitedOwn = "it exited on its own"
 	// mailCap is the messages a seat may send a minute; the rest are held until released.
 	mailCap = 10
 )
 
 // seen is what the watcher knows of one seat generation.
 type seen struct {
-	started bool   // a hook state or ready marker was seen
-	closed  bool   // the attention window closed: started, or an ack of this generation
-	gone    bool   // its exit was handled
-	why     string // why it stopped, as its exit notice says: it exited, or its pane is gone
+	started bool // a hook state or ready marker was seen
+	closed  bool // the attention window closed: started, or an ack of this generation
+	gone    bool // its exit was handled
 	hash    [32]byte
 	since   time.Time // the screen last changed
 }
@@ -98,7 +100,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if state := host.Alive(tag, id); state != pane.Alive {
 		if state == pane.Dead && !sn.gone {
 			sn.gone = true
-			w.exited(t, s, st, id, a, host, sn)
+			w.exited(t, s, st, id, a, host)
 		}
 		if reader && full {
 			why := "review_timeout"
@@ -168,18 +170,20 @@ func silentAfter(t *task.Task) time.Duration {
 // stands in. The markers match once more: a code goes through attention. Otherwise the lead
 // gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
 // review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
-// the pane the host kept.
-func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host, sn *seen) {
+// the pane the host kept. The reason is kept in seats/<s>/exit, so a restarted watcher, which
+// finds the pane it closed gone, still gives the one the lead was told.
+func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
 	defer func() {
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
 			w.once("close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
 		}
 	}()
 	last, err := host.Read(t.ID+"/"+s, 200)
+	why := cmp.Or(w.exitWhy(t, s, st.Gen), whyFrom(err))
+	store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", st.Gen, why)), 0o600)
 	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
-	sn.why = "it exited on its own"
-	if errors.Is(err, pane.ErrGone) {
-		sn.why, head = paneGone, fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
+	if why == paneGone {
+		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	}
 	if err == nil && len(last) > 0 {
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(last, "\n")+"\n"), 0o600)
@@ -188,7 +192,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
-		w.attention(t, s, st, code, last, sn.why)
+		w.attention(t, s, st, code, last, why)
 		return
 	}
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
@@ -396,7 +400,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(reRing)
 		case dead:
 			if b.seat != "lead" {
-				w.undelivered(b, fmt.Sprintf("%s; it waits in %s/ and is rung once munsu restart %s runs the seat again", w.gone(b, st.Gen), w.inbox(b), b.addr()), false, false)
+				w.undelivered(b, w.gone(b, st.Gen)+"; "+w.waits(b), false, false)
 			}
 			bl.rings = rings + 1
 		case busy:
@@ -424,18 +428,46 @@ func ended(b box, st *task.Seat) string {
 	return ""
 }
 
-// gone is why seat b's process is gone: as its exit notice said, or, before its exit is handled
-// and the kept pane closed, a pane that still reads was kept after an exit.
+// gone is why seat b's process is gone: as its exit notice said, or, before its exit is
+// handled, as its pane reads.
 func (w *watcher) gone(b box, gen int) string {
-	if sn := w.seen[fmt.Sprintf("%s.%d", b.addr(), gen)]; sn != nil && sn.why != "" {
-		return sn.why
+	if why := w.exitWhy(b.t, b.seat, gen); why != "" {
+		return why
 	}
-	if host, err := w.e.Host(b.t.Host); err == nil {
-		if _, err := host.Read(b.addr(), 1); err == nil {
-			return "it exited on its own"
-		}
+	host, err := w.e.Host(b.t.Host)
+	if err == nil {
+		_, err = host.Read(b.addr(), 1)
 	}
-	return paneGone
+	return whyFrom(err)
+}
+
+// exitWhy is the reason seat s's exit of generation gen was handled with, "" before that.
+func (w *watcher) exitWhy(t *task.Task, s string, gen int) string {
+	data, _ := store.ReadNoFollow(w.seatPath(t, s, "exit"), 256)
+	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
+	if g != strconv.Itoa(gen) || why != paneGone && why != exitedOwn {
+		return ""
+	}
+	return why
+}
+
+// whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
+// gone; one it kept means the seat exited on its own.
+func whyFrom(err error) string {
+	if errors.Is(err, pane.ErrGone) {
+		return paneGone
+	}
+	return exitedOwn
+}
+
+// waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
+// revives it, else named to the lead once the seat ends; then the step Restart's rules give.
+func (w *watcher) waits(b box) string {
+	step, revives := b.t.DeadStep(b.seat)
+	if revives {
+		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
+	}
+	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
 }
 
 // unread names the sent mail, named by a uuid, and counts munsu's notices, whose keys may carry

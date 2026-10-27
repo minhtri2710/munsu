@@ -498,7 +498,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
-  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, transcript, hold,
+  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
                                brief.md, verdict, handin/, req/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
@@ -642,8 +642,11 @@ body.
   hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
 - A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: the
-  seat exited on its own when the host kept its pane, else its pane is gone. The `undelivered`
-  notice says the mail waits for the restart that rings it. Only a pane lead gets `Notify`.
+  seat exited on its own when the host kept its pane, else its pane is gone. The watcher keeps
+  that reason with the seat's generation, so a restarted watcher gives the same one after it
+  closed the kept pane. The `undelivered` notice says what becomes of the mail by `restart`'s
+  rules: rung once a restart revives the seat, else named to the lead once the seat ends, with
+  the step that is runnable instead. Only a pane lead gets `Notify`.
 - A seat that ended, retired or a reader of an ended round, escalates at once and past the
   hourly cap, naming the sent mail it never read and counting munsu's notices, whose keys may
   carry a seat's text. Its key adds `end`, so an earlier escalation of the same mail does not
