@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
 )
 
 // TestAttachStdin: on tmux, attach refuses when stdin is no terminal (R-62), before it selects
@@ -99,71 +101,105 @@ func TestAttachStdin(t *testing.T) {
 	}
 }
 
-// TestDashboardQuitEndsHook: q while a dashboard key's action waits on a plugin hook kills the
-// hook's group before munsu exits.
-func TestDashboardQuitEndsHook(t *testing.T) {
+// TestDashboardEndsHook: whether q or a closed terminal ends munsu dashboard while a key's
+// action waits on a plugin hook, munsu exits and the hook is gone.
+func TestDashboardEndsHook(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
-	r := newRig(t, "tmux")
-	r.plugin()
-	r.must("start", "dash1", "-m", "a seat to restart")
-	r.waitFor("dash1/soldier-1 alive", 30*time.Second, func() bool {
-		tk, _ := r.task("dash1")
-		return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
-	})
-	r.write("h/.munsu/plugins/fake/hang.spawn_wrap", "")
+	for _, tc := range []struct {
+		name   string
+		hangup bool
+	}{{"q", false}, {"terminal closed", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			r := newRig(t, "tmux")
+			// Runs before newRig's end(root): it kills script, which this row starts, and munsu and
+			// the hook, read from their own pid files, only while each is the process probed then.
+			var c *exec.Cmd
+			var held []pane.Ident
+			t.Cleanup(func() {
+				if c != nil && c.Process != nil {
+					c.Process.Kill()
+				}
+				for _, id := range held {
+					if state(id) == pane.Alive {
+						syscall.Kill(id.PID, syscall.SIGKILL)
+					}
+				}
+			})
+			hold := func(pidFile string) pane.Ident {
+				data, _ := os.ReadFile(pidFile)
+				if pid, _ := strconv.Atoi(strings.TrimSpace(string(data))); pid > 0 {
+					if id, err := pane.Probe(pid); err == nil {
+						held = append(held, id)
+						return id
+					}
+				}
+				return pane.Ident{}
+			}
+			r.plugin()
+			r.must("start", "dash1", "-m", "a seat to restart")
+			r.waitFor("dash1/soldier-1 alive", 30*time.Second, func() bool {
+				tk, _ := r.task("dash1")
+				return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
+			})
+			r.write("h/.munsu/plugins/fake/hang.spawn_wrap", "")
 
-	bin := "'" + strings.ReplaceAll(r.path("bin", "munsu"), "'", `'\''`) + "'"
-	line := "stty cols 120 rows 40; exec " + bin + " dashboard"
-	argv := []string{"-qec", line, "/dev/null"}
-	if runtime.GOOS == "darwin" {
-		argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}
-	}
-	c := exec.Command("script", argv...)
-	c.Env, c.Dir = r.env, r.repo
-	in, keys, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer keys.Close()
-	screen, err := os.Create(r.path("dashboard.pty"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer screen.Close()
-	c.Stdin, c.Stdout, c.Stderr = in, screen, screen
-	if err := c.Start(); err != nil {
-		t.Fatal(err)
-	}
-	in.Close()
-	exited := make(chan error, 1)
-	go func() { exited <- c.Wait() }()
-	t.Cleanup(func() { c.Process.Kill() })
-	shows := func(what string) func() bool {
-		return func() bool {
-			data, _ := os.ReadFile(r.path("dashboard.pty"))
-			return bytes.Contains(data, []byte(what))
-		}
-	}
-	r.waitFor("the dashboard showing dash1/soldier-1", 10*time.Second, shows("soldier-1"))
-	keys.WriteString("R")
-	r.waitFor("the restart confirm", 10*time.Second, shows("restart dash1/soldier-1?"))
-	keys.WriteString("y")
-	var hook int
-	r.waitFor("the hung spawn_wrap's pid", 30*time.Second, func() bool {
-		data, err := os.ReadFile(r.path("h", ".munsu", "plugins", "fake", "pid"))
-		hook, _ = strconv.Atoi(string(data))
-		return err == nil && hook > 0
-	})
-	keys.WriteString("q")
-	select {
-	case <-exited:
-	case <-time.After(10 * time.Second):
-		t.Fatal("munsu dashboard did not exit within 10s of q")
-	}
-	for end := time.Now().Add(5 * time.Second); syscall.Kill(hook, 0) == nil; time.Sleep(20 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("the spawn_wrap hook %d outlived munsu dashboard's quit", hook)
-		}
+			quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+			line := "stty cols 120 rows 40; echo $$ > " + quote(r.path("dash.pid")) + "; exec " + quote(r.path("bin", "munsu")) + " dashboard"
+			argv := []string{"-qec", line, "/dev/null"}
+			if runtime.GOOS == "darwin" {
+				argv = []string{"-q", "/dev/null", "/bin/sh", "-c", line}
+			}
+			c = exec.Command("script", argv...)
+			c.Env, c.Dir = r.env, r.repo
+			in, keys, err := os.Pipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer keys.Close()
+			screen, err := os.Create(r.path("dashboard.pty"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer screen.Close()
+			c.Stdin, c.Stdout, c.Stderr = in, screen, screen
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+			in.Close()
+			go c.Wait()
+			shows := func(what string) func() bool {
+				return func() bool {
+					data, _ := os.ReadFile(r.path("dashboard.pty"))
+					return bytes.Contains(data, []byte(what))
+				}
+			}
+			r.waitFor("the dashboard showing dash1/soldier-1", 10*time.Second, shows("soldier-1"))
+			dash := hold(r.path("dash.pid"))
+			if dash.PID == 0 {
+				t.Fatal("munsu dashboard's pid is unread or gone")
+			}
+			keys.WriteString("R")
+			r.waitFor("the restart confirm", 10*time.Second, shows("restart dash1/soldier-1?"))
+			keys.WriteString("y")
+			var hook pane.Ident
+			r.waitFor("the hung spawn_wrap's pid", 30*time.Second, func() bool {
+				hook = hold(r.path("h", ".munsu", "plugins", "fake", "pid"))
+				return hook.PID > 0
+			})
+			// Killing script closes the pty, which sends SIGHUP to munsu, its session leader.
+			if tc.hangup {
+				c.Process.Kill()
+			} else {
+				keys.WriteString("q")
+			}
+			for end := time.Now().Add(10 * time.Second); state(dash) != pane.Dead || state(hook) != pane.Dead; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("10s after %s, munsu dashboard %d dead: %t, the spawn_wrap hook %d dead: %t", tc.name,
+						dash.PID, state(dash) == pane.Dead, hook.PID, state(hook) == pane.Dead)
+				}
+			}
+		})
 	}
 }
