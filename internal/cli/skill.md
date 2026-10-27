@@ -210,10 +210,13 @@ task, project, primary, base branch, the hand-in seat's branch when there is one
 plugin prints one JSON object: `ok: true` or `refuse: REASON`, optional `notices` (`kind`, `to`,
 `text`), and with `ok` optional `then: stop`, which stops the task as a plain `munsu stop`
 would; a refused stop keeps its refusal. A refusal exits 1. Notices are printed to you only and
-never reach an inbox: one that names a seat in `to` is yours to relay with
-`munsu send <id>/<seat>`. A command is never retried; Ctrl-C kills the plugin's processes.
-Output that breaks this shape quarantines the plugin, and so does a plugin whose files changed;
-its commands refuse until `munsu plugin enable <name>`.
+never reach an inbox. munsu prints `to <seat>` above a notice only when `to` names one of the
+task's seats that is not a reader; relay it, if you choose, with `munsu send <id>/<seat>`, and
+never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
+plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change
+to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
+`munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command
+reads as unknown, and the error names the plugin and why its manifest does not load.
 
 ## Commands
 

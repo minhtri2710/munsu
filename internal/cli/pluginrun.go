@@ -7,7 +7,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"syscall"
 
@@ -27,9 +26,10 @@ var errPluginUsage = errors.New("usage")
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
 // pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
-// task's project (§9 Invocation); unknown is cobra's error for the name, returned as is when no
-// plugin that config.yaml enables, in any project, declares it. A seat runs none (R-89), refused
-// before config is read, and --help reads no config either.
+// task's project (§9 Invocation); unknown is cobra's error for the name, returned when no plugin
+// that config.yaml enables, in any project, declares it, with each such plugin whose manifest
+// does not load. A seat runs none (R-89), refused before config is read, and --help reads no
+// config either.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if os.Getenv("MUNSU_SEAT") != "" {
 		return addTo(unknown, errors.New("a seat runs no plugin command; ask the lead to run it with munsu send lead"))
@@ -41,9 +41,9 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if err := a.open(); err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(a.e.Plugins.List(), func(s plugin.Status) bool {
-		return (s.State == "enabled" || s.State == "quarantined") && slices.Contains(s.Commands, name)
-	}) {
+	if declared, unreadable := a.e.Plugins.Declares(name); !declared && len(unreadable) > 0 {
+		return addTo(unknown, fmt.Errorf("%s; see the plugins with munsu plugin list", plugin.Strip(strings.Join(unreadable, "; "))))
+	} else if !declared {
 		return unknown
 	}
 	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
@@ -97,7 +97,8 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		what := map[bool]string{true: ui.Good("ok"), false: ui.Bad("refused")}[r.OK]
 		fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(id), name, what, ui.Dim("(plugin "+r.Plugin+")"))
 		for _, n := range notices {
-			if n.To != "" {
+			// Only a seat name the layout resolves, never a reader's (R-53): to is plugin text.
+			if role, err := t.Layout.SeatRole(n.To); err == nil && role != "lead" && t.Layout.Roles[role].Access != "read" {
 				fmt.Fprintf(w, "%s\n", ui.Dim("to "+n.To))
 			}
 			fmt.Fprintf(w, "%s\n", n.Text)

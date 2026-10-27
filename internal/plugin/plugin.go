@@ -573,6 +573,27 @@ func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	return Result{}, errors.New(strings.Join(miss, "; "))
 }
 
+// Declares reports whether a plugin that config.yaml enables, globally or for any project,
+// declares command, trusted or not; when none does, unreadable is the error of each such plugin
+// whose manifest does not load.
+func (p *Host) Declares(command string) (declared bool, unreadable []string) {
+	names := slices.Clone(p.c.Plugins.Enabled)
+	for _, project := range slices.Sorted(maps.Keys(p.c.Projects)) {
+		for _, n := range p.c.Projects[project].Plugins {
+			names = add(names, n)
+		}
+	}
+	for _, n := range names {
+		m, err := p.load(n)
+		if m == nil {
+			unreadable = append(unreadable, err.Error())
+		} else if slices.Contains(m.Commands, command) {
+			return true, nil
+		}
+	}
+	return false, unreadable
+}
+
 // commands is what m declares or, for a manifest check does not trust, what the file declares:
 // enough to name the plugin that refuses a command, never to run one.
 func (p *Host) commands(name string, m *Manifest) []string {
