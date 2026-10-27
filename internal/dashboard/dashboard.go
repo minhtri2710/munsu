@@ -209,13 +209,22 @@ func Run(d Deps) error {
 	// Dark until the terminal answers Init's request: a query of ui's own would race the
 	// program's input reader.
 	ui.SetDark(true)
-	// A SIGINT or SIGTERM that ends a hook's run reaches this listener, not the default action,
-	// so munsu exits only once bubbletea has restored the terminal; End then kills the hook a
-	// key's action still runs, whether q or a signal ended the program.
+	// A signal that ends a hook's run reaches this listener, not the default action, so munsu
+	// exits only once bubbletea has restored the terminal; End then kills the hook a key's action
+	// still runs, whether q or a signal ended the program. bubbletea quits on SIGINT and SIGTERM
+	// itself, and on SIGHUP only through this listener.
 	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
+	signal.Notify(sigs, plugin.Signals()...)
 	defer signal.Stop(sigs)
-	m, err := tea.NewProgram(newModel(d)).Run()
+	p := tea.NewProgram(newModel(d))
+	go func() {
+		for s := range sigs {
+			if s == syscall.SIGHUP {
+				p.Quit()
+			}
+		}
+	}()
+	m, err := p.Run()
 	plugin.End()
 	if err != nil {
 		return err

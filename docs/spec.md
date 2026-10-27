@@ -285,9 +285,10 @@ verdicts are ignored, and ended rounds never respawn.
 - The lead gets `decide` or `stalled`; a FAIL also goes to the hand-in seat with every reason.
 
 **Integrate.** A PASS tells the lead, or for a child task the root task's lead (§4 Standing
-tasks and child tasks), which branch and sha passed, to integrate with its own git, gh or
-gh-axi; for a direct task the sha is already on the task branch in the primary. munsu itself
-never pushes, and the core does not check the branch tip at merge time (W-60).
+tasks and child tasks), which branch and sha passed and the primary that holds them, to
+integrate with its own git, gh or gh-axi; for a direct task the sha is already on the task
+branch in the primary. munsu itself never pushes, and the core does not check the branch tip
+at merge time (W-60).
 
 **Stop.** `munsu stop <id>` retires a task, or with `--seat` one dynamic seat, never the
 hand-in seat (R-24); seat indices are never reused.
@@ -600,8 +601,9 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 - `send`, `--dry-run` included, and the watcher refuse a seat other than `lead` that its task
   has not recorded, one with no `seat.yaml`; the watcher logs it once, removes the file and
   makes no seat dir. A dynamic seat whose spawn failed before its record, and a reader of a
-  round not open yet, are refused the same way. A reader of an ended round has a seat, so it is accepted, and `send` takes a bare seat name that has one as it takes the
-  qualified form (R-39).
+  round not open yet, are refused the same way. A reader of an ended round has a seat, so it is
+  accepted, and `send` takes a bare seat name that has one as it takes the qualified form
+  (R-39).
 - `send`, `--dry-run` included, refuses a retired seat and queues nothing. Mail queued before
   the retire is still routed, and escalates as undelivered (R-39, W-110).
 - munsu writes no notice of its own into a reader of an ended round; a message the lead sends
@@ -971,7 +973,7 @@ through a shell.
 - Each plugin runs in its own process group. Timeouts are declared per hook in the manifest
   and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
   whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
-  kills the group, and so does a SIGINT or SIGTERM to munsu before munsu ends.
+  kills the group, and so does a SIGINT, SIGTERM or SIGHUP to munsu before munsu ends.
 - `spawn_wrap`, `seat_probe` and `worktree` run under the task's flock (`verify.lock` in
   `harness verify`), a child's `start` under its parent's flock (§3 Start), and a seat
   request's retry of a pending `stop` apply under the requester's flocks (§4).
@@ -1181,7 +1183,8 @@ and child tasks, and what waits on the Human; or one seat's screen or transcript
 It reads only and starts nothing, the watcher included, which it judges by `doctor`'s `watch.beat`
 rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
-next step; a reader of an ended round is `ended`, with none. When every asked seat reads dead at
+next step; a reader of an ended round is `ended`, with none, and a seat that never ran is
+`starting`, with none, while a start holds its task's flock. When every asked seat reads dead at
 once it never claims the pane server is gone, since the host cannot tell. Its machine output
 carries the watcher's binary version; while a task is live, it says when that is not its own. A
 stopped id reports its newest `.done` record, exit 0. R-36.

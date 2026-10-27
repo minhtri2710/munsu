@@ -65,12 +65,12 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg := head
 	if out == task.RoundPass && hs != "" {
-		b := t.Branch(hs)
+		b, primary := t.Branch(hs), w.e.Config.Projects[t.Project].Path
 		msg += fmt.Sprintf(" Branch %s at %s passed.\n", b, rd.Sha)
 		if st, _, _ := w.seat(t, hs); st.Provider == "direct" {
-			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, b)
+			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s from the primary %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, primary, b)
 		} else {
-			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, t.BaseBranch)
+			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
 		}
 	}
 	if out == task.RoundStalled && t.Layout.Council {
