@@ -2243,7 +2243,7 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
 			f.w.panes()
 			role, _, _ := strings.Cut(tc.seat, "-")
-			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
 	t.Run("absence", func(t *testing.T) {
@@ -3571,7 +3571,7 @@ func TestConfigReload(t *testing.T) {
 		}
 		out, _ := os.ReadDir(f.path("t1", "seats", "lead", "outbox"))
 		if len(out) != 1 || len(f.inbox("t1", "soldier-1")) != 0 || len(f.logs) != 1 || !strings.Contains(f.logs[0], "config.yaml does not load") ||
-			!strings.Contains(f.logs[0], "munsu config edit --editor, then run munsu check") {
+			!strings.Contains(f.logs[0], "munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check") {
 			t.Fatalf("outbox %d, inbox %v, logs %q", len(out), f.inbox("t1", "soldier-1"), f.logs)
 		}
 		os.WriteFile(f.e.Home.Path("config.yaml"), good, 0o600)

@@ -462,6 +462,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/harnesses/, layouts/  user adapter files and layouts
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes (§7 Verification)
+~/.munsu/edits/                refused whole-file edits, kept until removed (§10 `config`)
 ~/.munsu/watch.*               probe, lock, pid, log, beat, needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
@@ -1085,8 +1086,8 @@ text. Spinners draw on a TTY, never in JSON.
 
 **A config.yaml that does not load**, being unreadable, undecodable or holding a bad value,
 leaves `ls`, `doctor`, `inbox`, `send`, `status`, `done` and `watch` working with no config
-and no plugin host: never an empty, default or cached config. `check`, `skill`, `help` and
-`config edit --editor` need no config. Every other command refuses before it writes, and a
+and no plugin host: never an empty, default or cached config. `check`, `skill`, `help` and a
+whole-file `config edit` need no config. Every other command refuses before it writes, and a
 seat's request is not written; the set is closed, so a new command refuses by default (R-72).
 `send`, `status`, `done` and `inbox` warn once on stderr and otherwise behave the same; `ls`
 exits 0 and reads each plugin's state as `unknown`; `doctor` fails its `config` check and
@@ -1153,12 +1154,13 @@ is stopped for the Human, and a done task is one line (W-91). R-72.
 ### `layout`
 
 Lists, shows, creates, edits and removes layouts (§4). An edit keeps comments, an edit of a
-built-in writes the user file that overrides it, and `rm` removes only a user file. It refuses:
-`new` on a name a layout has; a name that does not match the §4 rule; `edit` without a TTY unless
-`--editor`, and `--editor` with neither `$VISUAL` nor `$EDITOR`; a write after which `check`
-reports an error it does not report now; a file that changed while it was edited; `rm` of a name
-with no user file; and `rm` while `config.yaml` names the layout and no built-in has its name
-(R-64).
+built-in writes the user file that overrides it, and `rm` removes only a user file. `edit` takes
+the whole file as `config edit` does (§10 `config`). It refuses: `new` on a name a layout has; a
+name that does not match the §4 rule; a form `edit` without a TTY, and `--editor` with neither
+`$VISUAL` nor `$EDITOR`; a whole file from both the editor and an input; a write after which
+`check` reports an error it does not report now; a file that changed while it was edited; `rm` of
+a name with no user file; and `rm` while `config.yaml` names the layout and no built-in has its
+name (R-64).
 
 ### `harness`
 
@@ -1202,10 +1204,15 @@ isolation plugin is active for the project (§2).
 ### `config`
 
 Prints `config.yaml` as munsu reads it, each value marked set or default, and edits it in the
-`init` form or in `$VISUAL` or `$EDITOR`. A write replaces the file whole (§5 Writes). It refuses,
-changing nothing: a write after which `check` reports an error it does not report now, keeping a
-refused `--editor` copy; an `--editor` file that changed since the edit began; `edit` without a TTY
-unless `--editor`; `--editor` with neither variable set; and a `--project` not in the file (R-63).
+`init` form, or whole in `$VISUAL` or `$EDITOR` or from an input file or stdin, which needs no
+terminal or editor. A write replaces the file whole (§5 Writes). Editor and input take one path:
+the same check and compare-and-write, and a refused whole file is kept in `~/.munsu/edits/` (a
+0700 dir inside the home, a new 0600 file, never followed through a link) with a step that names
+it and retrying from it; editor copies live there too, never in the system temp dir. munsu never
+changes the input file. It refuses, changing nothing: a write after which `check` reports an error
+it does not report now; a file that changed since the edit began; a form `edit` without a TTY;
+`--editor` with neither variable set; a whole file from both the editor and an input; and a
+`--project` not in the file (R-63).
 
 ### `skill`
 
@@ -1305,8 +1312,8 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
-| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditorKeepsRefusedEdit | W-53, W-84 |
-| R-64 | `layout new`, `edit` and `rm` refusals | §10 `layout` | Human | TestLayoutRefusals | W-83 |
+| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit | W-53, W-84, W-109 |
+| R-64 | `layout new`, `edit` and `rm` refusals, `edit` with both the editor and an input among them | §10 `layout` | Human | TestLayoutRefusals | W-83, W-109 |
 | R-65 | `init` of an unrecorded or conflicting project, or a fence flag with no project or a bad level | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73 |
 | R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |
 | R-67 | `notify` channels it cannot use safely, and token files others can read | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-58 |
@@ -1442,3 +1449,4 @@ they approve.
 | W-103 | Human, typed, 2026-10-19 | "Plugin `fence-darwin`, bật mặc định trên mac (Recommended)" | docs/plugins/fence-darwin.md |
 | W-104 | Human, typed, 2026-10-19 | "Chặn (Recommended)" | none |
 | W-105 | Human, typed via Supervisor 990aa35b, 2026-10-26 | "Vẫn giữ tính năng và phát triển nó lên chứ, nó là cầu nối với các tool external ngoài mà" | §9 Invocation, §9 Trust, §10 CLI and testing |
+| W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
