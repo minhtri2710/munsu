@@ -622,6 +622,27 @@ func TestStartWaitsForCreate(t *testing.T) {
 	}
 }
 
+// TestSpawningOnlyWhileStartSpawns: a create and a resume read Spawning through each seat spawn
+// and drop it on return; a restart's spawn, under the same task flock, never reads it.
+func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
+	f := newFixture(t)
+	var got []string
+	f.host.spawning = func(tag string) { got = append(got, fmt.Sprint(tag, " ", Spawning(f.e.Home, "t1"))) }
+	f.mustStart("t1")
+	after := []bool{Spawning(f.e.Home, "t1")}
+	f.host.state["t1/soldier-1"] = pane.Dead
+	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	after = append(after, Spawning(f.e.Home, "t1"))
+	if err := Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"t1/soldier-1 true", "t1/soldier-1 true", "t1/soldier-1 false"}; !slices.Equal(got, want) || slices.Contains(after, true) {
+		t.Fatalf("spawns %q, after create and resume %v; want %q, none after", got, after, want)
+	}
+}
+
 // TestReaderOptIn is the reader pair of the §2 opt-in: start, dry run or not, refuses a layout
 // whose reader lacks the per-role opt-in before anything is written, never on the project's
 // fence: off alone, and a round open refuses a reader whose opt-in went after the start.

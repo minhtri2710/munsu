@@ -243,7 +243,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		case st.Retired:
 			sv.State = "retired"
 		case store.ReadYAML(dir("seats", d.Name(), "ident"), 1<<20, &id) != nil:
-			if task.Starting(a.e.Home, t.ID) {
+			if task.Spawning(a.e.Home, t.ID) {
 				sv.State = "starting"
 			}
 		case herr != nil:

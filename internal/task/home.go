@@ -31,7 +31,17 @@ func IsTask(h store.Home, name string) bool {
 // Starting probes, without blocking, for the flock a start holds on tasks/<name> while it
 // writes its task.
 func Starting(h store.Home, name string) bool {
-	f, err := os.OpenFile(h.Path("tasks", name), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
+	return held(h.Path("tasks", name), syscall.O_DIRECTORY)
+}
+
+// Spawning probes, without blocking, for tasks/<name>/start.lock, which a start of task name
+// holds while it spawns its seats; other holders of the task's flock never take it.
+func Spawning(h store.Home, name string) bool {
+	return held(h.Path("tasks", name, "start.lock"), 0)
+}
+
+func held(path string, flag int) bool {
+	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|flag, 0)
 	if err != nil {
 		return false
 	}

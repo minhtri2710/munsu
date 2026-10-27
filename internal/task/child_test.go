@@ -685,3 +685,26 @@ func TestChildLeadHarness(t *testing.T) {
 		})
 	}
 }
+
+// TestStopGrandchildApply: under --children stop, a grandchild's failed stop apply names its own
+// retry and the top parent's rerun once, and leaves the tasks above it live.
+func TestStopGrandchildApply(t *testing.T) {
+	f := newFixture(t)
+	f.boss("children: {layouts: [duo, post], depth: 2}\n")
+	f.kid("boss/captain-1", "k1", "post")
+	f.kid("k1/captain-1", "gk", "duo")
+	f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+	k, err := Load(f.e, "gk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	k.Plugins = append(k.Plugins, "forge")
+	k.save()
+	const msg = "stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again"
+	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != msg {
+		t.Fatalf("err %v, want %q", err, msg)
+	}
+	if got := f.live(); !slices.Equal(got, []string{"boss", "k1"}) {
+		t.Fatalf("live %v, want [boss k1]", got)
+	}
+}
