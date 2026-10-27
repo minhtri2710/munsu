@@ -262,14 +262,16 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
-		return nil, err
-	}
+	beforeStartLock()
 	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
 	if err != nil {
+		os.RemoveAll(t.dir)
 		return nil, err
 	}
 	defer sl.Close()
+	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
+		return nil, err
+	}
 	var errs []error
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
@@ -396,6 +398,9 @@ var ErrRetired = errors.New("the requesting seat is retired")
 
 // beforeStart lets tests create a task between Child's existence check and Start's.
 var beforeStart = func() {}
+
+// beforeStartLock lets tests block a create's start.lock after its task flock.
+var beforeStartLock = func() {}
 
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {

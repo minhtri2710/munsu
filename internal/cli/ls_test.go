@@ -115,7 +115,8 @@ func TestLsDone(t *testing.T) {
 // host cannot place (unknown) may still run, so it carries none; a reader of an ended round is
 // ended, not dead, and carries none; a seat that never ran reads starting, with none, only while
 // a start of its task is spawning. holder holds t1's flock: "start" a start spawning t1, "other"
-// another command, "killed" another command beside the start.lock a killed start left.
+// another command, "killed" another command beside the start.lock a killed start left; "probe"
+// holds only another reader's probe of start.lock.
 func TestLsDeadStep(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	for _, tc := range []struct {
@@ -129,6 +130,7 @@ func TestLsDeadStep(t *testing.T) {
 		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false},
 		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true},
 		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false},
 		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false},
@@ -147,6 +149,15 @@ func TestLsDeadStep(t *testing.T) {
 			switch tc.holder {
 			case "start":
 				holdStart(t, h, "t1")
+			case "probe":
+				f, err := os.OpenFile(h.Path("tasks", "t1", "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer f.Close()
+				if err := syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+					t.Fatal(err)
+				}
 			case "killed":
 				write(t, h.Path("tasks", "t1", "start.lock"), []byte{})
 				fallthrough
