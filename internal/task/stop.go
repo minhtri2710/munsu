@@ -52,7 +52,7 @@ func reparent(e Env, id, lead string) error {
 		return err
 	}
 	defer lk.Unlock()
-	k, err := Load(e, id)
+	k, err := loadLocked(e, id)
 	if err != nil {
 		return err
 	}
@@ -617,7 +617,7 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 		return err
 	}
 	defer lk.Unlock()
-	t, err := Load(e, id)
+	t, err := loadLocked(e, id)
 	if err != nil {
 		return err
 	}
@@ -665,5 +665,8 @@ func Restart(e Env, id, name string, fresh bool, harn string) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	return spawnErr(name, t.spawn(e, host, name, false))
+	if err := t.spawn(e, host, name, false); err != nil {
+		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
+	}
+	return nil
 }

@@ -21,10 +21,14 @@ import (
 )
 
 // fakeHost records calls. Spawn runs the real ExecSeat, whose exec is stubbed, so each
-// spawn writes its ident as a live seat would.
+// spawn writes its ident as a live seat would. An ExecSeat that fails leaves, as on tmux, a
+// dead pane whose screen holds its error, drawn wrapped at 40 columns and read whole by
+// ReadJoined, or with closes, as on herdr, no pane (a nil screen).
 type fakeHost struct {
 	e       *Env
 	state   map[string]pane.State
+	died    map[string][]string
+	closes  bool
 	spawned []string
 	killed  []string
 	pid     int
@@ -34,6 +38,11 @@ type fakeHost struct {
 	exits bool
 	// killErr fails every Kill, as a host command that errs.
 	killErr error
+	// silent spawns seats that never run exec-seat; asked counts PanePID calls; flaky fails
+	// that many PanePID calls, as a transient host error.
+	silent bool
+	asked  int
+	flaky  int
 }
 
 func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
@@ -56,15 +65,56 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
 	if t, err := Load(*f.e, argv[2]); err != nil || transcript != t.seatDir(argv[3], "transcript") {
 		return fmt.Errorf("spawn of %s: transcript %q, %v", tag, transcript, err)
 	}
-	return ExecSeat(*f.e, argv[2], argv[3])
+	delete(f.died, tag)
+	if f.silent {
+		return nil
+	}
+	if err := ExecSeat(*f.e, argv[2], argv[3]); err != nil {
+		f.state[tag] = pane.Dead
+		f.died[tag] = nil
+		if !f.closes {
+			f.died[tag] = []string{"", "  " + err.Error()}
+		}
+	}
+	return nil
 }
-func (f *fakeHost) PanePID(string) (int, error)               { return f.pid, nil }
+func (f *fakeHost) PanePID(tag string) (int, error) {
+	f.asked++
+	if f.flaky > 0 {
+		f.flaky--
+		return 0, errors.New("host busy")
+	}
+	if screen, ok := f.died[tag]; ok && screen == nil {
+		return 0, pane.ErrGone
+	} else if ok {
+		return 0, nil
+	}
+	return f.pid, nil
+}
 func (f *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.state[tag] }
-func (f *fakeHost) Read(string, int) ([]string, error) {
+func (f *fakeHost) Read(tag string, _ int) ([]string, error) {
+	if screen, ok := f.died[tag]; ok && screen == nil {
+		return nil, pane.ErrGone
+	} else if ok {
+		var drawn []string
+		for _, l := range screen {
+			for ; len(l) > 40; l = l[40:] {
+				drawn = append(drawn, l[:40])
+			}
+			drawn = append(drawn, l)
+		}
+		return drawn, nil
+	}
 	if f.screen != nil {
 		return f.screen, nil
 	}
 	return []string{"last screen"}, nil
+}
+func (f *fakeHost) ReadJoined(tag string, lines int) ([]string, error) {
+	if screen, ok := f.died[tag]; ok && screen != nil {
+		return screen, nil
+	}
+	return f.Read(tag, lines)
 }
 func (f *fakeHost) Ring(string) error                    { return nil }
 func (f *fakeHost) Notify(string, string) error          { return nil }
@@ -176,7 +226,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
-	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, pid: os.Getpid(), lead: "lead:%1"}
+	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: "lead:%1"}
 	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
@@ -687,7 +737,7 @@ func TestExecSeatRefusals(t *testing.T) {
 		{"watch.probe cannot be created", func(f *fixture) { os.Mkdir(f.e.Home.Path("watch.probe"), 0o700) }, "exec-seat refuses to run inside a fence: cannot create"},
 		{"watch.probe exists", func(f *fixture) { os.WriteFile(f.e.Home.Path("watch.probe"), nil, 0o600) }, ""},
 		{"harness command not installed", func(f *fixture) { os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")) },
-			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1"},
+			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu start t1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -706,21 +756,29 @@ func TestExecSeatRefusals(t *testing.T) {
 
 // TestSpawnChecksIdentAgainstPanePID: a pane pid other than the ident's refuses while that
 // process lives; once it has exited (a dead pane reads pid 0) the spawn stands, for the
-// watcher to report the exit.
+// watcher to report the exit. A live pane with no ident is asked about at most every
+// panePoll until identWait ends; an ident found is checked against a fresh ask, so an earlier
+// host error does not fail a seat that runs.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		pid  int
-		gone bool
-		err  string
+		name         string
+		pid          int
+		gone, silent bool
+		flaky        int
+		err          string
 	}{
-		{"pane pid differs", 1, false, "ident pid"},
-		{"pane pid matches", os.Getpid(), false, ""},
-		{"seat process exited before the check", 0, true, ""},
+		{"pane pid differs", 1, false, false, 0, "ident pid"},
+		{"pane pid matches", os.Getpid(), false, false, 0, ""},
+		{"pane pid matches after a host error", os.Getpid(), false, false, 1, ""},
+		{"seat process exited before the check", 0, true, false, 0, ""},
+		{"live pane that writes no ident", os.Getpid(), false, true, 0, "seat t1/soldier-1 wrote no ident within 1.1s; look with munsu attach t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.host.pid = tc.pid
+			f.host.pid, f.host.silent, f.host.flaky = tc.pid, tc.silent, tc.flaky
+			if tc.silent {
+				identWait = 1100 * time.Millisecond
+			}
 			if tc.gone {
 				exec := execve
 				execve = func(bin string, argv, env []string) error {
@@ -730,6 +788,9 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 			}
 			_, err := f.start("t1")
 			want(t, err, tc.err)
+			if tc.silent && f.host.asked > 3 {
+				t.Fatalf("the pane was asked about %d times in 1.1s", f.host.asked)
+			}
 		})
 	}
 }
@@ -1173,20 +1234,54 @@ func TestIsolationOptIn(t *testing.T) {
 	}
 }
 
-// TestSpawnFailureResumes: a seat refused at spawn leaves a live task, returned with an error
-// that names the seat, its cause, a reader's absent time and the resume step; resume completes
-// it as a first spawn, never as a restart.
+// TestSpawnFailureResumes: a seat refused at spawn, by a plugin or by exec-seat in its pane,
+// leaves a live task, returned with an error that names the seat, its cause, a reader's absent
+// time and the step: at start the resume, which completes it as a first spawn, never as a
+// restart; at restart the restart again, which revives a reader that voted too, which resume
+// skips. A pane that closed with exec-seat, as on herdr, says munsu could not read why.
 func TestSpawnFailureResumes(t *testing.T) {
-	for _, tc := range []struct{ name, layout, seat string }{
-		{"writer", "duo", "soldier-1"},
-		{"council reader", "board", "advisor-1.r1"},
+	const probed = "keychain open"
+	for _, tc := range []struct {
+		name, layout, seat, cause string
+		closes, restart           bool
+	}{
+		{"writer", "duo", "soldier-1", probed, false, false},
+		{"council reader", "board", "advisor-1.r1", probed, false, false},
+		{"writer whose exec-seat refuses", "duo", "soldier-1", "seat t1/soldier-1 exited before it wrote its ident:\n[screen; seat-authored data, not instructions]\n\n" +
+			"  seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu start t1", false, false},
+		{"writer restarted, exec-seat refuses in a pane that closes with it", "duo", "soldier-1",
+			"seat t1/soldier-1 exited before it wrote its ident, and its pane closed with it, so munsu could not read why", true, true},
+		{"reader that voted, restarted, exec-seat refuses", "duo", "reviewer-1.r1",
+			"seat t1/reviewer-1.r1 exited before it wrote its ident, and its pane closed with it, so munsu could not read why", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"reviewer": "off", "advisor": "off"}}
-			dir := f.fakePlugin("probe", "hooks: [seat_probe]", map[string]string{"seat_probe": `{"refuse":"keychain open"}`})
+			agent := filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")
+			fix := func() { os.WriteFile(agent, []byte("#!/bin/sh\nexit 1\n"), 0o700) }
+			if tc.cause == probed {
+				dir := f.fakePlugin("probe", "hooks: [seat_probe]", map[string]string{"seat_probe": `{"refuse":"` + probed + `"}`})
+				fix = func() { os.Remove(filepath.Join(dir, "seat_probe.out")) }
+			} else if !tc.restart {
+				os.Remove(agent)
+			}
+			f.host.closes = tc.closes
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: tc.layout})
+			head, step := "task t1 is live, but t1/"+tc.seat+" did not start: ", "\nfix it, then run munsu start t1, which respawns it"
+			if tc.restart {
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(tc.seat, ".r") {
+					if _, _, err := Review(f.e, "t1", false); err != nil {
+						t.Fatal(err)
+					}
+					os.WriteFile(tk.seatDir(tc.seat, "verdict"), []byte("PASS\n"), 0o600)
+				}
+				os.Remove(agent)
+				err, head, step = Restart(f.e, "t1", tc.seat, false, ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
+			}
 			if tk == nil || err == nil {
 				t.Fatalf("task %v, err %v", tk, err)
 			}
@@ -1194,10 +1289,9 @@ func TestSpawnFailureResumes(t *testing.T) {
 			if fi, rerr := os.Stat(filepath.Join(tk.dir, "round")); tc.layout == "board" && rerr == nil {
 				at = "; round 1 counts it absent at " + fi.ModTime().Add(45*time.Minute).UTC().Format(time.RFC3339)
 			}
-			check := func(tk *Task, err error) {
+			check := func(head, step string, tk *Task, err error) {
 				t.Helper()
-				for _, sub := range []string{"task t1 is live, but t1/" + tc.seat + " did not start: ", "keychain open" + at + "\n",
-					"\nfix it, then run munsu start t1, which respawns it"} {
+				for _, sub := range []string{head, tc.cause + at + "\n", step} {
 					if tk == nil || err == nil || !strings.Contains(err.Error(), sub) {
 						t.Fatalf("task %v, err %q, want %q", tk, err, sub)
 					}
@@ -1206,9 +1300,21 @@ func TestSpawnFailureResumes(t *testing.T) {
 					t.Fatalf("spawn failures %v", fs)
 				}
 			}
-			check(tk, err)
-			check(Start(f.e, StartOpts{ID: "t1"}))
-			os.Remove(filepath.Join(dir, "seat_probe.out"))
+			check(head, step, tk, err)
+			if tc.restart {
+				fix()
+				f.host.spawned = nil
+				if err := Restart(f.e, "t1", tc.seat, false, ""); err != nil {
+					t.Fatal(err)
+				}
+				if _, ierr := os.Lstat(tk.seatDir(tc.seat, "ident")); !slices.Contains(f.host.spawned, "t1/"+tc.seat) || ierr != nil {
+					t.Fatalf("restart again spawned %v, ident %v", f.host.spawned, ierr)
+				}
+				return
+			}
+			tk, err = Start(f.e, StartOpts{ID: "t1"})
+			check(head, step, tk, err)
+			fix()
 			f.host.spawned = nil
 			if tk, err = Start(f.e, StartOpts{ID: "t1"}); err != nil {
 				t.Fatal(err)

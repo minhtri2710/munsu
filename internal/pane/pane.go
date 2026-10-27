@@ -50,6 +50,13 @@ type Host interface {
 	Adopt() (tag string, err error)
 }
 
+// JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
+// joined, as the program printed them. Read keeps the lines as drawn, which screen matching
+// relies on.
+type JoinedReader interface {
+	ReadJoined(tag string, lines int) ([]string, error)
+}
+
 // TerminalAttacher is implemented by a host whose Attach hands the caller's terminal over, so
 // it needs stdin and stdout to be terminals. herdr's Attach focuses and zooms through its own
 // CLI and does not implement it.

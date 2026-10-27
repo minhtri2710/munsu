@@ -115,12 +115,28 @@ func (t *tmux) Alive(tag string, id Ident) State {
 	return check(p.pid, err, id, t.probe)
 }
 
-func (t *tmux) Read(tag string, lines int) ([]string, error) {
+func (t *tmux) Read(tag string, lines int) ([]string, error) { return t.capture(tag, lines, false) }
+
+// ReadJoined is Read with capture-pane -J, which joins wrapped lines and keeps trailing
+// spaces; those are trimmed.
+func (t *tmux) ReadJoined(tag string, lines int) ([]string, error) {
+	l, err := t.capture(tag, lines, true)
+	for i := range l {
+		l[i] = strings.TrimRight(l[i], " ")
+	}
+	return l, err
+}
+
+func (t *tmux) capture(tag string, lines int, join bool) ([]string, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return nil, err
 	}
-	out, err := t.tm(p.srv, "capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines))
+	args := []string{"capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines)}
+	if join {
+		args = append(args, "-J")
+	}
+	out, err := t.tm(p.srv, args...)
 	if err != nil {
 		return nil, err
 	}

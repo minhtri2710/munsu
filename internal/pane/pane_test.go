@@ -64,6 +64,9 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 				}
 				return "%0 0 4242 \n%1 0 11 other\n" + seat + "\n", listErr
 			case "capture-pane":
+				if a[len(a)-1] == "-J" {
+					return "a\nb  \nc \nd\n\n\n", nil
+				}
 				return "a\nb\nc\nd\n\n\n", nil
 			}
 			return "", nil
@@ -240,6 +243,8 @@ func TestCommands(t *testing.T) {
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
 		{"tmux", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, [][]string{resolveT,
 			tm("capture-pane", "-p", "-t", "%7", "-S", "-3")}},
+		{"tmux", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, 3); return err }, [][]string{resolveT,
+			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
 		{"herdr", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "recent", "--lines", "3"})},
 		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,
@@ -328,6 +333,11 @@ func TestRead(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(got, []string{"b", "c", "d"}) {
 			t.Errorf("%s Read = %q, %v; want the last 3 non-blank-tail lines", kind, got, err)
 		}
+	}
+	// -J keeps trailing spaces, which ReadJoined trims.
+	h, _ := fakeHost(t, "tmux", 1, nil, nil, nil)
+	if got, err := h.(JoinedReader).ReadJoined(seatTag, 3); err != nil || !reflect.DeepEqual(got, []string{"b", "c", "d"}) {
+		t.Errorf("tmux ReadJoined = %q, %v; want the last 3 lines without trailing spaces", got, err)
 	}
 }
 

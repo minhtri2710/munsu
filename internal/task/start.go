@@ -310,7 +310,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	t, err := Load(e, id)
+	t, err := loadLocked(e, id)
 	if err == nil && gate != nil {
 		err = gate(t)
 	}

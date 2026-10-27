@@ -13,9 +13,11 @@ import (
 )
 
 // TestNoTask: a lead command on a task with no dir refuses with the no-task sentence in JSON
-// and on a TTY; on a task that exists it gets past the task lock to a later check.
+// and on a TTY, and on a stray dir with doctor's step; on a task that exists it gets past the
+// task lock to a later check.
 func TestNoTask(t *testing.T) {
 	const noTask = "no task nosuch; start it with munsu start nosuch -m TEXT"
+	const stray = "/tasks/half is not a task; munsu doctor names the step"
 	for _, c := range []struct {
 		name string
 		args []string
@@ -33,6 +35,10 @@ func TestNoTask(t *testing.T) {
 		{"review a task", []string{"review", "fix.login"}, "reader role reviewer would run unfenced"},
 		{"stop no task", []string{"stop", "nosuch"}, noTask},
 		{"stop a task", []string{"stop", "fix.login", "--seat", "nosuch"}, "nosuch is not a seat of layout solo"},
+		{"stop a stray", []string{"stop", "half"}, stray},
+		{"ls a stray", []string{"ls", "half"}, stray},
+		{"inbox a stray", []string{"inbox", "half"}, stray},
+		{"restart a stray, under its flock", []string{"restart", "half/soldier-1"}, stray},
 	} {
 		for _, tty := range []bool{false, true} {
 			name := c.name + " json"
@@ -43,6 +49,7 @@ func TestNoTask(t *testing.T) {
 				r := newRig(t, tty)
 				r.fixture(t)
 				reviewRepo(t, r)
+				os.MkdirAll(r.tasks("half"), 0o700)
 				want := 0
 				if c.want != "" {
 					want = 1

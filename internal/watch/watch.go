@@ -117,9 +117,6 @@ func Run(e task.Env, once bool) (End, error) {
 		return Ran, err
 	}
 	w := newWatcher(e)
-	start := version()
-	exe, _ := os.Executable()
-	w.log(fmt.Sprintf("watcher pid %d version %s started (%s)", id.PID, start, exe))
 	ours := true
 	unpid := func() {
 		if ours {
@@ -130,6 +127,15 @@ func Run(e task.Env, once bool) (End, error) {
 		}
 	}
 	defer unpid()
+	// The first beat follows only the self probe, watch.pid and the hash of the executable,
+	// before the config and plugin load and the first pass, so ls and doctor, which judge the
+	// watcher by its beat and take no lock, read a starting watcher as running.
+	start := version()
+	if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: now()}); err != nil {
+		return Ran, err
+	}
+	exe, _ := os.Executable()
+	w.log(fmt.Sprintf("watcher pid %d version %s started (%s)", id.PID, start, exe))
 	var next time.Time
 	var moved, over string
 	for first := true; ; sleep(filePoll) {
@@ -278,10 +284,21 @@ func Ensure(e task.Env) error {
 				return fmt.Errorf("watcher pid %d did not exit after SIGTERM", b.Ident.PID)
 			}
 		}
+		warn := func(s string) {
+			if e.Warn != nil {
+				e.Warn(s)
+			}
+		}
 		// A watcher it handed over to may hold the lock already.
 		if running(h) {
+			warn(fmt.Sprintf("the watcher (pid %d) of munsu version %s has exited, and the watcher it handed over to runs", b.Ident.PID, b.Version))
 			return nil
 		}
+		if err := detach(h); err != nil {
+			return err
+		}
+		warn(fmt.Sprintf("the watcher (pid %d) ran munsu version %s, so munsu replaced it with version %s", b.Ident.PID, b.Version, version()))
+		return nil
 	}
 	return detach(h)
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -66,6 +67,25 @@ func TestJSONError(t *testing.T) {
 	}
 	if want := "{\n  \"error\": \"usage: munsu spawn <id> <role> [flags]\"\n}\n"; r.err.String() != want {
 		t.Errorf("got %q, want %q", r.err.String(), want)
+	}
+}
+
+// TestRefusalHelpHint: a TTY refusal names the command's --help, except a hidden command's,
+// which the Human never runs: exec-seat's refusal reaches a seat's screen and transcript.
+func TestRefusalHelpHint(t *testing.T) {
+	// ExecSeat filters PATH in this process.
+	t.Setenv("PATH", os.Getenv("PATH"))
+	for _, c := range []struct {
+		args      []string
+		err, hint string
+	}{
+		{[]string{"exec-seat", "nosuch", "soldier-1"}, "exec-seat refuses to run inside a fence", ""},
+		{[]string{"stop", "nosuch"}, "no task nosuch", "run munsu stop --help for usage and examples"},
+	} {
+		r := newRig(t, true)
+		if code := r.run(c.args...); code != 1 || !strings.Contains(r.err.String(), c.err) || strings.Contains(r.err.String(), "--help") != (c.hint != "") || !strings.Contains(r.err.String(), c.hint) {
+			t.Errorf("%v: exit %d, want 1 and hint %q in %s", c.args, code, c.hint, r.err.String())
+		}
 	}
 }
 
