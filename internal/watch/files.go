@@ -682,6 +682,8 @@ type startReq struct {
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one after the flock is released (§4 Seat requests).
 func (w *watcher) requests(t *task.Task, s string) {
+	var st task.Seat
+	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "req"))
 	for _, d := range ents {
 		name := d.Name()
@@ -697,24 +699,59 @@ func (w *watcher) requests(t *task.Task, s string) {
 		if got, err := store.ReadNoFollow(p, 64<<10); why == "" && (err != nil || !bytes.Equal(got, data)) {
 			why = "the request changed while it was consumed"
 		}
+		if _, ok := reqUUID(name); ok && st.Retired {
+			w.unacted(t, s, name)
+			continue
+		}
 		if why != "" {
 			w.answer(t, s, name, "refused", why)
 			continue
 		}
 		w.later = append(w.later, func() {
 			result, detail, err := act()
-			if err != nil {
-				result, detail = "refused", err.Error()
-			}
-			w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, result, detail) })
+			w.locked(t.ID, func(t *task.Task) {
+				var st task.Seat
+				store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+				switch {
+				// A manage action locks only its target, so one that failed is re-read here.
+				case errors.Is(err, task.ErrRetired), err != nil && result == "managed" && st.Retired:
+					w.unacted(t, s, name)
+				case err != nil:
+					w.answer(t, s, name, "refused", err.Error())
+				default:
+					w.answer(t, s, name, result, detail)
+				}
+			})
 		})
 	}
+}
+
+// reqUUID is the uuid of a request file named <uuid>.yaml.
+func reqUUID(name string) (string, bool) {
+	n, ok := strings.CutSuffix(name, ".yaml")
+	return n, ok && task.UUIDName.MatchString(n)
+}
+
+// unacted records a consumed request of a retired seat, named <uuid>.yaml, as not acted on, and
+// tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests).
+func (w *watcher) unacted(t *task.Task, s, name string) {
+	var st task.Seat
+	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+	n, _ := reqUUID(name)
+	p := w.seatPath(t, s, "req", name)
+	c := consumed{Result: "undelivered: the seat is retired, so munsu acted on nothing"}
+	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
+		c.Request = string(data)
+	}
+	w.record(p, c)
+	w.toLead(t, key("undelivered", t.ID, s, st.Gen, n),
+		fmt.Sprintf("request %q of %s/%s is undelivered: the seat is retired, so munsu acted on nothing; it is kept in %s", name, t.ID, s, p))
 }
 
 // validate checks a request's name, file, fields and grant, and returns the action a valid
 // one runs after the flock is released.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if n, ok := strings.CutSuffix(name, ".yaml"); !ok || !task.UUIDName.MatchString(n) {
+	if _, ok := reqUUID(name); !ok {
 		return nil, nil, "the file name is not <uuid>.yaml"
 	}
 	data, err := store.ReadNoFollow(p, 64<<10)

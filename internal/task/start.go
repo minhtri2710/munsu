@@ -235,9 +235,15 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	// sees the child or wins.
 	lk, err := store.LockTasks(e.Home, chain)
 	if err == nil && len(chain) > 1 {
+		_, seat, _ := strings.Cut(t.Parent, "/")
+		s := &Seat{}
 		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
-			lk.Unlock()
 			err = fmt.Errorf("parent task %s is gone", chain[0])
+		} else if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
+			err = ErrRetired
+		}
+		if err != nil {
+			lk.Unlock()
 		}
 	}
 	if err != nil {
@@ -357,6 +363,10 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 	}
 	return t, errors.Join(errs...)
 }
+
+// ErrRetired stops a seat request's action when its seat retired after the watcher consumed
+// the request. It is checked under the requester task's flock, which retiring a seat takes.
+var ErrRetired = errors.New("the requesting seat is retired")
 
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {

@@ -27,6 +27,17 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	}
 	t, err := Load(e, id)
 	if err != nil {
+		if r, _ := Stopped(e, id); r != nil {
+			why := ""
+			if r.Why != "" {
+				why = " (" + r.Why + ")"
+			}
+			err = fmt.Errorf("task %s stopped%s; munsu ls %[1]s shows its record", id, why)
+		}
+		if e.Seat != "" {
+			why, _, _ := strings.Cut(err.Error(), "; ")
+			err = fmt.Errorf("%s; send to lead instead", why)
+		}
 		return "", err
 	}
 	from, fromAddr, out := "lead", "lead", t.seatDir("lead", "outbox")
@@ -39,12 +50,16 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	case e.Seat != "":
 		return "", fmt.Errorf("%s/%s has no route to task %s: it neither belongs to it nor leads it; send to lead instead", e.Task, e.Seat, id)
 	}
-	ok, why := t.Layout.Route(from, seat)
-	if _, r, _ := t.role(seat); ok && childLead && r.Access != "write" {
-		ok, why = false, "a seat acting as a child's lead reaches only that child's writers"
+	route := func(s string) (bool, string) {
+		ok, why := t.Layout.Route(from, s)
+		if _, r, _ := t.role(s); ok && childLead && r.Access != "write" {
+			return false, "a seat acting as a child's lead reaches only that child's writers"
+		}
+		return ok, why
 	}
+	ok, why := route(seat)
 	if _, serr := t.Layout.SeatRole(seat); serr != nil {
-		return why, fmt.Errorf("%s; list the seats of %s with munsu ls %s%s", why, id, id, readerHint(t.Layout, seat))
+		return why, t.notSeat(seat, why, route)
 	}
 	if !ok {
 		return why, fmt.Errorf("%s; see the reports_to edges with munsu layout show %s (a role that sets none reports to lead)", why, t.Layout.Name)
@@ -52,6 +67,13 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	if seat != "lead" {
 		if err := t.NotSpawned(seat); err != nil {
 			return "", err
+		}
+		if s, _ := t.seat(seat); s.Retired {
+			step, _ := t.DeadStep(seat)
+			if e.Seat != "" {
+				step = "send to lead instead"
+			}
+			return "", fmt.Errorf("%s/%s is retired, so nothing is queued for it; %s", id, seat, step)
 		}
 	}
 	if len(body) > MaxBody {
@@ -71,6 +93,22 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	}
 	msg := fmt.Appendf(nil, "from: %s\nto: %s/%s\n\n%s", fromAddr, id, seat, body)
 	return why, store.WriteFile(filepath.Join(out, NewUUID()), msg, 0o600)
+}
+
+// notSeat is send's refusal of a name that is no seat of the layout. A role's name is shown one
+// of its seats that takes mail and that route lets the sender reach, when the task has one.
+func (t *Task) notSeat(seat, why string, route func(string) (bool, string)) error {
+	if _, ok := t.Layout.Roles[seat]; ok {
+		why = fmt.Sprintf("%s is a role of layout %s, not a seat", seat, t.Layout.Name)
+		for _, s := range t.seats() {
+			r, _ := t.Layout.SeatRole(s)
+			ok, _ := route(s)
+			if st, err := t.seat(s); r == seat && ok && err == nil && !st.Retired {
+				return fmt.Errorf("%s; name one of its seats, such as %s/%s, or list them with munsu ls %[2]s", why, t.ID, s)
+			}
+		}
+	}
+	return fmt.Errorf("%s; list the seats of %s with munsu ls %[2]s%s", why, t.ID, readerHint(t.Layout, seat))
 }
 
 // readerHint explains, for a name <role>-<i> of a reader role, that its readers carry a round.

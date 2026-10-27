@@ -376,6 +376,10 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - The request is consumed by a move under the flock. The result is written into the consumed
   file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
+- A request named by its UUID is not acted on once its seat is retired, whether it was still in
+  `rw/req/` or was a `spawn` or `start` consumed before the retire: its result is
+  `undelivered`, and the lead of the seat's task gets an `undelivered` notice (§6). A `manage`
+  request whose action fails once its seat is retired is reported the same way.
 - Request text only ever reaches a brief.
 - A `manage` request is refused when its role lacks the verb in `can_manage`, when it names a task
   that does not exist, and when it carries a `discard` or `children` key, whatever its value.
@@ -571,9 +575,11 @@ once-only. A key is the kind, the task id and its parts, joined by `_`.
 - `send`, `--dry-run` included, and the watcher refuse a seat other than `lead` that its task
   has not spawned, one with no `seat.yaml`; the watcher logs it once, removes the file and
   makes no seat dir. A dynamic seat recorded but never spawned, and a reader whose spawn has
-  not yet written its `seat.yaml`, are refused the same way. A retired seat and a reader of an
-  ended round have a seat, so they are accepted, and `send` takes a bare seat name that has one
-  as it takes the qualified form (R-39).
+  not yet written its `seat.yaml`, are refused the same way. A reader of an ended round has a
+  seat, so it is accepted, and `send` takes a bare seat name that has one as it takes the
+  qualified form (R-39).
+- `send`, `--dry-run` included, refuses a retired seat and queues nothing. Mail queued before
+  the retire is still routed, and escalates as undelivered (R-39, W-110).
 - munsu writes no notice of its own into a reader of an ended round; a message the lead sends
   one is still accepted.
 - A name that is no seat of the layout is refused (R-26, W-97).
@@ -1305,7 +1311,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
 | R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
 | R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
-| R-39 | a message to a seat other than `lead` that its task has not spawned | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3 | TestSendRoutes, TestEndedReaderRefusal | W-98 |
+| R-39 | a message to a seat other than `lead` that its task has not spawned, and `send` or `--dry-run` to a retired seat | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3, council studies/council-trial11-2026-10-27.md 2/3, Human | TestSendRoutes, TestEndedReaderRefusal, TestRetiredQueue | W-98, W-110 |
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
@@ -1471,4 +1477,5 @@ they approve.
 | W-107 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`init --layout L` từ chối layout không có thật. `check`, `doctor` và `config edit` báo lỗi khi cấu hình trỏ tới layout không tồn tại." | §10 `init`, §10 `doctor`, §10 `check`, §10 `config` |
 | W-108 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu review T` từ chối khi seat nộp bài chưa có commit nào so với base. Đã có commit thì review được, kể cả trước `done`." | §3 Review round |
 | W-109 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`config edit` và `layout edit` có thêm `--file PATH\|-`: nhận cả nội dung từ file, không cần terminal, kiểm tra y như cũ. Bản bị từ chối được giữ trong ~/.munsu/edits/. Dùng chung `--file` với `--editor` thì bị từ chối." | §10 `config`, §10 `layout` |
+| W-110 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "`munsu send` (kể cả `--dry-run`) tới seat đã nghỉ bị từ chối ngay, không xếp hàng. Thư đã xếp hàng trước khi seat nghỉ vẫn được báo là không gửi được." | §6 Messages |
 | W-111 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "C: munsu tự thay link bằng thư mục thật" | §10 `config` |
