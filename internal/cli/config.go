@@ -507,8 +507,9 @@ func editAgain(cmd, file string) string {
 
 // editFile takes the whole new file for path from file, - for stdin, or else from editor argv
 // on a copy of start, and writes it only if check passes on it and path still holds disk. The
-// candidate is kept in ~/.munsu/edits/ until it is written, so a refused one stays there; file
-// itself is never changed. cmd is the edit command without --file or --editor.
+// candidate is kept in ~/.munsu/edits/ until it is written, so a refused one stays there; from
+// file, nothing is kept when edits is not a real dir. file itself is never changed. cmd is the
+// edit command without --file or --editor.
 func (a *app) editFile(file string, argv []string, path string, disk, start []byte, check func([]byte) (errs, warns []string), cmd string) (bool, error) {
 	name, again, after := filepath.Base(path), editAgain(cmd, file), start
 	if file != "" {
@@ -522,11 +523,15 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 			return false, fmt.Errorf("%w; %s is unchanged; fix that, then run %s", err, name, again)
 		}
 	}
-	kept, err := a.keepEdit(name, after)
+	kept, err := a.keepEdit(name, after, file != "")
 	if err != nil {
 		return false, fmt.Errorf("keep the edit in %s: %w; %s is unchanged; fix that, then run %s", a.e.Home.Path("edits"), err, name, again)
 	}
-	drop := func() { store.RemoveAll(a.e.Home.Path("edits"), kept) }
+	drop := func() {
+		if kept != "" {
+			store.RemoveAll(a.e.Home.Path("edits"), kept)
+		}
+	}
 	if file == "" {
 		c := exec.Command(argv[0], append(argv[1:], kept)...)
 		c.Stdin, c.Stdout, c.Stderr = a.in, a.out, a.err
@@ -548,22 +553,26 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 		drop()
 		return false, nil
 	}
-	retry := "then run " + cmd + " --file " + kept
-	if err := a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry); err != nil {
+	keep, fix, retry := "your edit is kept in "+kept, "fix it there", "then run "+cmd+" --file "+kept
+	if kept == "" {
+		keep, fix, retry = "nothing was kept, since "+a.e.Home.Path("edits")+" is not a real dir", "fix your edit", "then run "+again
+	}
+	if err := a.passesCheck(path, check, after, keep+"; "+fix+", "+retry); err != nil {
 		return false, err
 	}
 	if same, err := writeIfSame(a.e.Home, path, disk, after); err != nil {
-		return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, %s", err, name, kept, retry)
+		return false, fmt.Errorf("%w; %s is unchanged and %s; fix that, %s", err, name, keep, retry)
 	} else if !same {
-		return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; carry the new %s's changes into it, %s", name, kept, name, retry)
+		return false, fmt.Errorf("%s not written; it changed while you edited, and %s; carry the new %s's changes into your edit, %s", name, keep, name, retry)
 	}
 	drop()
 	return true, nil
 }
 
 // keepEdit writes data to a new 0600 file with a random name in ~/.munsu/edits/, a 0700 dir,
-// through os.Root, so no link takes the write out of the home, and returns its path.
-func (a *app) keepEdit(name string, data []byte) (string, error) {
+// through os.Root, so no link takes the write out of the home, and returns its path. With
+// realDir, it writes nothing and returns "" when edits is not a real dir.
+func (a *app) keepEdit(name string, data []byte, realDir bool) (string, error) {
 	if err := os.MkdirAll(a.e.Home.Root, 0o700); err != nil {
 		return "", err
 	}
@@ -573,6 +582,9 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 	}
 	defer rt.Close()
 	if err := rt.Mkdir("edits", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+		return "", err
+	}
+	if fi, err := rt.Lstat("edits"); realDir && (err != nil || !fi.IsDir()) {
 		return "", err
 	}
 	rel := filepath.Join("edits", strings.TrimSuffix(name, ".yaml")+"-"+rand.Text()[:8]+".yaml")

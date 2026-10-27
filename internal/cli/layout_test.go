@@ -145,6 +145,9 @@ func TestLayoutRefusals(t *testing.T) {
 				if code != 0 {
 					t.Fatalf("exit %d: %s", code, r.err.String())
 				}
+				if cand, ok := c.files["../../cand.yaml"]; ok && readDir(t, dir)["mine.yaml"] != cand {
+					t.Errorf("mine.yaml is not the --file input:\n%s", readDir(t, dir)["mine.yaml"])
+				}
 				return
 			}
 			if errOut := strings.ReplaceAll(got.Error, r.home, "$HOME"); code != 1 || !strings.Contains(errOut, c.refusal) {

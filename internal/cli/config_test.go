@@ -285,6 +285,62 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 	}
 }
 
+// TestConfigEditEditsDir: a whole-file edit writes nothing through an edits link, and a written
+// edit leaves edits/ as it found it. link is where edits points: out of the home, into layouts/,
+// or "" for a real dir.
+func TestConfigEditEditsDir(t *testing.T) {
+	for _, c := range []struct {
+		name, link, edit string
+		args             []string
+		refusal          string
+	}{
+		{"file with edits linked out of the home", "out", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits linked into the home", "in", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file refused with edits linked into the home", "in", "max_lode: 3", []string{"--file", "$IN"},
+			"nothing was kept, since $HOME/.munsu/edits is not a real dir; fix your edit, then run munsu config edit --file $IN"},
+		{"editor with edits linked out of the home", "out", "max_tasks: 3", []string{"--editor"}, "path escapes from parent; config.yaml is unchanged"},
+		{"file with edits a real dir", "", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, false)
+			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
+			write(t, cfg, []byte("max_tasks: 2\n"))
+			dir := t.TempDir()
+			in := filepath.Join(dir, "cand.yaml")
+			write(t, in, []byte(c.edit+"\n"))
+			write(t, filepath.Join(dir, "ed"), []byte("echo '"+c.edit+"' > \"$1\"\n"))
+			t.Setenv("VISUAL", "sh "+filepath.Join(dir, "ed"))
+			r.a.in = strings.NewReader("")
+			edits := filepath.Join(r.home, ".munsu", "edits")
+			target := map[string]string{"out": t.TempDir(), "in": filepath.Join(r.home, ".munsu", "layouts"), "": edits}[c.link]
+			if err := os.MkdirAll(target, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if c.link != "" {
+				if err := os.Symlink(map[string]string{"out": target, "in": "layouts"}[c.link], edits); err != nil {
+					t.Fatal(err)
+				}
+			}
+			args := []string{"config", "edit"}
+			for _, a := range c.args {
+				args = append(args, strings.ReplaceAll(a, "$IN", in))
+			}
+			code := r.run(args...)
+			errOut := strings.ReplaceAll(strings.ReplaceAll(r.err.String(), r.home, "$HOME"), in, "$IN")
+			got, _ := os.ReadFile(cfg)
+			if c.refusal != "" && (code != 1 || !strings.Contains(errOut, c.refusal) || string(got) != "max_tasks: 2\n") {
+				t.Errorf("exit %d, want 1 and %q in %s\nconfig.yaml:\n%s", code, c.refusal, errOut, got)
+			}
+			if c.refusal == "" && (code != 0 || string(got) != c.edit+"\n") {
+				t.Errorf("exit %d, config.yaml:\n%s%s", code, got, errOut)
+			}
+			if ents, _ := os.ReadDir(target); len(ents) > 0 {
+				t.Errorf("left %s in %s", ents[0].Name(), target)
+			}
+		})
+	}
+}
+
 // TestConfigWritersWaitForLock: the form, init and --editor wait while another config.yaml
 // writer holds the home dir's flock, then keep that writer's change.
 func TestConfigWritersWaitForLock(t *testing.T) {
