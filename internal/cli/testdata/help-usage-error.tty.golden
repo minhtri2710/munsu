@@ -1,11 +1,13 @@
 
    ✕ ERROR 
 
-  usage: munsu spawn <id> <role> [flags]
+  usage: munsu spawn <id> <role> [--flags]
 
   EXAMPLES
-    munsu spawn fix.login soldier
-    munsu spawn fix.login soldier -m "take the API half"
+    # squad's soldier role spawns; solo has no role that does
+    munsu start fix.api --project app --layout squad -m "split the API work"
+    munsu spawn fix.api soldier
+    munsu spawn fix.api soldier -m "take the API half"
 
   run munsu spawn --help for usage and examples
 

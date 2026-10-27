@@ -27,13 +27,20 @@ type StopOpts struct {
 	Discard  bool
 	Children string // stop or reparent
 	// By names who stops the task when it is not the Human's CLI: council (the watcher, once a
-	// council's notice is read), parent (a --children stop) or request (a lead's managed stop).
+	// council's notice is read), parent (a --children stop), request (a lead's managed stop) or
+	// ByPlugin's text (a plugin command's then: stop).
 	By string
 }
 
 // whyFile is the file in a tasks/.done record that names what stopped the task; its text is
-// council, parent, request, discard or stop.
+// council, parent, request, ByPlugin's text, discard or stop.
 const whyFile = "stop-reason"
+
+// pluginWhy is the whyFile text of a stop by plugin's command.
+const pluginWhy = "plugin %q %q"
+
+// ByPlugin is StopOpts.By for a stop that plugin's command asked for with then: stop.
+func ByPlugin(plugin, command string) string { return fmt.Sprintf(pluginWhy, plugin, command) }
 
 func (o StopOpts) why() string {
 	switch {

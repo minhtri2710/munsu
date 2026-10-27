@@ -32,6 +32,8 @@ func TestInboxWait(t *testing.T) {
 		{"timeout 0 with one unacked", false, false, []string{"--wait", "--timeout", "0"}, 0, ""},
 		{"timeout 0 with none", true, false, []string{"--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox --wait again"},
 		{"timeout without wait", false, false, []string{"--timeout", "5m"}, 1, "--timeout only applies with --wait; run munsu inbox --wait --timeout 5m"},
+		{"timeout 0 with none for one task", true, false, []string{"fix.login", "--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox fix.login --wait again"},
+		{"timeout without wait for one task", false, false, []string{"fix.login", "--timeout", "0"}, 1, "--timeout only applies with --wait; run munsu inbox fix.login --wait --timeout 0s"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -55,7 +57,7 @@ func TestInboxWait(t *testing.T) {
 				if err := json.Unmarshal(r.err.Bytes(), &e); err != nil || !strings.Contains(e["error"], tc.err) || r.out.Len() != 0 {
 					t.Fatalf("stdout %q stderr %q", r.out.String(), r.err.String())
 				}
-				if tc.name == "timeout without wait" {
+				if strings.HasPrefix(tc.name, "timeout without wait") {
 					var msgs []task.Message
 					if code := r.run("inbox", "--json"); code != 0 || json.Unmarshal(r.out.Bytes(), &msgs) != nil || len(msgs) != 1 || msgs[0].Acked {
 						t.Fatalf("refused inbox acked: exit %d %s", code, r.out.String())

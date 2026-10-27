@@ -139,7 +139,7 @@ func TestDoctorExit(t *testing.T) {
 			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},
 		{"plugin doctor passes", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"ok": true}`)}, true, 0, "✓ ok  p1  project app", 0, ""},
 		{"plugin quarantined", []string{"doctor"}, "", []func(*testing.T, *rig){tamper}, true, 1,
-			"→ fix it, then run munsu plugin enable p1", 1, "doctor found 2 failed checks; fix them, then run munsu doctor"},
+			"→ fix it, then run munsu plugin enable p1", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
 		{"plugin enabled again after quarantine", []string{"doctor"}, "", []func(*testing.T, *rig){tamper, reenable}, true, 0, "✓ ok  p1  project app", 0, ""},
 		{"notes only", []string{"doctor"}, "", nil, true, 0, "! app: no active isolation plugin, so its seats run unfenced", 0, ""},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
