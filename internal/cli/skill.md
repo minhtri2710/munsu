@@ -38,8 +38,9 @@ nothing reaches the remote or your session unless you act.
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
-   `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
-   `munsu check` before it writes.
+   `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
+   `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
+   writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its retry.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -167,8 +168,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
   and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
-  `munsu layout edit <layout> --editor`. Only tasks started after the edit get it; a running
-  task's next round still gets a clone reader.
+  `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
+  after the edit get it; a running task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 
@@ -205,7 +206,8 @@ average per CPU over which every `start` of a new task and every `spawn`, yours 
 refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
-`captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.
+`captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
+with `--layout mine`.
 
 ## Plugin commands
 
