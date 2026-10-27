@@ -954,6 +954,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
+		{"spawn without grant by a worker", "tr/helper-1", name, "kind: spawn\nid: tr\nrole: helper\n", "role helper may not spawn helper in task tr; ask soldier-1 with munsu send soldier-1 TEXT", false, func(f *fixture) { f.start("tr", "trio") }, ""},
 		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			p := f.path("boss", "layout.yaml")
 			data, _ := os.ReadFile(p)
@@ -1051,7 +1052,11 @@ func TestRequestRefusals(t *testing.T) {
 				if plugin.Strip(c.Result) != c.Result {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
-				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead TEXT") {
+				ask := "; ask the lead with munsu send lead TEXT"
+				if strings.HasPrefix(tc.from, "tr/") {
+					ask = "; ask soldier-1 with munsu send soldier-1 TEXT"
+				}
+				if !strings.HasSuffix(c.Result, ask) {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused: ") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
@@ -2185,12 +2190,12 @@ func TestRetiredSeat(t *testing.T) {
 
 // TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
 // routed and escalates as undelivered. Its request, even one consumed while the seat was live
-// whose action runs after the retire, starts, spawns or manages nothing, and the lead is told the
-// request is undelivered, as it is for an action of any kind that fails once the seat has
-// retired; that notice does not say nothing was done, and the log has the cause. A request not
-// named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches the lead. A
-// live seat's mail is rung, its start request starts the child, and its failed manage action is
-// refused.
+// whose action runs after the retire, starts, spawns or manages nothing and runs no start hook,
+// and the lead is told the request is undelivered, as it is for an action of any kind that fails
+// once the seat has retired; that notice does not say nothing was done, and the log has the cause.
+// A request not named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches
+// the lead. A live seat's mail is rung, its start request runs the start hook and starts the
+// child, and its failed manage action is refused.
 func TestRetiredQueue(t *testing.T) {
 	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 	const failed = "undelivered: the seat is retired, and its action failed, perhaps partway; the watcher log has the cause"
@@ -2238,6 +2243,7 @@ func TestRetiredQueue(t *testing.T) {
 				tk.Lead, tk.Parent = "", "boss/captain-2"
 				store.WriteYAML(f.path("kid", "task.yaml"), &tk)
 			}
+			hook := filepath.Join(f.plugin("gate", "start", nil), "start.all")
 			req := f.path("boss", "seats", "captain-2", "req", tc.name)
 			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
 			retire := func() {
@@ -2277,6 +2283,9 @@ func TestRetiredQueue(t *testing.T) {
 			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
 			lead := f.inbox("boss", "lead")
 			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, "refused_boss_captain-2_") })
+			if _, err := os.Stat(hook); (err == nil) != (tc.retire == "") {
+				t.Fatalf("start hook ran: %v", err == nil)
+			}
 			switch {
 			case tc.retire == "":
 				if c.Result != "started c2" || c2Err != nil || !slices.Contains(f.host.rings, "boss/captain-2") || len(lead) != 0 {

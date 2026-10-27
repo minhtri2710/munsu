@@ -58,8 +58,9 @@ func taskExists(e Env, id string) error {
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write, except a direct task's re-check, which
-// removes what it wrote; a seat that fails to spawn after that is retried by resuming.
+// §5). Every refusal runs before the first write, except those under the new task's flock: the
+// parent's re-check, the start hooks and a direct task's re-check, which remove what they
+// wrote; a seat that fails to spawn after that is retried by resuming.
 func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -210,15 +211,6 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.DryRun {
 		return t, nil
 	}
-	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
-		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
-		if !r.OK {
-			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
-		}
-		if r.PluginData != nil {
-			t.PluginData[r.Plugin] = r.PluginData
-		}
-	}
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
@@ -231,10 +223,15 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := os.Mkdir(t.dir, 0o700); err != nil {
 		return nil, taskExists(e, o.ID)
 	}
-	// A child is written under its parent's flock too, so a racing stop of the parent either
-	// sees the child or wins.
+	// A child's start hooks run and it is written under its parent's flock too, so a racing stop
+	// or retire of the parent either sees the child or wins before any hook runs.
 	lk, err := store.LockTasks(e.Home, chain)
-	if err == nil && len(chain) > 1 {
+	if err != nil {
+		os.Remove(t.dir)
+		return nil, err
+	}
+	defer lk.Unlock()
+	if len(chain) > 1 {
 		_, seat, _ := strings.Cut(t.Parent, "/")
 		s := &Seat{}
 		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
@@ -243,14 +240,20 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			err = ErrRetired
 		}
 		if err != nil {
-			lk.Unlock()
+			os.Remove(t.dir)
+			return nil, err
 		}
 	}
-	if err != nil {
-		os.Remove(t.dir)
-		return nil, err
+	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
+		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
+		if !r.OK {
+			os.Remove(t.dir)
+			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
+		}
+		if r.PluginData != nil {
+			t.PluginData[r.Plugin] = r.PluginData
+		}
 	}
-	defer lk.Unlock()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
@@ -419,9 +422,9 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	case !slices.Contains(projects, o.Project):
 		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
 	case live >= cmp.Or(ch.Max, 4):
-		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; ask the lead to stop one with munsu send lead TEXT", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4))
+		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; %s", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4), Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(ts) >= e.Config.MaxTasks:
-		return nil, fmt.Errorf("%d tasks fill max_tasks %d; ask the lead to stop one with munsu send lead TEXT", len(ts), e.Config.MaxTasks)
+		return nil, fmt.Errorf("%d tasks fill max_tasks %d; %s", len(ts), e.Config.MaxTasks, Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(chain) > depth:
 		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
 	}

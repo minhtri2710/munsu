@@ -1155,6 +1155,8 @@ func TestDone(t *testing.T) {
 			}
 		}, ""},
 		{"worker at the base sha", "helper-1", "", 10, nil, ""},
+		{"worker tree gone", "helper-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
+			"/helper-1 no longer exists, so there is nothing to hand in; tell soldier-1 with munsu send soldier-1 TEXT"},
 		{"writer's second hand-in replaces the first", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
 			doneAs("soldier-1", "", "one")(t, f, tree)
@@ -1831,18 +1833,13 @@ func TestDirectStartRace(t *testing.T) {
 	}
 }
 
-// TestStartDirRace: a task dir that appears while start runs its hooks is refused as an existing
-// task, not as a write error.
+// TestStartDirRace: a task dir that appears while start runs its checks is refused as an
+// existing task, not as a write error.
 func TestStartDirRace(t *testing.T) {
 	f := newFixture(t)
-	dir := f.e.Home.Path("plugins", "race")
-	os.MkdirAll(dir, 0o700)
-	os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: race\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
-	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmkdir -p "+f.e.Home.Path("tasks", "t1")+"\necho '{\"ok\":true}'\n"), 0o700)
-	if err := f.e.Plugins.Enable("race", ""); err != nil {
-		t.Fatal(err)
-	}
-	_, err := f.start("t1")
+	_, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
+		return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
+	}})
 	want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
 }
 

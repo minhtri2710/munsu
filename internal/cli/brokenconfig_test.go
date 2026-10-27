@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
 )
@@ -61,6 +63,9 @@ func TestBrokenConfig(t *testing.T) {
 		{"help", "", true, []string{"help", "start"}, 0, "", "Create or resume a task", ""},
 		{"start in a seat", "fix.login/soldier-1", true, []string{"start", "kid", "-m", "t", "--json"}, 1, seatWords, "", ""},
 		{"start in a seat loads", "fix.login/soldier-1", false, []string{"start", "kid", "-m", "t", "--json"}, 0, "", `"request"`, ""},
+		{"start in a worker seat", "fix.login/helper-1", true, []string{"start", "kid", "-m", "t", "--json"}, 1,
+			"config.yaml does not load, so munsu takes no request now; tell soldier-1 with munsu send soldier-1 TEXT", "", ""},
+		{"send in a worker seat to its reports_to seat", "fix.login/helper-1", true, []string{"send", "soldier-1", "hi", "--json"}, 0, seatWarn, `"sent": true`, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -72,6 +77,14 @@ func TestBrokenConfig(t *testing.T) {
 			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{}})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
 				t.Fatal(err)
+			}
+			if strings.HasSuffix(c.seat, "/helper-1") {
+				l, err := layout.Load("solo", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				l.Roles["helper"] = layout.Role{Harness: store.Names{"claude"}, Count: 1, Access: "write", ReportsTo: "soldier", Prompt: "soldier.md"}
+				write(t, filepath.Join(d, "layout.yaml"), l)
 			}
 			if c.broken {
 				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cmp.Or(c.config, brokenConfig)))
