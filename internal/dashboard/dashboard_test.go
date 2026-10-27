@@ -149,7 +149,7 @@ func TestUpdate(t *testing.T) {
 		{name: "enter attaches", keys: []string{"enter"}, sel: "fix.login/soldier-1", runs: [][]string{{"attach", "fix.login/soldier-1"}}},
 		{name: "a failed attach shows the refusal", keys: []string{"j", "enter"}, sel: "fix.login/reviewer-1.r1",
 			runs: [][]string{{"attach", "fix.login/reviewer-1.r1"}}, note: "attach refused"},
-		{name: "r reviews the seat's task", keys: []string{"j", "r"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
+		{name: "r y reviews the seat's task", keys: []string{"j", "r", "y"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
 		{name: "R y restarts and shows the refusal", keys: []string{"R", "y"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
 		{name: "s sends the typed lines on ctrl+s", keys: []string{"s", "h", "i", "x", "backspace", "enter", "q", "j", "e", "n", "ctrl+s"}, sel: "fix.login/soldier-1",
 			runs: [][]string{{"send", "fix.login/soldier-1", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
@@ -163,6 +163,7 @@ func TestUpdate(t *testing.T) {
 			runs: [][]string{{"send", "fix.login/soldier-1", "a\nb"}}, note: "sent to fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s sends  ⏎ new line  esc cancels\n┃ h"},
 		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "┃ stop fix.login/soldier-1?"},
+		{name: "? shows every key", keys: []string{"?"}, sel: "fix.login/soldier-1", foot: "j/k       move"},
 		{name: "/ filters the seats as typed", keys: []string{"/", "c", "h"}, sel: "fix.child/soldier-1", foot: "/ch"},
 		{name: "no seats: keys do nothing", keys: []string{"j", "k", "enter", "s", "r", "R", "x"}, empty: true},
 		{name: "a screen read error shows as the screen", sel: "fix.login/soldier-1", screenErr: true},
@@ -230,16 +231,16 @@ func TestLines(t *testing.T) {
 	}
 }
 
-// TestConfirm: x and R only ask, x only on a spawned seat; only a yes runs the command, and
+// TestConfirm: x, R and r only ask, x only on a spawned seat; only a yes runs the command, and
 // every other answer drops it.
 func TestConfirm(t *testing.T) {
-	stop, restart := [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, [][]string{{"restart", "fix.login/soldier-1"}}
+	stop, restart, review := [][]string{{"stop", "fix.login", "--seat", "soldier-1"}}, [][]string{{"restart", "fix.login/soldier-1"}}, [][]string{{"review", "fix.login"}}
 	for _, tc := range []struct {
 		keys []string
 		runs [][]string
 		note string
 	}{
-		{keys: []string{"j", "j", "x", "y"}, note: "only a spawned seat can be stopped; stop the whole task with munsu stop fix.child"},
+		{keys: []string{"j", "j", "x", "y"}, note: "x stops only a seat added with munsu spawn, and fix.child/soldier-1 was not; stop the whole task with munsu stop fix.child"},
 		{keys: []string{"x", "y"}, runs: stop, note: "fix.login/soldier-1 stopped"},
 		{keys: []string{"y"}},
 		{keys: []string{"x", "n"}},
@@ -249,6 +250,8 @@ func TestConfirm(t *testing.T) {
 		{keys: []string{"x", "q", "j"}},
 		{keys: []string{"R", "n"}},
 		{keys: []string{"R", "y"}, runs: restart, note: "restart refused"},
+		{keys: []string{"r", "esc", "y"}},
+		{keys: []string{"r", "y"}, runs: review, note: "fix.login review opened"},
 	} {
 		r := newRig(t, fixture())
 		var notes []string
@@ -426,7 +429,7 @@ func TestDeadSeat(t *testing.T) {
 // TestNoteWraps: a note wider than the screen wraps over footer lines, so the next step it ends
 // with is drawn; one that fits stays on one line.
 func TestNoteWraps(t *testing.T) {
-	const long = "only a spawned seat can be stopped; stop the whole task with munsu stop fix.child"
+	const long = "x stops only a seat added with munsu spawn, and fix.child/soldier-1 was not; stop the whole task with munsu stop fix.child"
 	for _, tc := range []struct {
 		name string
 		w, h int
@@ -434,8 +437,8 @@ func TestNoteWraps(t *testing.T) {
 		note string
 		rows int
 	}{
-		{"58 columns", 58, 24, []string{"j", "j", "x"}, long, 2},
-		{"30 columns", 30, 24, []string{"j", "j", "x"}, long, 3},
+		{"58 columns", 58, 24, []string{"j", "j", "x"}, long, 3},
+		{"30 columns", 30, 24, []string{"j", "j", "x"}, long, 5},
 		{"80 columns", 80, 24, []string{"j", "j", "x"}, long, 2},
 		{"a note that fits", 58, 24, []string{"1"}, "fix.login/soldier-1 has no Next line 1", 1},
 	} {
@@ -880,6 +883,7 @@ func TestGolden(t *testing.T) {
 		{"filter", 80, 24, []string{"/", "c", "h"}},
 		{"confirm", 80, 24, []string{"x"}},
 		{"done", 80, 24, []string{"j", "j", "j", "j"}},
+		{"notices", 80, 24, []string{"n"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			snap := fixture()
@@ -892,7 +896,8 @@ func TestGolden(t *testing.T) {
 			r := newRig(t, snap)
 			h := r.m.d.Home
 			write(t, h.Path("watch.log"), strings.Repeat("x", 9000)+"\nrequest a.yaml refused: unknown kind\nnotice exit_fix.login_soldier-1 sent\n")
-			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "attention_fix.login_reviewer-1.r1"), "")
+			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "attention_fix.login_reviewer-1.r1"),
+				"from: munsu\nto: fix.login/lead\n\nseat fix.login/reviewer-1.r1 needs you: permission prompt\nRun munsu attach fix.login/reviewer-1.r1\n")
 			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "exit_fix.login_soldier-2"), "")
 			write(t, h.Path("tasks", "fix.login", "seats", "lead", "ack", "exit_fix.login_soldier-2"), "")
 			write(t, h.Path("tasks", "fix.login", "seats", "lead", "inbox", "0b6e2f4a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"), "")

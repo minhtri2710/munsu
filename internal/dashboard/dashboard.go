@@ -163,9 +163,10 @@ type model struct {
 	sel             string // the selected row: a seat as <id>/<seat>, a done task as <id>
 	to              string // the send form's target, fixed when it opens
 	showEv, showNo  bool
+	flip            bool // ? swaps the footer between the short and the full key help
 	ta              textarea.Model
 	find            textinput.Model // the / filter over tasks and seats
-	form            *huh.Form       // the confirm of a stop or a restart
+	form            *huh.Form       // the confirm of a stop, a restart or a review
 	yes             bool
 	then            tea.Cmd // what a confirmed form runs
 	spin            spinner.Model
@@ -271,8 +272,8 @@ func tail(path string, n int64) []string {
 	return lines
 }
 
-// notices lists the unacked notices in each lead's inbox. A notice's name is its key, which
-// holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
+// notices lists the first line of each unacked notice in each lead's inbox. A notice's name is
+// its key, which holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
 func notices(h store.Home, s Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {
@@ -282,11 +283,24 @@ func notices(h store.Home, s Snapshot) []string {
 		ents, _ := os.ReadDir(lead("inbox"))
 		for _, d := range ents {
 			if _, err := os.Lstat(lead("ack", d.Name())); err != nil && strings.Contains(d.Name(), "_") {
-				out = append(out, t.ID+": "+plugin.Strip(d.Name()))
+				out = append(out, t.ID+": "+firstLine(lead("inbox", d.Name())))
 			}
 		}
 	}
 	return out
+}
+
+// firstLine is the first line of a message's text, after its header, or why it is unreadable.
+func firstLine(path string) string {
+	f, err := store.OpenNoFollow(path)
+	if err != nil {
+		return err.Error()
+	}
+	defer f.Close()
+	b, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+	_, body, _ := strings.Cut(string(b), "\n\n")
+	line, _, _ := strings.Cut(body, "\n")
+	return plugin.Strip(line)
 }
 
 // execFn runs a command that takes over the terminal while the dashboard is paused.
@@ -441,6 +455,8 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.showEv = !m.showEv
 	case key.Matches(k, keys.Notices):
 		m.showNo = !m.showNo
+	case key.Matches(k, keys.Help):
+		m.flip = !m.flip
 	case key.Matches(k, keys.Filter):
 		return m.find.Focus()
 	case key.Matches(k, keys.Cancel) && m.find.Value() != "":
@@ -484,12 +500,12 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.ta.SetValue(st.Next[i])
 		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
-		return m.do(id+" review opened", "review", id)
+		return m.ask("review "+id+"?", m.do(id+" review opened", "review", id))
 	case key.Matches(k, keys.Restart):
 		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
 		if !m.seat(m.sel).Dynamic {
-			m.note = "only a spawned seat can be stopped; stop the whole task with munsu stop " + id
+			m.note = "x stops only a seat added with munsu spawn, and " + m.sel + " was not; stop the whole task with munsu stop " + id
 			return nil
 		}
 		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "stop", id, "--seat", seat))
