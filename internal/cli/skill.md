@@ -61,7 +61,8 @@ nothing reaches the remote or your session unless you act.
    wait by default: it blocks until the task's first message lands, then prints and acks it,
    and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
    `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
-   `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`.
+   `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
+   whose `--timeout` defaults to 10m.
    A task with a parent never waits: its results land in the inbox of the parent seat, and
    `--wait` or `--timeout` on it is refused.
    ```sh
@@ -81,7 +82,7 @@ nothing reaches the remote or your session unless you act.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
-   it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
+   it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
    limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu at the path the watcher started from, a watcher of this version or later moves to it by itself in about a minute; an older one is replaced by your next `start`, `send`, `spawn`, `review`, `restart` or `inbox --wait`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
@@ -213,10 +214,11 @@ object to its stdin: `v`, `command`, `event`, `config`, `git_argv`, and `context
 task, project, primary, base branch, the hand-in seat's branch when there is one, and the round rows (n, sha, outcome). The
 plugin prints one JSON object: `ok: true` or `refuse: REASON`, optional `notices` (`kind`, `to`,
 `text`), and with `ok` optional `then: stop`, which stops the task as a plain `munsu stop`
-would; a refused stop keeps its refusal. A refusal exits 1. Notices are printed to you only and
-never reach an inbox. munsu prints `to <seat>` above a notice only when `to` names one of the
-task's seats that is not a reader; relay it, if you choose, with `munsu send <id>/<seat>`, and
-never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
+would, and `munsu ls <id>` then names the plugin and command that stopped it; a refused stop
+keeps its refusal. A refusal exits 1. Notices are printed to you only and never reach an inbox.
+munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
+is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
+you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53). A command is never retried; Ctrl-C kills the
 plugin's processes. Output that breaks this shape quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
 `munsu plugin enable <name>`. A manifest that no longer loads declares no command: the command

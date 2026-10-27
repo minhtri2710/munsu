@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -76,9 +77,13 @@ func Stopped(e Env, id string) (*Record, error) {
 		return nil, err
 	}
 	r := &Record{Task: t, Dir: dir, At: recs[0].At, Older: recs[1:]}
-	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 64)
+	why, _ := store.ReadNoFollow(filepath.Join(dir, whyFile), 4<<10)
 	reason := strings.TrimSpace(string(why))
 	r.Why = whys[reason]
+	var name, command string
+	if n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n == 2 {
+		r.Why = plugin.Strip(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
+	}
 	if parent, _, _ := strings.Cut(t.Parent, "/"); reason == "parent" {
 		r.Why = strings.ReplaceAll(r.Why, "<parent>", parent)
 	}

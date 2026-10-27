@@ -13,7 +13,7 @@
     munsu start fix.login --project app -m "fix it" --harness pi
     # validate only
     munsu start fix.login --project app -m "fix it" --dry-run
-    # start a council without waiting, then wait on every task's inbox
+    # start a council without waiting, then wait on every task's inbox (10m by default; start's wait is 5m)
     munsu start sc1 --project app --layout scout -m "which way?" --wait=false
     munsu inbox --wait
 
