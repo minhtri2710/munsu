@@ -190,6 +190,12 @@ func TestStopChildren(t *testing.T) {
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
 		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's uncommitted changes refuse the whole stop", func(f *fixture) (string, StopOpts) {
+			s, _ := Load(f.e, "kid")
+			w, _ := s.seat("soldier-1")
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
