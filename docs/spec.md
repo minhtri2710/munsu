@@ -1186,9 +1186,9 @@ It reads only and starts nothing, the watcher included, which it judges by `doct
 rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none, and a seat that never ran is
-`starting`, with none, only while a start of its task is spawning seats: that start holds the
-task's `start.lock` from its first spawn until it has spawned the last, and a killed start holds
-none. When every asked seat reads dead at once it never claims the pane server is gone, since
+`starting`, with none, only while a start of its task holds the task's `start.lock`: that start
+holds it from before it writes the task until it has spawned the last seat, and a killed start
+holds none. When every asked seat reads dead at once it never claims the pane server is gone, since
 the host cannot tell. Its machine output carries the watcher's binary version; while a task is
 live, it says when that is not its own. A stopped id reports its newest `.done` record, exit 0.
 R-36.
