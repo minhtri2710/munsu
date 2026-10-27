@@ -45,6 +45,9 @@ func TestConfigRefusals(t *testing.T) {
 		{"editor adds an error check reports", "", "", prompts, nil, []string{"--editor"},
 			"config.yaml not written; munsu check would report new errors:\\n$HOME/.munsu/config.yaml: prompts[0] (rules.md): rules.md is not in $HOME/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit", "", ""},
 		{"editor keeps an error check already reports", prompts, "", prompts + "max_tasks: 3\n", nil, []string{"--editor"}, "", "max_tasks: 3", ""},
+		{"editor names no layout", "", "", "defaults: {layout: nosuch}\n", nil, []string{"--editor"},
+			`config.yaml not written; munsu check would report new errors:\n$HOME/.munsu/config.yaml: defaults.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit`, "", ""},
+		{"editor names a built-in layout", "", "", "defaults: {layout: squad}\n", nil, []string{"--editor"}, "", "layout: squad", ""},
 		{"form with a plugin quarantined before", "plugins: {enabled: [p1]}\n", "2\n2\n6\n", "",
 			map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, nil, "", "host: tmux", ""},
 		{"form with a config that does not parse", "projects: [\n", "", "", nil, nil,
@@ -399,24 +402,33 @@ func TestDoctorGolden(t *testing.T) {
 
 // TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
 // wraps at spaces, so no flag breaks at its hyphens; with several projects it names none. It
-// names each reader role of any layout, a user's included, that lacks its opt-in.
+// names each reader role of any layout, a user's included, that lacks its opt-in, and the
+// writers' step only while they lack their opt-in, fence off or a disabled isolation plugin.
 func TestDoctorOptInNote(t *testing.T) {
 	const others = "advisor: \"off\", reviewer: \"off\", scout: \"off\""
 	for _, c := range []struct {
 		name, projects, want string
+		// disabled installs the isolation plugin iso and records the Human's disable of it.
+		disabled bool
 	}{
-		{"one project", "{app: {path: /src/app}}", "--project app --fence off"},
-		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off"},
+		{"one project", "{app: {path: /src/app}}", "--project app --fence off", false},
+		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "--project <project> --fence off", false},
 		{"user layout reader without opt-in", "{app: {path: /src/app, fence: \"off\", fence_roles: {" + others + "}}}",
-			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off."},
-		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials."},
+			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off.", false},
+		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", false},
+		{"writers opted in by the disabled isolation plugin", "{app: {path: /src/app, fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, true)
 			r.a.width = 80
 			r.fixture(t)
 			write(t, filepath.Join(r.home, ".munsu", "layouts", "lay2.yaml"), []byte("name: lay2\nroles:\n  coder: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {count: 2, access: read, prompt: reviewer.md}\n"))
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("defaults: {host: tmux}\nprojects: "+c.projects+"\n"))
+			cfg := "defaults: {host: tmux}\nprojects: " + c.projects + "\n"
+			if c.disabled {
+				r.installIso(t, "iso")
+				cfg += "plugins: {disabled: [iso]}\n"
+			}
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cfg))
 			r.run("doctor")
 			out := r.out.String()
 			if flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " "); !strings.Contains(flat, c.want) {

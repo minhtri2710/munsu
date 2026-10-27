@@ -15,7 +15,8 @@ nothing reaches the remote or your session unless you act.
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
-   they set the defaults. When no isolation plugin is active, `--fence off` and
+   they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
+   any other before it writes. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
    (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
    with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
@@ -26,12 +27,14 @@ nothing reaches the remote or your session unless you act.
    `fence: off` it can run unfenced. With no `--project` outside a git repository it drops
    nothing and says so.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
-   `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
+   `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
+   fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
-   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
+   a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    While no isolation plugin is active it warns, without failing, for each reader role of any
    layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
    pass it names the `harness verify` to run and any opt-in that verify needs first.
