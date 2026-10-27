@@ -1101,30 +1101,40 @@ func TestRequestRefusals(t *testing.T) {
 }
 
 // TestRequestOrder: a seat's answers reach its inbox, read in mtime order, in the order it wrote
-// its requests, whatever their uuids and whether each is acted on or refused.
+// its requests, whatever their uuids and whether each is acted on or refused, and so they do on a
+// clock that reads the same for every post of the pass, as a coarse kernel stamp does.
 func TestRequestOrder(t *testing.T) {
-	f := newFixture(t)
-	f.child()
-	dir := f.path("boss", "seats", "captain-1", "rw", "req")
-	at := time.Unix(1_700_000_000, 0)
-	for i, r := range []struct{ uuid, body string }{
-		{m3, validReq},
-		{m1, "kind: spawn\nid: boss\nrole: soldier\n"},
-		{m2, "kind: grow\n"},
-	} {
-		p := filepath.Join(dir, r.uuid+".yaml")
-		os.WriteFile(p, []byte(r.body), 0o600)
-		os.Chtimes(p, at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second))
-	}
-	f.w.files()
-	ents, _ := task.SendOrder(f.path("boss", "seats", "captain-1", "inbox"))
-	var got []string
-	for _, d := range ents {
-		got = append(got, d.Name())
-	}
-	want := []string{"managed_boss_captain-1_" + m3, "refused_boss_captain-1_" + m1, "refused_boss_captain-1_" + m2}
-	if !slices.Equal(got, want) {
-		t.Fatalf("inbox %v, want %v", got, want)
+	for _, row := range []string{"a clock that moves", "a clock that ties"} {
+		t.Run(row, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			if row == "a clock that ties" {
+				at := time.Now()
+				stamp = func() time.Time { return at }
+				t.Cleanup(func() { stamp = time.Now })
+			}
+			dir := f.path("boss", "seats", "captain-1", "rw", "req")
+			at := time.Unix(1_700_000_000, 0)
+			for i, r := range []struct{ uuid, body string }{
+				{m2, "kind: grow\n"},
+				{m1, "kind: spawn\nid: boss\nrole: soldier\n"},
+				{m3, validReq},
+			} {
+				p := filepath.Join(dir, r.uuid+".yaml")
+				os.WriteFile(p, []byte(r.body), 0o600)
+				os.Chtimes(p, at.Add(time.Duration(i)*time.Second), at.Add(time.Duration(i)*time.Second))
+			}
+			f.w.files()
+			ents, _ := task.SendOrder(f.path("boss", "seats", "captain-1", "inbox"))
+			var got []string
+			for _, d := range ents {
+				got = append(got, d.Name())
+			}
+			want := []string{"refused_boss_captain-1_" + m2, "refused_boss_captain-1_" + m1, "managed_boss_captain-1_" + m3}
+			if !slices.Equal(got, want) {
+				t.Fatalf("inbox %v, want %v", got, want)
+			}
+		})
 	}
 }
 
@@ -1767,22 +1777,44 @@ func TestChildRoute(t *testing.T) {
 	}
 }
 
-// TestReportUp: a writer that is not the hand-in seat notifies the seat it reports to, and
-// opens no round. Its branch reaches the primary from its clone, where the hand-in seat
-// merges it with --no-ff, as the notice says; a hand-in of the task's base sha, which a worker
-// may make, says there is nothing to merge.
+// TestReportUp: a writer that is not the hand-in seat notifies the seat it reports to, or the
+// lead, and opens no round. Its branch reaches the primary from its clone. Only the hand-in seat
+// gets the git step, which merges the branch into its own tree, a clone's fetching it from the
+// primary first; the lead gets the step to name the branch to the hand-in seat, with the same git
+// step, and any other reader the branch alone. A hand-in of the task's base sha, which a worker may make, says there
+// is nothing to merge.
 func TestReportUp(t *testing.T) {
+	const (
+		trio  = "trio"
+		clone = "name: cl\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: clone}\n  helper:   {harness: fake, count: 1, access: write, reports_to: soldier, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+		lead  = "name: sq\nroles:\n  sergeant: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper:   {harness: fake, count: 1, access: write, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+		leadc = "name: sqc\nroles:\n  sergeant: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: clone}\n  helper:   {harness: fake, count: 1, access: write, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+		none  = "name: nn\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  captain:  {harness: fake, count: 1, access: none, prompt: soldier.md}\n  helper:   {harness: fake, count: 1, access: write, reports_to: captain, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+		other = "name: ow\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  scout:    {harness: fake, count: 1, access: write, prompt: soldier.md}\n  helper:   {harness: fake, count: 1, access: write, reports_to: scout, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
+	)
 	for _, tc := range []struct {
-		row    string
-		commit bool
-		want   string
+		row, layout, reader string
+		commit              bool
+		want                string // its %s is the sha
+		merge               string // the step the reader runs in its tree, or ""
 	}{
-		{"a commit", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff munsu/t1-helper-1.\n"},
-		{"the base sha", false, "t1/helper-1 handed in %s, the task's base sha: helper-1 has no commit since the task started, so there is nothing to merge.\n"},
+		{"the hand-in seat in a git worktree", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff munsu/t1-helper-1.\n", "git merge --no-ff munsu/t1-helper-1"},
+		{"the hand-in seat in a clone", clone, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD.\n",
+			"git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD"},
+		{"the lead", lead, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git merge --no-ff munsu/t1-helper-1.\n", ""},
+		{"the lead, with a hand-in seat in a clone", leadc, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD.\n", ""},
+		{"an access none seat", none, "captain-1", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1.\n", ""},
+		{"another writer", other, "scout-1", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1.\n", ""},
+		{"the base sha", trio, "soldier-1", false, "t1/helper-1 handed in %s, the task's base sha: helper-1 has no commit since the task started, so there is nothing to merge.\n", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
-			f.start("t1", "trio")
+			name := tc.layout
+			if name != trio {
+				name = strings.TrimPrefix(strings.SplitN(tc.layout, "\n", 2)[0], "name: ")
+				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(tc.layout), 0o600)
+			}
+			f.start("t1", name)
 			tk, _ := task.Load(f.e, "t1")
 			sha := tk.BaseSha
 			if tc.commit {
@@ -1794,15 +1826,33 @@ func TestReportUp(t *testing.T) {
 			if got := git(t, f.primary, "rev-parse", "munsu/t1-helper-1"); got != sha {
 				t.Fatalf("primary has munsu/t1-helper-1 at %s, want %s", got, sha)
 			}
-			n := f.inbox("t1", "soldier-1")
-			if rs := f.handins("t1", "helper-1"); !slices.Equal(rs, []string{"ok"}) || len(n) != 1 || !strings.HasPrefix(n[0], "handin_t1_helper-1_") || len(f.inbox("t1", "lead")) != 0 {
-				t.Fatalf("results %v soldier %v lead %v", rs, n, f.inbox("t1", "lead"))
+			var n []string
+			for _, s := range append(slices.Clone(tk.Layout.Seats()), "lead") {
+				for _, m := range f.inbox("t1", s) {
+					if strings.HasPrefix(m, "handin_t1_helper-1_") {
+						n = append(n, s+"/inbox/"+m)
+					}
+				}
 			}
-			if body := f.read("t1", "seats", "soldier-1", "inbox", n[0]); !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) {
+			if rs := f.handins("t1", "helper-1"); !slices.Equal(rs, []string{"ok"}) || len(n) != 1 || !strings.HasPrefix(n[0], tc.reader+"/") {
+				t.Fatalf("results %v hand-in notices %v, want one to %s", rs, n, tc.reader)
+			}
+			if body := f.read("t1", "seats", n[0]); !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) {
 				t.Fatalf("notice %q", body)
 			}
 			if _, err := os.Stat(f.path("t1", "round")); err == nil {
 				t.Fatal("a non-hand-in writer opened a round")
+			}
+			if tc.merge != "" {
+				tree := f.seat("t1", tc.reader).Tree.Path
+				c := exec.Command("sh", "-c", tc.merge)
+				c.Dir, c.Env = tree, append(os.Environ(), "GIT_MERGE_AUTOEDIT=no")
+				if out, err := c.CombinedOutput(); err != nil {
+					t.Fatalf("%s in %s: %v: %s", tc.merge, tc.reader, err, out)
+				}
+				if got := git(t, tree, "rev-parse", "HEAD^2"); got != sha {
+					t.Fatalf("%s merged %s, want %s", tc.reader, got, sha)
+				}
 			}
 		})
 	}
@@ -2284,7 +2334,7 @@ func TestRetiredQueue(t *testing.T) {
 	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 	const failed = "undelivered: the seat is retired, and its action failed, perhaps partway; the watcher log has the cause"
 	const run, read = "; to act on it yourself, run munsu ", "; read it there before you act on it yourself"
-	const startCmd = run + "start c2 --layout duo -m TEXT, TEXT being the request's text"
+	const startCmd = run + "start c2 --layout duo --project p -m TEXT, TEXT being the request's text"
 	for _, tc := range []struct {
 		row, name, body string
 		// retire is "" for a live seat, "before" the watcher's pass, or "during": after the
@@ -2299,7 +2349,9 @@ func TestRetiredQueue(t *testing.T) {
 		parent bool
 	}{
 		{"retired", m1 + ".yaml", start, "before", "", "", startCmd, false},
+		{"retired, a start that names its project", m1 + ".yaml", start + "project: q\n", "before", "", "", strings.Replace(startCmd, "--project p", "--project q", 1), false},
 		{"retired, a request that does not validate", m1 + ".yaml", "kind: grow\n", "before", "", "", read, false},
+		{"a request that does not validate, consumed, then retired", m1 + ".yaml", "kind: grow\n", "during", "", "", read, false},
 		{"retired, a start whose id is not a plain word", m1 + ".yaml", strings.Replace(start, "c2", `"c2;x"`, 1), "before", "", "", read, false},
 		{"retired, in a task a seat leads", m1 + ".yaml", start, "before", "", "", "", true},
 		{"live", m1 + ".yaml", start, "", "", "", "", false},
@@ -2415,9 +2467,13 @@ func TestRetiredQueue(t *testing.T) {
 			if c.Result != result || len(f.logs) != 1 || !strings.HasPrefix(f.logs[0], line) || refused || c2Err == nil || c3Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
 				t.Fatalf("result %q logs %q refused notice %v c2 %v captain-3 %v rings %v lead %v", c.Result, f.logs, refused, c2Err, c3Err, f.host.rings, lead)
 			}
+			k := fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1)
+			if !slices.Contains(lead, k) {
+				t.Fatalf("%s/%s inbox %v lacks %s", lid, ls, lead, k)
+			}
 			for _, n := range lead {
 				want := "messages to boss/captain-2 are undelivered: it is retired."
-				if strings.HasSuffix(n, "_"+m1) {
+				if n == k {
 					want = "\n\nrequest \"" + m1 + ".yaml\" of boss/captain-2 is " + result + "; it is kept in " + req + tc.step + "\n"
 				}
 				if body := f.read(lid, "seats", ls, "inbox", n); !strings.Contains(body, want) {

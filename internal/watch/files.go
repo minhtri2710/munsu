@@ -435,31 +435,47 @@ func notTip(sha, branch, tip, detail string) string {
 	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
 }
 
-// reportUp tells the seats a writer reports to about its hand-in: a hand-in of the base sha
-// has nothing to merge, and any other is merged from the worker's branch unless it is direct.
+// reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has
+// nothing to merge. Otherwise the hand-in seat merges the worker's branch from the primary (§4
+// Branches), so only it gets the git step, run in its own tree; the lead gets the step to name the
+// branch to it, and any other reader the branch alone. A direct worker has no branch to merge.
 func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	role, _ := t.Layout.SeatRole(s)
 	up := t.Layout.Roles[role].ReportsTo
-	var st task.Seat
+	hs := t.HandinSeat()
+	var st, hst task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
-	head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
-	switch {
-	case sha == t.BaseSha:
-		head += fmt.Sprintf(", the task's base sha: %s has no commit since the task started, so there is nothing to merge", s)
-	case st.Provider != "direct":
-		head += "; merge it with git merge --no-ff " + st.Branch
+	store.ReadYAML(w.seatPath(t, hs, "seat.yaml"), 1<<20, &hst)
+	// merge is the step the hand-in seat runs in its own tree; a clone fetches the branch first.
+	merge := "git merge --no-ff " + st.Branch
+	if hst.Provider == "clone" {
+		merge = fmt.Sprintf("git fetch origin %s && git merge --no-ff FETCH_HEAD", st.Branch)
 	}
-	text := head + ".\n" + w.preview(t, s, req)
+	text := func(reader string) string {
+		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
+		switch {
+		case sha == t.BaseSha:
+			head += fmt.Sprintf(", the task's base sha: %s has no commit since the task started, so there is nothing to merge", s)
+		case st.Provider == "direct":
+		case reader == hs:
+			head += "; merge it with " + merge
+		case reader == "lead" && hs != "":
+			head += fmt.Sprintf("; its branch is %s: name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[2]s merges it with %[5]s", st.Branch, hs, t.ID, hs, merge)
+		default:
+			head += "; its branch is " + st.Branch
+		}
+		return head + ".\n" + w.preview(t, s, req)
+	}
 	if up == "" || up == "lead" {
 		lb, err := w.leadBox(t)
 		if err != nil {
 			return
 		}
-		w.notice(lb, key("handin", t.ID, s, req), text+w.remember(t, s, req))
+		w.notice(lb, key("handin", t.ID, s, req), text("lead")+w.remember(t, s, req))
 	}
 	for _, o := range t.Layout.Seats() {
 		if r, _ := t.Layout.SeatRole(o); r == up {
-			w.notice(box{t, o}, key("handin", t.ID, s, req), text)
+			w.notice(box{t, o}, key("handin", t.ID, s, req), text(o))
 		}
 	}
 }
@@ -713,14 +729,24 @@ func (w *watcher) requests(t *task.Task, s string) {
 		}
 		cmd := ""
 		if why == "" {
-			cmd = leadCommand(data)
+			cmd = leadCommand(data, t.Project)
 		}
 		if _, ok := reqUUID(name); ok && st.Retired {
 			w.unacted(t, s, name, cmd, nil)
 			continue
 		}
 		if why != "" {
-			w.later = append(w.later, func() { w.locked(t.ID, func(t *task.Task) { w.answer(t, s, name, "refused", why) }) })
+			w.later = append(w.later, func() {
+				w.locked(t.ID, func(t *task.Task) {
+					var st task.Seat
+					store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+					if _, ok := reqUUID(name); ok && st.Retired {
+						w.unacted(t, s, name, "", nil)
+						return
+					}
+					w.answer(t, s, name, "refused", why)
+				})
+			})
 			continue
 		}
 		w.later = append(w.later, func() {
@@ -784,9 +810,10 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 // plainArg is a request field the lead's command quotes as is.
 var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
 
-// leadCommand is the lead's own command for a valid request, with TEXT in place of its text,
-// which reaches only a brief (§4 Seat requests); "" when a field is not a plain word.
-func leadCommand(data []byte) string {
+// leadCommand is the lead's own command for a valid request of a seat of a task in project, with
+// TEXT in place of its text, which reaches only a brief (§4 Seat requests); "" when a field is not
+// a plain word. A start names the project, which the seat's start takes from its task.
+func leadCommand(data []byte, project string) string {
 	var k struct{ Kind string }
 	yaml.Unmarshal(data, &k)
 	cmd, plain, text := "munsu", true, false
@@ -814,7 +841,7 @@ func leadCommand(data []byte) string {
 		cmd += " start"
 		arg("", q.ID)
 		arg("--layout", q.Layout)
-		arg("--project", q.Project)
+		arg("--project", cmp.Or(q.Project, project))
 		arg("--harness", q.Harness)
 		text = q.Text != "" || q.BriefGiven
 	case "manage":
