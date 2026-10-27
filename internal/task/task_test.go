@@ -1343,8 +1343,9 @@ func TestIsolationOptIn(t *testing.T) {
 // leaves a live task, returned with an error that names the seat, its cause, a reader's absent
 // time and the step: at start the resume, which completes it as a first spawn, never as a
 // restart; at restart the restart again, which revives a reader that voted too, which resume
-// skips. The screen exec-seat leaves names that restart whichever command spawned the seat.
-// A pane that closed with exec-seat, as on herdr, says munsu could not read why.
+// skips. The screen exec-seat leaves names that restart whichever command spawned the seat, and
+// is saved as the seat's last.txt. A pane that closed with exec-seat, as on herdr, says munsu
+// could not read why.
 func TestSpawnFailureResumes(t *testing.T) {
 	const probed = "keychain open"
 	for _, tc := range []struct {
@@ -1408,6 +1409,10 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				if fs := SpawnFailures(err); len(fs) == 0 || fs[0].Seat != tc.seat {
 					t.Fatalf("spawn failures %v", fs)
+				}
+				last, _ := os.ReadFile(tk.seatDir(tc.seat, "last.txt"))
+				if saved := strings.Contains(string(last), "cannot run fakeagent"); saved != strings.Contains(tc.cause, "cannot run fakeagent") {
+					t.Fatalf("last.txt %q after cause %q", last, tc.cause)
 				}
 			}
 			check(head, step, tk, err)

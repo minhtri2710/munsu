@@ -590,7 +590,7 @@ func TestCheckActiveIsolation(t *testing.T) {
 		{"no isolation plugin", false, true,
 			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p", false},
 		{"no isolation plugin, a layout with errors", false, false,
-			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role advisor=off, then run munsu harness verify h2 --layout advisor --project p", true},
+			"harness h2 has no live pass; it is unused: no layout without errors has a role that lists it, and no project's own layout runs it", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

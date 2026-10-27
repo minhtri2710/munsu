@@ -1235,9 +1235,9 @@ Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`)
 unreported exit, a pane of a stopped task or retired seat, a pending-apply record, a watcher whose
 binary version is not its own while a task is live, each stray in `tasks/` (§5 Task entries), and,
 with no watcher, each live task, request with no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
-identity and takes no lock. A failed check or finding exits non-zero. It prints the reader opt-in
-line once, naming every project with no active isolation plugin and the opt-ins still missing
-among them (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
+identity and takes no lock. A failed check or finding exits non-zero. It prints a reader opt-in
+line for each project with no active isolation plugin, naming the opt-ins that project still
+lacks (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
 the exit (W-81, W-98). R-50.
 
 ### `check`

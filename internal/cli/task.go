@@ -650,7 +650,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := t.DeadStep(seat)
 				ls := "munsu ls " + tag
-				if !strings.Contains(step, ls) {
+				if !strings.Contains(step, ls) && shown(screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil)) {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)

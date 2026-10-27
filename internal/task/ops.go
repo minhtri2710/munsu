@@ -429,8 +429,10 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 }
 
 // verifyStep ends check's no-live-pass warning for harness h with a munsu harness verify that
-// runs as given: in the first project whose own layout runs h, else with the first layout that
-// runs it in a project, after the opt-ins its seats need while no isolation plugin is active.
+// runs as given: in the first project whose own layout runs h, else with the first layout whose
+// role lists h in a project, after the opt-ins its seats need while no isolation plugin is
+// active. Another layout's role with no harness runs h only as a lead's harness, so it is not
+// named.
 func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 	ps := slices.Sorted(maps.Keys(e.Config.Projects))
 	if len(ps) == 0 {
@@ -446,9 +448,9 @@ func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 		a.Apply(e.Config, p)
 		return &Task{Project: p, Layout: &a}
 	}
-	runsIn := func(p, ln string) bool {
+	runsIn := func(p, ln string, runs func(layout.Role) bool) bool {
 		t := applied(p, ln)
-		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return runs(e, r, h) })
+		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), runs)
 	}
 	step := func(p, ln, verify string) string {
 		var flags []string
@@ -471,24 +473,30 @@ func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 		return fmt.Sprintf("; its seats run unfenced, so first opt in with munsu init --project %s %s, then run %s", p, strings.Join(flags, " "), verify)
 	}
 	for _, p := range ps {
-		if ln := cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout); runsIn(p, ln) {
+		if ln := cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout); runsIn(p, ln, func(r layout.Role) bool { return runs(e, r, h) }) {
 			return step(p, ln, "munsu harness verify "+h+" --project "+p)
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
-			if runsIn(p, ln) {
+			if runsIn(p, ln, func(r layout.Role) bool { return slices.Contains(r.Harness, h) }) {
 				return step(p, ln, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p))
 			}
 		}
 	}
-	return ", and no layout's role runs it"
+	return "; it is unused: no layout without errors has a role that lists it, and no project's own layout runs it"
 }
 
 // LayoutVerifies are the munsu harness verify commands layout name needs: for each project that
-// can start it, each harness its roles get from the layout or config.yaml. A role with neither
-// runs the lead's harness, which only start knows, so it adds none.
+// can start it, each harness its roles get from the layout or config.yaml, unless a pass covers
+// every key that verify would record for it. A role with neither runs the lead's harness, which
+// only start knows, so it adds none. With no verified.yaml that loads, it names none: verify
+// could not record a pass.
 func LayoutVerifies(e Env, name string) []string {
+	v, err := harness.LoadVerified(e.Home)
+	if err != nil {
+		return nil
+	}
 	var steps []string
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
 		l, err := layout.Load(name, e.Home.Path("layouts"))
@@ -506,7 +514,9 @@ func LayoutVerifies(e Env, name string) []string {
 		}
 		slices.Sort(hs)
 		for _, h := range slices.Compact(hs) {
-			steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
+			if slices.ContainsFunc(slices.Collect(maps.Values(t.verifyRoles(e, h))), func(k harness.Key) bool { return !v.Covers(h, k) }) {
+				steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
+			}
 		}
 	}
 	return steps

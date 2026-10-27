@@ -57,7 +57,7 @@ func (a *app) lsCmd() *cobra.Command {
 						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its screen with munsu ls %[1]s", tag)
 					}
 				}
-				s.Screen = nil
+				s.Screen, s.ScreenNote = nil, ""
 				s.Transcript, err = transcript(filepath.Join(dir, "seats", seat), tag)
 			}
 			if err != nil {
@@ -106,7 +106,15 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 			return noSeat(id, seat)
 		}
 		v.Seats = v.Seats[i : i+1]
-		s.Screen = screen(filepath.Join(dir, "seats", seat), id+"/"+seat, v.Seats[0].State, host)
+		tag, state := id+"/"+seat, v.Seats[0].State
+		s.Screen = screen(filepath.Join(dir, "seats", seat), tag, state, host)
+		switch {
+		case state == "alive" || state == "unknown" || shown(s.Screen):
+		case state == "starting":
+			s.ScreenNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no screen", tag)
+		default:
+			s.ScreenNote = fmt.Sprintf("%s has no saved screen: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
+		}
 		return nil
 	}
 	var statuses []plugin.Status
@@ -375,6 +383,11 @@ func screen(dir, tag, state string, host pane.Host) []string {
 	return lines
 }
 
+// shown reports whether a screen has a line that is not blank.
+func shown(lines []string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return strings.TrimSpace(l) != "" })
+}
+
 func (a *app) label(role string) string {
 	if a.e.Config == nil {
 		return role
@@ -431,7 +444,7 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 		fmt.Fprintln(w, strings.Join(body, "\n"))
 	}
 	var notes []string
-	for _, n := range []string{s.WatcherNote, s.TranscriptNote} {
+	for _, n := range []string{s.WatcherNote, s.ScreenNote, s.TranscriptNote} {
 		if n != "" {
 			notes = append(notes, n)
 		}
