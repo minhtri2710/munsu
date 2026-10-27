@@ -39,6 +39,8 @@ type fakeHost struct {
 	exits bool
 	// killErr fails every Kill, as a host command that errs.
 	killErr error
+	// hup is a pid whose group a Kill of its pane hangs up, as closing a real pane does.
+	hup int
 	// silent spawns seats that never run exec-seat; asked counts PanePID calls; flaky fails
 	// that many PanePID calls, as a transient host error.
 	silent bool
@@ -132,6 +134,9 @@ func (f *fakeHost) Kill(tag string, id pane.Ident) error {
 	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.
 	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == pane.Alive) {
 		return map[bool]error{true: pane.ErrMismatch, false: nil}[ok]
+	}
+	if f.hup != 0 && id.PID == f.hup {
+		syscall.Kill(-f.hup, syscall.SIGHUP)
 	}
 	f.killed = append(f.killed, tag)
 	f.state[tag] = pane.Dead
@@ -250,11 +255,20 @@ func newFixture(t *testing.T) *fixture {
 		f.execs[m["MUNSU_SEAT"]] = execCall{bin, argv, m}
 		return nil
 	}
-	t.Cleanup(func() { probe, execve, identWait = pane.Probe, realExec, 10*time.Second })
+	// A seat's pid here is the test process's own, so no group or member is signalled.
+	endedGroups = nil
+	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
+	procs = func() (map[int]pane.Proc, error) { return nil, nil }
+	t.Cleanup(func() {
+		probe, execve, identWait, killGroup, procs = pane.Probe, realExec, 10*time.Second, realKillGroup, pane.Procs
+	})
 	return f
 }
 
-var realExec = execve
+var realExec, realKillGroup = execve, killGroup
+
+// endedGroups are the pids the fixture's killGroup was asked to end.
+var endedGroups []int
 
 // leadless drops the harness from duo's roles, so they run the lead's.
 func (f *fixture) leadless() {

@@ -34,6 +34,7 @@ const (
 
 var (
 	probe     = pane.Probe
+	procs     = pane.Procs
 	execve    = syscall.Exec
 	identWait = 10 * time.Second
 	// panePoll is how often awaitIdent asks the host about the pane.
@@ -636,11 +637,29 @@ func ExecSeat(e Env, id, name string) error {
 	return execve(bin, argv, list)
 }
 
-// Kill saves the screen and closes the seat's pane when its identity matches. A dead seat,
-// or one that wrote no ident, only has a kept pane closed: an empty ident matches no live
-// process, and a pane running another process is left open with a warning. An unknown one
-// refuses.
+// Kill closes the seat's pane, then ends what the seat started, which a seat that ignored its
+// pane's hangup, or a member of its group that did, leaves running. The group is ended after
+// the close: the close proves the pane's process by its identity, which a process killed
+// first would no longer have.
 func (t *Task) Kill(e Env, host pane.Host, name string) error {
+	group, err := t.group(name)
+	if err != nil {
+		return fmt.Errorf("seat %s: %w", t.tag(name), err)
+	}
+	if err := t.closePane(e, host, name); err != nil {
+		return err
+	}
+	if err := t.endGroup(name, group); err != nil {
+		return fmt.Errorf("seat %s: %w", t.tag(name), err)
+	}
+	return nil
+}
+
+// closePane saves the screen and closes the seat's pane when its identity matches. A dead
+// seat, or one that wrote no ident, only has a kept pane closed: an empty ident matches no
+// live process, and a pane running another process is left open with a warning. An unknown
+// one refuses.
+func (t *Task) closePane(e Env, host pane.Host, name string) error {
 	id, err := t.ident(name)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
@@ -667,4 +686,64 @@ func (t *Task) Kill(e Env, host pane.Host, name string) error {
 		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	}
 	return host.Kill(t.tag(name), id)
+}
+
+// killGroup ends every process of the process group led by pid.
+var killGroup = func(pid int) error {
+	if err := syscall.Kill(-pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+// proven reads the seat's ident and reports whether it proves the seat's pid is still the
+// seat's process; a pid that is gone or held by another process proves nothing about its group.
+func (t *Task) proven(name string) (pane.Ident, bool, error) {
+	id, err := t.ident(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return id, false, nil
+	}
+	return id, err == nil && pane.Running(id, probe) == pane.Alive, err
+}
+
+// group snapshots the members of the seat's process group while its identity proves its pid.
+func (t *Task) group(name string) ([]pane.Ident, error) {
+	id, ok, err := t.proven(name)
+	if !ok || err != nil {
+		return nil, err
+	}
+	ps, err := procs()
+	var g []pane.Ident
+	for _, p := range ps {
+		if p.PGID == id.PID {
+			g = append(g, p.Ident)
+		}
+	}
+	return g, err
+}
+
+// endGroup ends the seat's process group while its identity still proves its pid, then each
+// member of group, the snapshot taken before the close, whose pid still has the same start
+// and name: a seat that exited on the hangup proves nothing about its group, but its members
+// keep their identity. A member forked after the snapshot is missed once the seat is gone.
+func (t *Task) endGroup(name string, group []pane.Ident) error {
+	id, ok, err := t.proven(name)
+	if ok {
+		err = killGroup(id.PID)
+	}
+	if err != nil || len(group) == 0 {
+		return err
+	}
+	ps, err := procs()
+	if err != nil {
+		return err
+	}
+	for _, m := range group {
+		if p, live := ps[m.PID]; live && p.Start.Equal(m.Start) && p.Program == m.Program {
+			if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return err
+			}
+		}
+	}
+	return nil
 }

@@ -5,11 +5,13 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -79,6 +81,17 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "fetch", "-q", w.Tree.Path, w.Branch)
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", "FETCH_HEAD")
+			return StopOpts{}
+		}, ""},
+		{"branch tip unmerged, tree detached at merged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main"},
+		{"branch tip merged, tree detached at merged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			git(f.t, w.Tree.Path, "switch", "-q", "--detach", "main")
 			return StopOpts{}
 		}, ""},
 		{"squash merge by hand", func(f *fixture, w *Seat) StopOpts {
@@ -830,6 +843,136 @@ func TestRestartSession(t *testing.T) {
 			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
 		}
+	}
+}
+
+const (
+	// hupTrap is a seat that ignores its pane's hangup.
+	hupTrap = `trap "" HUP; while :; do sleep 1; done`
+	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
+	hupChild = `(trap "" HUP; while :; do sleep 1; done) & wait`
+)
+
+// TestCloseEndsSeatGroup: stop, restart, a round's supersede and verify's teardown end what
+// the seat whose pane they close started, a group member included once the seat itself exited
+// on the hangup. A member whose pid now names another process, and a failed close, signal
+// nothing.
+func TestCloseEndsSeatGroup(t *testing.T) {
+	task := func(seat string) func(f *fixture) (*Task, string, string) {
+		return func(f *fixture) (*Task, string, string) {
+			tk := f.mustStart("t1")
+			if _, _, err := Review(f.e, "t1", false); err != nil {
+				f.t.Fatal(err)
+			}
+			return tk, seat, "sh"
+		}
+	}
+	// verify's earlier run left its seat alive; the next run tears it down. verifyHost reads
+	// every process as the harness command.
+	crashed := func(f *fixture) (*Task, string, string) {
+		crashRun(f.t, f)
+		id, seat, _ := strings.Cut(f.host.spawned[0], "/")
+		tk, err := Load(f.e, id)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return tk, seat, "fakeagent"
+	}
+	stop := func(f *fixture) error { _, err := Stop(f.e, "t1", StopOpts{}); return err }
+	for _, tc := range []struct {
+		name  string
+		cmd   string
+		setup func(f *fixture) (*Task, string, string)
+		close func(f *fixture) error
+		// reused reads the members' pids as other processes once the snapshot is taken.
+		reused, closeFails bool
+		err                string
+		ended              bool
+	}{
+		{"stop", hupTrap, task("soldier-1"), stop, false, false, "", true},
+		{"restart", hupTrap, task("soldier-1"), func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "") }, false, false, "", true},
+		{"supersede", hupTrap, task("reviewer-1.r1"), func(f *fixture) error { _, _, err := Review(f.e, "t1", false); return err }, false, false, "", true},
+		{"stop, the seat exits on the hangup", hupChild, task("soldier-1"), stop, false, false, "", true},
+		{"verify, the seat exits on the hangup", hupChild, crashed, func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, false, false, "", true},
+		{"stop, the members' pids name other processes", hupChild, task("soldier-1"), stop, true, false, "", false},
+		{"stop, the close fails", hupChild, task("soldier-1"), stop, false, true, "close failed", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk, seat, program := tc.setup(f)
+			cmd := exec.Command("sh", "-c", tc.cmd)
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			pid, exited := cmd.Process.Pid, make(chan struct{})
+			go func() { cmd.Wait(); close(exited) }()
+			t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL); <-exited })
+			// The seat's group, read from the real process table; nothing else is visible.
+			mine := func() map[int]pane.Proc {
+				ps, err := pane.Procs()
+				if err != nil {
+					t.Fatal(err)
+				}
+				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
+				return ps
+			}
+			for len(mine()) < map[string]int{hupTrap: 1, hupChild: 2}[tc.cmd] {
+				time.Sleep(20 * time.Millisecond)
+			}
+			id, err := pane.Probe(pid)
+			if id.Program = program; err == nil {
+				err = store.WriteYAML(tk.seatDir(seat, "ident"), id)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			tag := tk.ID + "/" + seat
+			live := probe
+			probe = func(p int) (pane.Ident, error) {
+				if p == pid {
+					return pane.Probe(p)
+				}
+				return live(p)
+			}
+			procs = func() (map[int]pane.Proc, error) {
+				ps := mine()
+				for k, p := range ps {
+					if tc.reused && slices.Contains(f.host.killed, tag) {
+						p.Start = p.Start.Add(time.Hour)
+					}
+					ps[k] = p
+				}
+				return ps, nil
+			}
+			killGroup = func(p int) error {
+				if p == pid {
+					return realKillGroup(p)
+				}
+				return nil
+			}
+			f.host.hup = pid
+			if tc.closeFails {
+				f.host.killErr = errors.New("close failed")
+			}
+			err = tc.close(f)
+			want(t, err, tc.err)
+			if !tc.closeFails && !slices.Contains(f.host.killed, tag) {
+				t.Fatalf("killed %v", f.host.killed)
+			}
+			if !tc.ended {
+				time.Sleep(time.Second)
+				if left := mine(); len(left) == 0 {
+					t.Fatal("a process was signalled with no proof that it is the seat's")
+				}
+				return
+			}
+			for end := time.Now().Add(3 * time.Second); len(mine()) != 0; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatalf("seat %s's group %v outlived its pane", tag, mine())
+				}
+			}
+		})
 	}
 }
 
