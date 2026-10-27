@@ -37,10 +37,10 @@ func TestInboxWait(t *testing.T) {
 		{"timeout without wait for one task", false, false, []string{"fix.login", "--timeout", "0"}, 1, "--timeout only applies with --wait; run munsu inbox fix.login --wait --timeout 0s", ""},
 		{"timeout 0 with none, all", true, false, []string{"fix.login", "--all", "--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox fix.login --all --wait again", ""},
 		{"timeout without wait, all", false, false, []string{"--all", "--timeout", "5m"}, 1, "--timeout only applies with --wait; run munsu inbox --all --wait --timeout 5m", ""},
-		{"timeout without wait for no such task", false, false, []string{"nosuch", "--timeout", "1m"}, 1, "--timeout only applies with --wait; no task nosuch; start it with munsu start nosuch -m TEXT", ""},
+		{"timeout without wait for no such task", false, false, []string{"nosuch", "--timeout", "1m"}, 1, "--timeout only applies with --wait; no task nosuch; list the tasks with munsu ls", ""},
 		{"timeout without wait in a seat, an id with control bytes", false, false, []string{"n\x1b]0;x\x07", "--timeout", "1m"}, 1, "--timeout only applies with --wait; run munsu inbox --wait --timeout 1m", "fix.login"},
 		{"timeout 0 with none in a seat, an id", true, false, []string{"nosuch", "--all", "--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox --all --wait again", "fix.login"},
-		{"a seat of a gone task, timeout without wait", false, false, []string{"--timeout", "1m"}, 1, "--timeout only applies with --wait; no task gone; start it with munsu start gone -m TEXT", "gone"},
+		{"a seat of a gone task, timeout without wait", false, false, []string{"--timeout", "1m"}, 1, "--timeout only applies with --wait; no task gone; list the tasks with munsu ls", "gone"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)

@@ -289,7 +289,7 @@ func TestGCDefault(t *testing.T) {
 		write(t, filepath.Join(r.home, ".munsu", "tasks", ".done", name, "task.yaml"), task.Task{ID: id})
 	}
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
-	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1.1700000000"`) || strings.Contains(r.out.String(), young) {
+	if code := r.run("gc"); code != 0 || !strings.Contains(r.out.String(), `"t1"`) || strings.Contains(r.out.String(), `"t2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
 	if _, err := os.Stat(filepath.Join(r.home, ".munsu", "tasks", ".done", young)); err != nil {

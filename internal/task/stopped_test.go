@@ -46,19 +46,50 @@ func TestCouncilNoticeParent(t *testing.T) {
 }
 
 // TestStopCorruptParent: munsu stop, the step a corrupt-parent refusal names, ends the task.
+// With live children it refuses with their --children stop step, which names no root to hand
+// them to, and that step ends the task and its children.
 func TestStopCorruptParent(t *testing.T) {
-	for _, parent := range []string{"boss/../../x", "../lead", "boss"} {
-		t.Run(parent, func(t *testing.T) {
+	for _, tc := range []struct {
+		parent string
+		kids   bool
+		o      StopOpts
+		err    string
+	}{
+		{"boss/../../x", false, StopOpts{}, ""},
+		{"../lead", false, StopOpts{}, ""},
+		{"boss", false, StopOpts{}, ""},
+		{"gone/captain-1", true, StopOpts{}, "k1 has live children gk; stop them too with munsu stop k1 --children stop"},
+		{"gone/captain-1", true, StopOpts{Children: "stop"}, ""},
+	} {
+		name := tc.parent
+		if tc.kids {
+			name += " with live children" + strings.TrimSuffix(", --children "+tc.o.Children, ", --children ")
+		}
+		t.Run(name, func(t *testing.T) {
 			f := newFixture(t)
-			tk := f.mustStart("t1")
-			tk.Parent = parent
+			id := "t1"
+			tk := f.mustStart(id)
+			if tc.kids {
+				f.boss("children: {layouts: [duo, post], depth: 2}\n")
+				f.kid("boss/captain-1", "k1", "post")
+				f.kid("k1/captain-1", "gk", "duo")
+				id = "k1"
+				tk, _ = Load(f.e, id)
+			}
+			tk.Parent = tc.parent
 			if err := tk.save(); err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := Stop(f.e, "t1", StopOpts{})
+			_, err := Stop(f.e, id, tc.o)
+			if tc.err != "" {
+				if err == nil || err.Error() != tc.err {
+					t.Fatalf("err %v, want %q", err, tc.err)
+				}
+				return
+			}
 			want(t, err, "")
-			if len(f.stopped("t1")) != 1 {
-				t.Fatalf("done records %v", f.stopped("t1"))
+			if len(f.stopped(id)) != 1 || tc.kids && len(f.stopped("gk")) != 1 {
+				t.Fatalf("done records %v %v", f.stopped(id), f.stopped("gk"))
 			}
 		})
 	}

@@ -1896,10 +1896,11 @@ func TestStartDirRace(t *testing.T) {
 }
 
 // TestStartInterrupted: a start killed while its start hook runs leaves no task dir, so the
-// rerun starts, and a killed child leaves its parent free to stop; a SIGINT also ends the hook's
-// processes, and munsu dies of a signal that lands as late as the reap of a hook that timed out.
-// The nearest valid case, a start whose hook returns, leaves the task. The start runs in a
-// subprocess, this test binary rerun with MUNSU_TEST_START_HOME, on the parent's home.
+// rerun starts, and a killed child leaves its parent free to stop; a SIGINT or SIGHUP also ends
+// the hook's processes, and munsu dies of a signal that lands as late as the reap of a hook that
+// timed out. The nearest valid cases, a start whose hook returns, also past a SIGHUP munsu
+// inherited ignored as under nohup, leave the task. The start runs in a subprocess, this test
+// binary rerun with MUNSU_TEST_START_HOME, on the parent's home.
 func TestStartInterrupted(t *testing.T) {
 	const children = "children: {layouts: [duo]}\n"
 	if home := os.Getenv("MUNSU_TEST_START_HOME"); home != "" {
@@ -1921,16 +1922,18 @@ func TestStartInterrupted(t *testing.T) {
 		return
 	}
 	for _, tc := range []struct {
-		name        string
-		child, late bool
-		sig         syscall.Signal
+		name               string
+		child, late, nohup bool
+		sig                syscall.Signal
 	}{
-		{"root killed in its start hook", false, false, syscall.SIGKILL},
-		{"root interrupted in its start hook", false, false, syscall.SIGINT},
-		{"root terminated after its start hook timed out", false, true, syscall.SIGTERM},
-		{"root start hook returns", false, false, 0},
-		{"child killed in its start hook", true, false, syscall.SIGKILL},
-		{"child start hook returns", true, false, 0},
+		{"root killed in its start hook", false, false, false, syscall.SIGKILL},
+		{"root interrupted in its start hook", false, false, false, syscall.SIGINT},
+		{"root hung up in its start hook", false, false, false, syscall.SIGHUP},
+		{"root terminated after its start hook timed out", false, true, false, syscall.SIGTERM},
+		{"root start hook returns", false, false, false, 0},
+		{"root start hook returns past an ignored SIGHUP", false, false, true, syscall.SIGHUP},
+		{"child killed in its start hook", true, false, false, syscall.SIGKILL},
+		{"child start hook returns", true, false, false, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -1939,30 +1942,38 @@ func TestStartInterrupted(t *testing.T) {
 				f.boss(children)
 				by = "boss/captain-1"
 			}
-			// The hook blocks while block exists, in its own group, after it writes its pid. A late
-			// hook times out at 1s and first forks a process into its own session that holds its
-			// stdout for 3s, so its reap takes the whole WaitDelay.
+			// The hook blocks while block exists, in its own group, after it writes its pid: for 30s,
+			// or under nohup until block is gone. A late hook times out at 1s and first forks a
+			// process into its own session that holds its stdout for 3s, so its reap takes the whole
+			// WaitDelay.
 			dir := f.e.Home.Path("plugins", "gate")
 			os.MkdirAll(dir, 0o700)
-			manifest, escape := "name: gate\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n", ""
+			manifest, escape, wait := "name: gate\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n", "", "exec sleep 30"
 			if tc.late {
 				manifest += "timeouts: {start: 1s}\n"
 				escape = "/usr/bin/perl -e 'use POSIX; if (fork() == 0) { POSIX::setsid(); sleep 3; exit 0 }'; "
 			}
+			if tc.nohup {
+				wait = "while [ -f \"$d/block\" ]; do sleep 0.1; done"
+			}
 			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte(manifest), 0o600)
-			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\ncat >/dev/null\nif [ -f \"$d/block\" ]; then "+escape+"echo $$ > \"$d/pid.tmp\"; mv \"$d/pid.tmp\" \"$d/pid\"; exec sleep 30; fi\necho '{\"ok\":true}'\n"), 0o700)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\ncat >/dev/null\nif [ -f \"$d/block\" ]; then "+escape+"echo $$ > \"$d/pid.tmp\"; mv \"$d/pid.tmp\" \"$d/pid\"; "+wait+"; fi\necho '{\"ok\":true}'\n"), 0o700)
 			if err := f.e.Plugins.Enable("gate", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.sig != 0 {
 				os.WriteFile(filepath.Join(dir, "block"), nil, 0o600)
 			}
-			// Caught here, SIGINT starts at its default in the subprocess even when this test
-			// inherited it ignored.
+			// Caught here, SIGINT and SIGHUP start at their default in the subprocess even when this
+			// test inherited them ignored; nohup then ignores SIGHUP again.
 			sigs := make(chan os.Signal, 1)
-			signal.Notify(sigs, os.Interrupt)
+			signal.Notify(sigs, os.Interrupt, syscall.SIGHUP)
 			defer signal.Stop(sigs)
-			cmd := exec.Command(os.Args[0], "-test.run=^TestStartInterrupted$", "-test.count=1")
+			argv := []string{os.Args[0], "-test.run=^TestStartInterrupted$", "-test.count=1"}
+			if tc.nohup {
+				argv = append([]string{"nohup"}, argv...)
+			}
+			cmd := exec.Command(argv[0], argv[1:]...)
 			cmd.Env = append(os.Environ(), "MUNSU_TEST_START_HOME="+f.e.Home.Root, "MUNSU_TEST_START_BY="+by, "TMPDIR="+t.TempDir())
 			var out strings.Builder
 			cmd.Stdout, cmd.Stderr = &out, &out
@@ -2004,28 +2015,32 @@ func TestStartInterrupted(t *testing.T) {
 					}
 				}
 				cmd.Process.Signal(tc.sig)
+				if tc.nohup {
+					os.Remove(filepath.Join(dir, "block"))
+				}
 			}
+			dies := tc.sig != 0 && !tc.nohup
 			select {
 			case err := <-done:
-				if tc.sig == 0 && err != nil {
+				if !dies && err != nil {
 					t.Fatalf("the start failed: %v\n%s", err, out.String())
 				}
-				if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); tc.sig != 0 && (!ws.Signaled() || ws.Signal() != tc.sig) {
+				if ws := cmd.ProcessState.Sys().(syscall.WaitStatus); dies && (!ws.Signaled() || ws.Signal() != tc.sig) {
 					t.Fatalf("the start did not die of %v: %v\n%s", tc.sig, err, out.String())
 				}
 			case <-deadline:
 				t.Fatal("the start did not end")
 			}
-			if tc.sig == syscall.SIGINT {
+			if dies && (tc.sig == syscall.SIGINT || tc.sig == syscall.SIGHUP) {
 				data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 				pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
 				for end := time.Now().Add(5 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(20 * time.Millisecond) {
 					if time.Now().After(end) {
-						t.Fatalf("the start hook %d outlived the SIGINT", pid)
+						t.Fatalf("the start hook %d outlived the %v", pid, tc.sig)
 					}
 				}
 			}
-			if tc.sig == 0 {
+			if !dies {
 				if !IsTask(f.e.Home, "c1") {
 					t.Fatalf("task c1 was not written\n%s", out.String())
 				}
@@ -2049,7 +2064,7 @@ func TestStartInterrupted(t *testing.T) {
 					rerun <- fmt.Errorf("the rerun refused: %w", err)
 					return
 				}
-				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+				if _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
 					rerun <- fmt.Errorf("the parent's stop refused: %w", err)
 					return
 				}
