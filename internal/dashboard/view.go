@@ -17,7 +17,7 @@ import (
 )
 
 type keyMap struct {
-	Up, Down, PageUp, PageDown, Attach, Send, Next, Review, Restart, Stop, Filter, Events, Notices, Quit, Submit, Newline, Keep, Cancel key.Binding
+	Up, Down, PageUp, PageDown, Attach, Send, Next, Review, Restart, Stop, Filter, Events, Notices, Help, Quit, Submit, Newline, Keep, Cancel key.Binding
 }
 
 var keys = keyMap{
@@ -30,10 +30,11 @@ var keys = keyMap{
 	Next:     key.NewBinding(key.WithKeys("1", "2", "3", "4", "5", "6", "7", "8", "9"), key.WithHelp("1-9", "send next")),
 	Review:   key.NewBinding(key.WithKeys("r"), key.WithHelp("r", "review")),
 	Restart:  key.NewBinding(key.WithKeys("R"), key.WithHelp("R", "restart")),
-	Stop:     key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop")),
+	Stop:     key.NewBinding(key.WithKeys("x"), key.WithHelp("x", "stop spawned")),
 	Filter:   key.NewBinding(key.WithKeys("/"), key.WithHelp("/", "filter")),
 	Events:   key.NewBinding(key.WithKeys("e"), key.WithHelp("e/n", "panes")),
 	Notices:  key.NewBinding(key.WithKeys("n")),
+	Help:     key.NewBinding(key.WithKeys("?"), key.WithHelp("?", "more")),
 	Quit:     key.NewBinding(key.WithKeys("q", "ctrl+c"), key.WithHelp("q", "quit")),
 	Submit:   key.NewBinding(key.WithKeys("ctrl+s"), key.WithHelp("ctrl+s", "sends")),
 	Newline:  key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "new line")),
@@ -42,14 +43,15 @@ var keys = keyMap{
 }
 
 func (k keyMap) ShortHelp() []key.Binding {
-	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Restart, k.Stop, k.Filter, k.Quit, k.Events}
+	return []key.Binding{k.Down, k.Attach, k.Send, k.Review, k.Restart, k.Stop, k.Quit, k.Help, k.Filter, k.Events}
 }
 
 func (k keyMap) FullHelp() [][]key.Binding {
-	events, notices := k.Events, k.Notices
+	events, notices, less := k.Events, k.Notices, k.Help
 	events.SetHelp("e", "events pane")
 	notices.SetHelp("n", "notices pane")
-	return [][]key.Binding{{k.Down, k.PageUp, k.Quit}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
+	less.SetHelp("?", "less")
+	return [][]key.Binding{{k.Down, k.PageUp, k.Quit, less}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
 }
 
 // indent is the columns a tree draws before the text of a node depth levels under its root.
@@ -731,7 +733,11 @@ func (m *model) footerText() string {
 	case m.note != "":
 		return lipgloss.Wrap(m.note, max(m.w, 1), "")
 	}
-	m.help.ShowAll = m.w >= 120 && m.h >= 30
+	m.help.ShowAll = (m.w >= 120 && m.h >= 30) != m.flip
 	m.help.SetWidth(max(m.w, 0))
-	return clip(m.help.View(keys), m.w)
+	km := keys
+	if m.sel != "" && !strings.Contains(m.sel, "/") {
+		km.Stop.SetHelp("x", "stop task")
+	}
+	return clip(m.help.View(km), m.w)
 }

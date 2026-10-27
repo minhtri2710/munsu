@@ -12,7 +12,7 @@
     munsu dashboard
 
   TASKS
-    dashboard                           Live view of tasks and seats; keys run
+    dashboard [--flags]                 Live view of tasks and seats; keys run
                                         attach, send, review, restart and stop
     ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds and a seat's
                                         screen or transcript
@@ -21,11 +21,11 @@
     stop <id> [--flags]                 Retire a seat or a task
 
   SEATS
-    attach <id>/<seat>                  Take over a seat
+    attach <id>/<seat> [--flags]        Take over a seat
     hold <id>/<seat> [--flags]          Stop ringing a seat's pane while you
                                         type in it
     inbox [<id>] [--flags]              Print and ack messages
-    release <id>/<seat>                 Deliver a seat's messages held by the
+    release <id>/<seat> [--flags]       Deliver a seat's messages held by the
                                         mail cap
     restart <id>/<seat> [--flags]       Kill and respawn one seat
     send <to> <text|-> [--flags]        Send a message, or explain a route
@@ -33,25 +33,25 @@
 
   REVIEW
     done [PASS|FAIL|BLOCKED] [--flags]  Hand in, or end with a verdict
-    review <id>                         Open a new round on the hand-in head
+    review <id> [--flags]               Open a new round on the hand-in head
 
   ADMIN
-    check                               Validate every user file in ~/.munsu
+    check [--flags]                     Validate every user file in ~/.munsu
                                         offline
-    completion [command]                Generate the autocompletion script for
+    completion [command] [--flags]      Generate the autocompletion script for
                                         the specified shell
-    config [command]                    Show or edit config.yaml
-    doctor                              Check tools, host, provider, every
+    config [command] [--flags]          Show or edit config.yaml
+    doctor [--flags]                    Check tools, host, provider, every
                                         plugin's doctor, then stuck state
     gc [--flags]                        Remove the state of tasks stopped longer
                                         ago than --older
-    harness [command]                   Adapters and live passes
-    help [command]                      Help about any command
+    harness [command] [--flags]         Adapters and live passes
+    help [command] [--flags]            Help about any command
     init [--flags]                      Write config, project, host, provider,
                                         layout and plugins; idempotent
-    layout [command]                    Layouts
-    plugin [command]                    Plugins
-    skill                               Print a SKILL.md that teaches an agent
+    layout [command] [--flags]          Layouts
+    plugin [command] [--flags]          Plugins
+    skill [--flags]                     Print a SKILL.md that teaches an agent
                                         to lead munsu tasks
     watch [--flags]                     Run the watcher
 

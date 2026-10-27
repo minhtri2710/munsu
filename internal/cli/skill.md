@@ -57,7 +57,8 @@ nothing reaches the remote or your session unless you act.
    wait by default: it blocks until the task's first message lands, then prints and acks it,
    and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
    `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
-   `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`.
+   `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
+   whose `--timeout` defaults to 10m.
    A task with a parent never waits: its results land in the inbox of the parent seat, and
    `--wait` or `--timeout` on it is refused.
    ```sh
@@ -77,7 +78,7 @@ nothing reaches the remote or your session unless you act.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
-   it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
+   it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
    limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu at the path the watcher started from, a watcher of this version or later moves to it by itself in about a minute; an older one is replaced by your next `start`, `send`, `spawn`, `review`, `restart` or `inbox --wait`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
