@@ -48,13 +48,17 @@ func (a *app) lsCmd() *cobra.Command {
 			if err == nil && tr {
 				// The snapshot holds at most id's task; a task ls does not list, such as a harness
 				// verify task, has no transcript under tasks/.
-				dir := a.e.Home.Path("tasks", id)
+				dir, tag := a.e.Home.Path("tasks", id), id+"/"+seat
 				for _, t := range s.Tasks {
 					if t.Stopped != nil {
 						dir = t.Stopped.Path
 					}
+					if slices.ContainsFunc(t.Seats, func(v dashboard.Seat) bool { return v.State == "alive" }) {
+						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its screen with munsu ls %[1]s", tag)
+					}
 				}
-				s.Screen, err = transcript(filepath.Join(dir, "seats", seat), id+"/"+seat)
+				s.Screen = nil
+				s.Transcript, err = transcript(filepath.Join(dir, "seats", seat), tag)
 			}
 			if err != nil {
 				return err
@@ -414,14 +418,20 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	} else {
 		fmt.Fprintln(w, dashboard.Panels(a.label, s, r))
 	}
-	if s.Screen != nil {
+	body := s.Screen
+	if s.Transcript != nil {
+		body = s.Transcript
+	}
+	if body != nil {
 		head := ui.Dim("── ") + ui.Bold(title) + " "
 		fmt.Fprintln(w, head+ui.Dim(strings.Repeat("─", max(0, r.W-lipgloss.Width(head)))))
-		fmt.Fprintln(w, strings.Join(s.Screen, "\n"))
+		fmt.Fprintln(w, strings.Join(body, "\n"))
 	}
 	var notes []string
-	if s.WatcherNote != "" {
-		notes = append(notes, s.WatcherNote)
+	for _, n := range []string{s.WatcherNote, s.TranscriptNote} {
+		if n != "" {
+			notes = append(notes, n)
+		}
 	}
 	for _, t := range s.Tasks {
 		if t.AllDead {

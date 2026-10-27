@@ -381,7 +381,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - The requester is the seat whose `rw/` holds the request. That identifies it only under an
   isolation plugin (§2, §9).
 - The request is consumed by a move under the flock. The result is written into the consumed
-  file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
+  file last, and the requester gets `spawned`, `started`, `managed` or `refused`. A seat's
+  requests are taken, and answered, in the order it wrote them.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in
   `rw/req/` or was consumed before the retire: its result is `undelivered`, and the lead of the
