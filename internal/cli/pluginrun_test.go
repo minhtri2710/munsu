@@ -62,6 +62,7 @@ func TestPluginCommand(t *testing.T) {
 		tty    bool // stderr ends with the stderr column
 	}{
 		{"in a seat", true, true, false, []string{"land", "fix.login", "--json"}, "", 1, `unknown command \"land\" for \"munsu\"; a seat runs no plugin command; ask the lead to run it with munsu send lead TEXT`, "", 0, false},
+		{"in a seat with no HOME", true, false, false, []string{"land", "fix.login", "--json"}, "", 1, `a seat runs no plugin command; ask the lead to run it with munsu send lead TEXT`, "", 0, false},
 		{"from the lead", false, false, false, []string{"land", "fix.login", "--json"}, "", 0, "", `"ok": true`, 1, false},
 		{"no id", false, false, false, []string{"land", "--json"}, "", 1, `"error": "usage: munsu land <id> [args]"`, "", 0, false},
 		{"help", false, true, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]\n\nRuns land only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", 0, false},
@@ -125,6 +126,13 @@ func TestPluginCommand(t *testing.T) {
 				write(t, manifest, append(data, "# edited\n"...))
 			case "manifest does not load":
 				write(t, manifest, []byte("name: forge\nexec: run\ncommands: [land\n"))
+			case "in a seat with no HOME":
+				// The seat's tree may hold a tasks/ dir, which a home that does not open must not read.
+				cwd := t.TempDir()
+				write(t, filepath.Join(cwd, "tasks", "fix.login", "task.yaml"), task.Task{ID: "fix.login", UUID: "u1", Project: "app", Host: "tmux", BaseBranch: "main"})
+				write(t, filepath.Join(cwd, "tasks", "fix.login", "layout.yaml"), []byte("name: solo\nroles:\n  boss: {count: 1, access: write, prompt: soldier.md}\n  soldier: {count: 1, access: write, hand_in: true, reports_to: boss, prompt: soldier.md}\n"))
+				t.Chdir(cwd)
+				t.Setenv("HOME", "")
 			case "no plugin enabled":
 				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			}

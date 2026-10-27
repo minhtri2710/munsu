@@ -421,9 +421,9 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	case !slices.Contains(projects, o.Project):
 		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
 	case live >= cmp.Or(ch.Max, 4):
-		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; ask the lead to stop one with munsu send lead TEXT", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4))
+		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; %s", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4), Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(ts) >= e.Config.MaxTasks:
-		return nil, fmt.Errorf("%d tasks fill max_tasks %d; ask the lead to stop one with munsu send lead TEXT", len(ts), e.Config.MaxTasks)
+		return nil, fmt.Errorf("%d tasks fill max_tasks %d; %s", len(ts), e.Config.MaxTasks, Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(chain) > depth:
 		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
 	}
