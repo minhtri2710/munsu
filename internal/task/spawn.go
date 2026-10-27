@@ -36,6 +36,8 @@ var (
 	probe     = pane.Probe
 	execve    = syscall.Exec
 	identWait = 10 * time.Second
+	// panePoll is how often awaitIdent asks the host about the pane.
+	panePoll = 500 * time.Millisecond
 )
 
 // Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
@@ -50,7 +52,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", err
 	}
 	defer lk.Unlock()
-	t, err := Load(e, id)
+	t, err := loadLocked(e, id)
 	if err != nil {
 		return "", err
 	}
@@ -534,13 +536,20 @@ func Unspawned(err error) []error {
 
 // awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
 // whose process has already exited is the watcher's to report as an exit (§7). One whose pane
-// died with no ident never ran its harness: exec-seat refused, and the pane's last screen
-// holds why. The pane is read before the ident, so a seat that wrote one and then exited is
-// not taken for one that never ran.
+// died with no ident never ran its harness: exec-seat refused, and the pane's last screen, its
+// wrapped lines joined where the host can, holds why. The pane, asked at most every
+// panePoll, is read before the ident, so a seat that wrote one and then exited is not taken
+// for one that never ran.
 func (t *Task) awaitIdent(host pane.Host, name string) error {
+	var pid int
+	var perr error
+	var died bool
+	var asked time.Time
 	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
-		pid, perr := host.PanePID(t.tag(name))
-		died := errors.Is(perr, pane.ErrGone) || perr == nil && pid == 0
+		if time.Since(asked) >= panePoll {
+			pid, perr = host.PanePID(t.tag(name))
+			died, asked = errors.Is(perr, pane.ErrGone) || perr == nil && pid == 0, time.Now()
+		}
 		if id, err := t.ident(name); err == nil {
 			err = perr
 			if err == nil && pid != id.PID {
@@ -554,9 +563,13 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 			return err
 		}
 		if died {
-			screen, err := host.Read(t.tag(name), 200)
+			read := host.Read
+			if j, ok := host.(pane.JoinedReader); ok {
+				read = j.ReadJoined
+			}
+			screen, err := read(t.tag(name), 200)
 			if err != nil || len(screen) == 0 {
-				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane is gone", t.ID, name)
+				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
 			return fmt.Errorf("seat %s/%s exited before it wrote its ident:\n%s", t.ID, name, Evidence(screen))
 		}

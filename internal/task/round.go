@@ -72,7 +72,7 @@ func Review(e Env, id string, managed bool) (n int, superseded Round, err error)
 		return 0, Round{}, err
 	}
 	defer lk.Unlock()
-	t, err := Load(e, id)
+	t, err := loadLocked(e, id)
 	if err != nil {
 		return 0, Round{}, err
 	}

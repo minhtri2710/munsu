@@ -2671,18 +2671,27 @@ func TestRunBeatsFirst(t *testing.T) {
 	if err := syscall.Mkfifo(f.e.Home.Path("config.yaml"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error)
+	done := make(chan error, 1)
 	go func() { _, err := Run(f.e, true); done <- err }()
 	b, err := task.ReadBeat(f.e.Home)
-	for end := time.Now().Add(5 * time.Second); err != nil && time.Now().Before(end); b, err = task.ReadBeat(f.e.Home) {
+	for end := time.Now().Add(5 * time.Second); err != nil && len(done) == 0 && time.Now().Before(end); b, err = task.ReadBeat(f.e.Home) {
 		time.Sleep(10 * time.Millisecond)
 	}
-	// Opening the fifo for writing lets the watcher's read of config.yaml go on.
-	if err := os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if rerr := <-done; err != nil || b.Ident.PID != os.Getpid() || rerr != nil {
-		t.Fatalf("beat %+v, %v while reading config.yaml; run %v", b, err, rerr)
+	// Opening the fifo for writing lets the watcher's read of config.yaml go on. A watcher that
+	// returned without reading it leaves the writer blocked, so the cleanup opens a reader.
+	t.Cleanup(func() {
+		if r, err := os.OpenFile(f.e.Home.Path("config.yaml"), os.O_RDONLY|syscall.O_NONBLOCK, 0); err == nil {
+			r.Close()
+		}
+	})
+	go os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600)
+	select {
+	case rerr := <-done:
+		if err != nil || b.Ident.PID != os.Getpid() || rerr != nil {
+			t.Fatalf("beat %+v, %v while reading config.yaml; run %v", b, err, rerr)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the watcher did not return after config.yaml was written")
 	}
 }
 
@@ -3062,10 +3071,15 @@ func TestRunIdleClears(t *testing.T) {
 
 // TestEnsure: a running watcher of the same version is left alone; another version is
 // signalled, after a watch.log line, only when its identity matches, and once its pid is gone a
-// new one starts unless a watcher it handed over to holds watch.lock, and the caller is warned
-// with both versions; none running starts one; a seat never starts it. The old watcher holds
-// watch.lock itself, so the lock frees as it dies.
+// new one starts unless a watcher it handed over to holds watch.lock; the caller is warned with
+// only what happened: its replacement started, or the old one's successor runs. None running
+// starts one; a seat never starts it. The old watcher holds watch.lock itself, so the lock frees
+// as it dies.
 func TestEnsure(t *testing.T) {
+	const (
+		replaced = "the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1"
+		handed   = "the watcher (pid %d) of munsu version v0 has exited, and the watcher it handed over to runs"
+	)
 	for _, tc := range []struct {
 		row            string
 		running, match bool
@@ -3074,22 +3088,31 @@ func TestEnsure(t *testing.T) {
 		started        bool
 		err            string
 		successor      bool // a watcher the old one handed over to holds watch.lock
+		warn           string
+		noStart        bool // the replacement fails to start
 	}{
-		{"none running", false, true, false, "", "", true, "", false},
-		{"from a seat", false, true, false, "", "soldier-1", false, "", false},
-		{"same version", true, true, false, "v1", "", false, "", false},
-		{"other version", true, true, false, "v0", "", true, "", false},
-		{"other version, identity mismatch", true, false, false, "v0", "", false, "does not match its identity; not signalled", false},
-		{"other version, beat pid gone", true, true, true, "v0", "", true, "", false},
-		{"other version, its successor holds the lock", true, true, false, "v0", "", false, "", true},
-		{"other version, gone before the signal, its successor holds the lock", true, true, true, "v0", "", false, "", true},
+		{"none running", false, true, false, "", "", true, "", false, "", false},
+		{"from a seat", false, true, false, "", "soldier-1", false, "", false, "", false},
+		{"same version", true, true, false, "v1", "", false, "", false, "", false},
+		{"other version", true, true, false, "v0", "", true, "", false, replaced, false},
+		{"other version, its replacement fails to start", true, true, false, "v0", "", true, "cannot start", false, "", true},
+		{"other version, identity mismatch", true, false, false, "v0", "", false, "does not match its identity; not signalled", false, "", false},
+		{"other version, beat pid gone", true, true, true, "v0", "", true, "", false, "", false},
+		{"other version, its successor holds the lock", true, true, false, "v0", "", false, "", true, handed, false},
+		{"other version, gone before the signal, its successor holds the lock", true, true, true, "v0", "", false, "", true, handed, false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			version = func() string { return "v1" }
 			t.Cleanup(func() { version = task.BinaryVersion })
 			started := false
-			detach = func(store.Home) error { started = true; return nil }
+			detach = func(store.Home) error {
+				started = true
+				if tc.noStart {
+					return errors.New("cannot start")
+				}
+				return nil
+			}
 			os.MkdirAll(f.e.Home.Root, 0o700)
 			old := exec.Command("sleep", "30")
 			var lk *os.File
@@ -3140,13 +3163,13 @@ func TestEnsure(t *testing.T) {
 			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) || started != tc.started {
 				t.Fatalf("err %v started %v", err, started)
 			}
-			replaced := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
+			signalled := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
 			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != replaced {
+			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != signalled {
 				t.Fatalf("watch.log %q", logged)
 			}
-			if want := fmt.Sprintf("the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1", old.Process.Pid); slices.Equal(warns, []string{want}) != replaced || !replaced && len(warns) > 0 {
-				t.Fatalf("warnings %q, want %q: %v", warns, want, replaced)
+			if want := []string{fmt.Sprintf(tc.warn, old.Process.Pid)}; tc.warn == "" && len(warns) > 0 || tc.warn != "" && !slices.Equal(warns, want) {
+				t.Fatalf("warnings %q, want %q", warns, tc.warn)
 			}
 			if tc.ver == "v0" && tc.match && !tc.dead {
 				select {

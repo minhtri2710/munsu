@@ -198,13 +198,19 @@ func suggest(id string) string {
 
 // Load loads task id. A stray in its tasks/ entry (§5 Task entries) is refused as start
 // refuses it, naming doctor.
-func Load(e Env, id string) (*Task, error) {
+func Load(e Env, id string) (*Task, error) { return load(e, id, false) }
+
+// loadLocked is Load for a caller that holds id's flock, so no start holds its dir and a dir
+// without task.yaml is a stray.
+func loadLocked(e Env, id string) (*Task, error) { return load(e, id, true) }
+
+func load(e Env, id string, locked bool) (*Task, error) {
 	dir, err := e.taskDir(id)
 	if err != nil {
 		return nil, err
 	}
 	t, err := loadAt(dir, id)
-	if err != nil && dir == e.Home.Path("tasks", id) && !IsTask(e.Home, id) && !Starting(e.Home, id) {
+	if err != nil && dir == e.Home.Path("tasks", id) && !IsTask(e.Home, id) && (locked || !Starting(e.Home, id)) {
 		if _, lerr := os.Lstat(dir); lerr == nil {
 			return nil, &refusal{dir + " is not a task", "munsu doctor names the step"}
 		}

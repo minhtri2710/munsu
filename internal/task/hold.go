@@ -67,7 +67,7 @@ func leadSeat(e Env, addr, cmd string) (*Task, string, *store.Lock, error) {
 	if err != nil {
 		return nil, "", nil, err
 	}
-	t, err := Load(e, id)
+	t, err := loadLocked(e, id)
 	if err == nil {
 		// The role check keeps the name a seat's; the lead has no seat.yaml.
 		_, _, rerr := t.role(seat)

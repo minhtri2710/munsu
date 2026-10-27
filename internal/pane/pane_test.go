@@ -240,6 +240,8 @@ func TestCommands(t *testing.T) {
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
 		{"tmux", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, [][]string{resolveT,
 			tm("capture-pane", "-p", "-t", "%7", "-S", "-3")}},
+		{"tmux", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, 3); return err }, [][]string{resolveT,
+			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
 		{"herdr", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "recent", "--lines", "3"})},
 		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,

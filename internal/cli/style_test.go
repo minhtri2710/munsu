@@ -38,6 +38,7 @@ func TestNoTask(t *testing.T) {
 		{"stop a stray", []string{"stop", "half"}, stray},
 		{"ls a stray", []string{"ls", "half"}, stray},
 		{"inbox a stray", []string{"inbox", "half"}, stray},
+		{"restart a stray, under its flock", []string{"restart", "half/soldier-1"}, stray},
 	} {
 		for _, tty := range []bool{false, true} {
 			name := c.name + " json"
