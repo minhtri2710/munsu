@@ -148,11 +148,18 @@ func TestHookErrors(t *testing.T) {
 				marker(tc.marker)
 			}
 			_, err := r.munsu("start", tc.id, "-m", "soldier: true")
-			if tc.refused == "" && err != nil || tc.refused != "" && (err == nil || !strings.Contains(err.Error(), tc.refused)) {
+			if tc.refused == "" {
+				if err != nil {
+					t.Fatalf("%s: %v", tc.name, err)
+				}
+				r.waitFor(tc.name+": the soldier's log", 30*time.Second, func() bool { return read(r.fake(tc.id, "soldier-1", "log")) != "" })
+				continue
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.refused) {
 				t.Fatalf("%s: %v", tc.name, err)
 			}
-			if _, err := os.Lstat(r.fake(tc.id, "soldier-1", "log")); (err == nil) != (tc.refused == "") {
-				t.Fatalf("%s: the soldier ran %v", tc.name, err == nil)
+			if _, err := os.Lstat(r.fake(tc.id, "soldier-1", "log")); err == nil {
+				t.Fatalf("%s: the soldier ran", tc.name)
 			}
 		}
 

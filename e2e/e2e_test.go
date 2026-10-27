@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -187,21 +189,28 @@ func readIdent(path string) (pane.Ident, error) {
 // state is Dead only when the recorded process is proven gone: no such pid, or the pid now
 // belongs to a process with another start time.
 func state(id pane.Ident) pane.State {
+	st, _ := proof(id)
+	return st
+}
+
+// proof is state, with the process table's read error when that read failed, so the process
+// stays unproven.
+func proof(id pane.Ident) (pane.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
-		return pane.Unknown
+		return pane.Unknown, nil
 	}
 	got, err := pane.Probe(id.PID)
 	switch {
 	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.Start.Equal(id.Start):
-		return pane.Dead
+		return pane.Dead, nil
 	case err != nil:
-		return pane.Unknown
+		return pane.Unknown, err
 	}
 	tok, name := strings.Fields(got.Program), filepath.Base(id.Program)
 	if got.Program == id.Program || len(tok) > 0 && filepath.Base(tok[0]) == name || len(tok) > 1 && filepath.Base(tok[1]) == name {
-		return pane.Alive
+		return pane.Alive, nil
 	}
-	return pane.Unknown
+	return pane.Unknown, nil
 }
 
 // owned proves from root's owner record that root is this run's to end: the owner is this test
@@ -217,9 +226,11 @@ func owned(root string) error {
 	return nil
 }
 
-// end ends a root only once owned proves it. It ends the root's tmux sessions first, then,
-// whether or not that worked, kills each recorded process that still runs (the pane server, the
-// watcher, the seats) and waits until each is gone, reading the records again since a dying
+// end ends a root only once owned proves it. It reads which recorded processes still run (the
+// pane server, the watcher, the seats), ends the root's tmux sessions, reads the records again
+// since endTmux can let a writer record itself, then, whether or not endTmux worked, kills each
+// of those processes, with its process group when it leads one, which holds what a seat runs,
+// and waits until the process and its group are gone. It reads the records again since a dying
 // process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
 // record after the rest, so a removal that fails partway leaves a root a later end can still
 // end. Anything unproven is left alone and returned as an error.
@@ -227,33 +238,33 @@ func end(root string) error {
 	if err := owned(root); err != nil {
 		return err
 	}
+	// Read before endTmux: closing a seat's pane ends the seat but not the rest of its group.
+	live, unread := alive(root)
 	tmuxErr := endTmux(root)
-	for round := 0; ; round++ {
-		var live []pane.Ident
-		for _, id := range recorded(root) {
-			if state(id) == pane.Alive {
-				live = append(live, id)
-			}
-		}
-		if len(live) == 0 {
-			break
-		}
+	more, err := alive(root)
+	live, unread = merge(live, more), errors.Join(unread, err)
+	for round := 0; len(live) > 0; round++ {
 		if round == 3 {
 			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
 		}
-		for _, id := range live {
-			syscall.Kill(id.PID, syscall.SIGKILL)
+		for _, p := range live {
+			kill(p.PID, syscall.SIGKILL)
+			if p.leads {
+				kill(-p.PID, syscall.SIGKILL)
+			}
 		}
-		for _, id := range live {
-			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
+		for _, p := range live {
+			for end := time.Now().Add(5 * time.Second); state(p.Ident) == pane.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
-					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d did not exit", root, id.PID))
+					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, p.PID))
 				}
 			}
 		}
+		live, err = alive(root)
+		unread = errors.Join(unread, err)
 	}
-	if tmuxErr != nil {
-		return tmuxErr
+	if err := errors.Join(tmuxErr, unread); err != nil {
+		return err
 	}
 	ents, err := os.ReadDir(root)
 	if err != nil {
@@ -270,6 +281,79 @@ func end(root string) error {
 		return err
 	}
 	return os.RemoveAll(root)
+}
+
+// kill sends signals for end; a test swaps it to see them unsent.
+var kill = syscall.Kill
+
+// proc is a recorded process proven alive, and whether it then led its own process group.
+type proc struct {
+	pane.Ident
+	leads bool
+}
+
+// alive is each recorded process that runs. Only one above pid 1 whose group id is its own pid,
+// read beside its proof, leads: a group signal to any other pid reaches processes it does not
+// own, and kill(-1) reaches every process of this user. When the groups cannot be read, none
+// leads, and when a process cannot be read, it is not killed; either error keeps the root,
+// since a group or the process may still run.
+func alive(root string) ([]proc, error) {
+	groups, gerr := groups()
+	var errs []error
+	if gerr != nil {
+		errs = append(errs, fmt.Errorf("%s: process groups unread, so no group was signalled: %w", root, gerr))
+	}
+	var live []proc
+	for _, id := range recorded(root) {
+		st, err := proof(id)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s: pid %d unread, so not signalled: %w", root, id.PID, err))
+		}
+		if st == pane.Alive {
+			g, ok := groups[id.PID]
+			live = append(live, proc{id, gerr == nil && ok && id.PID > 1 && g == id.PID})
+		}
+	}
+	return live, errors.Join(errs...)
+}
+
+// merge adds to live each process of more it does not hold by pid and start time; a reused pid
+// is another process.
+func merge(live, more []proc) []proc {
+	for _, p := range more {
+		if !slices.ContainsFunc(live, func(q proc) bool { return q.PID == p.PID && q.Start.Equal(p.Start) }) {
+			live = append(live, p)
+		}
+	}
+	return live
+}
+
+// groups maps each process that is not a zombie to its process group; an unreaped zombie
+// writes nothing.
+func groups() (map[int]int, error) {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,stat=").Output()
+	if err != nil {
+		return nil, err
+	}
+	m := map[int]int{}
+	for l := range strings.Lines(string(out)) {
+		f := strings.Fields(l)
+		if len(f) != 3 || strings.HasPrefix(f[2], "Z") {
+			continue
+		}
+		pid, perr := strconv.Atoi(f[0])
+		g, gerr := strconv.Atoi(f[1])
+		if perr == nil && gerr == nil {
+			m[pid] = g
+		}
+	}
+	return m, nil
+}
+
+// grouped says whether process group pgid still holds a process. A failed read counts as held.
+func grouped(pgid int) bool {
+	groups, err := groups()
+	return err != nil || slices.Contains(slices.Collect(maps.Values(groups)), pgid)
 }
 
 // recorded reads every process identity root records: the pane server, the watcher and the
@@ -477,12 +561,9 @@ func (r *rig) server() {
 	if err := record(r.path("server"), c.Process.Pid); err != nil {
 		r.t.Fatal(err)
 	}
-	r.waitFor("the herdr server socket", 10*time.Second, func() bool {
-		_, err := os.Stat(r.path("h", ".config", "herdr", "herdr.sock"))
-		return err == nil
-	})
+	// The socket exists before the server accepts on it, so only an answer proves it ready.
 	var ws struct{ Workspaces []json.RawMessage }
-	r.herdr(&ws, "workspace", "list")
+	r.waitFor("an answer from the herdr server", 10*time.Second, func() bool { return r.call(&ws, "workspace", "list") == nil })
 	if len(ws.Workspaces) != 0 {
 		r.t.Fatalf("the herdr CLI reached a server with %d workspaces, not the private one", len(ws.Workspaces))
 	}
@@ -497,6 +578,13 @@ func (r *rig) server() {
 
 func (r *rig) herdr(v any, args ...string) {
 	r.t.Helper()
+	if err := r.call(v, args...); err != nil {
+		r.t.Fatal(err)
+	}
+}
+
+// call runs the rig's herdr and decodes its result into v.
+func (r *rig) call(v any, args ...string) error {
 	c := exec.Command(r.path("bin", "herdr"), args...)
 	c.Env = r.env
 	out, err := c.CombinedOutput()
@@ -508,8 +596,9 @@ func (r *rig) herdr(v any, args ...string) {
 		err = json.Unmarshal(res.Result, v)
 	}
 	if err != nil {
-		r.t.Fatalf("herdr %s: %v\n%s", strings.Join(args, " "), err, out)
+		return fmt.Errorf("herdr %s: %v\n%s", strings.Join(args, " "), err, out)
 	}
+	return nil
 }
 
 // paneOf returns the pane labelled tag, or "".
