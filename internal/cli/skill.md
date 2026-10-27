@@ -167,8 +167,9 @@ nothing reaches the remote or your session unless you act.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
   `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
-- A seat may send 10 messages a minute. Each batch keeps send order: the first 10 are delivered,
-  the rest wait held, and you get a `held` notice naming the seat; read them where it says, then
+- A seat may send 10 messages a minute, counted over the last minute, not per batch. Its mail
+  goes out in send order: what fits under that count is delivered, the rest wait held, and you
+  get a `held` notice naming the seat; read them where it says, then
   `munsu release <id>/<seat>` delivers them. Mail the seat sends after a hold can arrive before
   the held mail you have not released.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your

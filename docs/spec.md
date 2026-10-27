@@ -1159,8 +1159,8 @@ dead-seat step, and herdr's attach needs no terminal (R-62). R-5, R-49.
 ### `dashboard`
 
 A live `ls` view for the Human. It acks nothing, and without a TTY prints `ls`. Its keys run
-the lead's commands on the selected seat or task, `restart` and `stop` only after a yes; nothing
-is stopped for the Human, and a done task is one line (W-91). R-72.
+the lead's commands on the selected seat or task, `review`, `restart` and `stop` only after a
+yes; nothing is stopped for the Human, and a done task is one line (W-91). R-72.
 
 ### `layout`
 
