@@ -200,8 +200,9 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 - `munsu send lead TEXT` or `munsu send <seat> TEXT` sends; the layout's `reports_to` edges decide the route.
 - `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A hand-in with no commit past
   the task's base is refused to the seat alone; you get no notice. A worker, any writer but the
-  hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to, which
-  merges the worker's branch with `git merge --no-ff`. A reader ends with
+  hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to (you,
+  in squad); the hand-in seat merges the worker's branch with `git merge --no-ff`, in squad once
+  you name it to it. A reader ends with
   `munsu done PASS|FAIL|BLOCKED -m REASONS`. A seat whose role has access `none` cannot run `done`
   and reports with `send`.
 - `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
