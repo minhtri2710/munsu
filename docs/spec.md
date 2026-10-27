@@ -303,6 +303,11 @@ hand-in seat (R-24); seat indices are never reused.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
+- A dry run runs the stop's checks before the kills, its children's included, refuses as the
+  stop would there, and reports what the stop would stop, delete and hand off; the cwd check
+  follows the kills, so it does not run. It kills nothing, runs no hook, takes no flock, and
+  releases, deletes or moves no tree, branch or record, except that a `--seat` check in a clone
+  task fetches the hand-in seat's branch into the primary, as every such check does.
 - Otherwise it:
   1. saves each screen;
   2. kills each seat whose identity matches;
