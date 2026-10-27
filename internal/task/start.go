@@ -88,7 +88,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
 		}
 		if !o.DryRun {
-			return resume(e, o.ID, "", o.Gate)
+			return resume(e, o.ID, o.parent, o.Gate)
 		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
@@ -372,6 +372,9 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 // the request. It is checked under the requester task's flock, which retiring a seat takes.
 var ErrRetired = errors.New("the requesting seat is retired")
 
+// beforeStart lets tests create a task between Child's existence check and Start's.
+var beforeStart = func() {}
+
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
@@ -433,6 +436,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	o.parent, o.floor, o.seatHarness = by, s.Wrap.Level, s.Harness
+	beforeStart()
 	return Start(e, o)
 }
 
