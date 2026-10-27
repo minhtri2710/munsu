@@ -555,16 +555,22 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	})
 }
 
-// unopened logs a round that did not open, and tells the lead, once per task, round and sha:
-// an error text can differ per pass, as a temp file's name does. The hand-in stays pending, so
-// the first pass after the cause is fixed opens the round.
+// unopened logs a round that did not open, and tells the lead, once per task, round, sha and
+// cause. A refusal's text is its cause, so a second read role that lost its opt-in is told too;
+// any other error is one cause, since its text can differ per pass, as a temp file's name does.
+// The hand-in stays pending, so the first pass after the cause is fixed opens the round.
 func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
-	k := fmt.Sprintf("round %s %d %s", t.ID, n, sha)
+	cause := sha
+	if task.IsRefusal(err) {
+		sum := sha256.Sum256([]byte(err.Error()))
+		cause += "_" + hex.EncodeToString(sum[:6])
+	}
+	k := fmt.Sprintf("round %s %d %s", t.ID, n, cause)
 	if w.logged[k] {
 		return
 	}
 	w.once(k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
-	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), sha),
+	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), cause),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, plugin.Strip(err.Error())))
 }
 

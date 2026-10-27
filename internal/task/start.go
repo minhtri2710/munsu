@@ -67,7 +67,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if strings.TrimSpace(o.Brief) == "" {
 		o.Brief = ""
 	}
-	// A create in flight holds its dir's flock until task.yaml is written or the dir is gone.
+	// A create in flight holds its dir's flock to its end, through every seat spawn, so wait it out.
 	if Starting(e.Home, o.ID) {
 		if lk, err := store.LockTasks(e.Home, []string{o.ID}); err == nil {
 			lk.Unlock()

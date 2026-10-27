@@ -69,8 +69,7 @@ an explicit opt-in (R-1):
 - readers: always the per-role opt-in, a role's `fence: off` or the project's
   `fence_roles: {<role>: off}`, on every platform (R-2). `start`, a dry run included, checks
   every read role of the layout before it writes anything. A round whose reader lost its
-  opt-in after start does not open: its hand-in waits, the lead gets one `close` notice, and
-  the round opens on the first pass after the opt-in.
+  opt-in after start does not open until the opt-in is back (§6 `close`).
 
 The refusal names the command that records the opt-in: `munsu init --project <p> --fence off`
 for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
@@ -630,7 +629,7 @@ the task's seats (R-41).
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
-| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead |
+| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
@@ -638,7 +637,9 @@ A `spawn` notice names the seat, the cause stripped of control bytes, and the se
 keyed by task, seat and generation, so one attempt posts once. A reader that did not start is
 marked absent by `review_timeout`, as any reader, unless the lead's step ends the round first. A
 `close` notice is keyed by task, round and a hash of the cause, so one failure in one round posts
-once.
+once. For a round that cannot open, the key is the task, round and sha, with each distinct refusal
+posted once and any other failure once, so incidental detail such as a temp file name never posts
+a new one.
 
 Every `decide`, `stalled` and `council` notice to the lead states the tally on one line: each
 verdict's count, N, and the thresholds the §3 majority rule applied. A notice over the 256 KiB
@@ -1132,9 +1133,9 @@ It reads only and starts nothing, the watcher included, which it judges by `doct
 rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none. When every asked seat reads dead at
-once it never claims the pane server is gone, since the host cannot tell. It shows the watcher's
-binary version and, while a task is live, says when it is not its own. A stopped id reports its
-newest `.done` record, exit 0. R-36.
+once it never claims the pane server is gone, since the host cannot tell. Its machine output
+carries the watcher's binary version; while a task is live, it says when that is not its own. A
+stopped id reports its newest `.done` record, exit 0. R-36.
 
 ### `attach`
 

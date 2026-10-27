@@ -55,6 +55,12 @@ func Strays(h store.Home) ([]string, error) {
 	return s, err
 }
 
+// IsRefusal reports a refusal munsu wrote, whose text its inputs fix, unlike an I/O error's.
+func IsRefusal(err error) bool {
+	var r *refusal
+	return errors.As(err, &r)
+}
+
 // BinaryVersion is a hash of the running executable, so any rebuild reads as a new version.
 func BinaryVersion() string {
 	bin, err := os.Executable()

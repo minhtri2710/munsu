@@ -683,12 +683,44 @@ func TestRoundUnopened(t *testing.T) {
 	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
 		t.Fatalf("round %q, handins %q", r, f.handins("t1", "soldier-1"))
 	}
+	// Errors that differ only in a temp file's name are one cause.
 	for _, tmp := range []string{".tmp-1111", ".tmp-2222"} {
 		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.path("t1", "round")))
 	}
 	closes = slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r2_") })
 	if len(f.logs) != 2 || len(closes) != 1 {
 		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
+	}
+}
+
+// TestRoundUnopenedCauses: a refusal is its own cause, so two read roles that lose their opt-in
+// in turn give a line and a notice each, and the round opens after both opt in.
+func TestRoundUnopenedCauses(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte(strings.Replace(duo+"  auditor: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n", "name: duo", "name: pair", 1)), 0o600)
+	roles := f.e.Config.Projects["p"].FenceRoles
+	roles["auditor"] = "off"
+	f.start("t1", "pair")
+	delete(roles, "reviewer")
+	delete(roles, "auditor")
+	sha := f.handIn("t1")
+	f.w.files()
+	f.w.files()
+	first := "auditor"
+	if !strings.Contains(strings.Join(f.logs, ""), "role auditor") {
+		first = "reviewer"
+	}
+	roles[first] = "off"
+	f.w.files()
+	f.w.files()
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r1_") })
+	if len(f.logs) != 2 || len(closes) != 2 || strings.Contains(f.logs[1], "role "+first) {
+		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
+	}
+	roles["auditor"], roles["reviewer"] = "off", "off"
+	f.w.files()
+	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" {
+		t.Fatalf("round %q", r)
 	}
 }
 
@@ -2177,8 +2209,12 @@ func TestPanes(t *testing.T) {
 	t.Run("council reader", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "poll")
-		f.host.screen["t1/advisor-1.r1"] = []string{"TRUST?"}
+		for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+			f.host.screen["t1/"+s] = []string{"TRUST?"}
+		}
 		f.w.panes()
+		// Every advisor absent stalls the council, and its notice names the same re-run step.
+		f.notice("t1", "council_t1_1", []string{": STALLED.", "To run it again, end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review"})
 		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
 		// The step runs: a council stops, and the same id starts again with its round open.
 		if err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
@@ -2207,7 +2243,7 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
 			f.w.panes()
 			role, _, _ := strings.Cut(tc.seat, "-")
-			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + ", run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
 	t.Run("absence", func(t *testing.T) {

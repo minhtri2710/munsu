@@ -234,16 +234,21 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 	trust := fmt.Sprintf("run %s once in %s and accept", st.Harness, primary)
 	rerun := "munsu review " + t.ID
 	if t.Layout.Council {
-		rerun = fmt.Sprintf("end this council with munsu stop %s and start it again with munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.ID, t.Layout.Name, t.Project)
+		rerun = councilRerun(t)
 	}
 	if st.Provider != "clone" {
 		return fmt.Sprintf("To pass the trust gate, %s, then %s.", trust, rerun)
 	}
-	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s, %s", s, primary, st.Role, t.Layout.Name, trust)
+	step := fmt.Sprintf("%s runs in a clone, its own repo root, so trusting %s does not cover it: give role %s worktree: git-worktree with munsu layout edit %s --editor, %s", s, primary, st.Role, t.Layout.Name, trust)
 	if t.Layout.Council {
 		return step + ", then " + rerun + "."
 	}
 	return fmt.Sprintf("%s; the edit reaches tasks started after it, and task %s keeps the layout it started with.", step, t.ID)
+}
+
+// councilRerun is how the lead runs a council again: it has no round to review again.
+func councilRerun(t *task.Task) string {
+	return fmt.Sprintf("end this council with munsu stop %s and start it again with munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.ID, t.Layout.Name, t.Project)
 }
 
 // acked reports an ack written since the seat's process started, so an earlier

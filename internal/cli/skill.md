@@ -155,10 +155,11 @@ nothing reaches the remote or your session unless you act.
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
 - A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
-  the project's checkout and accept; a `clone` reader is its own repo root, so first give its role
-  `worktree: git-worktree` with `munsu layout edit <layout>`, which reaches tasks started after it.
-  Then run `munsu review <id>`, or for a council `munsu stop <id>` and
-  `munsu start <id> --layout <layout> --project <project> -m BRIEF`.
+  the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
+  and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  own repo root, which that trust never covers: give its role `worktree: git-worktree` with
+  `munsu layout edit <layout> --editor`. Only tasks started after the edit get it; a running
+  task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 

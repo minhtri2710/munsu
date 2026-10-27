@@ -136,6 +136,12 @@ func (h *herdr) panes(ws string) ([]hpane, error) {
 	return r.Panes, err
 }
 
+// wsGone reports herdr's answer for a workspace that no longer exists. herdr closes a workspace
+// with its last pane, so one that workspace list named can be gone by the next call.
+func wsGone(err error) bool {
+	return err != nil && strings.Contains(err.Error(), `"code":"workspace_not_found"`)
+}
+
 func (h *herdr) resolve(tag string) (hpane, error) {
 	ws, match := "", func(p hpane) bool { return p.Label == tag }
 	if id, ok := strings.CutPrefix(tag, leadPrefix); tag == "" || ok && id == "" {
@@ -152,6 +158,9 @@ func (h *herdr) resolve(tag string) (hpane, error) {
 		}
 	}
 	ps, err := h.panes(ws)
+	if wsGone(err) {
+		return hpane{}, ErrGone
+	}
 	if err != nil {
 		return hpane{}, err
 	}
@@ -183,6 +192,14 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) error {
 	if err != nil {
 		return err
 	}
+	var ps []hpane
+	if ws != "" {
+		if ps, err = h.panes(ws); wsGone(err) {
+			ws = ""
+		} else if err != nil {
+			return err
+		}
+	}
 	var id string
 	if ws == "" {
 		r, err := call[struct {
@@ -197,10 +214,6 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) error {
 		}
 		id = r.RootPane.PaneID
 	} else {
-		ps, err := h.panes(ws)
-		if err != nil {
-			return err
-		}
 		if len(ps) == 0 {
 			return fmt.Errorf("herdr workspace %s has no pane to split", ws)
 		}
