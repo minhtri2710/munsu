@@ -110,7 +110,7 @@ func beat(f *fixture, st pane.State) {
 	f.t.Helper()
 	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
 	if st != pane.Dead {
-		store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
+		store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": BinaryVersion(), "time": time.Now()})
 	}
 	probe = func(int) (pane.Ident, error) {
 		return id, map[bool]error{true: errors.New("ps failed")}[st == pane.Unknown]
@@ -196,6 +196,18 @@ func TestDiagnose(t *testing.T) {
 	at := func(elem ...string) func(f *fixture) string {
 		return func(f *fixture) string { return f.e.Home.Path(elem...) }
 	}
+	oldBeat := func(f *fixture) {
+		b, _ := ReadBeat(f.e.Home)
+		b.Version = "old"
+		store.WriteYAML(f.e.Home.Path("watch.beat"), b)
+	}
+	stray := func(name string) func(f *fixture) {
+		return func(f *fixture) { os.WriteFile(f.e.Home.Path("tasks", name), nil, 0o600) }
+	}
+	// strayOf is the finding for a planted inbox's dir, which holds no task.yaml.
+	strayOf := func(n string) string {
+		return "stray_entry: %h/tasks/" + n + " is not a task, which is a dir holding task.yaml, so munsu skips it -> move it out of %h/tasks"
+	}
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
@@ -219,6 +231,9 @@ func TestDiagnose(t *testing.T) {
 			os.WriteFile(p, nil, 0o600)
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu inbox t1 --wait"}},
 		{"watcher state unknown", pane.Unknown, nil, nil, nil},
+		{"watcher of another version", pane.Alive, oldBeat, nil, []string{"watcher_version: the watcher (pid 7) runs munsu version old and this munsu is version %v -> munsu inbox t1 --wait"}},
+		{"stray file in tasks", pane.Alive, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
+		{"dot file in tasks", pane.Alive, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
@@ -233,10 +248,10 @@ func TestDiagnose(t *testing.T) {
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 		}, nil, nil},
 		{"child seat exited, unreported", pane.Alive, childExited("boss/captain-1", nil), nil, unreported},
-		{"child seat exited, exit notice in the parent seat's inbox", pane.Alive, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, nil},
+		{"child seat exited, exit notice in the parent seat's inbox", pane.Alive, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},
 		{"child seat exited, parent id climbs out of tasks", pane.Alive, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
 		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
-		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, unreported},
+		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
 		{"every seat dead at once, unreported", pane.Alive, func(f *fixture) {
 			Review(f.e, "t1", false)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
@@ -297,7 +312,7 @@ func TestDiagnose(t *testing.T) {
 			}
 			var want []string
 			for _, w := range tc.want {
-				want = append(want, strings.ReplaceAll(w, "%h", f.e.Home.Root))
+				want = append(want, strings.NewReplacer("%h", f.e.Home.Root, "%v", BinaryVersion()).Replace(w))
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("findings\n%q\nwant\n%q", got, want)
@@ -375,7 +390,8 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 }
 
 // TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
-// model or effort is not a token, and a warning when no layout has the role.
+// model or effort is not a token, and a warning when no layout has the role; a read role of a
+// project's layout with no opt-in and no isolation plugin is a warning.
 func TestCheckConfigRoles(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, err, warn string
@@ -388,6 +404,9 @@ func TestCheckConfigRoles(t *testing.T) {
 		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", ""},
 		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter"},
 		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
+		{"reader of the project's layout without opt-in", "defaults: {layout: duo}\nprojects: {p: {path: /r}}\n", "",
+			"project p, layout duo: reader role reviewer would run unfenced with full credentials; opt in with munsu init --project p --fence-role reviewer=off"},
+		{"reader of the project's layout opted in", "defaults: {layout: duo}\nprojects: {p: {path: /r, fence_roles: {reviewer: \"off\"}}}\n", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

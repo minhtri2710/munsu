@@ -106,10 +106,11 @@ func (a *app) startCmd() *cobra.Command {
 				t, err = task.Start(a.e, o)
 				return err
 			})
-			if t != nil && !o.DryRun {
+			live := t != nil && !o.DryRun
+			if live {
 				err = cmp.Or(err, a.ensureLead())
 			}
-			if err != nil {
+			if err != nil && !live {
 				return err
 			}
 			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
@@ -123,6 +124,11 @@ func (a *app) startCmd() *cobra.Command {
 			res := map[string]any{"task": t.ID, "layout": t.Layout.Name, "seats": seats, "state": verb}
 			line := func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(t.ID), ui.Good(verb), ui.Dim("layout "+t.Layout.Name+":"), cmp.Or(strings.Join(seats, ", "), "no seats"))
+			}
+			if err != nil {
+				// The task runs, so stdout says what started and stderr what did not.
+				a.emit(res, line)
+				return err
 			}
 			next := "munsu inbox " + t.ID + " --wait --timeout " + dur(startWait)
 			nextLine := func(w io.Writer) {
@@ -641,8 +647,8 @@ func (a *app) watchCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
 			}
-			ran, err := watch.Run(a.e, once)
-			if err == nil && once && !ran {
+			end, err := watch.Run(a.e, once)
+			if err == nil && once && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
 				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
@@ -656,17 +662,24 @@ func (a *app) watchCmd() *cobra.Command {
 			if err != nil || !a.tty {
 				return err
 			}
-			if !ran {
-				lipgloss.Fprintln(a.out, ui.Dim("a watcher already runs for "+a.e.Home.Root))
-			} else if once {
-				lipgloss.Fprintln(a.out, ui.Good("watcher ran one pass"))
-			} else {
-				lipgloss.Fprintln(a.out, ui.Dim("the watcher exited once no task was live; a lead call starts it again"))
-			}
+			lipgloss.Fprintln(a.out, watchEnd(a.e.Home.Root, end))
 			return nil
 		}}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
 	return c
+}
+
+// watchEnd is the TTY line for why a foreground munsu watch returned.
+func watchEnd(root string, end watch.End) string {
+	switch end {
+	case watch.Held:
+		return ui.Dim("a watcher already runs for " + root)
+	case watch.Ran:
+		return ui.Good("watcher ran one pass")
+	case watch.Handover:
+		return ui.Dim("the munsu binary changed, so the watcher handed over to a new watcher that runs it")
+	}
+	return ui.Dim("the watcher exited once no task was live; a lead call starts it again")
 }
 
 func (a *app) execSeatCmd() *cobra.Command {

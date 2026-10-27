@@ -298,7 +298,7 @@ func lockSpawn(e Env) (*os.File, error) {
 }
 
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
-// clone at its round's sha every spawn (§5 Recovery 3).
+// tree at its round's sha every spawn (§5 Recovery 3).
 func (t *Task) tree(e Env, name string, s *Seat) error {
 	_, r, _ := t.role(name)
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]

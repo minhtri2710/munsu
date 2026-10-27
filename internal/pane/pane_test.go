@@ -174,6 +174,16 @@ func TestHostStates(t *testing.T) {
 		}
 		return `{"result":{"process_info":{"pane_id":"w9:p2","shell_pid":null}}}`, nil
 	}
+	// herdrListErr fails the workspace's pane list with herdr's error code, as when the workspace
+	// closed with its last pane after workspace list read it.
+	herdrListErr := func(code string) func([]string) (string, error) {
+		return func(a []string) (string, error) {
+			if a[1] == "workspace" {
+				return `{"result":{"workspaces":[{"workspace_id":"w9","label":"munsu"}]}}`, nil
+			}
+			return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + code + `","message":"workspace w9 not found"},"id":"cli:pane:list"}`)
+		}
+	}
 	live := Ident{PID: 1, Start: start, Program: "claude"}
 	rows := []struct {
 		name, kind, tag string
@@ -188,6 +198,8 @@ func TestHostStates(t *testing.T) {
 		{"herdr without the recorded workspace reads dead", "herdr", seatTag, herdrNoWS, Dead},
 		{"herdr pane without a process reads unknown", "herdr", seatTag, herdrNullPID, Unknown},
 		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, Dead},
+		{"herdr workspace gone since workspace list reads dead", "herdr", seatTag, herdrListErr("workspace_not_found"), Dead},
+		{"herdr pane list failing with another code reads unknown", "herdr", seatTag, herdrListErr("pane_not_found"), Unknown},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
@@ -391,18 +403,24 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 		name, record, refusal string
 		calls                 [][]string
 		pane, owned           string
+		// listCode fails the pane list with that herdr error code.
+		listCode string
 	}{
-		{"the recorded workspace is used", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "", append(list, split...), "w9:p4", "w9"},
-		{"another server's workspace is not used, and its entry is kept", other, "", create, "w5:p1", "w5"},
-		{"a record that cannot be written closes the new workspace", "", "permission denied", nil, "", ""},
-		{"a munsu-labelled workspace without a record is not used", "", "", create, "w5:p1", "w5"},
-		{"a recorded workspace the server lost is replaced", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w7}]\n", "", append(list, create...), "w5:p1", "w5"},
-		{"an unreadable record refuses", "\x00{", "does not say which herdr workspace is munsu's", nil, "", ""},
-		{"a record in another format refuses", "format: other\n", "does not say which herdr workspace is munsu's", nil, "", ""},
-		{"a record entry without a workspace refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\"}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
-		{"a record without the format refuses", "workspaces: [{socket: \"\", workspace: w9}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
-		{"a record naming one socket twice refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}, {socket: \"\", workspace: w5}]\n", "does not say which herdr workspace is munsu's", nil, "", ""},
-		{"a record that is a symlink refuses", "symlink", "does not say which herdr workspace is munsu's", nil, "", ""},
+		{"the recorded workspace is used", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "", append(list, split...), "w9:p4", "w9", ""},
+		{"another server's workspace is not used, and its entry is kept", other, "", create, "w5:p1", "w5", ""},
+		{"a record that cannot be written closes the new workspace", "", "permission denied", nil, "", "", ""},
+		{"a munsu-labelled workspace without a record is not used", "", "", create, "w5:p1", "w5", ""},
+		{"a recorded workspace closed since workspace list is replaced", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "",
+			append(slices.Concat(list, split[:1]), create...), "w5:p1", "w5", "workspace_not_found"},
+		{"a recorded workspace whose pane list fails otherwise refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}]\n", "pane_not_found",
+			slices.Concat(list, split[:1]), "", "", "pane_not_found"},
+		{"a recorded workspace the server lost is replaced", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w7}]\n", "", append(list, create...), "w5:p1", "w5", ""},
+		{"an unreadable record refuses", "\x00{", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"a record in another format refuses", "format: other\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"a record entry without a workspace refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\"}]\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"a record without the format refuses", "workspaces: [{socket: \"\", workspace: w9}]\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"a record naming one socket twice refuses", "format: munsu-herdr/1\nworkspaces: [{socket: \"\", workspace: w9}, {socket: \"\", workspace: w5}]\n", "does not say which herdr workspace is munsu's", nil, "", "", ""},
+		{"a record that is a symlink refuses", "symlink", "does not say which herdr workspace is munsu's", nil, "", "", ""},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -426,6 +444,9 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 				case "workspace create":
 					return `{"result":{"root_pane":{"pane_id":"w5:p1","workspace_id":"w5"}}}`, nil
 				case "pane list":
+					if r.listCode != "" {
+						return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + r.listCode + `","message":"workspace w9 not found"},"id":"cli:pane:list"}`)
+					}
 					return `{"result":{"panes":[{"pane_id":"w9:p1"},{"pane_id":"w9:p3"}]}}`, nil
 				case "pane split":
 					return `{"result":{"pane":{"pane_id":"w9:p4"}}}`, nil
@@ -441,7 +462,7 @@ func TestHerdrWorkspaceOwner(t *testing.T) {
 				return
 			}
 			if r.refusal != "" {
-				if err == nil || !strings.Contains(err.Error(), r.refusal) || len(f.calls) != 0 {
+				if err == nil || !strings.Contains(err.Error(), r.refusal) || !reflect.DeepEqual(f.calls, r.calls) {
 					t.Fatalf("err %v, calls %q", err, f.calls)
 				}
 				return

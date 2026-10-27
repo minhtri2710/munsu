@@ -83,6 +83,13 @@ func (r *rig) outcomeNotice(t *testing.T, outcomes string) {
 	write(t, filepath.Join(d, "round"), []byte(rounds))
 }
 
+// unborn leaves sc1's round 1 open with no reader alive, so a resume spawns its reader, which
+// fails: the scout role has no harness.
+func (r *rig) unborn(t *testing.T) {
+	t.Helper()
+	write(t, filepath.Join(r.home, ".munsu", "tasks", "sc1", "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"))
+}
+
 func (r *rig) acked(id, name string) bool {
 	_, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", id, "seats", "lead", "ack", name))
 	return err == nil
@@ -102,6 +109,7 @@ func TestStartWait(t *testing.T) {
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		empty    bool   // no message waits
 		vanish   bool
+		unborn   bool // sc1's round 1 is open and its reader cannot start
 		code     int
 		msgs     int
 		next     bool
@@ -124,6 +132,7 @@ func TestStartWait(t *testing.T) {
 		{name: "timeout keeps the start result", id: "sc1", empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, next: true,
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting: task sc1 stopped"},
+		{name: "a council seat that does not start keeps the start result", id: "sc1", unborn: true, code: 1, err: "seat sc1/scout-1.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -137,6 +146,9 @@ func TestStartWait(t *testing.T) {
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
+			}
+			if tc.unborn {
+				r.unborn(t)
 			}
 			if tc.vanish {
 				done := filepath.Join(r.home, ".munsu", "tasks", ".done", tc.id+".1700000000")
@@ -191,6 +203,7 @@ func TestStartWaitText(t *testing.T) {
 		args     []string
 		empty    bool   // the council notice is removed, so nothing waits
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
+		unborn   bool
 		code     int
 		wants    []string
 		nots     []string
@@ -211,6 +224,8 @@ func TestStartWaitText(t *testing.T) {
 		{name: "a timeout keeps the start line and next", id: "sc1", args: []string{"--timeout", "60ms"}, empty: true, code: exitTimeout,
 			wants: []string{"sc1 resumed", "munsu inbox sc1 --wait --timeout 5m"}, nots: []string{"concluded"}, err: "no message arrived within 60ms"},
 		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_1"}},
+		{name: "a council seat that does not start keeps the start line", id: "sc1", unborn: true, code: 1,
+			wants: []string{"sc1 resumed"}, nots: []string{"council_sc1_1", "munsu inbox sc1 --wait"}, err: "seat sc1/scout-1.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -220,6 +235,9 @@ func TestStartWaitText(t *testing.T) {
 			}
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
+			}
+			if tc.unborn {
+				r.unborn(t)
 			}
 			if code := r.run(append([]string{"start", tc.id}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())

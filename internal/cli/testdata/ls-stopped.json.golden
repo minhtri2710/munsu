@@ -33,5 +33,6 @@
     }
   ],
   "unconfined": true,
-  "watcher": "running"
+  "watcher": "running",
+  "watcher_version": "$VERSION"
 }

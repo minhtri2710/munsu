@@ -533,11 +533,16 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.toLead(t, key("refused", id, s, req), refusal)
 			return
 		}
-		if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
+		rs, _ := t.Rounds()
+		if len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			w.record(p, handin{h, "duplicate"})
 			return
 		}
 		n, _, err := t.OpenRound(w.e, h.Sha)
+		if n == 0 && err != nil {
+			w.unopened(t, len(rs)+1, h.Sha, err)
+			return
+		}
 		if err != nil {
 			w.log(fmt.Sprintf("task %s round %d: %v", id, n, err))
 			for _, f := range task.SpawnFailures(err) {
@@ -548,6 +553,25 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 			w.record(p, handin{h, "ok"})
 		}
 	})
+}
+
+// unopened logs a round that did not open, and tells the lead, once per task, round, sha and
+// cause. A refusal's text is its cause, so a second read role that lost its opt-in is told too;
+// any other error is one cause, since its text can differ per pass, as a temp file's name does.
+// The hand-in stays pending, so the first pass after the cause is fixed opens the round.
+func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
+	cause := sha
+	if task.IsRefusal(err) {
+		sum := sha256.Sum256([]byte(err.Error()))
+		cause += "_" + hex.EncodeToString(sum[:6])
+	}
+	k := fmt.Sprintf("round %s %d %s", t.ID, n, cause)
+	if w.logged[k] {
+		return
+	}
+	w.once(k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
+	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), cause),
+		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, plugin.Strip(err.Error())))
 }
 
 // spawnFailed tells the lead of task to that seat s of t did not start, with the cause and the

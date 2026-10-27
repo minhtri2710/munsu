@@ -18,10 +18,15 @@ nothing reaches the remote or your session unless you act.
    they set the defaults. When no isolation plugin is active, `--fence off` and
    `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
    (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
-   with its `--fence-role` opt-in. Set them only when the user agreed, and never by editing the
+   with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
+   whose reader lacks it. Set them only when the user agreed, and never by editing the
    YAML by hand.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts.
+   Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
+   and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
+   munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
+   restarts it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
@@ -73,7 +78,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu, a running watcher moves to it by itself in about a minute. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -149,6 +154,12 @@ nothing reaches the remote or your session unless you act.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
+- A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
+  the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
+  and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  own repo root, which that trust never covers: give its role `worktree: git-worktree` with
+  `munsu layout edit <layout> --editor`. Only tasks started after the edit get it; a running
+  task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 

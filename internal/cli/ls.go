@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -24,6 +25,9 @@ import (
 const configDoesNotLoad = "config.yaml does not load"
 
 const unconfinedLine = "unconfined seat present: isolation guarantees void for the whole home"
+
+// binaryVersion is hashed once, since the dashboard takes a snapshot every refresh.
+var binaryVersion = sync.OnceValue(task.BinaryVersion)
 
 func (a *app) lsCmd() *cobra.Command {
 	var tr bool
@@ -64,6 +68,9 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e.Home)]}
 	if s.Watcher == "" {
 		s.Watcher = "unknown"
+	}
+	if b, err := task.ReadBeat(a.e.Home); err == nil && s.Watcher == "running" {
+		s.WatcherVersion = b.Version
 	}
 	var rec *task.Record
 	if id != "" {
@@ -119,8 +126,12 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if rec != nil {
 		s.Tasks = append(s.Tasks, stoppedView(rec))
 	}
-	if live := liveIDs(s.Tasks); s.Watcher == "stopped" && len(live) > 0 {
+	switch live := liveIDs(s.Tasks); {
+	case len(live) == 0:
+	case s.Watcher == "stopped":
 		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
+	case s.WatcherVersion != "" && s.WatcherVersion != binaryVersion():
+		s.WatcherNote, s.WatcherStep = fmt.Sprintf("the watcher runs munsu version %s and this munsu is version %s", plugin.Strip(s.WatcherVersion), binaryVersion()), task.WakeStep(live)
 	}
 	return s, nil
 }

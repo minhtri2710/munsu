@@ -32,8 +32,11 @@ type Snapshot struct {
 	Unconfined bool   `json:"unconfined"`
 	// Watcher is running, stopped or unknown, by the beat-identity rule of doctor.
 	Watcher string `json:"watcher"`
-	// WatcherNote and WatcherStep are set, with a live task and a stopped watcher, by the caller
-	// that builds the snapshot; ls and the dashboard print them, and ls --json carries the step.
+	// WatcherVersion is the binary version a running watcher's beat names.
+	WatcherVersion string `json:"watcher_version,omitempty"`
+	// WatcherNote and WatcherStep are set, with a live task and a watcher that is stopped or runs
+	// another binary version, by the caller that builds the snapshot; ls and the dashboard print
+	// them, and ls --json carries the step.
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
 	Screen      []string `json:"screen,omitempty"`

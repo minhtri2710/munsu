@@ -15,19 +15,66 @@ import (
 )
 
 // TestDoctorStuckState: doctor exits non-zero on a stuck state and prints its next command,
-// and exits zero once a watcher runs.
+// and exits zero once a watcher of its own version runs; ls beside a stray in tasks/ still
+// lists the tasks.
 func TestDoctorStuckState(t *testing.T) {
-	for _, watcher := range []bool{true, false} {
-		r := newRig(t, false)
-		r.fixture(t)
-		if !watcher {
-			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-		}
-		code := r.run("doctor")
-		stuck := strings.Contains(r.out.String(), `"next": "munsu inbox fix.login --wait"`) && strings.Contains(r.err.String(), "doctor found 1 stuck state;")
-		if (code != 0) == watcher || stuck == watcher {
-			t.Errorf("watcher %v: exit %d\n%s%s", watcher, code, r.out.String(), r.err.String())
-		}
+	beat := filepath.Join(".munsu", "watch.beat")
+	for _, tc := range []struct {
+		name, cmd, kind, next string
+		setup                 func(t *testing.T, r *rig)
+	}{
+		{name: "a watcher runs", cmd: "doctor"},
+		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu inbox fix.login --wait", setup: func(t *testing.T, r *rig) {
+			os.Remove(filepath.Join(r.home, beat))
+		}},
+		{name: "a watcher of another version", cmd: "doctor", kind: "watcher_version", next: "munsu inbox fix.login --wait", setup: func(t *testing.T, r *rig) {
+			b, _ := os.ReadFile(filepath.Join(r.home, beat))
+			write(t, filepath.Join(r.home, beat), []byte(strings.ReplaceAll(string(b), binaryVersion(), "0123456789abcdef")))
+		}},
+		{name: "a stray file", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+			write(t, r.tasks("notes.txt"), []byte("x"))
+		}},
+		{name: "a stray dir", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
+			os.MkdirAll(r.tasks("half"), 0o700)
+		}},
+		{name: "ls beside a stray file", cmd: "ls", setup: func(t *testing.T, r *rig) {
+			write(t, r.tasks("notes.txt"), []byte("x"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			if tc.setup != nil {
+				tc.setup(t, r)
+			}
+			code := r.run(tc.cmd)
+			var out struct {
+				Tasks    []struct{ ID string }
+				Findings []task.Finding
+			}
+			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
+				t.Fatalf("exit %d, stdout %q: %v; %s", code, r.out.String(), err, r.err.String())
+			}
+			if tc.cmd == "ls" {
+				if code != 0 || len(out.Tasks) != 1 || out.Tasks[0].ID != "fix.login" {
+					t.Errorf("exit %d, tasks %+v: %s", code, out.Tasks, r.err.String())
+				}
+				return
+			}
+			if tc.kind == "" {
+				if code != 0 || len(out.Findings) != 0 {
+					t.Errorf("exit %d, findings %+v: %s", code, out.Findings, r.err.String())
+				}
+				return
+			}
+			next := tc.next
+			if next == "" {
+				next = "move it out of " + filepath.Join(r.home, ".munsu", "tasks")
+			}
+			if code == 0 || len(out.Findings) != 1 || out.Findings[0].Kind != tc.kind || out.Findings[0].Next != next || !strings.Contains(r.err.String(), "doctor found 1 stuck state;") {
+				t.Errorf("exit %d, findings %+v, want one %s with %q: %s", code, out.Findings, tc.kind, next, r.err.String())
+			}
+		})
 	}
 }
 

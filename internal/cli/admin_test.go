@@ -19,7 +19,7 @@ import (
 // TestAdminGolden pins the TTY renders of the layout, harness and plugin commands at 80 and
 // 120 columns. harness list runs each adapter's version_cmd: claude and pi are fakes on PATH,
 // codex and omp are absent. app runs solo, whose soldier config.yaml sets to claude and reviewer
-// to pi, so it needs claude on direct/off and pi on clone/off; claude passed only on clone, pi
+// to pi, so it needs claude on direct/off and pi on git-worktree/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
 // council-review. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
@@ -94,7 +94,7 @@ func TestAdminGolden(t *testing.T) {
 			write(t, filepath.Join(layouts, "council-review.yaml"), builtin)
 			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
 				"- {harness: claude, version: \"2.1.400\", provider: clone, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-20\"}\n"+
-				"- {harness: pi, version: \"0.9.0\", provider: clone, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-01\"}\n"))
+				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))

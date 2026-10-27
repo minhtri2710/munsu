@@ -168,7 +168,9 @@ type gitWorktree struct{ core }
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 	args := []string{"worktree", "add", "-b", s.Branch, "--", s.Dest, s.Base}
 	if s.Reader {
-		args = []string{"worktree", "add", "--detach", "--", s.Dest, s.Sha}
+		// --force takes back a reader's path whose tree is gone but still registered; git still
+		// refuses a dir that is not empty.
+		args = []string{"worktree", "add", "--force", "--detach", "--", s.Dest, s.Sha}
 	}
 	if _, err := w.in(s.Primary).Run(ctx, args...); err != nil {
 		return Tree{}, err

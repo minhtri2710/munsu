@@ -148,18 +148,19 @@ func (r *rig) fixture(t *testing.T) {
 	}
 }
 
-// watcher writes the watch.beat of a running watcher: this test process.
+// watcher writes the watch.beat of a running watcher: this test process, of this binary.
 func (r *rig) watcher(t *testing.T) {
 	t.Helper()
 	id, err := pane.Probe(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), map[string]any{"ident": id, "version": binaryVersion(), "time": time.Now()})
 }
 
 func golden(t *testing.T, name, got string) {
 	t.Helper()
+	got = strings.ReplaceAll(got, binaryVersion(), "$VERSION")
 	p := filepath.Join("testdata", name)
 	if *update {
 		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
@@ -685,7 +686,7 @@ func TestStartEmptyBrief(t *testing.T) {
 func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"+
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"+
 		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
@@ -715,7 +716,7 @@ func startable(t *testing.T, r *rig) {
 	}
 	root := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
 		Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})

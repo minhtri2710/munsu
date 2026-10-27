@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -660,6 +661,69 @@ func TestHandinRefusals(t *testing.T) {
 	}
 }
 
+// TestRoundUnopened: a hand-in whose round does not open, here for a read role that lost its
+// opt-in, is logged once and told to the lead once over many passes, stays pending, and opens
+// its round on the first pass after the opt-in. Errors that differ only in a temp file's name
+// are one cause: one line, one notice.
+func TestRoundUnopened(t *testing.T) {
+	f := newFixture(t)
+	f.start("t1", "")
+	delete(f.e.Config.Projects["p"].FenceRoles, "reviewer")
+	sha := f.handIn("t1")
+	for range 3 {
+		f.w.files()
+	}
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r1_") })
+	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "reader role reviewer would run unfenced") || len(closes) != 1 || exists(f.path("t1", "round")) || !slices.Equal(f.handins("t1", "soldier-1"), []string{""}) {
+		t.Fatalf("logs %q, lead %v, handins %q", f.logs, f.inbox("t1", "lead"), f.handins("t1", "soldier-1"))
+	}
+	f.notice("t1", closes[0], []string{"task t1 did not open round 1 on " + sha + ": reader role reviewer would run unfenced", "--fence-role reviewer=off", "The hand-in stays pending"}, nil)
+	f.e.Config.Projects["p"].FenceRoles["reviewer"] = "off"
+	f.w.files()
+	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" || !slices.Equal(f.handins("t1", "soldier-1"), []string{"ok"}) {
+		t.Fatalf("round %q, handins %q", r, f.handins("t1", "soldier-1"))
+	}
+	// Errors that differ only in a temp file's name are one cause.
+	for _, tmp := range []string{".tmp-1111", ".tmp-2222"} {
+		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.path("t1", "round")))
+	}
+	closes = slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r2_") })
+	if len(f.logs) != 2 || len(closes) != 1 {
+		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
+	}
+}
+
+// TestRoundUnopenedCauses: a refusal is its own cause, so two read roles that lose their opt-in
+// in turn give a line and a notice each, and the round opens after both opt in.
+func TestRoundUnopenedCauses(t *testing.T) {
+	f := newFixture(t)
+	os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte(strings.Replace(duo+"  auditor: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n", "name: duo", "name: pair", 1)), 0o600)
+	roles := f.e.Config.Projects["p"].FenceRoles
+	roles["auditor"] = "off"
+	f.start("t1", "pair")
+	delete(roles, "reviewer")
+	delete(roles, "auditor")
+	sha := f.handIn("t1")
+	f.w.files()
+	f.w.files()
+	first := "auditor"
+	if !strings.Contains(strings.Join(f.logs, ""), "role auditor") {
+		first = "reviewer"
+	}
+	roles[first] = "off"
+	f.w.files()
+	f.w.files()
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r1_") })
+	if len(f.logs) != 2 || len(closes) != 2 || strings.Contains(f.logs[1], "role "+first) {
+		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
+	}
+	roles["auditor"], roles["reviewer"] = "off", "off"
+	f.w.files()
+	if r := f.read("t1", "round"); r != "1 "+sha+" open\n" {
+		t.Fatalf("round %q", r)
+	}
+}
+
 // TestDoneHooks: a refusal stops the round and is recorded; a retry backs off from 30s,
 // doubling to 10m, is not recorded, tells the lead after an hour, and is re-asked with the
 // same event id, also by a new watcher after a restart.
@@ -903,7 +967,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
 		}, ""},
 		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
-		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for clone at level off with args e3b0c44298fc; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree at level off with args e3b0c44298fc; ask the lead with munsu send lead", false, func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
@@ -2124,6 +2188,7 @@ func TestPanes(t *testing.T) {
 		f.w.files()
 		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
 		f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"}
+		f.host.screen["t1/reviewer-2.r1"] = []string{"LOGIN?"}
 		f.w.panes()
 		if s := f.seat("t1", "soldier-1"); s.Attention != "trust_gate" {
 			t.Fatalf("seat %+v", s)
@@ -2135,7 +2200,8 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("lead %v", n)
 		}
 		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
-		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
+		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart"})
+		f.notice("t1", "attention_t1_reviewer-2.r1_1", []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
 		if err := task.Restart(f.e, "t1", "soldier-1", false, ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
@@ -2143,30 +2209,65 @@ func TestPanes(t *testing.T) {
 	t.Run("council reader", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "poll")
-		f.host.screen["t1/advisor-1.r1"] = []string{"TRUST?"}
+		for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+			f.host.screen["t1/"+s] = []string{"TRUST?"}
+		}
 		f.w.panes()
-		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final."}, []string{"munsu review", "munsu restart"})
+		// Every advisor absent stalls the council, and its notice names the same re-run step.
+		f.notice("t1", "council_t1_1", []string{": STALLED.", "To run it again, end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review"})
+		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
+		// The step runs: a council stops, and the same id starts again with its round open.
+		if err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
+			t.Fatalf("start again: %v, round %q", err, f.read("t1", "round"))
+		}
 	})
+	// A clone is its own repo root, so its step moves the role to git-worktree; a hand-in task
+	// keeps its layout, a council starts again under the edited one.
+	for _, tc := range []struct{ layout, seat, want string }{
+		{"cduo", "reviewer-1.r1", "; the edit reaches tasks started after it, and task t1 keeps the layout it started with."},
+		{"cpoll", "advisor-1.r1", ", then end this council with munsu stop t1 and start it again with munsu start t1 --layout cpoll --project p -m BRIEF."},
+	} {
+		t.Run("clone reader in "+tc.layout, func(t *testing.T) {
+			f := newFixture(t)
+			for name, body := range map[string]string{"cduo": duo, "cpoll": poll} {
+				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(strings.Replace(strings.Replace(body, "access: read,", "access: read, worktree: clone,", 1), "name: "+strings.TrimPrefix(name, "c"), "name: "+name, 1)), 0o600)
+			}
+			f.start("t1", tc.layout)
+			if tc.layout == "cduo" {
+				f.handIn("t1")
+				f.w.files()
+			}
+			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
+			f.w.panes()
+			role, _, _ := strings.Cut(tc.seat, "-")
+			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+		})
+	}
 	t.Run("absence", func(t *testing.T) {
 		f := newFixture(t)
 		f.start("t1", "")
 		f.handIn("t1")
 		f.w.files()
 		f.host.state["t1/reviewer-1.r1"] = pane.Dead
+		f.host.state["t1/soldier-1"] = pane.Dead
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.w.panes()
+		f.notice("t1", "exit_t1_soldier-1_1", []string{"seat t1/soldier-1 exited on its own."}, []string{"counts it absent"})
 		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
-		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1"}, nil)
+		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
 		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, ""); err != nil {
 			t.Fatalf("restart of a reader that exited: %v", err)
 		}
 		f.host.state["t1/reviewer-1.r1"] = pane.Dead
 		f.clock = f.clock.Add(time.Minute)
 		f.w.panes()
-		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT review_timeout\n" || b != "ABSENT review_timeout\n" {
+		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exit\n" || b != "ABSENT review_timeout\n" {
 			t.Fatalf("verdicts %q %q", a, b)
 		}
 		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), "stalled_t1_1") {
@@ -2183,8 +2284,9 @@ func TestPanes(t *testing.T) {
 			absent  string
 			young   bool
 		}{
-			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
-			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", true},
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit_t1_reviewer-1.r1_1", false},
+			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit_t1_reviewer-1.r1_1", true},
+			{"dead since before review_timeout", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead; f.w.panes() }, "ABSENT exit\n", "exit_t1_reviewer-1.r1_1", "", false},
 			{"alive with a screen that cannot be read", func(f *fixture) { f.host.readFail = "t1/reviewer-1.r1" }, "ABSENT review_timeout\n", "", "", false},
 			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", "", false},
 			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
@@ -2551,8 +2653,8 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	task.Stop(f.e, "t1", task.StopOpts{Discard: true})
 	os.Remove(filepath.Join(dir, "stop.pid"))
 	os.Remove(filepath.Join(dir, "stop.out"))
-	if ran, err := Run(f.e, true); !ran || err != nil {
-		t.Fatal(ran, err)
+	if end, err := Run(f.e, true); end != Ran || err != nil {
+		t.Fatal(end, err)
 	}
 	pid, _ := os.ReadFile(filepath.Join(dir, "stop.pid"))
 	if string(pid) != fmt.Sprintf("%d\n", os.Getpid()) {
@@ -2600,24 +2702,26 @@ func TestRunLockHeld(t *testing.T) {
 			}
 			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
 		}
-		ran, err := Run(f.e, true)
+		end, err := Run(f.e, true)
 		beat, _ := os.Stat(f.e.Home.Path("watch.beat"))
 		_, pid := os.Lstat(f.e.Home.Path("watch.pid"))
-		if (err != nil) != tc.fail || ran == held || (beat != nil && beat.Mode().IsRegular()) == (held || tc.fail) || (pid == nil) != held {
-			t.Fatalf("%+v: ran %v, err %v, beat %v, watch.pid %v", tc, ran, err, beat, pid)
+		if (err != nil) != tc.fail || (end == Held) != held || (beat != nil && beat.Mode().IsRegular()) == (held || tc.fail) || (pid == nil) != held {
+			t.Fatalf("%+v: end %v, err %v, beat %v, watch.pid %v", tc, end, err, beat, pid)
 		}
 	}
 }
 
-// TestRunIdle: after a pass the watcher exits when tasks/ holds no name without a leading dot,
-// counted raw (a dir that fails to load, or a tasks/ it cannot read, keeps it up). It logs one
-// exit line, removes watch.pid, frees watch.lock, keeps watch.beat, and when a task appears
-// between the unlock and its re-read it starts a successor.
+// TestRunIdle: after a pass the watcher exits when tasks/ holds no task and no dir a start
+// holds (a task that fails to load, or a tasks/ it cannot read, keeps it up; a stray does not),
+// or hands over when its beats find its executable at one new version twice in a row. It logs
+// its start and one exit line, removes watch.pid, frees watch.lock, keeps watch.beat at its start
+// version, and when a task is live after the unlock it starts a successor, whose watch.pid stays.
 func TestRunIdle(t *testing.T) {
 	mk := func(names ...string) func(store.Home) {
 		return func(h store.Home) {
 			for _, n := range names {
 				os.MkdirAll(h.Path("tasks", n), 0o700)
+				os.WriteFile(h.Path("tasks", n, "task.yaml"), nil, 0o600)
 			}
 		}
 	}
@@ -2625,36 +2729,74 @@ func TestRunIdle(t *testing.T) {
 		return func(h store.Home, sleeps int) {
 			if sleeps == n {
 				for _, name := range names {
-					os.Remove(h.Path("tasks", name))
+					os.RemoveAll(h.Path("tasks", name))
 				}
 			}
 		}
 	}
+	var held *os.File
+	hold := func(h store.Home) {
+		os.MkdirAll(h.Path("tasks", "half"), 0o700)
+		held, _ = os.Open(h.Path("tasks", "half"))
+		syscall.Flock(int(held.Fd()), syscall.LOCK_EX)
+	}
+	exits := fmt.Sprintf("watcher pid %d exits: no task is live", os.Getpid())
+	hands := func(v string) string {
+		exe, _ := os.Executable()
+		return fmt.Sprintf("%s changed: version v1 -> %s; watcher pid %d hands over", exe, v, os.Getpid())
+	}
 	for _, tc := range []struct {
-		row    string
-		setup  func(store.Home)
-		step   func(h store.Home, sleeps int)
-		appear bool
-		passes int
-		detach int
+		row       string
+		setup     func(store.Home)
+		step      func(h store.Home, sleeps int)
+		versions  []string // each beat's fresh hash; every pass beats when set
+		appear    bool
+		successor bool
+		passes    int
+		detach    int
+		last      string
 	}{
-		{"no tasks dir", func(store.Home) {}, nil, false, 1, 0},
-		{"empty tasks dir", mk(), nil, false, 1, 0},
-		{"only dot entries", mk(".done"), nil, false, 1, 0},
-		{"a task that is gone after one pass", mk("t1"), rm(1, "t1"), false, 2, 0},
-		{"a task that is gone after two passes", mk("t1"), rm(2, "t1"), false, 3, 0},
-		{"a tasks entry that is not a dir", func(h store.Home) { mk(".done")(h); os.WriteFile(h.Path("tasks", "t1"), nil, 0o600) }, rm(2, "t1"), false, 3, 0},
-		{"tasks that cannot be read", func(h store.Home) { os.WriteFile(h.Path("tasks"), nil, 0o600) }, rm(2, ""), false, 3, 0},
-		{"a task appears after the unlock", mk(), nil, true, 1, 1},
+		{"no tasks dir", func(store.Home) {}, nil, nil, false, false, 1, 0, exits},
+		{"empty tasks dir", mk(), nil, nil, false, false, 1, 0, exits},
+		{"only dot entries", mk(".done"), nil, nil, false, false, 1, 0, exits},
+		{"a task that is gone after one pass", mk("t1"), rm(1, "t1"), nil, false, false, 2, 0, exits},
+		{"a task that is gone after two passes", mk("t1"), rm(2, "t1"), nil, false, false, 3, 0, exits},
+		{"a stray file", func(h store.Home) { mk(".done")(h); os.WriteFile(h.Path("tasks", "notes"), nil, 0o600) }, nil, nil, false, false, 1, 0, exits},
+		{"a stray dir", func(h store.Home) { os.MkdirAll(h.Path("tasks", "half"), 0o700) }, nil, nil, false, false, 1, 0, exits},
+		{"a dir a start holds", hold, func(h store.Home, sleeps int) {
+			if sleeps == 2 {
+				held.Close()
+			}
+		}, nil, false, false, 3, 0, exits},
+		{"tasks that cannot be read", func(h store.Home) { os.WriteFile(h.Path("tasks"), nil, 0o600) }, rm(2, ""), nil, false, false, 3, 0, exits},
+		{"a task appears after the unlock", mk(), nil, nil, true, false, 1, 1, exits},
+		{"a successor writes watch.pid after the unlock", mk(), nil, nil, true, true, 1, 1, exits},
+		{"a new version on two beats hands over", mk("t1"), nil, []string{"v1", "v2", "v2"}, false, false, 3, 1, hands("v2")},
+		{"a new version on two beats, no task left after the unlock", mk("t1"), nil, []string{"v1", "v2", "v2"}, false, false, 3, 0, hands("v2")},
+		{"a new version on one beat does not", mk("t1"), rm(3, "t1"), []string{"v2", "v1", "v2", "v3"}, false, false, 4, 0, exits},
+		{"an unreadable executable does not", mk("t1"), rm(3, "t1"), []string{"", "", ""}, false, false, 4, 0, exits},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			h := f.e.Home
+			version = func() string { return "v1" }
+			beats := 0
+			fresh = func() string {
+				if tc.versions == nil {
+					return "v1"
+				}
+				beats++
+				return tc.versions[min(beats, len(tc.versions))-1]
+			}
+			t.Cleanup(func() { version, fresh = sync.OnceValue(task.BinaryVersion), task.BinaryVersion })
 			tc.setup(h)
 			sleeps, detached, released_ := 0, 0, 0
 			sleep = func(time.Duration) {
 				if sleeps++; sleeps > 5 {
 					t.Fatal("the watcher never exited")
+				}
+				if tc.versions != nil {
+					f.clock = f.clock.Add(panePoll)
 				}
 				if tc.step != nil {
 					tc.step(h, sleeps)
@@ -2679,24 +2821,40 @@ func TestRunIdle(t *testing.T) {
 					t.Fatal("watch.pid is left at the unlock")
 				}
 				if tc.appear {
-					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
+					mk("t9")(h)
+				}
+				if tc.successor {
+					os.WriteFile(h.Path("watch.pid"), []byte("4242\n"), 0o600)
+				}
+				if tc.detach == 0 {
+					os.RemoveAll(h.Path("tasks", "t1"))
 				}
 			}
 			t.Cleanup(func() { released = func() {} })
-			ran, err := Run(f.e, false)
-			if !ran || err != nil || sleeps+1 != tc.passes || detached != tc.detach || released_ != 1 {
-				t.Fatalf("ran %v err %v passes %d detach %d released %d", ran, err, sleeps+1, detached, released_)
+			want := Idle
+			if strings.Contains(tc.last, "hands over") && tc.detach == 1 {
+				want = Handover
+			}
+			end, err := Run(f.e, false)
+			if end != want || err != nil || sleeps+1 != tc.passes || detached != tc.detach || released_ != 1 {
+				t.Fatalf("end %v err %v passes %d detach %d released %d", end, err, sleeps+1, detached, released_)
 			}
 			if running(h) {
 				t.Fatal("watch.lock is held after Run returned")
 			}
-			for _, n := range []string{"watch.lock", "watch.beat"} {
-				if _, err := os.Stat(h.Path(n)); err != nil {
-					t.Fatal(err)
-				}
+			if pid, err := os.ReadFile(h.Path("watch.pid")); tc.successor != (err == nil) || tc.successor && string(pid) != "4242\n" {
+				t.Fatalf("watch.pid %q, %v", pid, err)
 			}
-			if want := fmt.Sprintf("watcher pid %d exits: no task is live\n", os.Getpid()); !strings.HasSuffix(logs.String(), want) || strings.Count(logs.String(), "exits") != 1 {
-				t.Fatalf("watch.log %q, want one exit line, last: %q", logs.String(), want)
+			if b, err := task.ReadBeat(h); err != nil || b.Version != "v1" {
+				t.Fatalf("watch.beat %+v, %v", b, err)
+			}
+			exe, _ := os.Executable()
+			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
+			if start := fmt.Sprintf("watcher pid %d version v1 started (%s)", os.Getpid(), exe); !strings.HasSuffix(lines[0], start) || !strings.HasSuffix(lines[len(lines)-1], tc.last) || strings.Count(logs.String(), "exits")+strings.Count(logs.String(), "hands over") != 1 {
+				t.Fatalf("watch.log %q, want the start line %q and the last line %q", logs.String(), start, tc.last)
+			}
+			if strings.Contains(logs.String(), "half") || strings.Contains(logs.String(), "notes") {
+				t.Fatalf("watch.log names a stray: %q", logs.String())
 			}
 		})
 	}
@@ -2750,6 +2908,7 @@ func TestRunIdleHook(t *testing.T) {
 			}
 			detached := 0
 			detach = func(store.Home) error { detached++; return nil }
+			holder := make(chan *os.File, 1)
 			sleeps := 0
 			sleep = func(time.Duration) {
 				sleeps++
@@ -2760,19 +2919,21 @@ func TestRunIdleHook(t *testing.T) {
 				case sleeps == 2:
 					f.stopped("t1")
 				case sleeps == 3 && tc.appear:
-					// t9 is a start still writing its task; a start that fails removes its dir.
+					// t9 is a start still writing its task, under its flock; a start that fails
+					// removes its dir.
+					(<-holder).Close()
 					os.RemoveAll(h.Path("tasks", "t9"))
 				default:
 					t.Error("the watcher never exited")
 					runtime.Goexit()
 				}
 			}
-			var ran bool
+			var end End
 			var err error
 			finished := make(chan struct{})
 			go func() {
 				defer close(finished)
-				ran, err = Run(f.e, false)
+				end, err = Run(f.e, false)
 			}()
 			t.Cleanup(func() {
 				if release != nil {
@@ -2810,6 +2971,9 @@ func TestRunIdleHook(t *testing.T) {
 				}
 				if tc.appear {
 					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
+					lk, _ := os.Open(h.Path("tasks", "t9"))
+					syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+					holder <- lk
 				}
 				if _, err := release.WriteString("\n"); err != nil {
 					t.Fatal(err)
@@ -2817,8 +2981,8 @@ func TestRunIdleHook(t *testing.T) {
 			}
 			select {
 			case <-finished:
-				if !ran || err != nil {
-					t.Fatalf("Run returned %v, ran %v", err, ran)
+				if end != Idle || err != nil {
+					t.Fatalf("Run returned %v, end %v", err, end)
 				}
 			case <-deadline:
 				t.Fatal("Run did not return")
@@ -2861,8 +3025,8 @@ func TestRunIdleClears(t *testing.T) {
 			t.Fatal("the watcher never exited")
 		}
 	}
-	if ran, err := Run(f.e, false); !ran || err != nil {
-		t.Fatal(ran, err)
+	if end, err := Run(f.e, false); end != Idle || err != nil {
+		t.Fatal(end, err)
 	}
 	if got := f.host.reports[len(f.host.reports)-2:]; passes != 1 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
 		t.Fatalf("sleeps %d reports %q", passes, f.host.reports)
@@ -2873,8 +3037,9 @@ func TestRunIdleClears(t *testing.T) {
 }
 
 // TestEnsure: a running watcher of the same version is left alone; another version is
-// signalled and restarted only when its identity matches; none running starts one; a seat
-// never starts it.
+// signalled, after a watch.log line, only when its identity matches, and once its pid is gone a
+// new one starts unless a watcher it handed over to holds watch.lock; none running starts one;
+// a seat never starts it. The old watcher holds watch.lock itself, so the lock frees as it dies.
 func TestEnsure(t *testing.T) {
 	for _, tc := range []struct {
 		row            string
@@ -2883,41 +3048,61 @@ func TestEnsure(t *testing.T) {
 		ver, seat      string
 		started        bool
 		err            string
+		successor      bool // a watcher the old one handed over to holds watch.lock
 	}{
-		{"none running", false, true, false, "", "", true, ""},
-		{"from a seat", false, true, false, "", "soldier-1", false, ""},
-		{"same version", true, true, false, "v1", "", false, ""},
-		{"other version", true, true, false, "v0", "", true, ""},
-		{"other version, identity mismatch", true, false, false, "v0", "", false, "does not match its identity; not signalled"},
-		{"other version, beat pid gone", true, true, true, "v0", "", true, ""},
+		{"none running", false, true, false, "", "", true, "", false},
+		{"from a seat", false, true, false, "", "soldier-1", false, "", false},
+		{"same version", true, true, false, "v1", "", false, "", false},
+		{"other version", true, true, false, "v0", "", true, "", false},
+		{"other version, identity mismatch", true, false, false, "v0", "", false, "does not match its identity; not signalled", false},
+		{"other version, beat pid gone", true, true, true, "v0", "", true, "", false},
+		{"other version, its successor holds the lock", true, true, false, "v0", "", false, "", true},
+		{"other version, gone before the signal, its successor holds the lock", true, true, true, "v0", "", false, "", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			version = func() string { return "v1" }
-			t.Cleanup(func() { version = binaryVersion })
+			t.Cleanup(func() { version = task.BinaryVersion })
 			started := false
 			detach = func(store.Home) error { started = true; return nil }
 			os.MkdirAll(f.e.Home.Root, 0o700)
 			old := exec.Command("sleep", "30")
+			var lk *os.File
+			if tc.running {
+				lk, _ = os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+				syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+				t.Cleanup(func() { lk.Close() })
+				if !tc.successor {
+					old.ExtraFiles = []*os.File{lk}
+				}
+			}
 			old.Start()
 			t.Cleanup(func() { old.Process.Kill() })
 			exited := make(chan struct{})
 			go func() { old.Wait(); close(exited) }()
 			if tc.running {
-				lk, _ := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-				syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
-				if !tc.dead {
-					go func() { <-exited; lk.Close() }()
+				if !tc.dead && !tc.successor {
+					lk.Close()
 				}
-				t.Cleanup(func() { lk.Close() })
 				id, _ := pane.Probe(old.Process.Pid)
 				if !tc.match {
 					id.Start = id.Start.Add(-time.Hour)
 				}
-				store.WriteYAML(f.e.Home.Path("watch.beat"), beat{id, tc.ver, f.clock})
+				store.WriteYAML(f.e.Home.Path("watch.beat"), task.Beat{Ident: id, Version: tc.ver, Time: f.clock})
 				if tc.dead {
 					old.Process.Kill()
 					<-exited
+				}
+				if tc.dead && tc.successor {
+					// It was alive at the probe, so the signal finds no process.
+					first := true
+					probe = func(pid int) (pane.Ident, error) {
+						if first {
+							first = false
+							return id, nil
+						}
+						return pane.Probe(pid)
+					}
 				}
 			}
 			e := f.e
@@ -2928,14 +3113,21 @@ func TestEnsure(t *testing.T) {
 			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) || started != tc.started {
 				t.Fatalf("err %v started %v", err, started)
 			}
-			select {
-			case <-exited:
-				if !tc.dead && (tc.ver != "v0" || !tc.match) {
-					t.Fatal("a watcher was signalled")
-				}
-			default:
-				if tc.ver == "v0" && tc.match && !tc.dead {
+			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
+			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != (tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)) {
+				t.Fatalf("watch.log %q", logged)
+			}
+			if tc.ver == "v0" && tc.match && !tc.dead {
+				select {
+				case <-exited:
+				case <-time.After(5 * time.Second):
 					t.Fatal("the old watcher was not signalled")
+				}
+			} else if !tc.dead {
+				select {
+				case <-exited:
+					t.Fatal("a watcher was signalled")
+				default:
 				}
 			}
 		})
@@ -3324,8 +3516,8 @@ func TestRunBadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
-	if ran, err := Run(f.e, true); !ran || err != nil {
-		t.Fatal(ran, err)
+	if end, err := Run(f.e, true); end != Ran || err != nil {
+		t.Fatal(end, err)
 	}
 	if _, err := os.Stat(f.e.Home.Path("watch.beat")); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
 		t.Fatalf("beat %v, inbox %v", err, f.inbox("t1", "soldier-1"))
@@ -3361,8 +3553,8 @@ func TestRunRecoversFirst(t *testing.T) {
 			t.Fatal("the watcher never exited")
 		}
 	}
-	if ran, err := Run(f.e, false); !ran || err != nil {
-		t.Fatal(ran, err)
+	if end, err := Run(f.e, false); end != Idle || err != nil {
+		t.Fatal(end, err)
 	}
 	if order, _ := os.ReadFile(filepath.Join(dir, "order")); string(order) != "stop\ndone\n" {
 		t.Fatalf("hook order %q", order)

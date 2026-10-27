@@ -1,17 +1,17 @@
  munsu  harness list                                                                       ✓ 2 installed   ✕ 2 missing  
 
-╭────────────────────────────────────────────────────────────────────────────╮
-│ HARNESS  VERSION          MIN      DIRECT     CLONE    GIT-WORKTREE  OLDER │
-├────────────────────────────────────────────────────────────────────────────┤
-│ claude   2.1.400          2.1.300  ✕ no pass  ✓ off    ·                   │
-│ codex    ✕ not installed                                                   │
-│ omp      ✕ not installed                                                   │
-│ pi       0.9.1                     ·          ! older  ·             1     │
-╰────────────────────────────────────────────────────────────────────────────╯
+╭──────────────────────────────────────────────────────────────────────────╮
+│ HARNESS  VERSION          MIN      DIRECT     CLONE  GIT-WORKTREE  OLDER │
+├──────────────────────────────────────────────────────────────────────────┤
+│ claude   2.1.400          2.1.300  ✕ no pass  ✓ off  ·                   │
+│ codex    ✕ not installed                                                 │
+│ omp      ✕ not installed                                                 │
+│ pi       0.9.1                     ·          ·      ! older       1     │
+╰──────────────────────────────────────────────────────────────────────────╯
  ✓ level passed at this version   ! needed, older version passed   ✕ needed, never passed   · not verified
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! project app needs direct/off: claude has no live pass │ │ → munsu harness verify claude --project app              │
 │   for direct at level off with args e3b0c44298fc        │ │ → munsu harness verify pi --project app                  │
-│ ! project app needs clone/off: pi 0.9.1 has no live     │ │                                                          │
-│   pass; it passed at another version                    │ │                                                          │
+│ ! project app needs git-worktree/off: pi 0.9.1 has no   │ │                                                          │
+│   live pass; it passed at another version               │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
