@@ -26,14 +26,16 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
-	// By names who stops the task when it is not the Human's CLI: council (the watcher, once a
-	// council's notice is read), parent (a --children stop), request (a lead's managed stop) or
-	// ByPlugin's text (a plugin command's then: stop).
+	// By names who stops the task when it is not the Human's CLI and no seat asked: council (the
+	// watcher, once a council's notice is read), parent (a --children stop) or ByPlugin's text (a
+	// plugin command's then: stop).
 	By string
+	// Requester is the seat, "<task>/<seat>", whose manage request asks for the stop (lockFor).
+	Requester string
 }
 
 // whyFile is the file in a tasks/.done record that names what stopped the task; its text is
-// council, parent, request, ByPlugin's text, discard or stop.
+// council, parent, request (a managed stop), ByPlugin's text, discard or stop.
 const whyFile = "stop-reason"
 
 // pluginWhy is the whyFile text of a stop by plugin's command.
@@ -46,6 +48,8 @@ func (o StopOpts) why() string {
 	switch {
 	case o.By != "":
 		return o.By
+	case o.Requester != "":
+		return "request"
 	case o.Discard:
 		return "discard"
 	}
@@ -135,8 +139,7 @@ type stopping struct {
 	lead  string
 }
 
-// planStop returns a nil plan for a --seat of a seat already retired that has no live children:
-// nothing is left to stop.
+// planStop returns a nil plan for a --seat of a seat already retired: nothing is left to stop.
 func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil {
@@ -163,14 +166,11 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}}
-	if p.kids, err = t.kids(e, o.Seat); err != nil {
-		return nil, err
-	}
 	for _, name := range seats {
 		if p.ss[name], err = t.seat(name); err != nil {
 			return nil, err
 		}
-		if name == o.Seat && p.ss[name].Retired && len(p.kids) == 0 {
+		if name == o.Seat && p.ss[name].Retired {
 			return nil, nil
 		}
 		id, err := t.ident(name)
@@ -180,6 +180,9 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}
 		}
+	}
+	if p.kids, err = t.kids(e, o.Seat); err != nil {
+		return nil, err
 	}
 	switch o.Children {
 	case "":
@@ -239,7 +242,7 @@ func (p *stopping) run(e Env) ([]Deleted, error) {
 		}
 	}
 	t, o, ss := p.t, p.o, p.ss
-	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	lk, err := lockFor(e, t.ID, o.Requester, "")
 	if err != nil {
 		return gone, err
 	}
@@ -617,7 +620,8 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 }
 
 // retryApply stops a task that is no longer live: it retries a pending apply, and refuses
-// --seat, --discard and --children, which have nothing left to change.
+// --seat, --discard and --children, which have nothing left to change. A managed retry holds
+// lockFor's flocks through the apply.
 func retryApply(e Env, id string, o StopOpts) error {
 	dir, stopped, err := pending(e.Home, id)
 	switch {
@@ -648,6 +652,13 @@ func retryApply(e Env, id string, o StopOpts) error {
 	if dir == "" {
 		return nil
 	}
+	if o.Requester != "" {
+		lk, err := lockFor(e, id, o.Requester, dir)
+		if err != nil {
+			return err
+		}
+		defer lk.Unlock()
+	}
 	var p pendingApply
 	t := &Task{}
 	if err := cmp.Or(store.ReadYAML(filepath.Join(dir, "pending-apply.yaml"), 1<<20, &p), store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, t)); err != nil {
@@ -666,12 +677,13 @@ func (t *Task) unspawned(name string) error {
 }
 
 // Restart kills and respawns one seat (§10 restart). --fresh starts a new harness session,
-// and --harness picks another harness from the role's list.
-func Restart(e Env, id, name string, fresh bool, harn string) error {
+// and --harness picks another harness from the role's list. by is the seat of a manage
+// request (lockFor), or "" for the lead's own restart.
+func Restart(e Env, id, name string, fresh bool, harn, by string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
-	lk, err := store.LockTasks(e.Home, []string{id})
+	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return err
 	}

@@ -44,25 +44,6 @@ func (f *fixture) kid(by, id, layout string) *Task {
 	return k
 }
 
-// retiredParent leaves boss/captain-2 retired with a live child k2. Start refuses a retired
-// parent seat, so it marks the seat retired after k2 starts.
-func (f *fixture) retiredParent() {
-	f.t.Helper()
-	if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
-		f.t.Fatal(err)
-	}
-	f.kid("boss/captain-2", "k2", "duo")
-	b, err := Load(f.e, "boss")
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	s := must(b.seat("captain-2"))
-	s.Retired = true
-	if err := store.WriteYAML(b.seatDir("captain-2", "seat.yaml"), s); err != nil {
-		f.t.Fatal(err)
-	}
-}
-
 // live lists the live task ids.
 func (f *fixture) live() []string {
 	ts, err := List(f.e)
@@ -256,18 +237,6 @@ func TestStopChildren(t *testing.T) {
 				f.t.Error("captain-2 not retired")
 			}
 		}},
-		{"--seat of a retired seat with live children", func(f *fixture) (string, StopOpts) {
-			f.retiredParent()
-			return "boss", StopOpts{Seat: "captain-2"}
-		}, "boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
-		{"--seat of a retired seat with --children stop", func(f *fixture) (string, StopOpts) {
-			f.retiredParent()
-			return "boss", StopOpts{Seat: "captain-2", Children: "stop"}
-		}, "", []string{"boss", "kid"}, func(f *fixture) {
-			if r, err := Stopped(f.e, "k2"); err != nil || r == nil || r.Why != "stopped with its parent task, munsu stop boss --children stop" {
-				f.t.Errorf("k2 record %+v, %v; want it stopped with its parent", r, err)
-			}
-		}},
 		{"reparent", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			k.PluginData, k.FenceFloor = map[string]any{"forge": map[string]any{"pr": 7}}, "strict"
@@ -367,9 +336,93 @@ func TestStopRaces(t *testing.T) {
 	}
 }
 
-// TestManagedReview: a managed review opens a round only after STALLED or once the hand-in
-// head moved past the last round's sha; at the base sha it meets Review's own refusal; the
-// lead's review may re-roll any round.
+// TestManageLock: a managed action acts only while its target still descends from the
+// requesting seat, and flocks every task from the requester's down to the target, so a
+// grandchild's restart waits for its parent's flock.
+func TestManageLock(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		reparent bool
+		err      string
+	}{
+		{"a child reparented before the act", true, "task kid does not descend from boss/captain-1"},
+		{"a child that still descends", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.boss("children: {layouts: [duo]}\n")
+			f.kid("boss/captain-1", "kid", "duo")
+			if tc.reparent {
+				if err := reparent(f.e, "kid", "lead:%1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			n := len(f.host.spawned)
+			err := Restart(f.e, "kid", "soldier-1", false, "", "boss/captain-1")
+			want(t, err, tc.err)
+			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
+				t.Fatalf("respawned %v", f.host.spawned[n:])
+			}
+		})
+	}
+	for _, tc := range []struct {
+		name   string
+		retire bool
+		err    string
+	}{
+		{"a stopped child's pending apply, its requester retired", true, "the requesting seat is retired"},
+		{"a stopped child's pending apply, its requester live", false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			forge := f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			f.boss("children: {layouts: [duo]}\n")
+			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			f.kid("boss/captain-2", "kid", "duo")
+			_, _, err := Stop(f.e, "kid", StopOpts{})
+			want(t, err, "stop apply failed for forge")
+			os.Remove(filepath.Join(forge, "stop.out"))
+			if tc.retire {
+				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _, err = Stop(f.e, "kid", StopOpts{Requester: "boss/captain-2"})
+			want(t, err, tc.err)
+			_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
+			if retried := perr != nil; retried != (tc.err == "") {
+				t.Fatalf("apply retried %v", retried)
+			}
+		})
+	}
+	t.Run("a grandchild waits for its parent's flock", func(t *testing.T) {
+		f := newFixture(t)
+		f.boss("children: {layouts: [duo, post], depth: 2}\n")
+		f.kid("boss/captain-1", "kid", "post")
+		f.kid("kid/captain-1", "gk", "duo")
+		lk, err := store.LockTasks(f.e.Home, []string{"kid"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- Restart(f.e, "gk", "soldier-1", false, "", "boss/captain-1") }()
+		select {
+		case err := <-done:
+			t.Fatalf("a managed restart of gk ran under kid's flock: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		lk.Unlock()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+// TestManagedReview: a managed review, by the seat whose child t1 is, opens a round only after
+// STALLED or once the hand-in head moved past the last round's sha; at the base sha it meets
+// Review's own refusal; the lead's review may re-roll any round.
 func TestManagedReview(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -392,11 +445,16 @@ func TestManagedReview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			tk := f.mustStart("t1")
+			f.boss("children: {layouts: [duo]}\n")
+			tk := f.kid("boss/captain-1", "t1", "duo")
 			s, _ := tk.seat("soldier-1")
 			tc.setup(f, tk, s.Tree.Path)
 			before, _ := tk.Rounds()
-			_, _, err := Review(f.e, "t1", tc.managed)
+			by := ""
+			if tc.managed {
+				by = "boss/captain-1"
+			}
+			_, _, err := Review(f.e, "t1", by)
 			want(t, err, tc.err)
 			rs, _ := tk.Rounds()
 			if tc.err != "" && len(rs) != len(before) || tc.err == "" && (len(rs) != len(before)+1 || rs[len(rs)-1].Sha != git(t, s.Tree.Path, "rev-parse", "HEAD")) {
