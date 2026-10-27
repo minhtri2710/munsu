@@ -88,8 +88,11 @@ func userPrompt(h store.Home, file string) ([]byte, error) {
 
 type noPrompt struct{ file, dir string }
 
+// EditConfig is how a step changes config.yaml without a terminal: the form needs one.
+const EditConfig = "munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"
+
 // NoPromptStep ends the error for a prompts file that is not in the prompts dir.
-const NoPromptStep = "add it there, or drop it from prompts with munsu config edit"
+const NoPromptStep = "add it there, or drop it from prompts with " + EditConfig
 
 func (e noPrompt) Error() string {
 	return e.file + " is not in " + e.dir + "/; " + NoPromptStep
@@ -324,11 +327,11 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 				if cur, _ := host.Isolation(host.Active(p)); cur != "" {
 					enable = fmt.Sprintf("munsu plugin disable %s --project %s, then ", cur, p)
 				}
-				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run %smunsu plugin enable %s --project %s, or pick another with munsu config edit --project %s", at, p, k, l, name, p, enable, name, p, p))
+				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run %smunsu plugin enable %s --project %s, or pick another with %s", at, p, k, l, name, p, enable, name, p, EditConfig))
 			case len(unreadable) > 0:
 				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is not one of %s; it cannot be checked until the manifest of %s can be read: install or fix it", at, p, k, l, strings.Join(levels, ", "), strings.Join(unreadable, ", ")))
 			default:
-				bad(at, fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with munsu config edit --project %s", p, k, l, strings.Join(levels, ", "), p))
+				bad(at, fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with %s", p, k, l, strings.Join(levels, ", "), EditConfig))
 			}
 		}
 	}
@@ -379,7 +382,7 @@ func PromptErrors(h store.Home, c *store.Config) (errs []string) {
 }
 
 // DanglingLayoutStep ends check's error for a layout key that names no layout.
-const DanglingLayoutStep = "pick one from munsu layout list and set it with munsu config edit"
+const DanglingLayoutStep = "pick one from munsu layout list and set it with " + EditConfig
 
 // DanglingLayouts are the defaults.layout and projects.<p>.layout values of c that name no
 // layout in names, one line each.

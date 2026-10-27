@@ -125,7 +125,7 @@ func (a *app) root() *cobra.Command {
 	return root
 }
 
-var errSeatHost = errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead")
+var errSeatHost = errors.New("a seat cannot reach munsu's pane server; read a seat's screen with munsu ls <id>/<seat>, or ask the lead with munsu send lead TEXT")
 
 // configOptional annotates the commands that run when config.yaml does not load: with
 // configWarns they warn once on stderr, with configReports they report it themselves.
@@ -144,7 +144,7 @@ func (a *app) open() error {
 	c, err := store.LoadConfig(h)
 	switch {
 	case err != nil && os.Getenv("MUNSU_SEAT") != "":
-		return errors.New("config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead")
+		return errors.New("config.yaml does not load, so munsu takes no request now; tell the lead with munsu send lead TEXT")
 	case errors.Is(err, store.ErrNextStep):
 		return err
 	case err != nil:
@@ -192,7 +192,7 @@ func configFix(err error) string {
 // configStep is the step for a config.yaml that does not load, for the caller's seat or lead.
 func (a *app) configStep() string {
 	if a.e.Seat != "" {
-		return "tell the lead with munsu send lead"
+		return "tell the lead with munsu send lead TEXT"
 	}
 	return configFix(a.cfgErr)
 }

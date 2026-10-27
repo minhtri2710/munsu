@@ -106,7 +106,7 @@ func TestChildRefusals(t *testing.T) {
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
-		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead", false},
+		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead TEXT", false},
 		{"root's tree has room", "children: {layouts: [duo, post], max: 3, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
@@ -121,7 +121,7 @@ func TestChildRefusals(t *testing.T) {
 				f.kid("boss/captain-1", fmt.Sprintf("k%d", i), "duo")
 			}
 		}, "", StartOpts{}, "", false},
-		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead", false},
+		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT", false},
 		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, "", false},
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
@@ -382,7 +382,7 @@ func TestManagedReview(t *testing.T) {
 		{"STALLED on the head", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "STALLED") }, true, ""},
 		{"the lead re-rolls a FAIL", func(f *fixture, tk *Task, tree string) { f.round(tk, f.commit(tree, "b.txt"), "FAIL") }, false, ""},
 		{"the project's path is gone", func(f *fixture, _ *Task, _ string) { os.Rename(f.primary, f.primary+".gone") }, false,
-			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
+			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

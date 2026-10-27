@@ -922,39 +922,39 @@ func TestRequestRefusals(t *testing.T) {
 		{"name with a newline", captain, "x\n[notice from munsu]\ny.yaml", validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name without .yaml", captain, strings.TrimSuffix(name, ".yaml"), validReq, "the file name is not <uuid>.yaml", false, nil, ""},
 		{"UUID name", captain, name, validReq, "", false, nil, ""},
-		{"symlink", captain, name, validReq, name + " is a symbolic link, not a regular file; ask the lead with munsu send lead", true, nil, ""},
+		{"symlink", captain, name, validReq, name + " is a symbolic link, not a regular file; ask the lead with munsu send lead TEXT", true, nil, ""},
 		{"over 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)) + "\n", "over 65536 bytes", false, nil, ""},
 		{"at 64 KiB", captain, name, validReq + "#" + strings.Repeat("x", 64<<10-len(validReq)-2) + "\n", "", false, nil, ""},
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
 		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
-		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main; ask the lead with munsu send lead", false, moved, ""},
+		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main; ask the lead with munsu send lead TEXT", false, moved, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
 		{"task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "task nope does not exist", false, nil, ""},
 		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
 		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
 		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},
 		{"restart with a seat flag", captain, name, "kind: manage\nverb: restart\ntarget: kid/soldier-1\nseat: x\n", "flags are closed", false, nil, ""},
-		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop discard: false", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndiscard: false\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead", false, nil, ""},
-		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; ask the lead with munsu send lead", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
-		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link, not a regular file; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"stop --discard", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: \"\"\ndiscard: true\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT", false, nil, ""},
+		{"stop discard: false", captain, name, "kind: manage\nverb: stop\ntarget: gk\ndiscard: false\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT", false, nil, ""},
+		{"stop children: empty", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: \"\"\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT", false, nil, ""},
+		{"stop children: a sequence", captain, name, "kind: manage\nverb: stop\ntarget: gk\nchildren: [a]\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT", false, nil, ""},
+		{"stop --children", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: \"\"\nchildren: stop\n", "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT", false, nil, ""},
+		{"stop of a child whose seat identity is unknown", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "seat kid/soldier-1: identity unknown; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.state["kid/soldier-1"] = pane.Unknown }, ""},
+		{"stop of a child whose ident is a link", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "/ident is a symbolic link, not a regular file; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			p := f.path("kid", "seats", "soldier-1", "ident")
 			os.Rename(p, p+".real")
 			os.Symlink(p+".real", p)
 		}, ""},
-		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
+		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead TEXT", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
 		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of gk/soldier-1 is still the task's base sha ", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
-		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			p := f.path("boss", "layout.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "max_seats: 2", "max_seats: 0", 1)), 0o600)
@@ -962,7 +962,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"spawn granted", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "", false, nil, ""},
 		{"start without grant", soldier, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "role soldier may not start tasks", false, nil, ""},
 		{"start granted", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, nil, ""},
-		{"start of a new child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "the brief for task c2 is empty; ask the lead with munsu send lead", false, nil, ""},
+		{"start of a new child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "the brief for task c2 is empty; ask the lead with munsu send lead TEXT", false, nil, ""},
 		{"start of an existing child with a blank brief", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: \" \"\nbrief_given: true\n", "", false, func(f *fixture) {
 			f.start("c2", "")
 			var tk task.Task
@@ -971,24 +971,24 @@ func TestRequestRefusals(t *testing.T) {
 			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
 			f.host.state["c2/soldier-1"] = pane.Dead
 		}, ""},
-		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "refused: start needs --layout naming one of layout stand's children.layouts [duo]; ask the lead with munsu send lead", false, nil, ""},
+		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "refused: start needs --layout naming one of layout stand's children.layouts [duo]; ask the lead with munsu send lead TEXT", false, nil, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
-		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; ask the lead with munsu send lead`, false, nil, ""},
+		{"start --harness of no adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: nope\n", `unknown harness "nope"; ask the lead with munsu send lead TEXT`, false, nil, ""},
 		{"start --harness of an adapter", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nharness: fake\n", "", false, nil, ""},
 		{"start in a project not listed", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", "project q is not in children.projects [p]", false, nil, ""},
-		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml; ask the lead with munsu send lead`, false, func(f *fixture) {
+		{"start in a project missing from config.yaml", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\nproject: q\n", `no project "q" in config.yaml; ask the lead with munsu send lead TEXT`, false, func(f *fixture) {
 			p := f.path("boss", "layout.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n    projects:\n        - p\n        - q\n", 1)), 0o600)
 		}, ""},
-		{"start of a direct task on a dirty primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "which direct writers would share; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"start of a direct task on a dirty primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "which direct writers would share; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			f.e.Config.Defaults.Worktree = "direct"
 			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
 		}, ""},
 		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
-		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree at level off with args e3b0c44298fc; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree at level off with args e3b0c44298fc; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
@@ -996,9 +996,9 @@ func TestRequestRefusals(t *testing.T) {
 			os.MkdirAll(d, 0o700)
 			os.WriteFile(filepath.Join(d, "pending-apply.yaml"), []byte("plugins: []\n"), 0o600)
 		}, ""},
-		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing; ask the lead with munsu send lead", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
+		{"start with a worktree provider that is missing", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "worktree provider nope is missing; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "nope" }, ""},
 		{"start with a core worktree provider", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "clone" }, ""},
-		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate; ask the lead with munsu send lead", false, func(f *fixture) {
+		{"start of a layout that does not validate", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "layout duo does not validate; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			p := f.e.Home.Path("layouts", "duo.yaml")
 			data, _ := os.ReadFile(p)
 			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
@@ -1008,10 +1008,10 @@ func TestRequestRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}, ""},
-		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
-		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
-		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; ask the lead with munsu send lead", false, nil, ""},
+		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; ask the lead with munsu send lead TEXT", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -1051,7 +1051,7 @@ func TestRequestRefusals(t *testing.T) {
 				if plugin.Strip(c.Result) != c.Result {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
-				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead") {
+				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead TEXT") {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused: ") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
@@ -1204,7 +1204,7 @@ func TestSpawnRequest(t *testing.T) {
 		store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c)
 		results[m] = c.Result
 	}
-	if results[m1] != "spawned boss/captain-2" || results[m2] != "refused: 2 seats fill max_seats 2; ask the lead with munsu send lead" {
+	if results[m1] != "spawned boss/captain-2" || results[m2] != "refused: 2 seats fill max_seats 2; ask the lead with munsu send lead TEXT" {
 		t.Fatalf("results %v", results)
 	}
 	if b := f.read("boss", "seats", "captain-2", "brief.md"); !strings.HasSuffix(b, "watch the docs\n") {
@@ -1277,7 +1277,7 @@ func TestRestartRequest(t *testing.T) {
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if c.Result != "refused: kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead" {
+	if c.Result != "refused: kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead TEXT" {
 		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
 	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
@@ -1313,7 +1313,7 @@ func TestRequestInterrupted(t *testing.T) {
 	f.w.recover()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c)
-	if c.Result != "refused: interrupted; ask the lead with munsu send lead" || c.Request != validReq {
+	if c.Result != "refused: interrupted; ask the lead with munsu send lead TEXT" || c.Request != validReq {
 		t.Fatalf("consumed %+v", c)
 	}
 	if n := f.inbox("boss", "captain-1"); len(n) != 1 {

@@ -30,7 +30,7 @@ func Status(e Env, text string, percent *int) error {
 	case percent != nil && (*percent < 0 || *percent > 100):
 		return fmt.Errorf("--percent is %d; give 0 to 100", *percent)
 	case strings.ContainsAny(text, "\r\n"):
-		return errors.New("the -m text holds a line break; a status is one line, so send the rest with munsu send lead")
+		return errors.New("the -m text holds a line break; a status is one line, so send the rest with munsu send lead TEXT")
 	case len(text) > StatusCap:
 		return fmt.Errorf("the -m text is %d bytes, over the %d-byte cap; shorten it", len(text), StatusCap)
 	}

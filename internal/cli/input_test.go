@@ -61,7 +61,7 @@ func TestSendStdin(t *testing.T) {
 // TestWatchInSeat holds one blocking row and its nearest valid row for munsu watch in a seat:
 // the seat's call writes nothing, not even the watcher's probe, lock or pid file.
 func TestWatchInSeat(t *testing.T) {
-	const refusal = "munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead"
+	const refusal = "munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead TEXT"
 	for _, tc := range []struct {
 		name, seat, refusal string
 	}{

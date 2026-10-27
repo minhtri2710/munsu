@@ -768,7 +768,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	yaml.Unmarshal(data, &keys)
 	for _, k := range []string{"discard", "children"} {
 		if _, ok := keys[k]; ok {
-			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead"
+			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT"
 		}
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
@@ -850,7 +850,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		text = "refused: " + why + "; ask the lead with munsu send lead"
+		text = "refused: " + why + "; ask the lead with munsu send lead TEXT"
 	}
 	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {

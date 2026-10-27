@@ -140,8 +140,8 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 			}
 		}
 		if len(users) > 0 && !slices.Contains(layout.List(""), name) {
-			return fmt.Errorf("config.yaml names layout %s in %s, and no built-in has that name; set another layout there with munsu config edit, then run munsu layout rm %s",
-				name, plugin.Strip(strings.Join(users, ", ")), name)
+			return fmt.Errorf("config.yaml names layout %s in %s, and no built-in has that name; set another layout there with %s, then run munsu layout rm %s",
+				name, plugin.Strip(strings.Join(users, ", ")), task.EditConfig, name)
 		}
 		if err := os.Remove(path); err != nil {
 			return err
@@ -291,11 +291,12 @@ func (a *app) writeLayout(name string, disk []byte, doc *yaml.Node, again string
 		return err
 	}
 	path := a.layoutPath(name)
-	if err := a.passesCheck(path, a.checkLayout(name), b.Bytes(), "fix them, then run "+again+" again"); err != nil {
-		return err
-	}
-	same, err := writeIfSame(a.e.Home, path, disk, b.Bytes())
-	if err != nil {
+	same, refused, err := writeIfSame(a.e.Home, path, disk, b.Bytes(), func() error {
+		return a.passesCheck(path, a.checkLayout(name), b.Bytes(), "fix them, then run "+again+" again")
+	})
+	if refused != nil {
+		return refused
+	} else if err != nil {
 		return fmt.Errorf("%w; %s is unchanged; fix that, then run %s again", err, filepath.Base(path), again)
 	}
 	if !same {

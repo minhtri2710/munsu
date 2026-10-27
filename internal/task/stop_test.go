@@ -115,7 +115,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Discard: true}
 		}, ""},
 		{"primary gone", func(f *fixture, w *Seat) StopOpts { os.Rename(f.primary, f.primary+".gone"); return StopOpts{} },
-			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit, then run munsu stop again"},
+			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu stop again"},
 		{"seat identity unknown", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Unknown; return StopOpts{} },
 			"seat t1/soldier-1: identity unknown; nothing stopped or deleted; check it with munsu attach t1/soldier-1"},
 		{"seat dead", func(f *fixture, w *Seat) StopOpts { f.host.state["t1/soldier-1"] = pane.Dead; return StopOpts{} }, ""},
