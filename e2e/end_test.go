@@ -268,10 +268,12 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 }
 
 // TestEndSignals: end signals a recorded process's group only when that process, above pid 1,
-// leads it, and keeps the root when it cannot read the groups or a recorded process. It kills
-// a watcher that records itself while the root's tmux ends. The rows read the signals through
-// kill and pass on only those to the test's own processes, so none reaches pid 1 or another
-// group.
+// leads it, and keeps the root when it cannot read the groups, a recorded process or the working
+// dirs. It kills a watcher that records itself while the root's tmux ends, or later while it
+// still works in the root. It never signals a process that works in the root recorded nowhere:
+// it waits for it to exit, and keeps the root while it still runs. The rows read the signals
+// through kill and pass on only those to the test's own processes, so none reaches pid 1 or
+// another group.
 func TestEndSignals(t *testing.T) {
 	var sent, ours []int
 	kill = func(pid int, sig syscall.Signal) error {
@@ -282,16 +284,20 @@ func TestEndSignals(t *testing.T) {
 		return nil
 	}
 	t.Cleanup(func() { kill = syscall.Kill })
-	sleep := func(attr *syscall.SysProcAttr) int {
-		c := exec.Command("sleep", "60")
-		c.SysProcAttr = attr
+	var exited chan error
+	// sleepIn runs sleep for secs in dir, and sets exited to its exit.
+	sleepIn := func(dir, secs string, attr *syscall.SysProcAttr) int {
+		c := exec.Command("sleep", secs)
+		c.Dir, c.SysProcAttr = dir, attr
 		if err := c.Start(); err != nil {
 			t.Fatal(err)
 		}
-		go c.Wait()
+		exited = make(chan error, 1)
+		go func(done chan error) { done <- c.Wait() }(exited)
 		t.Cleanup(func() { c.Process.Kill() })
 		return c.Process.Pid
 	}
+	sleep := func(attr *syscall.SysProcAttr) int { return sleepIn("", "60", attr) }
 	ident := func(pid int, program string) []byte {
 		id, err := pane.Probe(pid)
 		if err != nil {
@@ -322,44 +328,19 @@ func TestEndSignals(t *testing.T) {
 	watcher := sleep(nil)
 	unread := sleep(&syscall.SysProcAttr{Setpgid: true})
 	unprobed := sleep(nil)
-	// psFails puts first on PATH a ps that fails on the argument arg and passes every other call
-	// to /bin/ps: -A fails the groups read, a pid fails that pid's probe.
-	psFails := func(arg string) {
+	// fails puts first on PATH a cmd that fails on the argument arg and passes every other call
+	// to the real one: ps -A fails the groups read, ps with a pid that pid's probe, lsof cwd the
+	// working dirs read.
+	fails := func(cmd, arg string) {
+		real, err := exec.LookPath(cmd)
+		if err != nil {
+			t.Fatal(err)
+		}
 		dir := t.TempDir()
-		write(filepath.Join(dir, "ps"), []byte("#!/bin/sh\nfor a; do [ \"$a\" = "+arg+" ] && { echo ps: injected >&2; exit 1; }; done\nexec /bin/ps \"$@\"\n"))
+		write(filepath.Join(dir, cmd), []byte("#!/bin/sh\nfor a; do [ \"$a\" = "+arg+" ] && { echo "+cmd+": injected >&2; exit 1; }; done\nexec "+real+" \"$@\"\n"))
 		t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 	}
-	path := os.Getenv("PATH")
-	for _, tc := range []struct {
-		name       string
-		ours, want []int
-		kept       bool
-		failPS     string
-		setup      func(root string)
-	}{
-		{"a seat recorded as pid 1", nil, []int{1}, true, "", func(root string) { seat(root, ident(1, "")) }},
-		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", func(root string) { seat(root, ident(loner, "sleep")) }},
-		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", func(root string) { seat(root, ident(leader, "sleep")) }},
-		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "-A", func(root string) { seat(root, ident(unread, "sleep")) }},
-		{"a seat whose probe fails", []int{unprobed}, nil, true, strconv.Itoa(unprobed), func(root string) { seat(root, ident(unprobed, "sleep")) }},
-		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
-			id, err := pane.Probe(watcher)
-			beat, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
-			if err == nil {
-				err = merr
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
-			write(prep, beat)
-			write(filepath.Join(root, "tmux", "lead"), nil)
-			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
-			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-				t.Fatal(err)
-			}
-		}},
-	} {
+	newRoot := func() string {
 		root, err := os.MkdirTemp("", "end")
 		if err != nil {
 			t.Fatal(err)
@@ -368,15 +349,83 @@ func TestEndSignals(t *testing.T) {
 		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
 			t.Fatal(err)
 		}
+		return root
+	}
+	beat := func(pid int) []byte {
+		id, err := pane.Probe(pid)
+		data, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
+		for _, err := range []error{err, merr} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		return data
+	}
+	// A watcher in its startup window works in the root, recorded nowhere until its first beat.
+	starting := newRoot()
+	if err := os.Mkdir(filepath.Join(starting, "repo"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	startingWatcher := sleepIn(filepath.Join(starting, "repo"), "60", nil)
+	path := os.Getenv("PATH")
+	for _, tc := range []struct {
+		name       string
+		ours, want []int
+		kept       bool
+		failPS     string
+		root       string
+		setup      func(root string)
+	}{
+		{"a seat recorded as pid 1", nil, []int{1}, true, "", "", func(root string) { seat(root, ident(1, "")) }},
+		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", "", func(root string) { seat(root, ident(loner, "sleep")) }},
+		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", "", func(root string) { seat(root, ident(leader, "sleep")) }},
+		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "-A", "", func(root string) { seat(root, ident(unread, "sleep")) }},
+		{"a seat whose probe fails", []int{unprobed}, nil, true, strconv.Itoa(unprobed), "", func(root string) { seat(root, ident(unprobed, "sleep")) }},
+		{"the working dirs unread", nil, nil, true, "", "", func(string) { fails("lsof", "cwd") }},
+		{"a hook that works in the root, recorded nowhere, and exits", nil, nil, false, "", "", func(root string) { sleepIn(root, "2", nil) }},
+		{"a hook that works in the root, recorded nowhere, and runs on", nil, nil, true, "", "", func(root string) { sleepIn(root, "60", nil) }},
+		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, "", starting, func(root string) {
+			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			write(prep, beat(startingWatcher))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			go func() {
+				time.Sleep(300 * time.Millisecond)
+				os.Rename(prep, dst)
+			}()
+		}},
+		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", "", func(root string) {
+			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			write(prep, beat(watcher))
+			write(filepath.Join(root, "tmux", "lead"), nil)
+			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		root := tc.root
+		if root == "" {
+			root = newRoot()
+		}
+		exited = nil
 		tc.setup(root)
 		sent, ours = nil, tc.ours
 		if tc.failPS != "" {
-			psFails(tc.failPS)
+			fails("ps", tc.failPS)
 		}
-		err = end(root)
+		err := end(root)
 		t.Setenv("PATH", path)
 		if _, lerr := os.Lstat(root); !slices.Equal(sent, tc.want) || (lerr == nil) != tc.kept {
 			t.Errorf("%s: end sent SIGKILL to %v and kept the root %v (%v); want %v and %v", tc.name, sent, lerr == nil, err, tc.want, tc.kept)
+		}
+		if exited != nil && !tc.kept {
+			select {
+			case <-exited:
+			case <-time.After(500 * time.Millisecond):
+				t.Errorf("%s: end removed the root while a process recorded nowhere still worked in it", tc.name)
+			}
 		}
 	}
 }
