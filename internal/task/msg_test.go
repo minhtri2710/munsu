@@ -457,8 +457,8 @@ func TestInboxStoppedTask(t *testing.T) {
 		{"stopped task", "stop", true, false, "task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
 		{"stopped task, wait", "stop", true, true, "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
 		{"stopped task, no reason", "", true, false, "task t1 stopped; its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"no record", "", false, false, "no task t1; start it with munsu start t1 -m TEXT"},
-		{"no record, wait", "", false, true, "stopped waiting: no task t1; start it with munsu start t1 -m TEXT"},
+		{"no record", "", false, false, "no task t1; list the tasks with munsu ls"},
+		{"no record, wait", "", false, true, "stopped waiting: no task t1; list the tasks with munsu ls"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

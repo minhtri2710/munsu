@@ -7,6 +7,7 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -572,9 +573,9 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			gone, already, err := task.Stop(a.e, as[0], o)
+			r, err := task.Stop(a.e, as[0], o)
 			if err != nil {
-				for _, d := range gone {
+				for _, d := range r.Deleted {
 					a.warn(deletedLine(d))
 				}
 				return err
@@ -583,21 +584,26 @@ func (a *app) stopCmd() *cobra.Command {
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]any{"stopped": what, "already_stopped": already, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
-				if already {
+			reparented := map[string]string{}
+			maps.Copy(reparented, r.Reparented)
+			a.emit(map[string]any{"stopped": what, "already_stopped": r.Already, "deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented}, func(w io.Writer) {
+				if r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
 					return
 				}
 				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
-				for _, d := range gone {
+				for _, d := range r.Deleted {
 					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
+				}
+				for _, k := range slices.Sorted(maps.Keys(reparented)) {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
 				}
 			})
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work")
-	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root pane")
+	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
 	return c
 }
 

@@ -49,6 +49,9 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		return "", err
 	}
 	lk, err := store.LockTasks(e.Home, []string{id})
+	if errors.As(err, new(*store.NoTask)) {
+		return "", &refusal{"no task " + id, fmt.Sprintf("start it first with munsu start %s -m TEXT, then spawn into it", id)}
+	}
 	if err != nil {
 		return "", err
 	}

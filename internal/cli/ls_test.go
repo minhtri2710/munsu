@@ -288,7 +288,7 @@ func TestLsStopped(t *testing.T) {
 		screen     []string
 		verify     bool // a harness verify task verify-0123abcd with a seat soldier-1
 	}{
-		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
+		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; list the tasks with munsu ls"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
 		{name: "an id that is a prefix of a recorded id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
 		{name: "an id that is a prefix up to a dash", records: []rec{solo("gone-x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},

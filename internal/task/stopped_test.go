@@ -55,7 +55,7 @@ func TestStopCorruptParent(t *testing.T) {
 			if err := tk.save(); err != nil {
 				t.Fatal(err)
 			}
-			_, _, err := Stop(f.e, "t1", StopOpts{})
+			_, err := Stop(f.e, "t1", StopOpts{})
 			want(t, err, "")
 			if len(f.stopped("t1")) != 1 {
 				t.Fatalf("done records %v", f.stopped("t1"))

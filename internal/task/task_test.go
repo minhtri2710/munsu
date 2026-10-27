@@ -2004,7 +2004,7 @@ func TestStartInterrupted(t *testing.T) {
 					rerun <- fmt.Errorf("the rerun refused: %w", err)
 					return
 				}
-				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+				if _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
 					rerun <- fmt.Errorf("the parent's stop refused: %w", err)
 					return
 				}

@@ -3,6 +3,7 @@ package task
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -167,7 +168,8 @@ func TestChildRefusals(t *testing.T) {
 
 // TestStopChildren holds the §4 Stopping with children pairs. A refusal stops nothing, and a
 // child's refusal refuses the whole command; --children stop recurses without --discard, and
-// reparent hands the child to the root pane with its plugin_data and fence_floor.
+// reparent hands the child to the root task's lead with its plugin_data and fence_floor, and
+// names that lead.
 func TestStopChildren(t *testing.T) {
 	const kids = "children: {layouts: [duo, post], depth: 2}\n"
 	for _, tc := range []struct {
@@ -175,10 +177,10 @@ func TestStopChildren(t *testing.T) {
 		setup func(f *fixture) (string, StopOpts)
 		err   string
 		live  []string
-		check func(f *fixture)
+		check func(f *fixture, r StopResult)
 	}{
 		{"live child without --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{} },
-			"boss has live children kid; stop them too with --children stop, or hand them to the root pane with --children reparent", []string{"boss", "kid"}, nil},
+			"boss has live children kid; stop them too with munsu stop boss --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop boss --children reparent", []string{"boss", "kid"}, nil},
 		{"no live child", func(f *fixture) (string, StopOpts) { return "kid", StopOpts{} }, "", []string{"boss"}, nil},
 		{"unknown --children", func(f *fixture) (string, StopOpts) { return "boss", StopOpts{Children: "keep"} },
 			`--children takes stop or reparent, not "keep"`, []string{"boss", "kid"}, nil},
@@ -192,11 +194,11 @@ func TestStopChildren(t *testing.T) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
-			if _, _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+			if _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "", nil, func(f *fixture) {
+		}, "", nil, func(f *fixture, _ StopResult) {
 			if r, err := Stopped(f.e, "kid"); err != nil || r.Why != "stopped with munsu stop --discard" {
 				f.t.Errorf("kid record %+v, %v; want why stopped with munsu stop --discard", r, err)
 			}
@@ -212,7 +214,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "stop"}
-		}, "", nil, func(f *fixture) {
+		}, "", nil, func(f *fixture, _ StopResult) {
 			for id, why := range map[string]string{
 				"boss": "stopped with munsu stop",
 				"kid":  "stopped with its parent task, munsu stop boss --children stop",
@@ -227,12 +229,24 @@ func TestStopChildren(t *testing.T) {
 		{"--seat with live children", func(f *fixture) (string, StopOpts) {
 			Spawn(f.e, "boss", "captain", "", "lead")
 			f.kid("boss/captain-2", "k2", "duo")
+			b, _ := Load(f.e, "boss")
+			b.Lead, f.e.Config.Labels = "", map[string]string{"lead": "general"}
+			b.save()
 			return "boss", StopOpts{Seat: "captain-2"}
-		}, "boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
+		}, "boss/captain-2 has live children k2; stop them too with munsu stop boss --seat captain-2 --children stop, or hand them to the lead of root task boss (general, no pane) with munsu stop boss --seat captain-2 --children reparent", []string{"boss", "k2", "kid"}, nil},
+		{"--seat with live children, reparent", func(f *fixture) (string, StopOpts) {
+			Spawn(f.e, "boss", "captain", "", "lead")
+			f.kid("boss/captain-2", "k2", "duo")
+			return "boss", StopOpts{Seat: "captain-2", Children: "reparent"}
+		}, "", []string{"boss", "k2", "kid"}, func(f *fixture, r StopResult) {
+			if k, _ := Load(f.e, "k2"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"k2": "the lead of root task boss (pane lead:%1)"}) {
+				f.t.Errorf("reparented k2 %+v, reported %v", k, r.Reparented)
+			}
+		}},
 		{"--seat whose seat has no child", func(f *fixture) (string, StopOpts) {
 			Spawn(f.e, "boss", "captain", "", "lead")
 			return "boss", StopOpts{Seat: "captain-2"}
-		}, "", []string{"boss", "kid"}, func(f *fixture) {
+		}, "", []string{"boss", "kid"}, func(f *fixture, _ StopResult) {
 			if b, _ := Load(f.e, "boss"); !must(b.seat("captain-2")).Retired {
 				f.t.Error("captain-2 not retired")
 			}
@@ -244,7 +258,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "reparent"}
-		}, "", []string{"gk", "k1", "kid"}, func(f *fixture) {
+		}, "", []string{"gk", "k1", "kid"}, func(f *fixture, _ StopResult) {
 			k, _ := Load(f.e, "kid")
 			if k.Parent != "" || k.Lead != "lead:%1" || k.FenceFloor != "strict" || fmt.Sprint(k.PluginData) != "map[forge:map[pr:7]]" {
 				f.t.Errorf("reparented kid %+v", k)
@@ -257,7 +271,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "k1", StopOpts{Children: "reparent"}
-		}, "", []string{"boss", "gk", "kid"}, func(f *fixture) {
+		}, "", []string{"boss", "gk", "kid"}, func(f *fixture, _ StopResult) {
 			if g, _ := Load(f.e, "gk"); g.Parent != "" || g.Lead != "lead:%1" {
 				f.t.Errorf("grandchild %+v, want the root pane as lead", g)
 			}
@@ -276,14 +290,14 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
 			before := f.heads()
-			gone, _, err := Stop(f.e, id, o)
+			r, err := Stop(f.e, id, o)
 			want(t, err, tc.err)
-			f.wantGone(before, gone)
+			f.wantGone(before, r.Deleted)
 			if got := f.live(); !slices.Equal(got, tc.live) {
 				t.Fatalf("live %v, want %v", got, tc.live)
 			}
 			if tc.check != nil {
-				tc.check(f)
+				tc.check(f, r)
 			}
 		})
 	}
@@ -406,7 +420,7 @@ func TestManageLock(t *testing.T) {
 			}
 			if tc.seat == "" {
 				f.kid("boss/captain-2", "kid", "duo")
-				_, _, err := Stop(f.e, "kid", StopOpts{})
+				_, err := Stop(f.e, "kid", StopOpts{})
 				if tc.apply {
 					want(t, err, "stop apply failed for forge")
 					os.Remove(filepath.Join(forge, "stop.out"))
@@ -418,16 +432,16 @@ func TestManageLock(t *testing.T) {
 				if _, err := Spawn(f.e, "kid", "captain", "", "lead"); err != nil {
 					t.Fatal(err)
 				}
-				if _, _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
+				if _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.retire {
-				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+				if _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
+			_, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
 			want(t, err, tc.err)
 			if tc.apply {
 				_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
@@ -470,7 +484,7 @@ func TestManageLock(t *testing.T) {
 				n = len(f.host.spawned)
 			}
 			retire := func() {
-				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+				if _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
 					t.Error(err)
 				}
 			}
@@ -621,7 +635,7 @@ func TestCouncilChild(t *testing.T) {
 	}
 	conclude(t, f, c)
 	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
-	if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {

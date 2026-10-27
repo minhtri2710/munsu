@@ -112,7 +112,8 @@ func doneName(name string) (id string, sec int64, ok bool) {
 
 // GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending
 // apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
-// and links, and returns what it removed; dry removes nothing.
+// and links, and returns the task id of each record it removed, with its stop time where two
+// share one; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 	dir := e.Home.Path("tasks", ".done")
 	ents, err := os.ReadDir(dir)
@@ -132,12 +133,31 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 		}
 		if !dry {
 			if err := store.RemoveAll(e.Home.Path("tasks"), p); err != nil {
-				return gone, fmt.Errorf("%w; check %s, then run munsu gc again", err, dir)
+				return records(gone), fmt.Errorf("%w; check %s, then run munsu gc again", err, dir)
 			}
 		}
 		gone = append(gone, d.Name())
 	}
-	return gone, err
+	return records(gone), err
+}
+
+// records names each tasks/.done entry in names by its task id, adding its stop time where
+// two share one.
+func records(names []string) []string {
+	n := map[string]int{}
+	for _, name := range names {
+		id, _, _ := doneName(name)
+		n[id]++
+	}
+	var out []string
+	for _, name := range names {
+		id, sec, _ := doneName(name)
+		if n[id] > 1 {
+			id += " stopped " + time.Unix(sec, 0).UTC().Format(time.RFC3339)
+		}
+		out = append(out, id)
+	}
+	return out
 }
 
 // CheckFiles validates every user file in the home offline: config.yaml and its prompts entries,
@@ -214,10 +234,22 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		if l == nil {
 			continue
 		}
-		loaded[n] = l
 		for rn := range l.Roles {
 			roles[rn] = true
 		}
+		var perrs []error
+		var hs []string
+		if uerr == nil {
+			perrs, hs = roleProblems(e, l)
+			for _, err := range perrs {
+				bad(path, err)
+			}
+		}
+		// A layout with errors gets no warnings.
+		if err != nil || len(perrs) > 0 {
+			continue
+		}
+		loaded[n] = l
 		for _, p := range configProjects(c) {
 			applied := *l
 			applied.Roles = maps.Clone(l.Roles)
@@ -239,10 +271,6 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			}
 		}
 		if uerr == nil {
-			perrs, hs := roleProblems(e, l)
-			for _, err := range perrs {
-				bad(path, err)
-			}
 			for _, hn := range hs {
 				harnesses[hn] = true
 			}
@@ -455,6 +483,33 @@ func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 		}
 	}
 	return ", and no layout's role runs it"
+}
+
+// LayoutVerifies are the munsu harness verify commands layout name needs: for each project that
+// can start it, each harness its roles get from the layout or config.yaml. A role with neither
+// runs the lead's harness, which only start knows, so it adds none.
+func LayoutVerifies(e Env, name string) []string {
+	var steps []string
+	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
+		l, err := layout.Load(name, e.Home.Path("layouts"))
+		if err != nil {
+			return nil
+		}
+		l.Apply(e.Config, p)
+		t := &Task{Project: p, Layout: l}
+		if iso, _ := t.isolation(e); iso == "" && slices.ContainsFunc(slices.Collect(maps.Keys(l.Roles)), func(rn string) bool { return t.optIn(e, rn) != nil }) {
+			continue
+		}
+		var hs []string
+		for _, r := range l.Roles {
+			hs = append(hs, r.Harness...)
+		}
+		slices.Sort(hs)
+		for _, h := range slices.Compact(hs) {
+			steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
+		}
+	}
+	return steps
 }
 
 // unoptedReaders maps each read role of the layouts in loaded that has no opt-in for project p

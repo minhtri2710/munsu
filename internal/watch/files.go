@@ -878,7 +878,7 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		}
 		return "", err
 	case "stop":
-		_, _, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
+		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
 		return "", err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
@@ -934,7 +934,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if _, _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
 				w.log(err.Error())
 			}
 		}

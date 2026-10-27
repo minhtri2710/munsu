@@ -147,10 +147,11 @@ func ReadNoFollow(path string, max int64) ([]byte, error) {
 
 type Lock struct{ fds []*os.File }
 
-// NoTask is the refusal for a task id with no task dir or task.yaml.
-func NoTask(id string) error {
-	return fmt.Errorf("no task %s; start it with munsu start %s -m TEXT", id, id)
-}
+// NoTask is the refusal for a task ID with no task dir or task.yaml. Its step fits every verb;
+// a verb with a truer one gives that instead.
+type NoTask struct{ ID string }
+
+func (n *NoTask) Error() string { return "no task " + n.ID + "; list the tasks with munsu ls" }
 
 // LockTasks flocks each task dir in chain order, root first, so ancestors are always
 // taken before descendants (§5 Writes).
@@ -159,7 +160,7 @@ func LockTasks(h Home, chain []string) (*Lock, error) {
 	for _, id := range chain {
 		f, err := os.OpenFile(h.Path("tasks", id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
 		if errors.Is(err, fs.ErrNotExist) {
-			err = NoTask(id)
+			err = &NoTask{ID: id}
 		}
 		if err != nil {
 			l.Unlock()
