@@ -354,7 +354,7 @@ func TestSpawnContainment(t *testing.T) {
 				return fmt.Errorf("failed acquire left trees %v, seat.yaml %v, panes %v, worktrees %q", trees, serr, f.host.spawned, wt)
 			}
 			return err
-		}, "plugin tree worktree acquire: plugin tree worktree: exit status 1"},
+		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
 			return Restart(f.e, "t1", "soldier-1", false, "")
