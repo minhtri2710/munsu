@@ -4,6 +4,8 @@
 │ │   ├── why  council concluded; its notice was read                          │
 │ │   ╰── record  ~/.munsu/tasks/.done/scout.q.200                             │
 │ ├── older  1970-01-01T00:01:40Z  ~/.munsu/tasks/.done/scout.q.100            │
+│ ├── seats                                                                    │
+│ │   ╰── ◌ scout-1.r1  stopped  scout · claude · fence off                    │
 │ ╰── review                                                                   │
 │     ╰── round 1  0123456789ab   ✓ PASS                                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯

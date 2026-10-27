@@ -224,9 +224,9 @@ func TestWrapRefusals(t *testing.T) {
 			refuse: "plugin b spawn_wrap env FOO collides"},
 		{name: "distinct env allowed", outs: map[string]string{"a": `{"ok":true,"env":{"FOO":"1"}}`, "b": `{"ok":true,"env":{"BAR":"2"}}`}},
 		{name: "GIT_CONFIG_GLOBAL refused", outs: map[string]string{"a": `{"ok":true,"env":{"GIT_CONFIG_GLOBAL":"/x"}}`},
-			refuse: `forbidden env key "GIT_CONFIG_GLOBAL"`, quarantine: "a"},
-		{name: "PATH refused", outs: map[string]string{"a": `{"ok":true,"env":{"PATH":"/x"}}`}, refuse: `forbidden env key "PATH"`, quarantine: "a"},
-		{name: "HOME refused", outs: map[string]string{"a": `{"ok":true,"env":{"HOME":"/x"}}`}, refuse: `forbidden env key "HOME"`, quarantine: "a"},
+			refuse: `forbidden env key \"GIT_CONFIG_GLOBAL\"`, quarantine: "a"},
+		{name: "PATH refused", outs: map[string]string{"a": `{"ok":true,"env":{"PATH":"/x"}}`}, refuse: `forbidden env key \"PATH\"`, quarantine: "a"},
+		{name: "HOME refused", outs: map[string]string{"a": `{"ok":true,"env":{"HOME":"/x"}}`}, refuse: `forbidden env key \"HOME\"`, quarantine: "a"},
 		{name: "key smuggling PATH refused", outs: map[string]string{"a": `{"ok":true,"env":{"PATH=/x:":"y"}}`}, refuse: "forbidden env key", quarantine: "a"},
 		{name: "other GIT and GH keys allowed", outs: map[string]string{"a": `{"ok":true,"env":{"GH_CONFIG_DIR":"","GIT_ASKPASS":"/x"}}`}},
 		{name: "level differing from the resolved level refused", level: "strict",
@@ -868,6 +868,12 @@ func TestNoticesFramedAndStripped(t *testing.T) {
 	if body := strings.TrimPrefix(rs[0].Notices[1].Text, head); len(body) != 2048 || body != long[:2048] {
 		t.Fatalf("capped notice is %d bytes", len(body))
 	}
+	if name, body, ok := Unframe(rs[0].Notices[0].Text); name != "a" || body != "red ci done\nok\tyes" || !ok {
+		t.Fatalf("Unframe(%q) = %q, %q, %v", rs[0].Notices[0].Text, name, body, ok)
+	}
+	if name, body, ok := Unframe("red ci done\n" + head); name != "" || body != "" || ok {
+		t.Fatalf("Unframe of a text not framed = %q, %q, %v", name, body, ok)
+	}
 }
 
 func TestStrip(t *testing.T) {
@@ -966,7 +972,7 @@ func TestWrapComposition(t *testing.T) {
 
 func TestProbe(t *testing.T) {
 	for _, tc := range []struct{ name, out, refuse string }{
-		{"failing probe refuses", `{"refuse":"wrote watch.probe"}`, "plugin f seat_probe failed: wrote watch.probe"},
+		{"failing probe refuses", `{"refuse":"wrote watch.probe"}`, `plugin f seat_probe failed: "wrote watch.probe"`},
 		{"passing probe allows", `{"ok":true}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1012,7 +1018,7 @@ func TestProvider(t *testing.T) {
 		t.Fatalf("envelope %+v", in)
 	}
 	e.out("tree", `{"refuse":"slot dirty"}`)
-	contains(t, v.Release(context.Background(), got), "plugin tree worktree release: slot dirty")
+	contains(t, v.Release(context.Background(), got), `plugin tree worktree release: "slot dirty"`)
 	e.out("tree", `{"ok":true,"path":"/t","git_dir":"/t/.git","common_dir":"/p/.git"}`)
 	if got, err := v.Inspect(context.Background(), "/t"); err != nil || got.CommonDir != "/p/.git" ||
 		!strings.Contains(e.read("tree", "run.in"), `"event":"U/worktree/soldier-1.inspect"`) || !strings.Contains(e.read("tree", "run.in"), `"path":"/t"`) {

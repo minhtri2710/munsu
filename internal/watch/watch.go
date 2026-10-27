@@ -232,7 +232,7 @@ func (w *watcher) loaded() bool {
 }
 
 func (w *watcher) unloaded(err error) bool {
-	w.once("config "+err.Error(), fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --editor, then run munsu check", err))
+	w.once("config "+err.Error(), fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", err))
 	return false
 }
 

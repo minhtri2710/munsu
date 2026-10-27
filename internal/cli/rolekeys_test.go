@@ -15,7 +15,6 @@ func TestConfigRoleKeyWarns(t *testing.T) {
 	munsu := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(munsu, "harnesses", "bare.yaml"), []byte("name: bare\nversion_cmd: [echo, \"1.0\"]\ncommand: [bare]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	t.Setenv("VISUAL", "")
-	t.Setenv("TMPDIR", t.TempDir())
 	const edit = "defaults: {roles: {captain: {harness: bare, effort: high}}}\n"
 	fakeEditor(t, edit, "", filepath.Join(munsu, "config.yaml"))
 	r.a.in = strings.NewReader("")

@@ -30,6 +30,10 @@ func (t *Task) DeadStep(seat string) (step string, revives bool) {
 		}
 		return step, true
 	case errors.As(err, &r):
+		// A retired seat refused only because max_seats is full: the step alone would not say so.
+		if s, _ := t.seat(seat); s.Retired {
+			return r.Error(), false
+		}
 		return r.step, false
 	}
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
@@ -96,7 +100,8 @@ func (t *Task) restartable(seat string) error {
 	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
 	if _, dyn := t.Dynamic[seat]; dyn && s.Retired {
 		if err := t.full(); err != nil {
-			return err
+			r := err.(*refusal)
+			return &refusal{r.why, fmt.Sprintf("%s, then revive it with munsu restart %s/%s", r.step, t.ID, seat)}
 		}
 	}
 	if r.Access == "read" {

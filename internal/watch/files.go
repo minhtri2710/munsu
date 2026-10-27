@@ -77,7 +77,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 			if err != nil || st.Retired {
 				continue
 			}
-			status, tag, progress := task.ReadStatus(w.e.Home, t.ID, s), t.ID+"/"+s, ""
+			status, tag, progress := task.ReadStatus(w.e.Home.Path("tasks", t.ID, "seats", s)), t.ID+"/"+s, ""
 			if status.Percent != nil {
 				progress = fmt.Sprintf("%d%%", *status.Percent)
 			}
@@ -137,7 +137,7 @@ func (w *watcher) route(t *task.Task) {
 		outs[w.seatPath(t, s, "released")] = out{s, false}
 	}
 	for dir, o := range outs {
-		ents, _ := os.ReadDir(dir)
+		ents, _ := task.SendOrder(dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
 				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
@@ -355,7 +355,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		}
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
-			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+err.Error())
+			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+oneLine(err))
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
@@ -415,7 +415,7 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 		p := w.seatPath(t, s, "handin", req)
 		if err != nil {
 			first, _, _ := strings.Cut(err.Error(), "\n")
-			why := fmt.Sprintf("hand-in %s is not the tip of %s (%s); commit, then run munsu done again", h.Sha, t.Branch(s), first)
+			why := notTip(h.Sha, t.Branch(s), tip, " ("+first+")")
 			w.record(p, handin{h, "refused: " + why})
 			w.notice(box{t, s}, key("refused", id, s, req), why)
 			return
@@ -423,6 +423,15 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 		w.record(p, handin{h, "ok"})
 		w.reportUp(t, s, req, h.Sha)
 	})
+}
+
+// notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
+// own rw/done, so only a full sha is quoted; any other names the tip instead.
+func notTip(sha, branch, tip, detail string) string {
+	if !task.ShaRE.MatchString(sha) {
+		return fmt.Sprintf("the hand-in sha is not a commit sha; the tip of %s is %s; commit, then run munsu done again", branch, cmp.Or(tip, "unreadable"))
+	}
+	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
 }
 
 // reportUp tells the seats a writer reports to about its hand-in.
@@ -499,7 +508,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	if h.Sha == t.BaseSha {
 		refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
 	} else if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
-		refusal = fmt.Sprintf("hand-in %s is not the tip of %s; commit, then run munsu done again", h.Sha, t.Branch(s))
+		refusal = notTip(h.Sha, t.Branch(s), tip, "")
 	} else if err := t.Strangers(w.e, s, h.Sha); err != nil {
 		refusal = err.Error()
 	} else {
@@ -509,7 +518,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
 			w.pluginNotices(t, r)
 			if r.Refuse != "" {
-				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %s", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
+				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
 			retry = retry || r.Retry
 			if r.Failed != nil && r.Retry {
@@ -825,7 +834,8 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 		}
 		return "", err
 	case "stop":
-		return "", task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		return "", err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
@@ -835,19 +845,19 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 // every step munsu gives, a wrapped one too, follows a "; ". It then asks the lead; the lead's
 // log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
-	p := w.seatPath(t, s, "req", name)
+	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		why += "; ask the lead with munsu send lead"
+		text = "refused: " + why + "; ask the lead with munsu send lead"
 	}
-	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
+	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}
 	w.record(p, c)
-	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %s: %s", name, c.Result))
+	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
 // recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),
@@ -880,7 +890,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
 				w.log(err.Error())
 			}
 		}
