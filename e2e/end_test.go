@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -262,6 +263,101 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		case <-exited:
 		case <-time.After(5 * time.Second):
 			t.Errorf("%s: the recorded server still runs after end", tc.name)
+		}
+	}
+}
+
+// TestEndSignals: end signals a recorded process's group only when that process, above pid 1,
+// leads it, and it kills a watcher that records itself while the root's tmux ends. The rows
+// read the signals through kill and pass on only those to the test's own processes, so none
+// reaches pid 1 or another group.
+func TestEndSignals(t *testing.T) {
+	var sent, ours []int
+	kill = func(pid int, sig syscall.Signal) error {
+		sent = append(sent, pid)
+		if slices.Contains(ours, pid) {
+			return syscall.Kill(pid, sig)
+		}
+		return nil
+	}
+	t.Cleanup(func() { kill = syscall.Kill })
+	sleep := func(attr *syscall.SysProcAttr) int {
+		c := exec.Command("sleep", "60")
+		c.SysProcAttr = attr
+		if err := c.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go c.Wait()
+		t.Cleanup(func() { c.Process.Kill() })
+		return c.Process.Pid
+	}
+	ident := func(pid int, program string) []byte {
+		id, err := pane.Probe(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if program != "" {
+			id.Program = program
+		}
+		data, err := yaml.Marshal(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	write := func(path string, data []byte) {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, data, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	seat := func(root string, data []byte) {
+		write(filepath.Join(root, "h", ".munsu", "tasks", "t1", "seats", "soldier-1", "ident"), data)
+	}
+	loner := sleep(nil)
+	leader := sleep(&syscall.SysProcAttr{Setpgid: true})
+	watcher := sleep(nil)
+	for _, tc := range []struct {
+		name       string
+		ours, want []int
+		setup      func(root string)
+	}{
+		{"a seat recorded as pid 1", nil, []int{1}, func(root string) { seat(root, ident(1, "")) }},
+		{"a seat that leads no group", []int{loner}, []int{loner}, func(root string) { seat(root, ident(loner, "sleep")) }},
+		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, func(root string) { seat(root, ident(leader, "sleep")) }},
+		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, func(root string) {
+			id, err := pane.Probe(watcher)
+			beat, merr := yaml.Marshal(map[string]any{"ident": id, "version": "e2e"})
+			if err == nil {
+				err = merr
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
+			write(prep, beat)
+			write(filepath.Join(root, "tmux", "lead"), nil)
+			write(filepath.Join(root, "bin", "tmux"), []byte("#!/bin/sh\nexec mv "+prep+" "+dst+"\n"))
+			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+				t.Fatal(err)
+			}
+		}},
+	} {
+		root, err := os.MkdirTemp("", "end")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(root) })
+		if err := record(filepath.Join(root, "owner"), os.Getpid()); err != nil {
+			t.Fatal(err)
+		}
+		tc.setup(root)
+		sent, ours = nil, tc.ours
+		end(root)
+		if !slices.Equal(sent, tc.want) {
+			t.Errorf("%s: end sent SIGKILL to %v; want %v", tc.name, sent, tc.want)
 		}
 	}
 }

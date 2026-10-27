@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -219,8 +220,9 @@ func owned(root string) error {
 }
 
 // end ends a root only once owned proves it. It reads which recorded processes still run (the
-// pane server, the watcher, the seats), ends the root's tmux sessions, then, whether or not that
-// worked, kills each of those processes with its process group, which holds what a seat runs,
+// pane server, the watcher, the seats), ends the root's tmux sessions, reads the records again
+// since endTmux can let a writer record itself, then, whether or not endTmux worked, kills each
+// of those processes, with its process group when it leads one, which holds what a seat runs,
 // and waits until the process and its group are gone. It reads the records again since a dying
 // process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
 // record after the rest, so a removal that fails partway leaves a root a later end can still
@@ -232,18 +234,25 @@ func end(root string) error {
 	// Read before endTmux: closing a seat's pane ends the seat but not the rest of its group.
 	live := alive(root)
 	tmuxErr := endTmux(root)
+	for _, p := range alive(root) {
+		if !slices.ContainsFunc(live, func(q proc) bool { return q.PID == p.PID && q.Start.Equal(p.Start) }) {
+			live = append(live, p)
+		}
+	}
 	for round := 0; len(live) > 0; round++ {
 		if round == 3 {
 			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
 		}
-		for _, id := range live {
-			syscall.Kill(id.PID, syscall.SIGKILL)
-			syscall.Kill(-id.PID, syscall.SIGKILL)
+		for _, p := range live {
+			kill(p.PID, syscall.SIGKILL)
+			if p.leads {
+				kill(-p.PID, syscall.SIGKILL)
+			}
 		}
-		for _, id := range live {
-			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive || grouped(id.PID); time.Sleep(50 * time.Millisecond) {
+		for _, p := range live {
+			for end := time.Now().Add(5 * time.Second); state(p.Ident) == pane.Alive || p.leads && grouped(p.PID); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
-					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, id.PID))
+					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d or its process group did not exit", root, p.PID))
 				}
 			}
 		}
@@ -269,29 +278,56 @@ func end(root string) error {
 	return os.RemoveAll(root)
 }
 
-func alive(root string) []pane.Ident {
-	var live []pane.Ident
+// kill sends signals for end; a test swaps it to see them unsent.
+var kill = syscall.Kill
+
+// proc is a recorded process proven alive, and whether it then led its own process group.
+type proc struct {
+	pane.Ident
+	leads bool
+}
+
+// alive is each recorded process that runs. Only one above pid 1 whose group id is its own pid,
+// read beside its proof, leads: a group signal to any other pid reaches processes it does not
+// own, and kill(-1) reaches every process of this user.
+func alive(root string) []proc {
+	groups, err := groups()
+	var live []proc
 	for _, id := range recorded(root) {
 		if state(id) == pane.Alive {
-			live = append(live, id)
+			g, ok := groups[id.PID]
+			live = append(live, proc{id, err == nil && ok && id.PID > 1 && g == id.PID})
 		}
 	}
 	return live
 }
 
-// grouped says whether process group pgid still holds a process that is not a zombie; an
-// unreaped zombie writes nothing. A failed read counts as held.
-func grouped(pgid int) bool {
-	out, err := exec.Command("ps", "-A", "-o", "pgid=,stat=").Output()
+// groups maps each process that is not a zombie to its process group; an unreaped zombie
+// writes nothing.
+func groups() (map[int]int, error) {
+	out, err := exec.Command("ps", "-A", "-o", "pid=,pgid=,stat=").Output()
 	if err != nil {
-		return true
+		return nil, err
 	}
+	m := map[int]int{}
 	for l := range strings.Lines(string(out)) {
-		if f := strings.Fields(l); len(f) == 2 && f[0] == strconv.Itoa(pgid) && !strings.HasPrefix(f[1], "Z") {
-			return true
+		f := strings.Fields(l)
+		if len(f) != 3 || strings.HasPrefix(f[2], "Z") {
+			continue
+		}
+		pid, perr := strconv.Atoi(f[0])
+		g, gerr := strconv.Atoi(f[1])
+		if perr == nil && gerr == nil {
+			m[pid] = g
 		}
 	}
-	return false
+	return m, nil
+}
+
+// grouped says whether process group pgid still holds a process. A failed read counts as held.
+func grouped(pgid int) bool {
+	groups, err := groups()
+	return err != nil || slices.Contains(slices.Collect(maps.Values(groups)), pgid)
 }
 
 // recorded reads every process identity root records: the pane server, the watcher and the
