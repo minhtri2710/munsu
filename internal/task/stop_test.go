@@ -28,6 +28,29 @@ func (f *fixture) commit(dir, file string) string {
 	return git(f.t, dir, "rev-parse", "HEAD")
 }
 
+// heads are the munsu branches in the primary at their tips, as Stop reports a deletion.
+func (f *fixture) heads() []Deleted {
+	var ds []Deleted
+	out, _ := exec.Command("git", "-C", f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/").Output()
+	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if b, sha, ok := strings.Cut(l, " "); ok {
+			ds = append(ds, Deleted{Branch: b, Sha: sha, Repo: f.primary})
+		}
+	}
+	return ds
+}
+
+// wantGone fails unless gone, in any order, is exactly what the primary lost of before.
+func (f *fixture) wantGone(before, gone []Deleted) {
+	f.t.Helper()
+	after := f.heads()
+	lost := slices.DeleteFunc(before, func(d Deleted) bool { return slices.Contains(after, d) })
+	got := slices.SortedFunc(slices.Values(gone), func(x, y Deleted) int { return strings.Compare(x.Branch, y.Branch) })
+	if !slices.Equal(got, lost) {
+		f.t.Fatalf("stop says it deleted %+v, the primary lost %+v", gone, lost)
+	}
+}
+
 // stopped returns the task's .done dirs.
 func (f *fixture) stopped(id string) []string {
 	dirs, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", id+".*"))
@@ -151,17 +174,7 @@ func TestStopRefusals(t *testing.T) {
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
 			st := f.host.state["t1/soldier-1"]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
-			heads := func() []Deleted {
-				var ds []Deleted
-				out, _ := exec.Command("git", "-C", f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/").Output()
-				for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
-					if b, sha, ok := strings.Cut(l, " "); ok {
-						ds = append(ds, Deleted{Branch: b, Sha: sha, Repo: f.primary})
-					}
-				}
-				return ds
-			}
-			before := heads()
+			before := f.heads()
 			f.warns = nil
 			gone, err := Stop(f.e, "t1", o)
 			// The checks below run git in the primary that "primary gone" hid.
@@ -182,10 +195,7 @@ func TestStopRefusals(t *testing.T) {
 				}
 				return
 			}
-			after := heads()
-			if want := slices.DeleteFunc(before, func(d Deleted) bool { return slices.Contains(after, d) }); !slices.Equal(gone, want) {
-				t.Fatalf("stop says it deleted %+v, the primary lost %+v", gone, want)
-			}
+			f.wantGone(before, gone)
 			var warns []string
 			if tc.name == "no ident, pane alive" {
 				warns = []string{"seat t1/soldier-1: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: fake-attach t1/soldier-1"}
@@ -583,8 +593,14 @@ func TestStopApplyRetry(t *testing.T) {
 	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
 	badDir := f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 	tk := f.mustStart("t1")
-	_, err := Stop(f.e, "t1", StopOpts{Discard: true})
+	w, _ := tk.seat("soldier-1")
+	f.commit(w.Tree.Path, "b.txt")
+	before := f.heads()
+	gone, err := Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1")
+	if f.wantGone(before, gone); len(gone) != 1 {
+		t.Fatalf("a failed apply after a discard reports %+v, want the discarded branch", gone)
+	}
 	if len(f.stopped("t1")) != 1 {
 		t.Fatalf("task not moved: %v", f.stopped("t1"))
 	}

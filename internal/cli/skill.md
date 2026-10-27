@@ -132,7 +132,8 @@ nothing reaches the remote or your session unless you act.
    in that reader's inbox.
    A dead reader can be restarted until its round's `review_timeout`.
    `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
-   that ran with its last status. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
+   that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
+   that seat's saved screen or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
    `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. Preview with

@@ -275,8 +275,10 @@ func TestStopChildren(t *testing.T) {
 			f.boss(kids)
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
-			_, err := Stop(f.e, id, o)
+			before := f.heads()
+			gone, err := Stop(f.e, id, o)
 			want(t, err, tc.err)
+			f.wantGone(before, gone)
 			if got := f.live(); !slices.Equal(got, tc.live) {
 				t.Fatalf("live %v, want %v", got, tc.live)
 			}
