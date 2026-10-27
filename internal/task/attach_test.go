@@ -18,7 +18,7 @@ func TestDeadStep(t *testing.T) {
 		if rs, _ := tk.Rounds(); len(rs) == 0 {
 			f.work(tk)
 		}
-		Review(f.e, "t1", false)
+		Review(f.e, "t1", "")
 	}
 	verdict := func(seat, text string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {

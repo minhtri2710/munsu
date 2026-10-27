@@ -373,6 +373,55 @@ func (t *Task) ancestors(e Env) ([]*Task, error) {
 	return nil, fmt.Errorf("task %s: the parent chain is over 32 links", chain[0].ID)
 }
 
+// lockFor flocks task id for the action of a seat's manage request, by "<task>/<seat>", or of
+// the lead's own command when by is "". A managed action flocks every live task from by's task
+// down to id, which retiring that seat and reparenting a child take, and acts only while the
+// seat is not retired and id still descends from it. rec is the tasks/.done record of a stopped
+// id, whose parent links it reads, or "" for a live id.
+func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
+	if by == "" {
+		return store.LockTasks(e.Home, []string{id})
+	}
+	load := func() (*Task, error) {
+		if rec != "" {
+			return loadAt(rec, id)
+		}
+		return Load(e, id)
+	}
+	// from is t and its ancestors down from the child of by's task; empty when t does not descend.
+	from := func(t *Task) []*Task {
+		a, _ := t.ancestors(e)
+		return a[:slices.IndexFunc(a, func(k *Task) bool { return k.Parent == by })+1]
+	}
+	pid, seat, _ := strings.Cut(by, "/")
+	chain := []string{pid}
+	if t, err := load(); err == nil {
+		for _, k := range slices.Backward(from(t)) {
+			if k.ID != id || rec == "" {
+				chain = append(chain, k.ID)
+			}
+		}
+	}
+	lk, err := store.LockTasks(e.Home, chain)
+	if err != nil {
+		return nil, err
+	}
+	t, err := load()
+	s := &Seat{}
+	switch {
+	case store.ReadYAML(e.Home.Path("tasks", pid, "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired:
+		err = ErrRetired
+	case err != nil:
+	case len(from(t)) == 0:
+		err = fmt.Errorf("task %s does not descend from %s", id, by)
+	}
+	if err != nil {
+		lk.Unlock()
+		return nil, err
+	}
+	return lk, nil
+}
+
 // Descends reports whether task id's parent links reach exactly seat ("<task>/<seat>").
 func Descends(e Env, id, seat string) bool {
 	t, err := Load(e, id)
