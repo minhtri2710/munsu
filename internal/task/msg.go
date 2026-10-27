@@ -134,6 +134,13 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	return readInbox(boxes, all)
 }
 
+// CheckInbox returns the error Inbox would give for id before it reads a box: a task that is
+// not there or is stopped.
+func CheckInbox(e Env, id string) error {
+	_, err := inboxDirs(e, id)
+	return err
+}
+
 // ErrNoMessage is WaitInbox running out of time.
 var ErrNoMessage = errors.New("no message arrived")
 

@@ -379,7 +379,15 @@ func (a *app) inboxCmd() *cobra.Command {
 	c := &cobra.Command{Use: "inbox [<id>]", Short: "Print and ack messages", Args: args(0, 1), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(c *cobra.Command, as []string) error {
 			again := strings.Join(append([]string{"munsu inbox"}, as...), " ")
+			if all {
+				again += " --all"
+			}
 			if !wait && c.Flags().Changed("timeout") {
+				if len(as) == 1 {
+					if err := task.CheckInbox(a.e, as[0]); err != nil {
+						return fmt.Errorf("--timeout only applies with --wait; %w", err)
+					}
+				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
 			var msgs []task.Message
