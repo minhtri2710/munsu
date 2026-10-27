@@ -1,0 +1,7 @@
+{
+  "note": "unless the plugin is fixed first, the next call quarantines it again",
+  "plugin": "p1",
+  "project": "",
+  "state": "enabled",
+  "was_quarantined": "output field \"v\" is not allowed"
+}

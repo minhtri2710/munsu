@@ -944,7 +944,8 @@ through a shell.
 - only rev-parsed shas go into git commands;
 - secrets live only under `~/.munsu/secrets/<plugin>/`;
 - notices are untrusted data. The core frames them, strips control bytes, caps each at 2 KiB,
-  and delivers them only to the event's task seats or its lead, never to a reader (R-53).
+  and delivers them only to the event's task seats or its lead, never to a reader (R-53). A
+  command's notices are printed to the lead who ran it, never delivered to an inbox.
 
 **Hooks:**
 
@@ -1040,7 +1041,7 @@ enabled list. A plugin on both lists runs once, at its global position.
 - A built-in's manifest is embedded in the binary, and it runs as `munsu plugin-run <name>`
   plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
   clears its quarantine; for a plugin quarantined for a cause the new pin does not clear, such as a
-  hook's malformed output, the command also prints the cause and says the next tick quarantines
+  hook's malformed output, the command also prints the cause and says the next call quarantines
   it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
   `treehouse` stay reserved until they are (W-58).
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
