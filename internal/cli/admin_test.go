@@ -22,7 +22,7 @@ import (
 // to pi, so it needs claude on direct/off and pi on git-worktree/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
+// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
@@ -36,6 +36,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-layout-show-120.tty.golden", []string{"layout", "show", "solo"}, 0, false, 120},
 		{"admin-layout-show-mine-80.tty.golden", []string{"layout", "show", "mine"}, 0, false, 80},
 		{"admin-layout-show-mine-120.tty.golden", []string{"layout", "show", "mine"}, 0, false, 120},
+		{"admin-layout-show-deep-80.tty.golden", []string{"layout", "show", "deep"}, 0, false, 80},
 		{"admin-layout-show-fleet-80.tty.golden", []string{"layout", "show", "fleet"}, 0, false, 80},
 		{"admin-layout-show-council-80.tty.golden", []string{"layout", "show", "council"}, 0, false, 80},
 		{"admin-layout-list-80.tty.golden", []string{"layout", "list"}, 0, false, 80},
@@ -90,6 +91,9 @@ func TestAdminGolden(t *testing.T) {
 			write(t, filepath.Join(layouts, "mine.yaml"), []byte("name: mine\nroles:\n  w: {harness: [omp, claude], count: 2, access: write, model: opus, "+
 				"args: [--settings, /very/long/path/to/settings/file.json]}\n  r: {harness: pi, count: 1, access: read}\nlimits: {max_seats: 4}\nwatch: {silent_after: 5m}\n"))
 			write(t, filepath.Join(layouts, "broken.yaml"), []byte("roles: [\n"))
+			if strings.Contains(c.name, "-deep-") {
+				write(t, filepath.Join(layouts, "deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
+			}
 			builtin, err := os.ReadFile(filepath.Join("..", "layout", "builtin", "layouts", "council-review.yaml"))
 			if err != nil {
 				t.Fatal(err)

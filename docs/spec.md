@@ -388,8 +388,8 @@ lists `<role>` in `can_spawn`.
 - Recorded writers and dynamic seats, plus the summed reader counts, must fit in
   `max_seats`. Reader slots stay reserved, so rounds always spawn.
 - `max_depth` caps the spawn chain. The lead and the layout's own seats are at depth 0, and a
-  spawned seat is one deeper than its spawner. An omitted `max_depth` is 1: the lead and the
-  layout's seats spawn, and the seats they spawn do not.
+  spawned seat is one deeper than its spawner. An omitted `max_depth`, or one of 0, is 1: the lead
+  and the layout's seats spawn, and the seats they spawn do not.
 - Readers, the hand-in role and a role the layout lacks cannot be spawned (R-32, W-97).
 
 **Validation** runs in `start` and `--dry-run`, and fails closed (R-27, R-28):

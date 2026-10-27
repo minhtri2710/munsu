@@ -537,8 +537,6 @@ func TestCheckConfigFence(t *testing.T) {
 	}
 }
 
-// TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
-// file and the role.
 // TestCheckLayoutSpawnRoom: a role with can_spawn in a layout whose max_seats leaves no seat
 // past its own is a warning, never an error.
 func TestCheckLayoutSpawnRoom(t *testing.T) {
@@ -564,6 +562,8 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 	}
 }
 
+// TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
+// file and the role.
 func TestCheckLayoutHarness(t *testing.T) {
 	for _, tc := range []struct{ name, harness, err string }{
 		{"role names no adapter", "nope", `role soldier: unknown harness "nope"; list adapters with munsu harness list`},
