@@ -128,6 +128,22 @@ func TestValidateRefusals(t *testing.T) {
 			}
 		})
 	}
+	// A role keyed lead or "" is refused by its name alone: reports_to lead, or none, never
+	// names that role.
+	for _, c := range []struct{ name, yaml, want string }{
+		{"a reader named lead", roles(w, rd, "lead: {harness: a, count: 1, access: read}\n", "x: {harness: a, count: 1, access: write, reports_to: lead}\n"), `role "lead": name is reserved`},
+		{"a reader keyed empty", roles(w, rd, `"": {harness: a, count: 1, access: read}`+"\n"), `role "": name must match ` + roleRE.String()},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			l, err := Parse([]byte(c.yaml))
+			if err == nil {
+				err = l.Validate(facts{})
+			}
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("want exactly %q, got %v", c.want, err)
+			}
+		})
+	}
 }
 
 func TestRoute(t *testing.T) {
