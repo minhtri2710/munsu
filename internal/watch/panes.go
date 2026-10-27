@@ -132,7 +132,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		w.attention(t, s, st, code, screen, false)
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
-		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.Format(time.RFC3339), tag))
+		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 }
 
@@ -183,7 +183,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
 		return
 	}
-	text := fmt.Sprintf("seat %s/%s exited on its own.\n%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s)
+	text := fmt.Sprintf("seat %s/%s exited on its own.%s\nRestart it with munsu restart %s/%s", t.ID, s, task.Evidence(last), t.ID, s)
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
 		if fi, err := os.Stat(w.path(t, "round")); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
@@ -218,7 +218,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	if read && code == "trust_gate" {
 		next += " " + w.trustStep(t, s, st)
 	}
-	w.toLead(t, key("attention", t.ID, s, st.Gen), head+"\n"+task.Evidence(screen)+"\n"+next)
+	w.toLead(t, key("attention", t.ID, s, st.Gen), head+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
