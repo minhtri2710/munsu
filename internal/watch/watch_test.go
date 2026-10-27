@@ -2184,11 +2184,11 @@ func TestRetiredSeat(t *testing.T) {
 
 // TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
 // routed and escalates as undelivered. Its request, even one consumed while the seat was live
-// whose action runs after the retire, starts or spawns nothing, and the lead is told the request
-// is undelivered, as it is for a manage action that fails once the seat has retired. A request
-// not named <uuid>.yaml is refused into the seat's own inbox as ever, and never reaches the lead.
-// A live seat's mail is rung, its start request starts the child, and its failed manage action
-// is refused.
+// whose action runs after the retire, starts or spawns nothing and runs no start hook, and the
+// lead is told the request is undelivered, as it is for a manage action that fails once the seat
+// has retired. A request not named <uuid>.yaml is refused into the seat's own inbox as ever, and
+// never reaches the lead. A live seat's mail is rung, its start request runs the start hook and
+// starts the child, and its failed manage action is refused.
 func TestRetiredQueue(t *testing.T) {
 	const start, spawn, manage = "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: spawn\nid: boss\nrole: captain\n", "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 	for _, tc := range []struct {
@@ -2231,6 +2231,7 @@ func TestRetiredQueue(t *testing.T) {
 				store.WriteYAML(f.path("kid", "task.yaml"), &tk)
 				children = "stop"
 			}
+			hook := filepath.Join(f.plugin("gate", "start", nil), "start.all")
 			req := f.path("boss", "seats", "captain-2", "req", tc.name)
 			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
 			retire := func() {
@@ -2266,6 +2267,9 @@ func TestRetiredQueue(t *testing.T) {
 			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
 			lead := f.inbox("boss", "lead")
 			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, "refused_boss_captain-2_") })
+			if _, err := os.Stat(hook); (err == nil) != (tc.retire == "") {
+				t.Fatalf("start hook ran: %v", err == nil)
+			}
 			switch {
 			case tc.retire == "":
 				if c.Result != "started c2" || c2Err != nil || !slices.Contains(f.host.rings, "boss/captain-2") || len(lead) != 0 {
