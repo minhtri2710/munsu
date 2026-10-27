@@ -420,7 +420,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 			return fmt.Errorf("seat %s: %w", t.tag(name), err)
 		}
 	}
-	if err := t.teardown(e, host, ss, again); err != nil {
+	if _, err := t.teardown(e, host, ss, again); err != nil {
 		return err
 	}
 	return os.RemoveAll(vdir)

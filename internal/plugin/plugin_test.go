@@ -868,6 +868,12 @@ func TestNoticesFramedAndStripped(t *testing.T) {
 	if body := strings.TrimPrefix(rs[0].Notices[1].Text, head); len(body) != 2048 || body != long[:2048] {
 		t.Fatalf("capped notice is %d bytes", len(body))
 	}
+	if name, body, ok := Unframe(rs[0].Notices[0].Text); name != "a" || body != "red ci done\nok\tyes" || !ok {
+		t.Fatalf("Unframe(%q) = %q, %q, %v", rs[0].Notices[0].Text, name, body, ok)
+	}
+	if name, body, ok := Unframe("red ci done\n" + head); name != "" || body != "" || ok {
+		t.Fatalf("Unframe of a text not framed = %q, %q, %v", name, body, ok)
+	}
 }
 
 func TestStrip(t *testing.T) {

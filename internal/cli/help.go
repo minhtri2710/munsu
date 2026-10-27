@@ -29,14 +29,16 @@ munsu start fix.login --project app --brief brief.md --layout council-review
 munsu start fix.login --project app -m "fix it" --harness pi
 # validate only
 munsu start fix.login --project app -m "fix it" --dry-run
-# start a council without waiting, then wait on every task's inbox
+# start a council without waiting, then wait on every task's inbox (10m by default; start's wait is 5m)
 munsu start sc1 --project app --layout scout -m "which way?" --wait=false
 munsu inbox --wait`},
-	"munsu spawn": {"task", `munsu spawn fix.login soldier
-munsu spawn fix.login soldier -m "take the API half"`},
+	"munsu spawn": {"task", `# squad's soldier role spawns; solo has no role that does
+munsu start fix.api --project app --layout squad -m "split the API work"
+munsu spawn fix.api soldier
+munsu spawn fix.api soldier -m "take the API half"`},
 	"munsu stop": {"task", `munsu stop fix.login
 # retire one dynamic seat
-munsu stop fix.login --seat soldier-2
+munsu stop fix.api --seat soldier-2
 # drop this task's unmerged work and stop its live children; a child's unmerged work needs munsu stop <child> --discard first
 munsu stop fix.login --discard --children stop`},
 	"munsu ls": {"task", `munsu ls
@@ -54,6 +56,7 @@ git diff | munsu send fix.login/reviewer-1.r1 -
 munsu send fix.login/soldier-1 hi --dry-run`},
 	"munsu inbox": {"seat", `munsu inbox
 munsu inbox fix.login --all
+# wait for a message: 10m by default
 munsu inbox --wait --timeout 5m`},
 	"munsu attach": {"seat", `munsu attach fix.login/soldier-1`},
 	"munsu hold": {"seat", `munsu hold fix.login/soldier-1
@@ -163,13 +166,7 @@ func (a *app) helpFunc(c *cobra.Command, _ []string) {
 		if s.Hidden {
 			continue
 		}
-		key := s.Use
-		if s.HasAvailableSubCommands() {
-			key += " [command]"
-		}
-		if s.HasAvailableLocalFlags() {
-			key += " [--flags]"
-		}
+		key := strings.TrimPrefix(usageLine(s), c.CommandPath()+" ")
 		byGroup[s.GroupID] = append(byGroup[s.GroupID], len(keys))
 		keys, descs = append(keys, ui.Good(key)), append(descs, s.Short)
 	}
@@ -226,7 +223,8 @@ func usageLine(c *cobra.Command) string {
 	if c.HasAvailableSubCommands() {
 		u += " [command]"
 	}
-	if c.HasAvailableFlags() {
+	// Inherited flags count before the command runs, when cobra has not merged them yet.
+	if c.HasAvailableLocalFlags() || c.HasAvailableInheritedFlags() {
 		u += " [--flags]"
 	}
 	return u
@@ -254,7 +252,7 @@ func title(s string) string { return "  " + ui.Bold(strings.ToUpper(s)) }
 // usageError keeps the refusal text one line; on a TTY the error also shows the command's examples.
 type usageError struct{ c *cobra.Command }
 
-func (e usageError) Error() string { return "usage: " + e.c.UseLine() }
+func (e usageError) Error() string { return "usage: " + usageLine(e.c) }
 
 // fail prints err as JSON, or on a TTY styled with the next command to try: c's --help unless c
 // is nil or hidden.

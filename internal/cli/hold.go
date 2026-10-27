@@ -7,11 +7,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
 	"github.com/minhtri2710/munsu/internal/plugin"
-	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
@@ -71,11 +71,11 @@ func (a *app) releaseCmd() *cobra.Command {
 const transcriptTail = 1 << 20
 
 // transcript reads the last MiB of a seat's transcript, stripped of control bytes.
-func transcript(h store.Home, id, seat string) ([]string, error) {
-	p := h.Path("tasks", id, "seats", seat, "transcript")
+func transcript(dir, tag string) ([]string, error) {
+	p := filepath.Join(dir, "transcript")
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, fmt.Errorf("seat %s/%s has no transcript: herdr seats keep none, and a tmux seat has one once it spawns; read its screen with munsu ls %s/%s", id, seat, id, seat)
+		return nil, fmt.Errorf("seat %s has no transcript: herdr seats keep none, and a tmux seat has one once it spawns; read its screen with munsu ls %s", tag, tag)
 	}
 	if err != nil {
 		return nil, err
