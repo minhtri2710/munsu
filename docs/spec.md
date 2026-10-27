@@ -303,8 +303,9 @@ hand-in seat (R-24); seat indices are never reused.
   W-65).
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
-  retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
-  `--children` on a stopped task refuse, since nothing is left to change (R-24).
+  retired that has no live children, it changes nothing and says it was already stopped; a
+  retired seat with live children is stopped as §4 Stopping with children says. `--seat`,
+  `--discard` and `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
   (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.

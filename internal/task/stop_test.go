@@ -186,6 +186,9 @@ func TestStopRefusals(t *testing.T) {
 			"task t1 is already stopped (stopped with munsu stop), so --discard has nothing left to change; see its record with munsu ls t1"},
 		{"--children on a stopped task", func(f *fixture, w *Seat) StopOpts { return stopFirst(f, StopOpts{Children: "stop"}) },
 			"task t1 is already stopped (stopped with munsu stop), so --children has nothing left to change; see its record with munsu ls t1"},
+		{"--seat, --discard and --children on a stopped task", func(f *fixture, w *Seat) StopOpts {
+			return stopFirst(f, StopOpts{Seat: "worker-1", Discard: true, Children: "stop"})
+		}, "task t1 is already stopped (stopped with munsu stop), so --children, --discard and --seat have nothing left to change; see its record with munsu ls t1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

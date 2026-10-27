@@ -135,7 +135,8 @@ type stopping struct {
 	lead  string
 }
 
-// planStop returns a nil plan for a --seat of a seat already retired: nothing is left to stop.
+// planStop returns a nil plan for a --seat of a seat already retired that has no live children:
+// nothing is left to stop.
 func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil {
@@ -162,11 +163,14 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}}
+	if p.kids, err = t.kids(e, o.Seat); err != nil {
+		return nil, err
+	}
 	for _, name := range seats {
 		if p.ss[name], err = t.seat(name); err != nil {
 			return nil, err
 		}
-		if name == o.Seat && p.ss[name].Retired {
+		if name == o.Seat && p.ss[name].Retired && len(p.kids) == 0 {
 			return nil, nil
 		}
 		id, err := t.ident(name)
@@ -176,9 +180,6 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}
 		}
-	}
-	if p.kids, err = t.kids(e, o.Seat); err != nil {
-		return nil, err
 	}
 	switch o.Children {
 	case "":
@@ -637,7 +638,11 @@ func retryApply(e Env, id string, o StopOpts) error {
 			why = " (" + r.Why + ")"
 		}
 		slices.Sort(flags)
-		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s has nothing left to change", id, why, strings.Join(flags, " and ")),
+		list, verb := flags[0], "has"
+		if n := len(flags); n > 1 {
+			list, verb = strings.Join(flags[:n-1], ", ")+" and "+flags[n-1], "have"
+		}
+		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
 			"see its record with munsu ls " + id}
 	}
 	if dir == "" {

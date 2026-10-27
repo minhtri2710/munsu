@@ -44,6 +44,19 @@ func (f *fixture) kid(by, id, layout string) *Task {
 	return k
 }
 
+// retiredParent spawns boss/captain-2, retires it, then starts its child k2, as a start request
+// the watcher consumes after the retirement does.
+func (f *fixture) retiredParent() {
+	f.t.Helper()
+	if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+		f.t.Fatal(err)
+	}
+	if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2"}); err != nil {
+		f.t.Fatal(err)
+	}
+	f.kid("boss/captain-2", "k2", "duo")
+}
+
 // live lists the live task ids.
 func (f *fixture) live() []string {
 	ts, err := List(f.e)
@@ -235,6 +248,18 @@ func TestStopChildren(t *testing.T) {
 		}, "", []string{"boss", "kid"}, func(f *fixture) {
 			if b, _ := Load(f.e, "boss"); !must(b.seat("captain-2")).Retired {
 				f.t.Error("captain-2 not retired")
+			}
+		}},
+		{"--seat of a retired seat with live children", func(f *fixture) (string, StopOpts) {
+			f.retiredParent()
+			return "boss", StopOpts{Seat: "captain-2"}
+		}, "boss/captain-2 has live children k2", []string{"boss", "k2", "kid"}, nil},
+		{"--seat of a retired seat with --children stop", func(f *fixture) (string, StopOpts) {
+			f.retiredParent()
+			return "boss", StopOpts{Seat: "captain-2", Children: "stop"}
+		}, "", []string{"boss", "kid"}, func(f *fixture) {
+			if r, err := Stopped(f.e, "k2"); err != nil || r == nil || r.Why != "stopped with its parent task, munsu stop boss --children stop" {
+				f.t.Errorf("k2 record %+v, %v; want it stopped with its parent", r, err)
 			}
 		}},
 		{"reparent", func(f *fixture) (string, StopOpts) {
