@@ -811,7 +811,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	yaml.Unmarshal(data, &keys)
 	for _, k := range []string{"discard", "children"} {
 		if _, ok := keys[k]; ok {
-			return nil, data, "--discard and --children are the lead's (never manageable); ask the lead with munsu send lead TEXT"
+			return nil, data, "--discard and --children are the lead's (never manageable); " + task.Step(t.Layout.Up(s), "ask %s")
 		}
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
@@ -886,15 +886,15 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal
 // reaches the seat as its reason, the first line of its text before its first "; ", since
-// every step munsu gives, a wrapped one too, follows a "; ". It then asks the lead; the lead's
-// log keeps the whole text.
+// every step munsu gives, a wrapped one too, follows a "; ". Then comes the step to ask the seat
+// it reports to; the lead's log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		text = "refused: " + why + "; ask the lead with munsu send lead TEXT"
+		text = "refused: " + why + "; " + task.Step(t.Layout.Up(s), "ask %s")
 	}
 	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {

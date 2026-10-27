@@ -58,9 +58,8 @@ func taskExists(e Env, id string) error {
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write, except those under the new task's flock: the
-// parent's re-check, the start hooks and a direct task's re-check, which remove what they
-// wrote; a seat that fails to spawn after that is retried by resuming.
+// §5). Every refusal runs before the first write, except a direct task's re-check, which
+// removes what it wrote; a seat that fails to spawn after that is retried by resuming.
 func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -88,7 +87,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
 		}
 		if !o.DryRun {
-			return resume(e, o.ID, o.Gate)
+			return resume(e, o.ID, "", o.Gate)
 		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
@@ -102,7 +101,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
-	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
+	if dir, pend, err := pending(e.Home, o.ID); err != nil || pend {
 		return nil, cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop " + o.ID})
 	}
 	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
@@ -217,43 +216,47 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	} else if t.Lead, err = adopt(host); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
-		return nil, err
-	}
-	if err := os.Mkdir(t.dir, 0o700); err != nil {
-		return nil, taskExists(e, o.ID)
-	}
-	// A child's start hooks run and it is written under its parent's flock too, so a racing stop
-	// or retire of the parent either sees the child or wins before any hook runs.
-	lk, err := store.LockTasks(e.Home, chain)
-	if err != nil {
-		os.Remove(t.dir)
-		return nil, err
-	}
-	defer lk.Unlock()
+	// A child's start hooks run and it is written under its parent's flock, so a racing stop or
+	// retire of the parent either sees the child or wins before any hook runs.
 	if len(chain) > 1 {
+		lk, err := store.LockTasks(e.Home, chain[:1])
+		if err != nil {
+			return nil, err
+		}
+		defer lk.Unlock()
 		_, seat, _ := strings.Cut(t.Parent, "/")
 		s := &Seat{}
-		if _, err = os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
-			err = fmt.Errorf("parent task %s is gone", chain[0])
-		} else if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
-			err = ErrRetired
+		if _, err := os.Lstat(e.Home.Path("tasks", chain[0], "task.yaml")); err != nil {
+			return nil, fmt.Errorf("parent task %s is gone", chain[0])
 		}
-		if err != nil {
-			os.Remove(t.dir)
-			return nil, err
+		if store.ReadYAML(e.Home.Path("tasks", chain[0], "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired {
+			return nil, ErrRetired
+		}
+		if _, err := os.Lstat(t.dir); err == nil {
+			return nil, taskExists(e, o.ID)
 		}
 	}
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
 		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
 		if !r.OK {
-			os.Remove(t.dir)
 			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
 		}
 		if r.PluginData != nil {
 			t.PluginData[r.Plugin] = r.PluginData
 		}
 	}
+	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(t.dir, 0o700); err != nil {
+		return nil, taskExists(e, o.ID)
+	}
+	lk, err := store.LockTasks(e.Home, []string{t.ID})
+	if err != nil {
+		os.Remove(t.dir)
+		return nil, err
+	}
+	defer lk.Unlock()
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
@@ -320,10 +323,11 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock, after gate, if any, accepts the loaded task; a
-// standing task then resumes its children depth-first, taking their flocks after its own.
-func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
-	lk, err := store.LockTasks(e.Home, []string{id})
+// resume is §5 Recovery 1-5 under the task flock, or lockFor's for by, the seat of a start
+// request, after gate, if any, accepts the loaded task; a standing task then resumes its
+// children depth-first, taking their flocks after its own.
+func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
+	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return nil, err
 	}
@@ -360,7 +364,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
 		for _, k := range kids {
-			_, err := resume(e, k.ID, nil)
+			_, err := resume(e, k.ID, "", nil)
 			errs = append(errs, err)
 		}
 	}
@@ -380,14 +384,14 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		return resume(e, o.ID, nil)
+		return resume(e, o.ID, by, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
 	if err != nil {
 		return nil, err
 	}
-	chain, err := p.ancestors(e)
+	chain, err := p.ancestors(e, "")
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +401,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	}
 	live := 0
 	for _, t := range ts {
-		if a, err := t.ancestors(e); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
+		if a, err := t.ancestors(e, ""); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
 			live++
 		}
 	}
@@ -421,9 +425,9 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	case !slices.Contains(projects, o.Project):
 		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
 	case live >= cmp.Or(ch.Max, 4):
-		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; ask the lead to stop one with munsu send lead TEXT", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4))
+		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; %s", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4), Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(ts) >= e.Config.MaxTasks:
-		return nil, fmt.Errorf("%d tasks fill max_tasks %d; ask the lead to stop one with munsu send lead TEXT", len(ts), e.Config.MaxTasks)
+		return nil, fmt.Errorf("%d tasks fill max_tasks %d; %s", len(ts), e.Config.MaxTasks, Step(p.Layout.Up(seat), "ask %s to stop one"))
 	case len(chain) > depth:
 		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
 	}
@@ -697,9 +701,9 @@ func (f facts) Takes(h, key string) bool {
 	return err == nil && a.Takes(key)
 }
 
-// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any, and
-// whether a stopped task with that id exists at all.
-func pending(h store.Home, id string) (dir string, stopped bool, err error) {
+// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, with pend set,
+// or else the newest one, or "" when no stopped task has that id.
+func pending(h store.Home, id string) (dir string, pend bool, err error) {
 	ents, err := os.ReadDir(h.Path("tasks", ".done"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
@@ -709,10 +713,10 @@ func pending(h store.Home, id string) (dir string, stopped bool, err error) {
 		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
 			continue
 		}
-		stopped = true
-		if _, err := os.Lstat(h.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err == nil {
-			return h.Path("tasks", ".done", d.Name()), true, nil
+		dir = h.Path("tasks", ".done", d.Name())
+		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+			return dir, true, nil
 		}
 	}
-	return "", stopped, err
+	return dir, false, err
 }

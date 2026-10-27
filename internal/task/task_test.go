@@ -1155,6 +1155,8 @@ func TestDone(t *testing.T) {
 			}
 		}, ""},
 		{"worker at the base sha", "helper-1", "", 10, nil, ""},
+		{"worker tree gone", "helper-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
+			"/helper-1 no longer exists, so there is nothing to hand in; tell soldier-1 with munsu send soldier-1 TEXT"},
 		{"writer's second hand-in replaces the first", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
 			doneAs("soldier-1", "", "one")(t, f, tree)
@@ -1832,13 +1834,149 @@ func TestDirectStartRace(t *testing.T) {
 }
 
 // TestStartDirRace: a task dir that appears while start runs its checks is refused as an
-// existing task, not as a write error.
+// existing task, not as a write error. A child sees it under its parent's flock, so its start
+// hooks do not run.
 func TestStartDirRace(t *testing.T) {
-	f := newFixture(t)
-	_, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
-		return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
-	}})
-	want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
+	for _, child := range []bool{false, true} {
+		t.Run(fmt.Sprint("child=", child), func(t *testing.T) {
+			f := newFixture(t)
+			o := StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
+				return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
+			}}
+			var err error
+			if child {
+				f.boss("children: {layouts: [duo]}\n")
+				hook := filepath.Join(f.fakePlugin("gate", "hooks: [start]", nil), "start.in")
+				o.Project, o.Layout = "", "duo"
+				_, err = Child(f.e, "boss/captain-1", o)
+				if _, serr := os.Stat(hook); serr == nil {
+					t.Fatal("the start hook ran")
+				}
+			} else {
+				_, err = Start(f.e, o)
+			}
+			want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
+		})
+	}
+}
+
+// TestStartInterrupted: a start killed while its start hook runs leaves no task dir, so the
+// rerun starts, and a killed child leaves its parent free to stop; the nearest valid case, a
+// start whose hook returns, leaves the task. The start runs in a subprocess, this test binary
+// rerun with MUNSU_TEST_START_HOME, on the parent's home.
+func TestStartInterrupted(t *testing.T) {
+	const children = "children: {layouts: [duo]}\n"
+	if home := os.Getenv("MUNSU_TEST_START_HOME"); home != "" {
+		f := newFixture(t)
+		f.e.Home = store.Home{Root: home}
+		c, err := store.LoadConfig(f.e.Home)
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c)
+		if by := os.Getenv("MUNSU_TEST_START_BY"); by != "" {
+			_, err = Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
+		} else {
+			_, err = f.start("c1")
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	for _, tc := range []struct {
+		name        string
+		child, kill bool
+	}{
+		{"root killed in its start hook", false, true},
+		{"root start hook returns", false, false},
+		{"child killed in its start hook", true, true},
+		{"child start hook returns", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			by := ""
+			if tc.child {
+				f.boss(children)
+				by = "boss/captain-1"
+			}
+			// The hook blocks while block exists, in its own group, after it writes its pid.
+			dir := f.e.Home.Path("plugins", "gate")
+			os.MkdirAll(dir, 0o700)
+			os.WriteFile(filepath.Join(dir, "plugin.yaml"), []byte("name: gate\nexec: run\nplatforms: [darwin, linux]\nhooks: [start]\n"), 0o600)
+			os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nd=$(dirname \"$0\")\ncat >/dev/null\nif [ -f \"$d/block\" ]; then echo $$ > \"$d/pid.tmp\"; mv \"$d/pid.tmp\" \"$d/pid\"; exec sleep 30; fi\necho '{\"ok\":true}'\n"), 0o700)
+			if err := f.e.Plugins.Enable("gate", ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.kill {
+				os.WriteFile(filepath.Join(dir, "block"), nil, 0o600)
+			}
+			cmd := exec.Command(os.Args[0], "-test.run=^TestStartInterrupted$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "MUNSU_TEST_START_HOME="+f.e.Home.Root, "MUNSU_TEST_START_BY="+by, "TMPDIR="+t.TempDir())
+			var out strings.Builder
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			done := make(chan error, 1)
+			go func() { done <- cmd.Wait() }()
+			defer func() {
+				cmd.Process.Kill()
+				if pid, err := os.ReadFile(filepath.Join(dir, "pid")); err == nil {
+					if n, err := strconv.Atoi(strings.TrimSpace(string(pid))); err == nil {
+						syscall.Kill(-n, syscall.SIGKILL)
+					}
+				}
+			}()
+			deadline := time.After(time.Minute)
+			if tc.kill {
+				pid, tick := filepath.Join(dir, "pid"), time.NewTicker(20*time.Millisecond)
+				defer tick.Stop()
+				for _, err := os.Stat(pid); err != nil; _, err = os.Stat(pid) {
+					select {
+					case err := <-done:
+						t.Fatalf("the start ended before its hook blocked: %v\n%s", err, out.String())
+					case <-deadline:
+						t.Fatal("the start hook never ran")
+					case <-tick.C:
+					}
+				}
+				cmd.Process.Signal(syscall.SIGKILL)
+			}
+			select {
+			case err := <-done:
+				if !tc.kill && err != nil {
+					t.Fatalf("the start failed: %v\n%s", err, out.String())
+				}
+			case <-deadline:
+				t.Fatal("the start did not end")
+			}
+			if !tc.kill {
+				if !IsTask(f.e.Home, "c1") {
+					t.Fatalf("task c1 was not written\n%s", out.String())
+				}
+				return
+			}
+			if _, err := os.Lstat(f.e.Home.Path("tasks", "c1")); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("a killed start left tasks/c1: %v", err)
+			}
+			os.Remove(filepath.Join(dir, "block"))
+			var err error
+			if tc.child {
+				_, err = Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
+			} else {
+				_, err = f.start("c1")
+			}
+			if err != nil {
+				t.Fatalf("the rerun refused: %v", err)
+			}
+			if tc.child {
+				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+					t.Fatalf("the parent's stop refused: %v", err)
+				}
+			}
+		})
+	}
 }
 
 // TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume

@@ -320,6 +320,16 @@ func (l *Layout) Route(from, to string) (bool, string) {
 	return false, "no reports_to edge between " + fr + " and " + tr
 }
 
+// Up is the seat that seat reports to, as munsu send names it: lead, or the first seat of its
+// reports_to role, which count keeps and no stop retires.
+func (l *Layout) Up(seat string) string {
+	role, _ := l.SeatRole(seat)
+	if p := l.parent(role); p != lead {
+		return p + "-1"
+	}
+	return lead
+}
+
 func (l *Layout) parent(role string) string {
 	if p := l.Roles[role].ReportsTo; p != "" {
 		return p

@@ -116,6 +116,12 @@ func Stop(e Env, id string, o StopOpts) (gone []Deleted, already bool, err error
 		}
 		return nil, false, fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
 	}
+	if err == nil && p == nil && o.Requester != "" {
+		var lk *store.Lock
+		if lk, err = lockFor(e, id, o.Requester, ""); err == nil {
+			lk.Unlock()
+		}
+	}
 	if err != nil || p == nil {
 		return nil, p == nil && err == nil, err
 	}
@@ -199,7 +205,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 			p.stops = append(p.stops, kp)
 		}
 	case "reparent":
-		chain, err := t.ancestors(e)
+		chain, err := t.ancestors(e, "")
 		if err != nil {
 			return nil, err
 		}
@@ -629,14 +635,14 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 }
 
 // retryApply stops a task that is no longer live: it retries a pending apply, and refuses
-// --seat, --discard and --children, which have nothing left to change. A managed retry holds
-// lockFor's flocks through the apply.
+// --seat, --discard and --children, which have nothing left to change. A managed stop takes
+// lockFor's flocks, and holds them through the apply.
 func retryApply(e Env, id string, o StopOpts) error {
-	dir, stopped, err := pending(e.Home, id)
+	dir, pend, err := pending(e.Home, id)
 	switch {
 	case err != nil:
 		return err
-	case !stopped:
+	case dir == "":
 		return store.NoTask(id)
 	}
 	var flags []string
@@ -658,15 +664,15 @@ func retryApply(e Env, id string, o StopOpts) error {
 		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
 			"see its record with munsu ls " + id}
 	}
-	if dir == "" {
-		return nil
-	}
 	if o.Requester != "" {
 		lk, err := lockFor(e, id, o.Requester, dir)
 		if err != nil {
 			return err
 		}
 		defer lk.Unlock()
+	}
+	if !pend {
+		return nil
 	}
 	var p pendingApply
 	t := &Task{}
