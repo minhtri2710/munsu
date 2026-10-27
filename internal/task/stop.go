@@ -56,8 +56,7 @@ func (o StopOpts) why() string {
 	return "stop"
 }
 
-// cmd is the stop command o is: id, then --seat and --discard as o sets them. A step adds
-// --children itself: a parent's stop sets it on its children's plans, which the Human never typed.
+// cmd is the stop command o is: id, then --seat and --discard as o sets them.
 func (o StopOpts) cmd(id string) string {
 	cmd := "munsu stop " + id
 	if o.Seat != "" {
@@ -67,6 +66,15 @@ func (o StopOpts) cmd(id string) string {
 		cmd += " --discard"
 	}
 	return cmd
+}
+
+// typed is cmd with --children: the command the Human ran, which a rerun step names. A child's
+// plan in a parent's --children stop names its parent's instead, never one for the child.
+func (o StopOpts) typed(id string) string {
+	if o.Children == "" {
+		return o.cmd(id)
+	}
+	return o.cmd(id) + " --children " + o.Children
 }
 
 // reparent hands child task id to the root task's lead, keeping its plugin_data and fence_floor.
@@ -101,9 +109,9 @@ type Deleted struct {
 	Repo   string `json:"repo"`
 }
 
-// StopResult is what a stop did: the branches it Deleted, also when a later step fails; Already,
-// when the task or seat was stopped before; and each child task it Reparented, with the root
-// task's lead it went to.
+// StopResult is what a stop did: the branches it Deleted and each child task it Reparented, with
+// the root task's lead it went to, both also when a later step fails; and Already, when the task
+// or seat was stopped before.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
@@ -125,9 +133,9 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		err := retryApply(e, id, o)
 		return StopResult{Already: err == nil}, err
 	}
-	p, err := planStop(e, id, o)
+	p, err := planStop(e, id, o, o.typed(id))
 	if errors.As(err, new(childRefusal)) {
-		return StopResult{}, fmt.Errorf("%w; then run %s --children %s again", err, o.cmd(id), o.Children)
+		return StopResult{}, fmt.Errorf("%w; then run %s again", err, o.typed(id))
 	}
 	if err == nil && p == nil && o.Requester != "" {
 		var lk *store.Lock
@@ -138,15 +146,8 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 	if err != nil || p == nil {
 		return StopResult{Already: p == nil && err == nil}, err
 	}
-	kids := p.kids
-	gone, err := p.run(e)
-	r := StopResult{Deleted: gone}
-	if err == nil && o.Children == "reparent" && len(kids) > 0 {
-		r.Reparented = map[string]string{}
-		for _, k := range kids {
-			r.Reparented[k.ID] = e.rootLead(p.root)
-		}
-	}
+	var r StopResult
+	err = p.run(e, &r)
 	return r, err
 }
 
@@ -156,7 +157,7 @@ type childRefusal struct{ error }
 func (c childRefusal) Unwrap() error { return c.error }
 
 // stopping is one checked stop; root is the root task whose lead --children reparent hands
-// kids to.
+// kids to, and again the command its rerun steps name.
 type stopping struct {
 	t     *Task
 	o     StopOpts
@@ -165,10 +166,11 @@ type stopping struct {
 	kids  []*Task
 	stops []*stopping
 	root  *Task
+	again string
 }
 
 // planStop returns a nil plan for a --seat of a seat already retired: nothing is left to stop.
-func planStop(e Env, id string, o StopOpts) (*stopping, error) {
+func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 	t, err := Load(e, id)
 	if err != nil {
 		return nil, err
@@ -193,7 +195,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
-	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}}
+	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}, again: again}
 	for _, name := range seats {
 		if p.ss[name], err = t.seat(name); err != nil {
 			return nil, err
@@ -220,7 +222,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 	case "stop":
 		// --discard never propagates.
 		for _, k := range p.kids {
-			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent"})
+			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent"}, again)
 			if err != nil {
 				return nil, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)}
 			}
@@ -232,7 +234,7 @@ func planStop(e Env, id string, o StopOpts) (*stopping, error) {
 		}
 	}
 	if !o.Discard {
-		if err := t.merged(e, p.ss, o); err != nil {
+		if err := t.merged(e, p.ss, o, again); err != nil {
 			return nil, err
 		}
 	}
@@ -247,13 +249,13 @@ func (p *stopping) childless(e Env) error {
 	for _, k := range p.kids {
 		ids = append(ids, k.ID)
 	}
-	root, err := p.t.root(e)
-	if err != nil {
-		return err
-	}
 	cmd := p.o.cmd(p.t.ID)
-	return &refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")),
-		fmt.Sprintf("stop them too with %s --children stop, or hand them to %s with %s --children reparent", cmd, e.rootLead(root), cmd)}
+	step := fmt.Sprintf("stop them too with %s --children stop", cmd)
+	// A broken parent chain leaves no root to hand them to, and reparent refuses it.
+	if root, err := p.t.root(e); err == nil {
+		step += fmt.Sprintf(", or hand them to %s with %s --children reparent", e.rootLead(root), cmd)
+	}
+	return &refusal{fmt.Sprintf("%s has live children %s", strings.TrimSuffix(p.t.ID+"/"+p.o.Seat, "/"), strings.Join(ids, ", ")), step}
 }
 
 // root is the task at the top of t's parent links.
@@ -279,66 +281,69 @@ func (e Env) rootLead(root *Task) string {
 	return fmt.Sprintf("the lead of root task %s (%s)", root.ID, strings.Join(as, ", "))
 }
 
-// run re-checks for children under the flock, since one may have started after the plan.
-func (p *stopping) run(e Env) ([]Deleted, error) {
-	var gone []Deleted
+// run re-checks for children under the flock, since one may have started after the plan. It
+// records into r what it deleted and reparented as it goes.
+func (p *stopping) run(e Env, r *StopResult) error {
 	for _, k := range p.stops {
-		kg, err := k.run(e)
-		if gone = append(gone, kg...); err != nil {
-			return gone, err
+		if err := k.run(e, r); err != nil {
+			return err
 		}
 	}
 	if p.o.Children == "reparent" {
 		for _, k := range p.kids {
 			if err := reparent(e, k.ID, p.root.Lead); err != nil {
-				return gone, err
+				return err
 			}
+			if r.Reparented == nil {
+				r.Reparented = map[string]string{}
+			}
+			r.Reparented[k.ID] = e.rootLead(p.root)
 		}
 	}
 	t, o, ss := p.t, p.o, p.ss
 	lk, err := lockFor(e, t.ID, o.Requester, "")
 	if err != nil {
-		return gone, err
+		return err
 	}
 	defer lk.Unlock()
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
-		return gone, err
+		return err
 	}
 	if err := p.childless(e); err != nil {
-		return gone, err
+		return err
 	}
-	tg, err := t.teardown(e, p.host, ss, o.cmd(t.ID))
-	if gone = append(gone, tg...); err != nil {
-		return gone, err
+	tg, err := t.teardown(e, p.host, ss, p.again)
+	if r.Deleted = append(r.Deleted, tg...); err != nil {
+		return err
 	}
 	if o.Seat != "" {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return gone, err
+			return err
 		}
 		ss[o.Seat].Retired, ss[o.Seat].Tree, ss[o.Seat].Branch = true, worktree.Tree{}, ""
-		return gone, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
+		return store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
 	}
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
-		return gone, err
+		return err
 	}
 	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, time.Now().UTC().Unix()))
 	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
-		return gone, err
+		return err
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
-		return gone, err
+		return err
 	}
 	if err := os.Rename(t.dir, done); err != nil {
-		return gone, err
+		return err
 	}
 	lk.Unlock()
 	err = apply(e, t, done, pa)
 	if direct {
 		t.leave(e, o.Discard)
 	}
-	return gone, err
+	return err
 }
 
 // leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
@@ -377,8 +382,9 @@ func (t *Task) leave(e Env, discard bool) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
-// merged refuses while a writer's work is not in the base branch; its steps rerun o.
-func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts) error {
+// merged refuses while a writer's work is not in the base branch. Its --discard step reruns o,
+// and its other step again.
+func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var open, forks []string
@@ -389,7 +395,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts) error {
 		}
 		tree, err := t.owned(e, name, s)
 		if err != nil {
-			return stepped{fmt.Errorf("%w, then run %s again", err, o.cmd(t.ID))}
+			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
 		// The tree's HEAD and the branch teardown deletes can differ, as in a detached tree.
 		var tips []string

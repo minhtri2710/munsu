@@ -267,6 +267,21 @@ func TestStopChildren(t *testing.T) {
 				f.t.Errorf("grandchild parent %q", g.Parent)
 			}
 		}},
+		{"reparent, then the stop apply fails", func(f *fixture) (string, StopOpts) {
+			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			b, _ := Load(f.e, "boss")
+			b.Plugins = append(b.Plugins, "forge")
+			b.save()
+			return "boss", StopOpts{Children: "reparent"}
+		}, "stop apply failed for forge; retry it with munsu stop boss", []string{"kid"}, func(f *fixture, r StopResult) {
+			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
+				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
+			}
+		}},
+		{"a child's teardown fails in --children stop", func(f *fixture) (string, StopOpts) {
+			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
+			return "boss", StopOpts{Children: "stop"}
+		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"reparent from a nested task", func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
@@ -319,12 +334,12 @@ func TestStopRaces(t *testing.T) {
 	os.Remove(f.e.Home.Path("tasks", "gone"))
 
 	f.boss("children: {layouts: [duo]}\n")
-	p, err := planStop(f.e, "boss", StopOpts{})
+	p, err := planStop(f.e, "boss", StopOpts{}, "munsu stop boss")
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.kid("boss/captain-1", "kid", "duo")
-	_, err = p.run(f.e)
+	err = p.run(f.e, &StopResult{})
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])

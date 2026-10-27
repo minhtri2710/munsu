@@ -578,6 +578,9 @@ func (a *app) stopCmd() *cobra.Command {
 				for _, d := range r.Deleted {
 					a.warn(deletedLine(d))
 				}
+				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
+					a.warn(k + " handed to " + r.Reparented[k])
+				}
 				return err
 			}
 			what := as[0]
