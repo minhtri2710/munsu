@@ -149,7 +149,8 @@ func TestAliveAndKill(t *testing.T) {
 	}
 }
 
-// Host answers that are not a plain listing: which read as gone, which as unknown.
+// Host answers that are not a plain listing: which read as gone (Alive dead, PanePID ErrGone,
+// Kill a no-op), which as unknown (each an error).
 func TestHostStates(t *testing.T) {
 	tmuxErr := func(msg string) func([]string) (string, error) {
 		return func([]string) (string, error) { return "", errors.New(msg) }
@@ -187,6 +188,19 @@ func TestHostStates(t *testing.T) {
 			return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + code + `","message":"workspace w9 not found"},"id":"cli:pane:list"}`)
 		}
 	}
+	// herdrInfoErr fails the seat pane's process-info with herdr's error code, as when the pane
+	// closed with its process after pane list read it.
+	herdrInfoErr := func(code string) func([]string) (string, error) {
+		return func(a []string) (string, error) {
+			switch strings.Join(a[1:3], " ") {
+			case "workspace list":
+				return `{"result":{"workspaces":[{"workspace_id":"w9","label":"munsu"}]}}`, nil
+			case "pane list":
+				return `{"result":{"panes":[{"pane_id":"w9:p2","workspace_id":"w9","label":"` + seatTag + `"}]}}`, nil
+			}
+			return "", errors.New(`herdr pane: exit status 1: {"error":{"code":"` + code + `","message":"pane not found"},"id":"cli:pane:process_info"}`)
+		}
+	}
 	live := Ident{PID: 1, Start: start, Program: "claude"}
 	rows := []struct {
 		name, kind, tag string
@@ -203,6 +217,8 @@ func TestHostStates(t *testing.T) {
 		{"herdr seat in an unrecorded munsu-labelled workspace reads dead", "herdr", seatTag, herdrNullPID, Dead},
 		{"herdr workspace gone since workspace list reads dead", "herdr", seatTag, herdrListErr("workspace_not_found"), Dead},
 		{"herdr pane list failing with another code reads unknown", "herdr", seatTag, herdrListErr("pane_not_found"), Unknown},
+		{"herdr pane closed since pane list reads dead", "herdr", seatTag, herdrInfoErr("pane_not_found"), Dead},
+		{"herdr process-info failing with another code reads unknown", "herdr", seatTag, herdrInfoErr("workspace_not_found"), Unknown},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
@@ -214,6 +230,15 @@ func TestHostStates(t *testing.T) {
 		h := map[string]Host{"tmux": &tmux{d, ""}, "herdr": &herdr{d, record}}[r.kind]
 		if got := h.Alive(r.tag, live); got != r.want {
 			t.Errorf("%s: Alive = %v, want %v", r.name, got, r.want)
+		}
+		gone := r.want == Dead
+		if _, err := h.PanePID(r.tag); err == nil || errors.Is(err, ErrGone) != gone {
+			t.Errorf("%s: PanePID err = %v, want gone %v", r.name, err, gone)
+		}
+		if err := h.Kill(r.tag, live); (err == nil) != gone || slices.ContainsFunc(f.calls, func(c []string) bool {
+			return slices.Contains(c, "close") || slices.Contains(c, "kill-pane")
+		}) {
+			t.Errorf("%s: Kill err = %v after calls %q, want nil %v and no close", r.name, err, f.calls, gone)
 		}
 	}
 }
