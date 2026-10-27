@@ -319,6 +319,9 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 			return err
 		}
 	}
+	if err := t.record(t.Layout.Seats()...); err != nil {
+		return err
+	}
 	return errors.Join(store.WriteFile(filepath.Join(t.dir, "layout.yaml"), ly, 0o600),
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }

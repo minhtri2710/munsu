@@ -51,6 +51,7 @@ munsu ls --json`},
 	"munsu send": {"seat", `munsu send fix.login/soldier-1 "merge main in first"
 # from inside a seat
 munsu send lead "which config file wins?"
+# a reader, once its round is open
 git diff | munsu send fix.login/reviewer-1.r1 -
 # explain the route, send nothing
 munsu send fix.login/soldier-1 hi --dry-run`},
