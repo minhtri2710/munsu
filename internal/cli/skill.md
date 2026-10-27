@@ -32,14 +32,18 @@ nothing reaches the remote or your session unless you act.
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline.
+   While no isolation plugin is active it warns, without failing, for each reader role of any
+   layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
+   pass it names the `harness verify` to run and any opt-in that verify needs first.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
-   `projects.<project>.plugin_keys`, are set with `munsu config edit --editor`, which runs
-   `munsu check` before it writes.
+   `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
+   `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
+   writes; a refused file is kept in `~/.munsu/edits/`, and the refusal names its retry.
    ```sh
 {{ex "munsu init"}}
    ```
@@ -104,8 +108,10 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
-   FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
+   with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
+   any committed head may be reviewed, before `done` too. Over a round still open it ends that
+   round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
+   so; the old round sends no notice.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
@@ -154,8 +160,10 @@ nothing reaches the remote or your session unless you act.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
   `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
-- A seat may send 10 messages a minute. The rest wait held, and you get a `held` notice naming
-  the seat; read them where it says, then `munsu release <id>/<seat>` delivers them.
+- A seat may send 10 messages a minute. Each batch keeps send order: the first 10 are delivered,
+  the rest wait held, and you get a `held` notice naming the seat; read them where it says, then
+  `munsu release <id>/<seat>` delivers them. Mail the seat sends after a hold can arrive before
+  the held mail you have not released.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
 - Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
@@ -167,8 +175,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`, or for a council `munsu stop <id>`
   and `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
-  `munsu layout edit <layout> --editor`. Only tasks started after the edit get it; a running
-  task's next round still gets a clone reader.
+  `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
+  after the edit get it; a running task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 
@@ -205,7 +213,8 @@ average per CPU over which every `start` of a new task and every `spawn`, yours 
 refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
-`captain` in its YAML (`munsu layout edit mine --editor`), and start with `--layout mine`.
+`captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
+with `--layout mine`.
 
 ## Plugin commands
 

@@ -184,7 +184,7 @@ func configFix(err error) string {
 		return ""
 	}
 	if errors.Is(err, store.ErrBadConfig) {
-		return "fix it with munsu config edit --editor, then run munsu check"
+		return "fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check"
 	}
 	return "make it a readable file, then run munsu check"
 }

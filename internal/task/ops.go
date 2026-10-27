@@ -183,7 +183,8 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		named(h.Path("verified.yaml"), err)
 		v = &harness.Verified{}
 	}
-	e, ldir, hdir := Env{Home: h, Config: c}, h.Path("layouts"), h.Path("harnesses")
+	host := plugin.Open(h, c)
+	e, ldir, hdir := Env{Home: h, Config: c, Plugins: host}, h.Path("layouts"), h.Path("harnesses")
 	roles, harnesses, loaded := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}
 	names := layout.List(ldir)
 	for n := range over {
@@ -292,7 +293,6 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles("projects."+p+".roles", c.Projects[p].Roles)
 	}
-	host := plugin.Open(h, c)
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		pc, levels := c.Projects[p], host.FenceLevels(p)
 		inactive, unreadable := host.FenceSources(p)
@@ -323,18 +323,14 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		}
 	}
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		ln := cmp.Or(c.Projects[p].Layout, c.Defaults.Layout)
-		if iso, _ := host.Isolation(host.Active(p)); iso != "" || loaded[ln] == nil {
+		if iso, _ := host.Isolation(host.Active(p)); iso != "" {
 			continue
 		}
-		t := &Task{Project: p, Layout: loaded[ln]}
-		for _, s := range t.Readers(1) {
-			role, _, _ := t.role(s)
-			if err := t.optIn(e, role); err != nil {
-				if w := fmt.Sprintf("%s: project %s, layout %s: %v", h.Path("config.yaml"), p, ln, err); !slices.Contains(warns, w) {
-					warns = append(warns, w)
-				}
-			}
+		un := unoptedReaders(e, loaded, p)
+		for _, rn := range slices.Sorted(maps.Keys(un)) {
+			ls := un[rn]
+			err := (&Task{Project: p, Layout: loaded[ls[0]]}).optIn(e, rn)
+			warns = append(warns, fmt.Sprintf("%s: project %s, %s %s: %v", h.Path("config.yaml"), p, map[bool]string{true: "layout", false: "layouts"}[len(ls) == 1], strings.Join(ls, ", "), err))
 		}
 	}
 	ps := host.List()
@@ -374,35 +370,86 @@ func PromptErrors(h store.Home, c *store.Config) (errs []string) {
 
 // verifyStep ends check's no-live-pass warning for harness h with a munsu harness verify that
 // runs as given: in the first project whose own layout runs h, else with the first layout that
-// runs it in a project.
+// runs it in a project, after the opt-ins its seats need while no isolation plugin is active.
 func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 	ps := slices.Sorted(maps.Keys(e.Config.Projects))
 	if len(ps) == 0 {
 		return "; record a project with munsu init, then run munsu check"
 	}
-	runsIn := func(p, ln string) bool {
+	applied := func(p, ln string) *Task {
 		l := loaded[ln]
 		if l == nil {
-			return false
+			return nil
 		}
-		applied := *l
-		applied.Roles = maps.Clone(l.Roles)
-		applied.Apply(e.Config, p)
-		return slices.ContainsFunc(slices.Collect(maps.Values(applied.Roles)), func(r layout.Role) bool { return runs(e, r, h) })
+		a := *l
+		a.Roles = maps.Clone(l.Roles)
+		a.Apply(e.Config, p)
+		return &Task{Project: p, Layout: &a}
+	}
+	runsIn := func(p, ln string) bool {
+		t := applied(p, ln)
+		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return runs(e, r, h) })
+	}
+	step := func(p, ln, verify string) string {
+		var flags []string
+		if iso, _ := e.Plugins.Isolation(e.Plugins.Active(p)); iso == "" {
+			t := applied(p, ln)
+			for _, rn := range slices.Sorted(maps.Keys(t.verifyRoles(e, h))) {
+				flag := "--fence off"
+				if t.Layout.Roles[rn].Access == "read" {
+					flag = "--fence-role " + rn + "=off"
+				}
+				if t.optIn(e, rn) != nil && !slices.Contains(flags, flag) {
+					flags = append(flags, flag)
+				}
+			}
+		}
+		if len(flags) == 0 {
+			return "; run " + verify
+		}
+		slices.Sort(flags)
+		return fmt.Sprintf("; its seats run unfenced, so first opt in with munsu init --project %s %s, then run %s", p, strings.Join(flags, " "), verify)
 	}
 	for _, p := range ps {
-		if runsIn(p, cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout)) {
-			return "; run munsu harness verify " + h + " --project " + p
+		if ln := cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout); runsIn(p, ln) {
+			return step(p, ln, "munsu harness verify "+h+" --project "+p)
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
 			if runsIn(p, ln) {
-				return fmt.Sprintf("; run munsu harness verify %s --layout %s --project %s", h, ln, p)
+				return step(p, ln, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p))
 			}
 		}
 	}
 	return ", and no layout's role runs it"
+}
+
+// unoptedReaders maps each read role of the layouts in loaded that has no opt-in for project p
+// to the layouts that have it.
+func unoptedReaders(e Env, loaded map[string]*layout.Layout, p string) map[string][]string {
+	out := map[string][]string{}
+	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
+		t := &Task{Project: p, Layout: loaded[ln]}
+		for rn, r := range t.Layout.Roles {
+			if r.Access == "read" && t.optIn(e, rn) != nil {
+				out[rn] = append(out[rn], ln)
+			}
+		}
+	}
+	return out
+}
+
+// UnoptedReaders are the read roles of the built-in and user layouts that have no opt-in for
+// project p.
+func UnoptedReaders(e Env, p string) []string {
+	loaded := map[string]*layout.Layout{}
+	for _, n := range layout.List(e.Home.Path("layouts")) {
+		if l, err := layout.Load(n, e.Home.Path("layouts")); err == nil {
+			loaded[n] = l
+		}
+	}
+	return slices.Sorted(maps.Keys(unoptedReaders(e, loaded, p)))
 }
 
 // configProjects are the projects of c, or the defaults alone when it has none.

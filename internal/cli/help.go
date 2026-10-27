@@ -93,7 +93,9 @@ munsu config edit`},
 munsu config show --json`},
 	"munsu config edit": {"", `munsu config edit
 # edit the YAML in $EDITOR; an invalid file is refused
-munsu config edit --editor`},
+munsu config edit --editor
+# off a terminal: write the whole new file, then apply it (- reads stdin)
+munsu config edit --file new-config.yaml`},
 	"munsu doctor": {"admin", `munsu doctor
 munsu doctor --json`},
 	"munsu check": {"admin", `munsu check
@@ -116,7 +118,9 @@ munsu layout new big-review --from council-review`},
 # a built-in: the write makes a user file that overrides it
 munsu layout edit solo
 # edit the YAML in $EDITOR; an invalid file is refused
-munsu layout edit mine --editor`},
+munsu layout edit mine --editor
+# off a terminal: write the whole new file, then apply it (- reads stdin)
+munsu layout edit mine --file new-mine.yaml`},
 	"munsu layout rm": {"", `munsu layout rm mine`},
 	"munsu harness": {"admin", `munsu harness list
 munsu harness verify claude --project app`},

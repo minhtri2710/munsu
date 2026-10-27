@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,9 +22,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// runs holds one root per test. A root holds the munsu home, the repo, its remote, the
-// binaries and the pane server's state, so ending a root ends everything its test made.
-const runs = "/tmp/munsu-v2-e2e"
+// runs is this run's own dir, made by newRun: it holds the built binary and one root per test.
+// A root holds the munsu home, the repo, its remote, the binaries and the pane server's state,
+// so ending a root ends everything its test made. Runs at the same time each judge only their
+// own dir.
+var runs string
+
+// runPrefix names the run dirs under /tmp, which keeps the pane sockets in them short.
+const runPrefix = "munsu-e2e."
 
 // herdrEnv is HERDR_ENV as the run started, before run scrubs it.
 var built, herdrEnv string
@@ -66,27 +72,23 @@ func run(m *testing.M) (int, error) {
 	if len(left) > 0 {
 		return 0, fmt.Errorf("refusing to run: still set after the scrub: %s", strings.Join(left, " "))
 	}
-	if err := os.MkdirAll(runs, 0o700); err != nil {
-		return 0, err
-	}
 	// A killed run cannot clean up after itself, so each run first ends what one left.
-	ents, err := os.ReadDir(runs)
+	olds, err := filepath.Glob(filepath.Join("/tmp", runPrefix+"*"))
 	if err != nil {
 		return 0, err
 	}
-	for _, e := range ents {
-		if err := end(filepath.Join(runs, e.Name())); err != nil {
+	for _, o := range olds {
+		if err := endRun(o, true); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e: left alone:", err)
 		}
 	}
 	before := servers.snap()
-	dir, err := os.MkdirTemp(runs, "bin")
-	if err != nil {
+	if runs, err = newRun(); err != nil {
 		return 0, err
 	}
-	madeRoot(dir)
-	code, err := suite(m, dir)
-	if eerr := end(dir); eerr != nil {
+	madeRoot(runs)
+	code, err := suite(m)
+	if eerr := endRun(runs, false); eerr != nil {
 		err = errors.Join(err, eerr)
 	}
 	if !gate(servers, before) {
@@ -95,11 +97,48 @@ func run(m *testing.M) (int, error) {
 	return code, err
 }
 
-func suite(m *testing.M, dir string) (int, error) {
-	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
-		return 0, err
+// newRun makes a run dir under /tmp owned by this process.
+func newRun() (string, error) {
+	dir, err := os.MkdirTemp("/tmp", runPrefix)
+	if err != nil {
+		return "", err
 	}
-	built = filepath.Join(dir, "munsu")
+	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
+		os.Remove(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// endRun ends run dir dir once its owner record proves it is this run's or a gone run's. With
+// sweep, it first ends each root a killed run left in it, and returns each one it cannot end;
+// without, a root still in it keeps dir, so leftovers reports it.
+func endRun(dir string, sweep bool) error {
+	if err := owned(dir); err != nil {
+		return err
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, e := range ents {
+		switch {
+		case !e.IsDir():
+		case !sweep:
+			return nil
+		default:
+			errs = append(errs, end(filepath.Join(dir, e.Name())))
+		}
+	}
+	if err := errors.Join(errs...); err != nil {
+		return err
+	}
+	return os.RemoveAll(dir)
+}
+
+func suite(m *testing.M) (int, error) {
+	built = filepath.Join(runs, "munsu")
 	if out, err := exec.Command("go", "build", "-o", built, "github.com/minhtri2710/munsu").CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("build munsu: %v\n%s", err, out)
 	}
@@ -165,11 +204,9 @@ func state(id pane.Ident) pane.State {
 	return pane.Unknown
 }
 
-// end ends a root only once its owner record proves the root is this run's to end: the
-// owner is this test process, or is gone. It kills each recorded process that still runs
-// (the pane server, the watcher, the seats), waits until each is gone, and removes the
-// owner record last. Anything unproven is left alone and returned as an error.
-func end(root string) error {
+// owned proves from root's owner record that root is this run's to end: the owner is this test
+// process, or is gone.
+func owned(root string) error {
 	owner, err := readIdent(filepath.Join(root, "owner"))
 	if err != nil {
 		return err
@@ -177,6 +214,67 @@ func end(root string) error {
 	if owner.PID != os.Getpid() && state(owner) != pane.Dead {
 		return fmt.Errorf("%s: owner pid %d is not proven gone", root, owner.PID)
 	}
+	return nil
+}
+
+// end ends a root only once owned proves it. It ends the root's tmux sessions first, then,
+// whether or not that worked, kills each recorded process that still runs (the pane server, the
+// watcher, the seats) and waits until each is gone, reading the records again since a dying
+// process can start a watcher. It removes the tree last, bin, which holds the tmux endTmux runs, and the owner
+// record after the rest, so a removal that fails partway leaves a root a later end can still
+// end. Anything unproven is left alone and returned as an error.
+func end(root string) error {
+	if err := owned(root); err != nil {
+		return err
+	}
+	tmuxErr := endTmux(root)
+	for round := 0; ; round++ {
+		var live []pane.Ident
+		for _, id := range recorded(root) {
+			if state(id) == pane.Alive {
+				live = append(live, id)
+			}
+		}
+		if len(live) == 0 {
+			break
+		}
+		if round == 3 {
+			return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d still runs after 3 rounds of kills", root, live[0].PID))
+		}
+		for _, id := range live {
+			syscall.Kill(id.PID, syscall.SIGKILL)
+		}
+		for _, id := range live {
+			for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
+				if time.Now().After(end) {
+					return errors.Join(tmuxErr, fmt.Errorf("%s: pid %d did not exit", root, id.PID))
+				}
+			}
+		}
+	}
+	if tmuxErr != nil {
+		return tmuxErr
+	}
+	ents, err := os.ReadDir(root)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		if e.Name() != "owner" && e.Name() != "bin" {
+			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	if err := os.RemoveAll(filepath.Join(root, "bin")); err != nil {
+		return err
+	}
+	return os.RemoveAll(root)
+}
+
+// recorded reads every process identity root records: the pane server, the watcher and the
+// seats.
+func recorded(root string) []pane.Ident {
 	var ids []pane.Ident
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {
 		ids = append(ids, id)
@@ -193,38 +291,16 @@ func end(root string) error {
 			ids = append(ids, id)
 		}
 	}
-	for _, id := range ids {
-		if state(id) == pane.Alive {
-			syscall.Kill(id.PID, syscall.SIGKILL)
-		}
-	}
-	for _, id := range ids {
-		for end := time.Now().Add(5 * time.Second); state(id) == pane.Alive; time.Sleep(50 * time.Millisecond) {
-			if time.Now().After(end) {
-				return fmt.Errorf("%s: pid %d did not exit", root, id.PID)
-			}
-		}
-	}
-	if err := endTmux(root); err != nil {
-		return err
-	}
-	ents, err := os.ReadDir(root)
-	if err != nil {
-		return err
-	}
-	for _, e := range ents {
-		if e.Name() != "owner" {
-			if err := os.RemoveAll(filepath.Join(root, e.Name())); err != nil {
-				return err
-			}
-		}
-	}
-	return os.RemoveAll(root)
+	return ids
 }
 
 // endTmux ends the root's tmux sessions, the lead's and munsu's seat session, by their exact
-// names on the root's own sockets. A server with no session left exits.
+// names on the root's own sockets, with the root's own tmux. A server with no session left
+// exits. A root whose bin is gone has no tmux to run, so each socket must be stale: one a
+// server still answers on is an error.
 func endTmux(root string) error {
+	tmux := filepath.Join(root, "bin", "tmux")
+	_, noTmux := os.Lstat(tmux)
 	for sock, name := range map[string]string{
 		filepath.Join(root, "tmux", "lead"):                                       leadSession(root),
 		filepath.Join(root, "tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"): "munsu",
@@ -232,7 +308,14 @@ func endTmux(root string) error {
 		if _, err := os.Lstat(sock); err != nil {
 			continue
 		}
-		out, err := exec.Command(filepath.Join(root, "bin", "tmux"), "-S", sock, "kill-session", "-t", "="+name).CombinedOutput()
+		if noTmux != nil {
+			if c, err := net.Dial("unix", sock); err == nil {
+				c.Close()
+				return fmt.Errorf("%s: a tmux server answers on %s, and %s is gone", root, sock, tmux)
+			}
+			continue
+		}
+		out, err := exec.Command(tmux, "-S", sock, "kill-session", "-t", "="+name).CombinedOutput()
 		if err != nil && !strings.Contains(string(out), "no server running") && !strings.Contains(string(out), "error connecting") &&
 			!strings.Contains(string(out), "can't find session") {
 			return fmt.Errorf("%s: kill-session %s: %v: %s", root, name, err, out)
