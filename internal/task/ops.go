@@ -288,14 +288,14 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		harnesses[strings.TrimSuffix(filepath.Base(f), ".yaml")] = true
 	}
 	for _, n := range slices.Sorted(maps.Keys(harnesses)) {
-		if _, err := harness.Load(n, hdir); errors.Is(err, harness.ErrNoHarness) {
+		if a, err := harness.Load(n, hdir); errors.Is(err, harness.ErrNoHarness) {
 			bad(hdir, err)
 		} else if err != nil {
 			named(filepath.Join(hdir, n+".yaml"), err)
 		} else if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }) {
 			w := "harness " + n + " has no live pass"
 			if cerr == nil {
-				w += verifyStep(e, loaded, n)
+				w += verifyStep(e, loaded, a)
 			}
 			warns = append(warns, w)
 		}
@@ -428,10 +428,11 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 	return out
 }
 
-// verifyStep ends check's no-live-pass warning for harness h with a munsu harness verify that
-// runs as given: in the first project whose own layout runs h, else with the first layout that
+// verifyStep ends check's no-live-pass warning for harness a with a munsu harness verify that
+// runs as given: in the first project whose own layout runs a, else with the first layout that
 // runs it in a project, after the opt-ins its seats need while no isolation plugin is active.
-func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
+func verifyStep(e Env, loaded map[string]*layout.Layout, a *harness.Adapter) string {
+	h := a.Name
 	ps := slices.Sorted(maps.Keys(e.Config.Projects))
 	if len(ps) == 0 {
 		return "; record a project with munsu init, then run munsu check"
@@ -454,7 +455,7 @@ func verifyStep(e Env, loaded map[string]*layout.Layout, h string) string {
 		var flags []string
 		if iso, _ := e.Plugins.Isolation(e.Plugins.Active(p)); iso == "" {
 			t := applied(p, ln)
-			for _, rn := range slices.Sorted(maps.Keys(t.verifyRoles(e, h))) {
+			for _, rn := range slices.Sorted(maps.Keys(t.verifyRoles(e, a))) {
 				flag := "--fence off"
 				if t.Layout.Roles[rn].Access == "read" {
 					flag = "--fence-role " + rn + "=off"

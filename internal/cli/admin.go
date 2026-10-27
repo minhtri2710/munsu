@@ -385,8 +385,8 @@ func (a *app) harnessCmd() *cobra.Command {
 			names := harness.List(dir())
 			needs, needErr := map[string][]task.Need{}, error(nil)
 			for _, n := range names {
-				if a.tty && needErr == nil {
-					needs[n], needErr = task.Needs(a.e, n)
+				if ad, err := harness.Load(n, dir()); err == nil && a.tty && needErr == nil {
+					needs[n], needErr = task.Needs(a.e, ad)
 				}
 			}
 			builtins := harness.List("")

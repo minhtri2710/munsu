@@ -70,11 +70,18 @@ func (a *app) run(args []string) int {
 	root.SetArgs(args)
 	root.SetOut(a.out)
 	root.SetErr(a.err)
-	c, _, err := root.Find(args)
+	c, rest, err := root.Find(args)
 	if err != nil {
 		c = root
 	}
 	execute := root.Execute
+	// cobra prints a command group's help for any argument, since it runs no Args check on a
+	// command with no Run; a --help or -h fails this parse and still gets the help.
+	if err == nil && c.HasSubCommands() && !c.Runnable() && c.ParseFlags(rest) == nil && c.Flags().NArg() > 0 {
+		execute = func() error {
+			return fmt.Errorf("unknown command %s for %s; see %s --help", c.Flags().Arg(0), c.CommandPath(), c.CommandPath())
+		}
+	}
 	// Find fails on a first word that names no core command, a plugin command's name, and on
 	// cobra's completion commands, which it adds only at Execute.
 	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {

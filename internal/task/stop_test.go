@@ -658,7 +658,7 @@ func (f *fixture) treePlugin(path string) {
 	p.Worktree = "tree"
 	f.e.Config.Projects["p"] = p
 	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, level: \"off\", args: e3b0c44298fc}\n"...), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, level: \"off\", args: 4938677602d0}\n"...), 0o600)
 }
 
 // forgeTree starts t1 and records out as its writer's tree, with the seat dead.

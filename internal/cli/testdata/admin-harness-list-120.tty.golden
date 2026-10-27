@@ -11,7 +11,8 @@
  ✓ level passed at this version   ! needed, older version passed   ✕ needed, never passed   · not verified
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! project app needs direct/off: claude has no live pass │ │ → munsu harness verify claude --project app              │
-│   for direct at level off with args e3b0c44298fc        │ │ → munsu harness verify pi --project app                  │
+│   for direct at level off with args, command and        │ │ → munsu harness verify pi --project app                  │
+│   version_cmd fingerprint 28de75baea6b                  │ │                                                          │
 │ ! project app needs git-worktree/off: pi 0.9.1 has no   │ │                                                          │
 │   live pass; it passed at another version               │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

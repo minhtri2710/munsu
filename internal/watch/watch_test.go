@@ -180,7 +180,7 @@ func newFixture(t *testing.T) *fixture {
 	git(t, primary, "commit", "-q", "-m", "init")
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/poll.yaml": poll,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: 4938677602d0}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
@@ -989,7 +989,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
 		}, ""},
 		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
-		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree at level off with args e3b0c44298fc; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree at level off with args, command and version_cmd fingerprint 4938677602d0; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {

@@ -200,7 +200,8 @@ func TestVerify(t *testing.T) {
 			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
 			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
 			ran := filepath.Join(t.TempDir(), "version-ran")
-			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)), 0o600)
+			adapter := strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
 			for name, body := range verifyLayouts {
 				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(body), 0o600)
 			}
@@ -232,7 +233,7 @@ func TestVerify(t *testing.T) {
 				if p.Seat == "reviewer-1.r1" && cmp.Or(tc.flag, tc.layout) == "mixed" {
 					args = []string{"--model", "m1"}
 				}
-				if p.Level != "off" || p.Version != "1.0" || p.Args != harness.ArgsKey(args) {
+				if p.Level != "off" || p.Version != "1.0" || p.Args != argsKey(adapter, args...) {
 					t.Fatalf("%s: level %s version %s args %s", p.Seat, p.Level, p.Version, p.Args)
 				}
 				got = append(got, p.Seat+" "+p.Provider+": "+strings.Join(cs, " "))
@@ -563,7 +564,11 @@ func TestNeedsLayoutMissing(t *testing.T) {
 			p := f.e.Config.Projects["p"]
 			p.Layout = tc.layout
 			f.e.Config.Projects["p"] = p
-			needs, err := Needs(f.e, "fake")
+			a, err := harness.Load("fake", f.e.Home.Path("harnesses"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			needs, err := Needs(f.e, a)
 			if tc.suffix == "" && (err != nil || len(needs) == 0) || tc.suffix != "" && (err == nil || !strings.HasPrefix(err.Error(), "project p: ") || !strings.HasSuffix(err.Error(), tc.suffix)) {
 				t.Fatalf("needs %v, err %v, want suffix %q", needs, err, tc.suffix)
 			}
@@ -575,7 +580,7 @@ func TestNeedsLayoutMissing(t *testing.T) {
 // included; a role that lists another harness needs none.
 func TestNeeds(t *testing.T) {
 	need := func(provider string, args ...string) Need {
-		return Need{"p", harness.Key{Provider: provider, Level: "off", Args: harness.ArgsKey(args)}}
+		return Need{"p", harness.Key{Provider: provider, Level: "off", Args: argsKey(fakeHarness, args...)}}
 	}
 	for _, tc := range []struct {
 		name, layout string
@@ -595,7 +600,11 @@ func TestNeeds(t *testing.T) {
 				h = "noiso"
 				os.WriteFile(f.e.Home.Path("harnesses", "noiso.yaml"), []byte(strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)), 0o600)
 			}
-			got, err := Needs(f.e, h)
+			a, err := harness.Load(h, f.e.Home.Path("harnesses"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := Needs(f.e, a)
 			if err != nil || !slices.Equal(got, tc.want) {
 				t.Fatalf("needs %v, %v; want %v", got, err, tc.want)
 			}

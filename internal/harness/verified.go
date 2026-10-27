@@ -8,7 +8,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -22,10 +21,10 @@ type VerifiedRow struct {
 // its isolation level and its args fingerprint.
 type Key struct{ Provider, Level, Args string }
 
-// ArgsKey is a role's args fingerprint: the first 12 hex digits of the sha256 of its args,
-// NUL-joined.
-func ArgsKey(args []string) string {
-	sum := sha256.Sum256([]byte(strings.Join(args, "\x00")))
+// ArgsKey is a role's args fingerprint under a: the first 12 hex digits of the sha256 of a's
+// command and version_cmd and the role's args, each word quoted.
+func (a *Adapter) ArgsKey(args []string) string {
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", [][]string{a.Command, a.VersionCmd, args}))
 	return hex.EncodeToString(sum[:])[:12]
 }
 

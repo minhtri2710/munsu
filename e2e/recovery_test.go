@@ -122,8 +122,12 @@ roles:
 		if err != nil {
 			t.Fatal(err)
 		}
+		a, err := harness.Load("fake", h.Path("harnesses"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		for _, row := range slices.Clone(v.Rows) {
-			row.Args = harness.ArgsKey([]string{"--die", "unknown option --nope"})
+			row.Args = a.ArgsKey([]string{"--die", "unknown option --nope"})
 			if err := v.Record(h, row); err != nil {
 				t.Fatal(err)
 			}

@@ -692,7 +692,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}
-			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(t.Layout.Roles[name].Args)}
+			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(t.Layout.Roles[name].Args)}
 			warn, err := a.Check(v, ver, k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
