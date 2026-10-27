@@ -928,7 +928,7 @@ func TestRequestRefusals(t *testing.T) {
 		}, ""},
 		{"stop of a child with children", captain, name, "kind: manage\nverb: stop\ntarget: kid\n", "kid has live children gk; ask the lead with munsu send lead", false, nil, ""},
 		{"restart without a seat", captain, name, "kind: manage\nverb: restart\ntarget: kid\n", "restart names <id>/<seat>", false, nil, ""},
-		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of task gk is still ", false, nil, ""},
+		{"review of an unmoved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "the head of gk/soldier-1 is still the task's base sha ", false, nil, ""},
 		{"review of a moved head", captain, name, "kind: manage\nverb: review\ntarget: gk\n", "", false, moved, ""},
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
@@ -1079,12 +1079,15 @@ func TestManagedReviewSupersedes(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
+			tree := f.seat("gk", "soldier-1").Tree.Path
 			if tc.opened {
+				os.WriteFile(filepath.Join(tree, "r.txt"), []byte("r\n"), 0o644)
+				git(t, tree, "add", "r.txt")
+				git(t, tree, "commit", "-q", "-m", "r")
 				if _, _, err := task.Review(f.e, "gk", false); err != nil {
 					t.Fatal(err)
 				}
 			}
-			tree := f.seat("gk", "soldier-1").Tree.Path
 			os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
 			git(t, tree, "add", "b.txt")
 			git(t, tree, "commit", "-q", "-m", "b")

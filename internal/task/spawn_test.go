@@ -159,7 +159,8 @@ func TestSpawnedSeat(t *testing.T) {
 // readers still spawn while the host is over it (§3 Start, §4).
 func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	f := newFixture(t)
-	f.mustStart("t1")
+	tk := f.mustStart("t1")
+	f.work(tk)
 	f.load(1, 2, nil)
 	if _, _, err := Review(f.e, "t1", false); err != nil {
 		t.Fatal(err)
@@ -216,6 +217,7 @@ func TestTreeReaderRound(t *testing.T) {
 	} {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
+		f.work(tk)
 		for range 2 {
 			if _, _, err := Review(f.e, "t1", false); err != nil {
 				t.Fatal(err)

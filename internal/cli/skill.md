@@ -108,8 +108,10 @@ nothing reaches the remote or your session unless you act.
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round. After a STALLED round, or when the head moved without a hand-in, open one yourself
-   with `munsu review <id>`. Over a round still open it ends that round first, as STALLED, PASS or
-   FAIL by the votes in with the silent readers absent, and says so; the old round sends no notice.
+   with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
+   any committed head may be reviewed, before `done` too. Over a round still open it ends that
+   round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
+   so; the old round sends no notice.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
