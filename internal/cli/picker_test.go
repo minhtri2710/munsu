@@ -8,6 +8,7 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -57,6 +58,13 @@ func TestAttach(t *testing.T) {
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
 		{"a dead seat", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
+		{"a seat a start is still spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			lk, err := store.LockTasks(store.Home{Root: filepath.Dir(filepath.Dir(dir))}, []string{"fix.login"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(lk.Unlock)
+		}, "seat fix.login/soldier-2 is starting: munsu start has not spawned it yet; attach once munsu ls fix.login/soldier-2 reads it alive"},
 		{"a dead seat whose state cannot be read", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},

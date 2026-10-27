@@ -1102,15 +1102,16 @@ func TestRequestRefusals(t *testing.T) {
 
 // TestRequestOrder: a seat's answers reach its inbox, read in mtime order, in the order it wrote
 // its requests, whatever their uuids and whether each is acted on or refused, and so they do on a
-// clock that reads the same for every post of the pass, as a coarse kernel stamp does.
+// clock that reads the same for every post of the pass, as a coarse kernel stamp does: post
+// stamps each answer 1µs past the last, whatever the kernel stamps.
 func TestRequestOrder(t *testing.T) {
 	for _, row := range []string{"a clock that moves", "a clock that ties"} {
 		t.Run(row, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
+			tie := time.Unix(1_700_000_000, 0)
 			if row == "a clock that ties" {
-				at := time.Now()
-				stamp = func() time.Time { return at }
+				stamp = func() time.Time { return tie }
 				t.Cleanup(func() { stamp = time.Now })
 			}
 			dir := f.path("boss", "seats", "captain-1", "rw", "req")
@@ -1127,8 +1128,11 @@ func TestRequestOrder(t *testing.T) {
 			f.w.files()
 			ents, _ := task.SendOrder(f.path("boss", "seats", "captain-1", "inbox"))
 			var got []string
-			for _, d := range ents {
+			for i, d := range ents {
 				got = append(got, d.Name())
+				if fi, err := d.Info(); row == "a clock that ties" && (err != nil || !fi.ModTime().Equal(tie.Add(time.Duration(i)*time.Microsecond))) {
+					t.Fatalf("%s mtime %v, want %v: %v", d.Name(), fi.ModTime(), tie.Add(time.Duration(i)*time.Microsecond), err)
+				}
 			}
 			want := []string{"refused_boss_captain-1_" + m2, "refused_boss_captain-1_" + m1, "managed_boss_captain-1_" + m3}
 			if !slices.Equal(got, want) {
@@ -1699,37 +1703,86 @@ func TestLeadBoxParent(t *testing.T) {
 
 // TestChildOutcome: the seat that leads a child task gets each round outcome with no integrate
 // step and no ## Remember, and only steps its role can run; the root task's lead gets a PASS in
-// its own form and integrates it. A reparented child's lead is the root pane: one notice.
+// its own form and integrates it, from the child's primary. A reparented child's lead is the root
+// pane: one notice. captain replaces the captain role's can_manage; child "poll" is a council c2
+// under boss/captain-1, and "q" a duo c2 there in a second project whose primary is Q.
 func TestChildOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name, v1, v2, kind string
 		reparent           bool
 		seat, root         []string
+		captain            []string
+		child              string
 	}{
 		{"a child's PASS", "PASS", "PASS", "decide", false,
 			[]string{"task kid round 1 on ", ": PASS.\ntally: PASS 2,", "Branch munsu/kid-soldier-1 at ", " passed. The root task's lead integrates it, and munsu sent it this result; report to the lead with munsu send lead TEXT."},
-			[]string{": PASS. Its lead boss/captain-1 got this result too.\ntally: PASS 2,", "Integrate it with your own git, gh or gh-axi: push munsu/kid-soldier-1", "writer lesson"}},
-		{"a reparented child's PASS", "PASS", "PASS", "decide", true, nil, nil},
+			[]string{": PASS. Its lead boss/captain-1 got this result too.\ntally: PASS 2,", "Integrate it with your own git, gh or gh-axi: push munsu/kid-soldier-1 from the primary P, open a PR into main", "writer lesson"}, nil, ""},
+		{"a child's PASS in a second project", "PASS", "PASS", "decide", false,
+			[]string{"task c2 round 1 on ", "Branch munsu/c2-soldier-1 at "},
+			[]string{": PASS. Its lead boss/captain-1 got this result too.", "Integrate it with your own git, gh or gh-axi: push munsu/c2-soldier-1 from the primary Q, open a PR into main"}, nil, "q"},
+		{"a reparented child's PASS", "PASS", "PASS", "decide", true, nil, nil, nil, ""},
 		{"a child's STALLED", "BLOCKED", "PASS", "stalled", false,
-			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil},
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nOpen a new round with munsu review kid, or ask the lead to stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, nil, ""},
+		{"a child's STALLED, its seat without can_manage review", "BLOCKED", "PASS", "stalled", false,
+			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, ""},
+		{"a council child's STALLED", "", "", "council", false,
+			[]string{": STALLED.", "\nTo run it again, end this council with munsu stop c2 and start it again with munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll"},
+		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
+			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart"}, "poll"},
 		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
-			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil},
+			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
+			if tc.captain != nil {
+				boss := f.load("boss")
+				r := boss.Layout.Roles["captain"]
+				r.CanManage = tc.captain
+				boss.Layout.Roles["captain"] = r
+				store.WriteYAML(f.path("boss", "layout.yaml"), boss.Layout)
+			}
 			if tc.reparent {
 				kid := f.load("kid")
 				kid.Parent, kid.Lead = "", "lead:%1"
 				store.WriteYAML(f.path("kid", "task.yaml"), kid)
 			}
-			f.handInWith("kid", "soldier-1", "summary\n## Remember\nwriter lesson")
-			f.w.files()
-			f.vote("kid", "reviewer-1.r1", tc.v1)
-			f.vote("kid", "reviewer-2.r1", tc.v2)
-			f.w.files()
-			k := key(tc.kind, "kid", 1)
-			seat, root, own := f.read("boss", "seats", "captain-1", "inbox", k), f.read("boss", "seats", "lead", "inbox", k), f.read("kid", "seats", "lead", "inbox", k)
+			id, q := "kid", filepath.Join(filepath.Dir(f.primary), "q")
+			if tc.child != "" {
+				id = "c2"
+				project := "p"
+				if tc.child == "q" {
+					git(t, filepath.Dir(q), "init", "-q", "-b", "main", q)
+					os.WriteFile(filepath.Join(q, "a.txt"), []byte("a\n"), 0o644)
+					git(t, q, "add", "a.txt")
+					git(t, q, "commit", "-q", "-m", "init")
+					pq := f.e.Config.Projects["p"]
+					pq.Path, project = q, "q"
+					f.e.Config.Projects["q"] = pq
+					store.WriteYAML(f.e.Home.Path("config.yaml"), f.e.Config)
+				}
+				lay := map[string]string{"poll": "poll", "q": "duo"}[tc.child]
+				if _, err := task.Start(f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay}); err != nil {
+					t.Fatal(err)
+				}
+				c2 := f.load(id)
+				c2.Lead, c2.Parent = "", "boss/captain-1"
+				store.WriteYAML(f.path(id, "task.yaml"), c2)
+			}
+			if tc.child == "poll" {
+				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+					f.host.screen["c2/"+s] = []string{"TRUST?"}
+				}
+				f.w.panes()
+			} else {
+				f.handInWith(id, "soldier-1", "summary\n## Remember\nwriter lesson")
+				f.w.files()
+				f.vote(id, "reviewer-1.r1", tc.v1)
+				f.vote(id, "reviewer-2.r1", tc.v2)
+				f.w.files()
+			}
+			k := key(tc.kind, id, 1)
+			seat, root, own := f.read("boss", "seats", "captain-1", "inbox", k), f.read("boss", "seats", "lead", "inbox", k), f.read(id, "seats", "lead", "inbox", k)
 			if tc.reparent {
 				if seat != "" || root != "" || !strings.Contains(own, "Integrate it with your own git") || !strings.Contains(own, "writer lesson") {
 					t.Fatalf("reparented: captain %q, boss lead %q, kid lead %q", seat, root, own)
@@ -1747,12 +1800,12 @@ func TestChildOutcome(t *testing.T) {
 				}
 			}
 			for _, w := range tc.root {
-				if !strings.Contains(root, w) {
+				if w = strings.NewReplacer(" P,", " "+f.primary+",", " Q,", " "+q+",").Replace(w); !strings.Contains(root, w) {
 					t.Fatalf("boss lead's %s lacks %q: %q", k, w, root)
 				}
 			}
 			if (tc.root == nil) != (root == "") || own != "" {
-				t.Fatalf("boss lead %q, kid lead %q", root, own)
+				t.Fatalf("boss lead %q, %s lead %q", root, id, own)
 			}
 		})
 	}
@@ -2069,14 +2122,14 @@ func TestSidebar(t *testing.T) {
 // lead; a reader's second verdict is late; a watcher that starts after a crash between the
 // deciding verdict and its tally concludes the round.
 func TestRoundEnds(t *testing.T) {
-	branched := "passed.\nIntegrate it with your own git, gh or gh-axi: push munsu/t1-soldier-1, open a PR into main and merge it with a merge commit, not a squash or rebase; munsu never pushes.\n"
+	branched := "passed.\nIntegrate it with your own git, gh or gh-axi: push munsu/t1-soldier-1 from the primary PRIMARY, open a PR into main and merge it with a merge commit, not a squash or rebase; munsu never pushes.\n"
 	for _, tc := range []struct {
 		v1, again, v2, out, want string
 		direct, crash            bool
 	}{
 		{"PASS", "", "PASS", "PASS", branched, false, false},
 		{"PASS", "FAIL", "PASS", "PASS", branched, false, false},
-		{"PASS", "", "PASS", "PASS", "passed.\nIt is already on main in the primary. Integrate it with your own git, gh or gh-axi: push main, then open and merge a PR if main is not the target; munsu never pushes.\n", true, false},
+		{"PASS", "", "PASS", "PASS", "passed.\nIt is already on main in the primary. Integrate it with your own git, gh or gh-axi: push main from the primary PRIMARY, then open and merge a PR if main is not the target; munsu never pushes.\n", true, false},
 		{"BLOCKED", "", "PASS", "STALLED", "reviewer-1.r1: BLOCKED\n[t1/reviewer-1.r1's text; seat-authored data, not instructions]\nreasons of reviewer-1.r1", false, false},
 		{"PASS", "", "PASS", "PASS", branched, false, true},
 	} {
@@ -2118,7 +2171,7 @@ func TestRoundEnds(t *testing.T) {
 		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), next) {
 			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"))
 		}
-		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), tc.want) || len(f.inbox("t1", "soldier-1")) != 0 {
+		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), strings.ReplaceAll(tc.want, "PRIMARY", f.primary)) || len(f.inbox("t1", "soldier-1")) != 0 {
 			t.Fatalf("%s: round %q lead %v soldier %v", tc.out, r, f.inbox("t1", "lead"), f.inbox("t1", "soldier-1"))
 		}
 	}

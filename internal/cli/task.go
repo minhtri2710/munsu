@@ -633,7 +633,12 @@ func (a *app) attachCmd() *cobra.Command {
 			} else if err := t.NotSpawned(seat); err != nil {
 				return err
 			}
+			var ident pane.Ident
+			noIdent := store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil
 			dead := func() error {
+				if noIdent && task.Starting(a.e.Home, id) {
+					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
+				}
 				step, _ := t.DeadStep(seat)
 				ls := "munsu ls " + tag
 				if !strings.Contains(step, ls) {
@@ -653,9 +658,8 @@ func (a *app) attachCmd() *cobra.Command {
 						return err
 					}
 				} else {
-					// Alive, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
-					var ident pane.Ident
-					if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil || h.Alive(tag, ident) == pane.Dead {
+					// Alive, starting, dead and ended are ls's states: a dead seat keeps its step even when its pane stays.
+					if noIdent || h.Alive(tag, ident) == pane.Dead {
 						return dead()
 					}
 					return noTerminal
