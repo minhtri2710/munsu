@@ -194,7 +194,9 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
   `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
   seat asks you with `munsu send lead`. `can_spawn` is a role's power to add seats in its own
-  task; `can_manage` is a captain's power over its child tasks, in a standing layout only.
+  task. `limits.max_depth`, 1 when the layout leaves it out, caps the chain: a seat you or the layout's
+  seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
+  `can_manage` is a captain's power over its child tasks, in a standing layout only.
 - A refused request reaches the seat as its first clause only; the whole reason, with its
   step, is the `request ... refused:` line in `~/.munsu/watch.log`.
 

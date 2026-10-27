@@ -99,9 +99,11 @@ func (t *Task) restartable(seat string) error {
 	}
 	// A retired dynamic seat freed its slot, so it comes back only if it fits again.
 	if _, dyn := t.Dynamic[seat]; dyn && s.Retired {
-		if err := t.full(); err != nil {
+		if live, err := t.full(); live != "" {
 			r := err.(*refusal)
 			return &refusal{r.why, fmt.Sprintf("%s, then revive it with munsu restart %s/%s", r.step, t.ID, seat)}
+		} else if err != nil {
+			return err
 		}
 	}
 	if r.Access == "read" {

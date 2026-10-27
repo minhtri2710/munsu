@@ -248,6 +248,13 @@ roles:
 		t.Errorf("unchanged edit: %+v", out)
 	}
 
+	// The form cannot edit a file that does not parse, and names the whole-file edits.
+	write(t, filepath.Join(dir, "broken.yaml"), []byte("{"))
+	if code := r.run("layout", "edit", "broken"); code != 1 || !strings.Contains(r.err.String(), "fix it with munsu layout edit broken --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check") {
+		t.Errorf("form on a broken file: exit %d %s", code, r.err.String())
+	}
+	os.Remove(filepath.Join(dir, "broken.yaml"))
+
 	r.a.in, r.a.prompt, r.a.accessible = strings.NewReader(""), false, false
 	solo := "# mine now\nname: solo\nroles:\n  soldier: {harness: pi, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n"
 	fakeEditor(t, solo, "", "")

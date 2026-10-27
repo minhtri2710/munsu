@@ -539,6 +539,31 @@ func TestCheckConfigFence(t *testing.T) {
 
 // TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
 // file and the role.
+// TestCheckLayoutSpawnRoom: a role with can_spawn in a layout whose max_seats leaves no seat
+// past its own is a warning, never an error.
+func TestCheckLayoutSpawnRoom(t *testing.T) {
+	const step = "; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it"
+	for _, tc := range []struct{ name, limits, warn string }{
+		{"max_seats unset", "", "role worker can spawn, but max_seats 0 leaves no seat past the layout's own 3" + step},
+		{"max_seats the layout's own seats", "limits: {max_seats: 3}\n", "role worker can spawn, but max_seats 3 leaves no seat past the layout's own 3" + step},
+		{"max_seats past the layout's own seats", "limits: {max_seats: 4}\n", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			path := f.e.Home.Path("layouts", "crew.yaml")
+			errs, warns := CheckLayout(f.e.Home, "crew", []byte(crew+tc.limits))
+			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.HasPrefix(w, path+": ") })
+			var want []string
+			if tc.warn != "" {
+				want = []string{path + ": " + tc.warn}
+			}
+			if len(errs) != 0 || !slices.Equal(warns, want) {
+				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
+			}
+		})
+	}
+}
+
 func TestCheckLayoutHarness(t *testing.T) {
 	for _, tc := range []struct{ name, harness, err string }{
 		{"role names no adapter", "nope", `role soldier: unknown harness "nope"; list adapters with munsu harness list`},

@@ -59,6 +59,12 @@ func TestDeadStep(t *testing.T) {
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 			Spawn(f.e, "t1", "worker", "", "lead")
 		}, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-3, then revive it with munsu restart t1/worker-2", false},
+		{"a retired dynamic seat when an unreadable seat fills max_seats", fitted, "worker-2", open, func(f *fixture, tk *Task) {
+			Spawn(f.e, "t1", "worker", "", "lead")
+			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(f.e, "t1", "worker", "", "lead")
+			os.WriteFile(tk.seatDir("worker-3", "seat.yaml"), []byte("{"), 0o600)
+		}, "4 seats fill max_seats 4; munsu counts worker-3 of task t1 as live, since it cannot read their seat.yaml; raise limits.max_seats with munsu layout edit board --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", false},
 		{"a retired dynamic seat when a slot is free", fitted, "worker-2", open, func(f *fixture, tk *Task) {
 			Spawn(f.e, "t1", "worker", "", "lead")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})

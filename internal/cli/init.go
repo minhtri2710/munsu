@@ -260,7 +260,7 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
-				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --editor", name, pc.Path, top))
+				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", name, pc.Path, top))
 			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
