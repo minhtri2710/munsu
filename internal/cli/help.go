@@ -39,7 +39,7 @@ munsu spawn fix.api soldier -m "take the API half"`},
 	"munsu stop": {"task", `munsu stop fix.login
 # retire one dynamic seat
 munsu stop fix.api --seat soldier-2
-# check what a stop would stop and delete, changing nothing
+# see what a stop would stop and delete, stopping and deleting nothing
 munsu stop fix.login --children stop --dry-run
 # drop this task's unmerged work and uncommitted changes and stop its live children; a child's needs munsu stop <child> --discard first
 munsu stop fix.login --discard --children stop`},

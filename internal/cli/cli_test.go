@@ -459,7 +459,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		{"stop lone --children stop", false, `"stopped_children": [` + "\n    \"kid2\"\n  ]"},
 		{"stop lone --children stop", true, "lone stopped\nkid2 stopped with its parent\n"},
 		{"stop lone --children stop --dry-run", false, `"dry_run": true`},
-		{"stop lone --children stop --dry-run", true, "lone would stop\nkid2 would stop with its parent\ndry run, nothing changed; run it with munsu stop lone --children stop\n"},
+		{"stop lone --children stop --dry-run", true, "lone would stop\nkid2 would stop with its parent\ndry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with munsu stop lone --children stop\n"},
 		{"stop lone --children reparent --dry-run", true, "lone would stop\nkid2 would be handed to the lead of root task lone (general, pane lead:%1)\n"},
 	} {
 		r := lone(c.tty)
@@ -487,6 +487,27 @@ func TestStopChildrenFlag(t *testing.T) {
 		if code := r.run(strings.Fields(c.args)...); code != 1 || !strings.Contains(r.err.String(), c.want) ||
 			!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone") {
 			t.Errorf("%s, then the stop apply fails: exit %d %s", c.args, code, r.err.String())
+		}
+	}
+	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
+	for _, c := range []struct{ args, seat, role string }{
+		{"stop lone --children stop --discard --dry-run", "soldier-1", "soldier"},
+		{"stop lone --children stop --dry-run", "reviewer-1.r1", "reviewer"},
+		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
+	} {
+		r := lone(false)
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), task.Seat{Role: c.role, Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
+		cache := filepath.Join(r.home, ".munsu", "cache", "lone", c.seat)
+		os.MkdirAll(filepath.Dir(cache), 0o700)
+		if err := os.Symlink(r.home, cache); err != nil {
+			t.Fatal(err)
+		}
+		code := r.run(strings.Fields(c.args)...)
+		k, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", "kid2", "task.yaml"))
+		_, lerr := os.Stat(filepath.Join(r.home, ".munsu", "tasks", "lone", "task.yaml"))
+		if code != 1 || !strings.Contains(r.err.String(), "seat lone/"+c.seat+": ") || strings.Contains(r.err.String(), "stopped with its parent") ||
+			strings.Contains(r.err.String(), "handed to") || strings.Contains(r.err.String(), "deleted branch") || lerr != nil || !strings.Contains(string(k), "lone/soldier-1") {
+			t.Errorf("%s: exit %d, lone %v, kid2 %s, stderr %s", c.args, code, lerr, k, r.err.String())
 		}
 	}
 }

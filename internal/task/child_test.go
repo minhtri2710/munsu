@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -210,6 +211,20 @@ func TestStopChildren(t *testing.T) {
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return "boss", StopOpts{Children: "stop"}
 		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's tree whose HEAD git cannot read", func(f *fixture) (string, StopOpts) {
+			k, _ := Load(f.e, "kid")
+			f.unborn(must(k.seat("soldier-1")).Tree.Path)
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task kid refuses the stop, so nothing stopped: git cannot read kid/soldier-1's tree HOME/trees/kid/soldier-1 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop kid --discard, or fix git in that tree; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		{"the parent's teardown refuses after its child stopped", func(f *fixture) (string, StopOpts) {
+			cache := f.e.Home.Path("cache", "boss", "captain-1")
+			os.RemoveAll(cache)
+			os.MkdirAll(filepath.Dir(cache), 0o700)
+			if err := os.Symlink(f.primary, cache); err != nil {
+				f.t.Fatal(err)
+			}
+			return "boss", StopOpts{Children: "stop", Discard: true}
+		}, "seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -357,6 +372,9 @@ func TestStopChildren(t *testing.T) {
 			// The cwd check and the stop apply follow the kills, which a dry run never reaches.
 			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
+			}
+			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
+				t.Fatalf("refused dry run says %+v", d)
 			}
 			if tc.err == "" && (!slices.Equal(d.Deleted, r.Deleted) || !slices.Equal(d.Stopped, r.Stopped) || !maps.Equal(d.Reparented, r.Reparented)) {
 				t.Fatalf("dry run says %+v, stop did %+v", d, r)

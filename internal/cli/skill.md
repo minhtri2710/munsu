@@ -147,8 +147,10 @@ nothing reaches the remote or your session unless you act.
    `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`, and the children a `--children stop` stopped under
-   `stopped_children`. `--dry-run` runs every check and prints what the stop would stop, delete
-   and hand off, or its refusal, changing nothing.
+   `stopped_children`. `--dry-run` runs the checks before the kills and prints what the stop
+   would stop, delete and hand off, or its refusal, stopping and deleting nothing. The cwd
+   check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
+   seat's branch into the primary.
    A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
    was already stopped. `--seat`, `--discard` and `--children` on a stopped task refuse, since
    nothing is left to change.

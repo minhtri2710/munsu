@@ -614,7 +614,7 @@ func (a *app) stopCmd() *cobra.Command {
 					for _, k := range slices.Sorted(maps.Keys(reparented)) {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
 					}
-					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run, nothing changed; run it with"), o.Typed(as[0]))
+					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with"), o.Typed(as[0]))
 					return
 				}
 				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
@@ -633,7 +633,7 @@ func (a *app) stopCmd() *cobra.Command {
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work and writers' uncommitted changes")
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
-	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run every check and print what would be stopped and deleted, change nothing")
+	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run the checks before the kills and print what would be stopped and deleted, stopping and deleting nothing; the cwd check runs only on the real stop, and a --seat dry run in a clone task fetches the hand-in branch into the primary")
 	return c
 }
 

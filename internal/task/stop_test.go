@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -94,6 +95,28 @@ func (f *fixture) snapshot() map[string]string {
 		f.t.Fatal(err)
 	}
 	return m
+}
+
+// unborn points tree's HEAD at a branch with no commit and empties it, so git status there is
+// clean and HEAD does not resolve.
+func (f *fixture) unborn(tree string) {
+	f.t.Helper()
+	git(f.t, tree, "symbolic-ref", "HEAD", "refs/heads/unborn")
+	git(f.t, tree, "read-tree", "--empty")
+	ents, _ := os.ReadDir(tree)
+	for _, d := range ents {
+		if d.Name() != ".git" {
+			os.RemoveAll(filepath.Join(tree, d.Name()))
+		}
+	}
+}
+
+// breakIndex corrupts a clone tree's index, so git status there fails while its refs still read.
+func (f *fixture) breakIndex(tree string) {
+	f.t.Helper()
+	if err := os.WriteFile(filepath.Join(tree, ".git", "index"), []byte("not an index\n"), 0o644); err != nil {
+		f.t.Fatal(err)
+	}
 }
 
 // stopped returns the task's .done dirs.
@@ -286,18 +309,22 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
 		}, "), so its changes are not proven committed; fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
-		{"--seat on a dynamic seat whose tree's HEAD git cannot read", func(f *fixture, w *Seat) StopOpts {
-			tree := spawned(f).Tree.Path
-			git(f.t, tree, "symbolic-ref", "HEAD", "refs/heads/unborn")
-			git(f.t, tree, "read-tree", "--empty")
-			ents, _ := os.ReadDir(tree)
-			for _, d := range ents {
-				if d.Name() != ".git" {
-					os.RemoveAll(filepath.Join(tree, d.Name()))
-				}
-			}
+		{"clone writer, --seat on a dynamic seat whose index git cannot read", func(f *fixture, w *Seat) StopOpts {
+			f.breakIndex(spawned(f).Tree.Path)
 			return StopOpts{Seat: "worker-2"}
-		}, "), so its commits are not proven merged; fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
+		}, "), so its changes are not proven committed; drop its work with munsu stop t1 --seat worker-2 --discard, or fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
+		{"clone writer, --seat on a dynamic seat whose index git cannot read, discarded", func(f *fixture, w *Seat) StopOpts {
+			f.breakIndex(spawned(f).Tree.Path)
+			return StopOpts{Seat: "worker-2", Discard: true}
+		}, ""},
+		{"--seat on a dynamic seat whose tree's HEAD git cannot read", func(f *fixture, w *Seat) StopOpts {
+			f.unborn(spawned(f).Tree.Path)
+			return StopOpts{Seat: "worker-2"}
+		}, "), so its commits are not proven merged; drop its work with munsu stop t1 --seat worker-2 --discard, or fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
+		{"--seat on a dynamic seat whose tree's HEAD git cannot read, discarded", func(f *fixture, w *Seat) StopOpts {
+			f.unborn(spawned(f).Tree.Path)
+			return StopOpts{Seat: "worker-2", Discard: true}
+		}, ""},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -366,6 +393,9 @@ func TestStopRefusals(t *testing.T) {
 			// The cwd check follows the kills, which a dry run never reaches.
 			if late := strings.Contains(tc.err, "cwd"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
+			}
+			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
+				t.Fatalf("refused dry run says %+v", d)
 			}
 			if tc.err == "" && (d.Already != already || !slices.Equal(d.Deleted, gone)) {
 				t.Fatalf("dry run says already %v, deleted %+v; stop says already %v, deleted %+v", d.Already, d.Deleted, already, gone)

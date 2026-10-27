@@ -28,7 +28,7 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
-	// DryRun runs every check of the stop and reports what it would do, changing nothing.
+	// DryRun runs the stop's checks before the kills and reports what it would do (§3 Stop).
 	DryRun bool
 	// By names who stops the task when it is not the Human's CLI and no seat asked: council (the
 	// watcher, once a council's notice is read), parent (a --children stop) or ByPlugin's text (a
@@ -152,7 +152,10 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		return StopResult{Already: p == nil && err == nil}, err
 	}
 	var r StopResult
-	err = p.run(e, &r)
+	if err = p.run(e, &r); err != nil && o.DryRun {
+		// A refused dry run did nothing, and the stop would do nothing.
+		return StopResult{}, err
+	}
 	return r, err
 }
 
@@ -257,7 +260,8 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 	var dirty []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
-		if _, r, _ := t.role(name); r.Access != "write" || s.Provider == "direct" {
+		role, r, _ := t.role(name)
+		if r.Access != "write" || s.Provider == "direct" {
 			continue
 		}
 		tree, err := t.owned(e, name, s)
@@ -270,7 +274,9 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		at := fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path)
 		out, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 		if err != nil {
-			return unread(at, "changes are not proven committed", err, again)
+			// A clone's release removes its dir without git; a git-worktree's runs git there.
+			clone := cmp.Or(s.Provider, t.defaultProvider(e, role)) == "clone"
+			return t.unread(at, "changes are not proven committed", err, o, again, clone)
 		}
 		if out != "" {
 			dirty = append(dirty, at)
@@ -283,10 +289,19 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 	return &refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}
 }
 
-// unread refuses when git cannot read a seat's tree. Its step does not name --discard: a broken
-// .git fails a git-worktree tree's release too.
-func unread(at, what string, err error, again string) error {
-	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), fmt.Sprintf("fix git in that tree, then run %s again", again)}}
+// unread refuses when git cannot read a seat's tree. Its step names o with --discard only when
+// drops holds, that is when the stop's release can still remove the tree.
+func (t *Task) unread(at, what string, err error, o StopOpts, again string, drops bool) error {
+	step := fmt.Sprintf("fix git in that tree, then run %s again", again)
+	o.Discard = true
+	switch {
+	case !drops:
+	case o.By == "parent":
+		step = fmt.Sprintf("drop its work with %s, or fix git in that tree; then run %s again", o.cmd(t.ID), again)
+	default:
+		step = fmt.Sprintf("drop its work with %s, or %s", o.cmd(t.ID), step)
+	}
+	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), step}}
 }
 
 func (p *stopping) childless(e Env) error {
@@ -463,7 +478,8 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		if _, lerr := os.Lstat(tree.Path); tree.Path != "" && lerr == nil {
 			head, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
 			if err != nil {
-				return unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, again)
+				// clean read this tree, so git runs there and its release works too.
+				return t.unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, o, again, true)
 			}
 			tips = append(tips, head)
 		}
