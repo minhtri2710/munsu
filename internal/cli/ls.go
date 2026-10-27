@@ -46,9 +46,13 @@ func (a *app) lsCmd() *cobra.Command {
 			}
 			s, err := a.snapshot(id, seat)
 			if err == nil && tr {
+				// The snapshot holds at most id's task; a task ls does not list, such as a harness
+				// verify task, has no transcript under tasks/.
 				dir := a.e.Home.Path("tasks", id)
-				if s.Tasks[0].Stopped != nil {
-					dir = s.Tasks[0].Stopped.Path
+				for _, t := range s.Tasks {
+					if t.Stopped != nil {
+						dir = t.Stopped.Path
+					}
 				}
 				s.Screen, err = transcript(filepath.Join(dir, "seats", seat), id+"/"+seat)
 			}
@@ -77,8 +81,13 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if b, err := task.ReadBeat(a.e.Home); err == nil && s.Watcher == "running" {
 		s.WatcherVersion = b.Version
 	}
+	ts, err := task.List(a.e)
+	if err != nil {
+		return s, err
+	}
+	// Whether id is live comes from ts, the list the views below are read from.
 	var rec *task.Record
-	if id != "" {
+	if id != "" && !slices.ContainsFunc(ts, func(t *task.Task) bool { return t.ID == id }) {
 		if _, err := task.Load(a.e, id); err != nil {
 			var serr error
 			if rec, serr = task.Stopped(a.e, id); serr != nil || rec == nil {
@@ -95,10 +104,6 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		v.Seats = v.Seats[i : i+1]
 		s.Screen = screen(filepath.Join(dir, "seats", seat), id+"/"+seat, v.Seats[0].State, host)
 		return nil
-	}
-	ts, err := task.List(a.e)
-	if err != nil {
-		return s, err
 	}
 	var statuses []plugin.Status
 	if a.cfgErr != nil {
@@ -135,6 +140,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	if rec != nil {
 		v := stoppedView(rec)
 		if seat != "" {
+			v.Older = nil
 			if err := one(&v, rec.Dir, nil); err != nil {
 				return s, err
 			}

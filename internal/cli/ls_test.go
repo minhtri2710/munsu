@@ -286,6 +286,7 @@ func TestLsStopped(t *testing.T) {
 		outcome    string
 		seats      []dashboard.Seat
 		screen     []string
+		verify     bool // a harness verify task verify-0123abcd with a seat soldier-1
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
@@ -306,6 +307,10 @@ func TestLsStopped(t *testing.T) {
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, screen: []string{"typed"}},
+		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+		{name: "a transcript of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd/soldier-1", "--transcript"}, code: 1,
+			err: "seat verify-0123abcd/soldier-1 has no transcript"},
 		{name: "a seat the record does not keep", records: []rec{ran}, args: []string{"ls", "gone/soldier-9"}, code: 1, err: "task gone has no seat soldier-9; list its seats with munsu ls gone"},
 		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
 		{name: "a live task with no record", live: true, args: []string{"ls", "fix.login"}},
@@ -315,6 +320,11 @@ func TestLsStopped(t *testing.T) {
 			r.fixture(t)
 			if tc.doneIsFile {
 				write(t, r.tasks(".done"), []byte{})
+			}
+			if tc.verify {
+				vdir := filepath.Join(r.home, ".munsu", "verify", "task")
+				taskDir(t, vdir, "verify-0123abcd", "solo", "")
+				seatYAML(t, vdir, "soldier-1", task.Seat{}, false)
 			}
 			for _, rc := range tc.records {
 				dir := r.tasks(".done", rc.name)
@@ -345,10 +355,14 @@ func TestLsStopped(t *testing.T) {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
 			got := s.Tasks[0]
-			id, _, _ := strings.Cut(tc.args[1], "/")
+			id, seat, _ := strings.Cut(tc.args[1], "/")
 			older := []dashboard.Older{}
 			for _, sec := range tc.older {
 				older = append(older, dashboard.Older{At: time.Unix(sec, 0).UTC().Format(time.RFC3339), Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, sec))})
+			}
+			// Older is ls <id>'s only, as for a live task.
+			if seat != "" {
+				older = nil
 			}
 			if tc.live {
 				if got.State != "live" || got.Stopped != nil || !reflect.DeepEqual(got.Older, older) {
