@@ -315,8 +315,10 @@ func (updateConfig) Is(target error) bool { return target == ErrUpdateConfig }
 func (e updateConfig) Unwrap() error { return e.error }
 
 // UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes the
-// result when it differs. Only the keys change sets move: the rest of the file, flow style and
-// comments included, stays as written. A change error writes nothing and is returned as is.
+// result when it differs. Only the values change sets differ in the file: its flow style,
+// comments and aliases stay, though the encoder may re-indent it and drop blank lines. An alias
+// whose value no longer matches its anchor is written out in full. A change error writes
+// nothing and is returned as is.
 func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
 	l, err := LockConfig(h)
 	if err != nil {
@@ -351,7 +353,10 @@ func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) 
 	if len(doc.Content) == 0 {
 		doc.Kind, doc.Content = yaml.DocumentNode, []*yaml.Node{{Kind: yaml.MappingNode}}
 	}
+	var aliases []yaml.Node
+	expand(&doc, &aliases)
 	mergeNode(doc.Content[0], &before, &after)
+	restore(&doc, aliases)
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(indentOf(doc.Content[0]))
@@ -365,13 +370,60 @@ func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) 
 	return true, nil
 }
 
+// expand makes each alias under n a copy of its anchor's node with no anchor, so an edit reaches
+// only the place the change names, and appends each alias as it was to aliases.
+func expand(n *yaml.Node, aliases *[]yaml.Node) {
+	if n.Kind == yaml.AliasNode {
+		*aliases = append(*aliases, *n)
+		c := copyNode(n.Alias)
+		c.HeadComment, c.LineComment, c.FootComment = n.HeadComment, n.LineComment, n.FootComment
+		*n = *c
+		(*aliases)[len(*aliases)-1].Content = []*yaml.Node{n}
+	}
+	for _, c := range n.Content {
+		expand(c, aliases)
+	}
+}
+
+// restore turns each copy expand made back into its alias, innermost first, while the copy and
+// its anchor's node are both still in doc and hold the same value.
+func restore(doc *yaml.Node, aliases []yaml.Node) {
+	in := map[*yaml.Node]bool{}
+	var walk func(*yaml.Node)
+	walk = func(n *yaml.Node) {
+		in[n] = true
+		for _, c := range n.Content {
+			walk(c)
+		}
+	}
+	walk(doc)
+	for i := len(aliases) - 1; i >= 0; i-- {
+		a := aliases[i]
+		n := a.Content[0]
+		if in[n] && in[a.Alias] && a.Alias.Anchor != "" && sameNode(n, a.Alias) {
+			a.Content = nil
+			*n = a
+		}
+	}
+}
+
+func copyNode(n *yaml.Node) *yaml.Node {
+	c := *n
+	c.Anchor, c.Content = "", make([]*yaml.Node, len(n.Content))
+	for i, k := range n.Content {
+		c.Content[i] = copyNode(k)
+	}
+	return &c
+}
+
 // mergeNode writes into d, the file's node of a value that encoded as was, what differs in now:
-// a mapping changes key by key, and a replaced value keeps d's comments and its flow style.
+// a mapping changes key by key, and a replaced value keeps d's comments and its flow style. A
+// mapping with a merge key is replaced whole, since its keys are not all written in it.
 func mergeNode(d, was, now *yaml.Node) {
 	if was != nil && sameNode(was, now) {
 		return
 	}
-	if d.Kind != yaml.MappingNode || now.Kind != yaml.MappingNode {
+	if d.Kind != yaml.MappingNode || now.Kind != yaml.MappingNode || slices.ContainsFunc(d.Content, func(k *yaml.Node) bool { return k.Tag == "!!merge" }) {
 		style := now.Style
 		if d.Kind == now.Kind {
 			style |= d.Style & yaml.FlowStyle
@@ -410,12 +462,13 @@ func mapValue(m *yaml.Node, key string) *yaml.Node {
 	return nil
 }
 
-// indentOf is the indent of root's first nested block mapping as the file wrote it, else yaml's 4.
+// indentOf is the indent of root's first nested block mapping or indented block sequence as the
+// file wrote it, else yaml's 4.
 func indentOf(root *yaml.Node) int {
 	for i := 0; i+1 < len(root.Content); i += 2 {
 		k, v := root.Content[i], root.Content[i+1]
-		if v.Kind == yaml.MappingNode && v.Style&yaml.FlowStyle == 0 && len(v.Content) > 0 && v.Content[0].Column > k.Column {
-			return v.Content[0].Column - k.Column
+		if (v.Kind == yaml.MappingNode || v.Kind == yaml.SequenceNode) && v.Style&yaml.FlowStyle == 0 && v.Column > k.Column {
+			return v.Column - k.Column
 		}
 	}
 	return 4

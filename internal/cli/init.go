@@ -255,7 +255,7 @@ func (a *app) initCmd() *cobra.Command {
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
 				"fence": pc.Fence, "fence_roles": pc.FenceRoles,
-				"plugins": a.e.Config.Plugins.Enabled, "changed": changed, "notes": notes}, func(w io.Writer) {
+				"plugins": names(a.e.Config.Plugins.Enabled), "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")
 				if changed {
 					head = ui.Good("wrote")
@@ -277,7 +277,7 @@ func (a *app) initCmd() *cobra.Command {
 	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
 	c.Flags().StringVar(&fence, "fence", "", "the project's fence level: off, or a level of its isolation plugin; off runs its writers unfenced with full credentials")
 	c.Flags().StringToStringVar(&fenceRoles, "fence-role", nil, "ROLE=LEVEL entry of the project's fence_roles, with the levels of --fence; ROLE=off lets that role run unfenced; repeatable")
-	c.Flags().StringSliceVar(&drop, "drop-fence-role", nil, "ROLE whose fence_roles entry to remove, so it no longer runs unfenced; wins over --fence-role; repeatable")
+	c.Flags().StringSliceVar(&drop, "drop-fence-role", nil, "ROLE whose fence_roles entry to remove; the role then takes the strictest of the project's fence and its layout's, so a writer role can run unfenced under --fence off; wins over --fence-role; repeatable")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
 }

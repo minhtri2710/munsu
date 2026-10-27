@@ -334,7 +334,8 @@ func TestInitFenceOutput(t *testing.T) {
 }
 
 // TestInitOptInNote: with no isolation plugin the reader opt-in note names the --fence off step
-// for writers until the project has set it, then only the reader role step.
+// for writers until the project has set it, then only the reader role step. A config.yaml with no
+// plugins key prints plugins as [].
 func TestInitOptInNote(t *testing.T) {
 	for _, c := range []struct {
 		name string
@@ -347,13 +348,19 @@ func TestInitOptInNote(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
 			repo := cwd(t, true)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Projects: map[string]store.Project{"web": {Path: repo}}})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("projects: {web: {path: "+repo+"}}\n"))
 			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
-			var out struct{ Notes []string }
+			var out struct {
+				Notes   []string
+				Plugins []string
+			}
 			if err := json.Unmarshal(r.out.Bytes(), &out); err != nil {
 				t.Fatal(err)
+			}
+			if out.Plugins == nil {
+				t.Errorf("plugins is null, want []: %s", r.out.String())
 			}
 			want := "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; " + c.want
 			if !slices.Equal(out.Notes, []string{want}) {

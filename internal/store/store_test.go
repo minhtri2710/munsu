@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -10,6 +11,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // TestWriteFileNamesTarget: a write into a missing dir names the file it writes, not its temp
@@ -410,9 +413,12 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 
 // TestUpdateConfig: UpdateConfig writes config.yaml only for a change that loads, succeeds and
 // differs, and a config.yaml that does not decode is kept. Only its own failure matches
-// ErrUpdateConfig, never a change error.
+// ErrUpdateConfig, never a change error. The file written decodes to the changed config.
 func TestUpdateConfig(t *testing.T) {
 	refused := errors.New("refused")
+	dropScout := func(project string) func(*Config) error {
+		return func(c *Config) error { delete(c.Projects[project].FenceRoles, "scout"); return nil }
+	}
 	for _, tc := range []struct {
 		name, yaml string
 		change     func(*Config) error
@@ -432,14 +438,40 @@ func TestUpdateConfig(t *testing.T) {
 				c.Projects["app"] = p
 				return nil
 			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, fence_roles: {}, layout: fleet}\n"},
+		{"a block sequence keeps its indent", "prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
+			"prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
+		{"a dropped anchor leaves its alias a plain value", "projects:\n  app: {path: /src/app, fence_roles: {scout: &o off}}\n  web: {path: /src/web, fence_roles: {reviewer: *o}}\n",
+			dropScout("app"), nil, "projects:\n  app: {path: /src/app, fence_roles: {}}\n  web: {path: /src/web, fence_roles: {reviewer: off}}\n"},
+		{"a change to an aliased value leaves the alias's project as it was", "projects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}}\n  web: {path: /src/web, fence_roles: *ro}\n",
+			func(c *Config) error { c.Projects["app"].FenceRoles["reviewer"] = "off"; return nil }, nil,
+			"projects:\n  app: {path: /src/app, fence_roles: &ro {scout: off, reviewer: \"off\"}}\n  web: {path: /src/web, fence_roles: {scout: off}}\n"},
+		{"a key from a merge key is dropped", "projects:\n  web: {path: /src/web, fence_roles: &fr {scout: off}}\n  app: {path: /src/app, fence_roles: {<<: *fr}}\n",
+			dropScout("app"), nil, "projects:\n  web: {path: /src/web, fence_roles: &fr {scout: off}}\n  app: {path: /src/app, fence_roles: {}}\n"},
+		{"anchors and aliases off the changed path stay", "defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}}\n  web: {path: /src/web, fence_roles: *ro}\n",
+			func(c *Config) error { p := c.Projects["app"]; p.Layout = "fleet"; c.Projects["app"] = p; return nil }, nil,
+			"defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}, layout: fleet}\n  web: {path: /src/web, fence_roles: *ro}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := Home{Root: t.TempDir()}
 			os.WriteFile(h.Path("config.yaml"), []byte(tc.yaml), 0o600)
-			changed, err := UpdateConfig(h, tc.change)
+			var want []byte
+			changed, err := UpdateConfig(h, func(c *Config) error {
+				err := tc.change(c)
+				want, _ = yaml.Marshal(c)
+				return err
+			})
 			got, _ := os.ReadFile(h.Path("config.yaml"))
-			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdateConfig) != (tc.err == ErrBadConfig) || !strings.Contains(string(got), tc.want) || changed != (string(got) != tc.yaml) {
+			if !errors.Is(err, tc.err) || (tc.err == nil) != (err == nil) || errors.Is(err, ErrUpdateConfig) != (tc.err == ErrBadConfig) || string(got) != tc.want || changed != (string(got) != tc.yaml) {
 				t.Fatalf("changed %v, err %v, config.yaml:\n%s", changed, err, got)
+			}
+			if err == nil {
+				c, err := ParseConfig(h, got)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if read, _ := yaml.Marshal(c); !bytes.Equal(read, want) {
+					t.Errorf("config.yaml decodes to\n%s\nwant\n%s", read, want)
+				}
 			}
 		})
 	}
