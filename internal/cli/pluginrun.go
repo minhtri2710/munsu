@@ -83,7 +83,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	var stopErr error
 	if r.OK && r.Then == "stop" {
 		stopErr = a.spin("stopping "+id, func() error {
-			_, _, err := task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
+			_, err := task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
 			return err
 		})
 	}

@@ -39,6 +39,7 @@ var (
 	version  = sync.OnceValue(task.BinaryVersion)
 	fresh    = task.BinaryVersion
 	detach   = startDetached
+	stamp    = time.Now
 	released = func() {}
 )
 
@@ -55,6 +56,7 @@ type watcher struct {
 	sent   map[string][]time.Time // each seat's capped sends in the last minute
 	shown  map[string]string      // each sidebar value last sent
 	noted  string                 // watch.needs as last read or written
+	posted time.Time              // the mtime of the last notice posted
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
 	// until the first pass reads them.
 	view   []byte
@@ -480,7 +482,10 @@ func (w *watcher) notice(b box, k, text string) {
 }
 
 // post delivers a message from munsu into b's inbox; linking it under its key makes it
-// once-only (§6 Messages). It reports whether this call linked it.
+// once-only (§6 Messages). It reports whether this call linked it. Each notice's mtime is set
+// from the wall clock and kept past the last one's, so an inbox, read in mtime order, keeps the
+// order notices were posted in where the kernel stamps files coarser than the posts, as Linux
+// does by the tick.
 func (w *watcher) post(b box, k, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
 		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
@@ -494,7 +499,12 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 	}
 	if err == nil {
 		_, err = fmt.Fprintf(f, "from: munsu\nto: %s\n\n%s\n", b.addr(), text)
-		if err = cmp.Or(err, f.Sync(), f.Close()); err == nil {
+		at := stamp().Round(0)
+		if !at.After(w.posted) {
+			at = w.posted.Add(time.Microsecond)
+		}
+		w.posted = at
+		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
 			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
 				linked = true
 			} else if errors.Is(err, fs.ErrExist) {

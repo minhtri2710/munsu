@@ -43,6 +43,9 @@ type Snapshot struct {
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
 	Screen      []string `json:"screen,omitempty"`
+	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.
+	Transcript     []string `json:"transcript,omitempty"`
+	TranscriptNote string   `json:"transcript_note,omitempty"`
 	// ConfigError is why config.yaml did not load (absent when it loads); ConfigStep is the
 	// caller's step, which ls prints and the JSON leaves out.
 	ConfigError string `json:"config_error,omitempty"`

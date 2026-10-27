@@ -35,6 +35,7 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 
 // TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending apply,
 // another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
+// It names each record by its task id, with its stop time where two records share one.
 func TestGC(t *testing.T) {
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	for _, tc := range []struct {
@@ -43,17 +44,23 @@ func TestGC(t *testing.T) {
 		dry   bool
 		err   string
 		gone  []string
-		// linked: tasks/.done is a link to a dir outside the home.
-		linked bool
+		ids   []string
+		// linked: tasks/.done is a link to a dir outside the home; dup adds old.1600000000.
+		linked, dup bool
 	}{
-		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, false},
-		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, false},
-		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, false},
-		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, true},
+		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, []string{"new", "old"}, false, false},
+		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, []string{"old"}, false, false},
+		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old"}, false, false},
+		{"two records of one id", 720 * time.Hour, false, "", []string{"old.1600000000", "old.1700000000"},
+			[]string{"old stopped 2020-09-13T12:26:40Z", "old stopped 2023-11-14T22:13:20Z"}, false, true},
+		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt")
+			if tc.dup {
+				f.stoppedDir("old.1600000000", "old")
+			}
 			f.stoppedDir("new."+now, "new")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
 			f.stoppedDir("acc1", "acc1")
@@ -72,15 +79,19 @@ func TestGC(t *testing.T) {
 			}
 			gone, err := GC(f.e, tc.older, tc.dry)
 			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
-			if !slices.Equal(gone, tc.gone) {
-				t.Fatalf("removed %v, want %v", gone, tc.gone)
+			if !slices.Equal(gone, tc.ids) {
+				t.Fatalf("removed %v, want %v", gone, tc.ids)
 			}
 			ents, _ := os.ReadDir(f.e.Home.Path("tasks", ".done"))
 			var left []string
 			for _, d := range ents {
 				left = append(left, d.Name())
 			}
-			for _, name := range []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000"} {
+			names := []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000"}
+			if tc.dup {
+				names = append(names, "old.1600000000")
+			}
+			for _, name := range names {
 				if slices.Contains(left, name) == (slices.Contains(tc.gone, name) && !tc.dry) {
 					t.Errorf("%s left %v after removing %v", name, left, gone)
 				}
@@ -563,7 +574,8 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 }
 
 // TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
-// reader without its opt-in and names no opt-in before a verify; while none is, it does both.
+// reader without its opt-in and names no opt-in before a verify; while none is, it does both,
+// except for a layout with errors, which gets no warning and no verify.
 func TestCheckActiveIsolation(t *testing.T) {
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
@@ -571,15 +583,23 @@ func TestCheckActiveIsolation(t *testing.T) {
 		iso    bool
 		reader bool
 		verify string
+		// broken makes chk fail validation: a write role reports to its read role.
+		broken bool
 	}{
-		{"isolation plugin active", true, false, "harness h2 has no live pass; run munsu harness verify h2 --project p"},
+		{"isolation plugin active", true, false, "harness h2 has no live pass; run munsu harness verify h2 --project p", false},
 		{"no isolation plugin", false, true,
-			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p"},
+			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p", false},
+		{"no isolation plugin, a layout with errors", false, false,
+			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role advisor=off, then run munsu harness verify h2 --layout advisor --project p", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
-			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(chk), 0o600)
+			l := chk
+			if tc.broken {
+				l = strings.Replace(chk, "prompt: soldier.md}", "prompt: soldier.md, reports_to: checker}", 1)
+			}
+			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(l), 0o600)
 			if tc.iso {
 				f.fakePlugin("fence", isoManifest, nil)
 			}
@@ -592,9 +612,11 @@ func TestCheckActiveIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, warns := CheckFiles(f.e.Home)
-			reader := slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would run unfenced") })
-			if reader != tc.reader || !slices.Contains(warns, tc.verify) {
-				t.Fatalf("warnings %q; want reader warnings %v and %q", warns, tc.reader, tc.verify)
+			unfenced := func(sub string) bool {
+				return slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, sub) })
+			}
+			if unfenced("reader role checker would run unfenced") != tc.reader || tc.iso && unfenced("would run unfenced") || !slices.Contains(warns, tc.verify) {
+				t.Fatalf("warnings %q; want checker's reader warning %v and %q", warns, tc.reader, tc.verify)
 			}
 		})
 	}

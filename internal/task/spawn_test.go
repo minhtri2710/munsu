@@ -44,7 +44,7 @@ func TestSpawnRefusals(t *testing.T) {
 	spawnWorker := func(f *fixture) { spawnAs(f, "lead") }
 	retire := func(f *fixture) {
 		spawnWorker(f)
-		if _, _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
+		if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
 			f.t.Fatal(err)
 		}
 	}

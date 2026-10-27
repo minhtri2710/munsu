@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"charm.land/huh/v2"
-	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -306,34 +305,11 @@ func (a *app) writeLayout(name string, disk []byte, doc *yaml.Node, again string
 	return nil
 }
 
-// layoutWrote prints the written layout and, once written, the harness verify command for each
-// project and each harness its roles then run, every adapter with a live pass standing in for
-// a role with none.
+// layoutWrote prints the written layout and, once written, its task.LayoutVerifies.
 func (a *app) layoutWrote(name string, changed bool) {
 	path, steps := a.layoutPath(name), []string{}
-	var passed []string
-	if v, err := harness.LoadVerified(a.e.Home); err == nil {
-		for _, r := range v.Rows {
-			passed = append(passed, r.Harness)
-		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(a.e.Config.Projects)) {
-		l, err := layout.Load(name, a.e.Home.Path("layouts"))
-		if !changed || err != nil {
-			break
-		}
-		l.Apply(a.e.Config, p)
-		var hs []string
-		for _, r := range l.Roles {
-			hs = append(hs, r.Harness...)
-			if len(r.Harness) == 0 {
-				hs = append(hs, passed...)
-			}
-		}
-		slices.Sort(hs)
-		for _, h := range slices.Compact(hs) {
-			steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
-		}
+	if changed {
+		steps = append(steps, task.LayoutVerifies(a.e, name)...)
 	}
 	a.emit(map[string]any{"layout": path, "changed": changed, "next": steps}, func(w io.Writer) {
 		if !changed {

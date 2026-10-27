@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -434,21 +435,51 @@ func notTip(sha, branch, tip, detail string) string {
 	return fmt.Sprintf("hand-in %s is not the tip of %s%s; commit, then run munsu done again", sha, branch, detail)
 }
 
-// reportUp tells the seats a writer reports to about its hand-in.
+// reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has
+// nothing to merge. Otherwise the hand-in seat merges the worker's branch from the primary (§4
+// Branches), so only it gets the git step, run in its own tree; the lead gets the step to name the
+// branch to it, and any other reader the branch alone. A direct worker has no branch to merge.
 func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	role, _ := t.Layout.SeatRole(s)
 	up := t.Layout.Roles[role].ReportsTo
-	text := fmt.Sprintf("%s/%s handed in %s.\n%s", t.ID, s, sha, w.preview(t, s, req))
+	hs := t.HandinSeat()
+	var st, hst task.Seat
+	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+	store.ReadYAML(w.seatPath(t, hs, "seat.yaml"), 1<<20, &hst)
+	// merge is the step the hand-in seat runs in its own tree; a clone fetches the branch first.
+	merge := "git merge --no-ff " + st.Branch
+	if hst.Provider == "clone" {
+		merge = fmt.Sprintf("git fetch origin %s && git merge --no-ff FETCH_HEAD", st.Branch)
+	}
+	text := func(reader string) string {
+		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
+		switch {
+		case sha == t.BaseSha:
+			head += fmt.Sprintf(", the task's base sha: %s has no commit since the task started, so there is nothing to merge", s)
+		case st.Provider == "direct":
+		case reader == hs:
+			head += "; merge it with " + merge
+		case reader == "lead" && hs != "":
+			head += fmt.Sprintf("; its branch is %s: name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[2]s merges it with %[5]s", st.Branch, hs, t.ID, hs, merge)
+		default:
+			head += "; its branch is " + st.Branch
+		}
+		return head + ".\n" + w.preview(t, s, req)
+	}
 	if up == "" || up == "lead" {
 		lb, err := w.leadBox(t)
 		if err != nil {
 			return
 		}
-		w.notice(lb, key("handin", t.ID, s, req), text+w.remember(t, s, req))
+		lt := text("lead")
+		if lb.seat == "lead" {
+			lt += w.remember(t, s, req)
+		}
+		w.notice(lb, key("handin", t.ID, s, req), lt)
 	}
 	for _, o := range t.Layout.Seats() {
 		if r, _ := t.Layout.SeatRole(o); r == up {
-			w.notice(box{t, o}, key("handin", t.ID, s, req), text)
+			w.notice(box{t, o}, key("handin", t.ID, s, req), text(o))
 		}
 	}
 }
@@ -680,11 +711,12 @@ type startReq struct {
 }
 
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
-// valid one after the flock is released (§4 Seat requests).
+// valid one after the flock is released (§4 Seat requests). Requests are taken in the order
+// the seat wrote them, and every answer to the seat is posted after the flock in that order.
 func (w *watcher) requests(t *task.Task, s string) {
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
-	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "req"))
+	ents, _ := task.SendOrder(w.seatPath(t, s, "rw", "req"))
 	for _, d := range ents {
 		name := d.Name()
 		if strings.HasPrefix(name, ".tmp-") {
@@ -699,12 +731,26 @@ func (w *watcher) requests(t *task.Task, s string) {
 		if got, err := store.ReadNoFollow(p, 64<<10); why == "" && (err != nil || !bytes.Equal(got, data)) {
 			why = "the request changed while it was consumed"
 		}
+		cmd := ""
+		if why == "" {
+			cmd = leadCommand(data, t.Project)
+		}
 		if _, ok := reqUUID(name); ok && st.Retired {
-			w.unacted(t, s, name, nil)
+			w.unacted(t, s, name, cmd, nil)
 			continue
 		}
 		if why != "" {
-			w.answer(t, s, name, "refused", why)
+			w.later = append(w.later, func() {
+				w.locked(t.ID, func(t *task.Task) {
+					var st task.Seat
+					store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+					if _, ok := reqUUID(name); ok && st.Retired {
+						w.unacted(t, s, name, "", nil)
+						return
+					}
+					w.answer(t, s, name, "refused", why)
+				})
+			})
 			continue
 		}
 		w.later = append(w.later, func() {
@@ -715,7 +761,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 				switch {
 				// The seat may retire while the action runs, and a restart may revive it after.
 				case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
-					w.unacted(t, s, name, err)
+					w.unacted(t, s, name, cmd, err)
 				case err != nil:
 					w.answer(t, s, name, "refused", err.Error())
 				default:
@@ -734,24 +780,92 @@ func reqUUID(name string) (string, bool) {
 
 // unacted records a consumed request of a retired seat, named <uuid>.yaml, as undelivered, and
 // tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests). cause
-// is the error of an action that failed once the seat retired; it may have run in part.
-func (w *watcher) unacted(t *task.Task, s, name string, cause error) {
+// is the error of an action that failed once the seat retired; it may have run in part. The pane
+// lead gets cmd, its own command for the request, or the step to read the kept file when the
+// request derives none; a seat leading the task gets no step.
+func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	n, _ := reqUUID(name)
 	p := w.seatPath(t, s, "req", name)
-	why := "so munsu acted on nothing"
+	why, line := "so munsu acted on nothing", fmt.Sprintf("request %s undelivered: the seat is retired", p)
 	if cause != nil && !errors.Is(cause, task.ErrRetired) {
 		why = "and its action failed, perhaps partway; the watcher log has the cause"
-		w.log(fmt.Sprintf("request %s undelivered: %v", p, cause))
+		line += fmt.Sprintf(", and its action failed: %v", cause)
 	}
+	w.log(line)
 	c := consumed{Result: "undelivered: the seat is retired, " + why}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}
 	w.record(p, c)
+	step := ""
+	switch {
+	case t.Parent != "":
+	case cmd != "":
+		step = "; to act on it yourself, run " + cmd
+	default:
+		step = "; read it there before you act on it yourself"
+	}
 	w.toLead(t, key("undelivered", t.ID, s, st.Gen, n),
-		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s", name, t.ID, s, c.Result, p))
+		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, p, step))
+}
+
+// plainArg is a request field the lead's command quotes as is.
+var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
+
+// leadCommand is the lead's own command for a valid request of a seat of a task in project, with
+// TEXT in place of its text, which reaches only a brief (§4 Seat requests); "" when a field is not
+// a plain word. A start names the project, which the seat's start takes from its task.
+func leadCommand(data []byte, project string) string {
+	var k struct{ Kind string }
+	yaml.Unmarshal(data, &k)
+	cmd, plain, text := "munsu", true, false
+	arg := func(flag, v string) {
+		if v == "" {
+			return
+		}
+		if flag != "" {
+			cmd += " " + flag
+		}
+		cmd += " " + v
+		plain = plain && plainArg.MatchString(v)
+	}
+	switch k.Kind {
+	case "spawn":
+		var q spawnReq
+		yaml.Unmarshal(data, &q)
+		cmd += " spawn"
+		arg("", q.ID)
+		arg("", q.Role)
+		text = q.Text != ""
+	case "start":
+		var q startReq
+		yaml.Unmarshal(data, &q)
+		cmd += " start"
+		arg("", q.ID)
+		arg("--layout", q.Layout)
+		arg("--project", cmp.Or(q.Project, project))
+		arg("--harness", q.Harness)
+		text = q.Text != "" || q.BriefGiven
+	case "manage":
+		var m manage
+		yaml.Unmarshal(data, &m)
+		arg("", m.Verb)
+		arg("", m.Target)
+		if m.Fresh {
+			cmd += " --fresh"
+		}
+		arg("--harness", m.Harness)
+		arg("--seat", m.Seat)
+	}
+	if !plain {
+		return ""
+	}
+	if text {
+		cmd += " -m TEXT, TEXT being the request's text"
+	}
+	return cmd
 }
 
 // validate checks a request's name, file, fields and grant, and returns the action a valid
@@ -849,9 +963,10 @@ func (w *watcher) rounds(id string) (n int) {
 	return n
 }
 
-// manage runs the lead command's own code for a valid manage request by seat s of task by. A
-// review that ends an open round says so in its detail. One that opened a round and then failed
-// answers managed, since the round is recorded and its readers respawn on resume.
+// manage runs the lead command's own code for a valid manage request by seat s of task by. Its
+// detail names what it acted on; a review's names the round it opened, and the one it ended. A
+// review that opened a round and then failed answers managed, since the round is recorded and
+// its readers respawn on resume. A retire is logged, as the watcher acted.
 func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, error) {
 	req := by.ID + "/" + s
 	switch m.Verb {
@@ -860,15 +975,12 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if n == 0 {
 			return "", err
 		}
-		detail := fmt.Sprintf("round %d opened", n)
+		detail := fmt.Sprintf("review of %s: round %d opened", id, n)
 		if sup.N > 0 {
-			detail = fmt.Sprintf("round %d ended %s, superseded by round %d", sup.N, sup.Outcome, n)
+			detail = fmt.Sprintf("review of %s: round %d ended %s, superseded by round %d", id, sup.N, sup.Outcome, n)
 		}
 		if err != nil {
 			return detail + "; " + w.seatsFailed(by, id, n, err), nil
-		}
-		if sup.N == 0 {
-			return "", nil
 		}
 		return detail, nil
 	case "restart":
@@ -876,10 +988,16 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if len(task.SpawnFailures(err)) > 0 {
 			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
 		}
-		return "", err
+		return "restart of " + id + "/" + seat, err
 	case "stop":
-		_, _, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
-		return "", err
+		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
+		if m.Seat == "" {
+			return "stop of " + id, err
+		}
+		if err == nil {
+			w.log(fmt.Sprintf("seat %s/%s retired at %s's request", id, m.Seat, req))
+		}
+		return "stop of " + id + "/" + m.Seat, err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
@@ -934,7 +1052,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if _, _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
 				w.log(err.Error())
 			}
 		}

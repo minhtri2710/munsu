@@ -16,6 +16,9 @@
 started
 typed bold
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
+│ ! fix.login/soldier-1 is alive, and its transcript lags its screen by up to  │
+│   a few KiB, as head buffers it; read its screen with munsu ls               │
+│   fix.login/soldier-1                                                        │
 │ ! unconfined seat present: isolation guarantees void for the whole home      │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮

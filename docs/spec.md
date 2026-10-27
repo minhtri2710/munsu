@@ -218,11 +218,12 @@ bytes and drops a bad percent.
 `seats/<s>/files/<request id>.md`, and a notice carries a 2 KiB preview plus that path; verdict
 bodies take the same path and cap. A larger body refuses `done` (R-18).
 - A body's `## Next` lines are actions the lead may send back to that seat.
-- A body's `## Remember` section holds lessons for later seats, and only the task's lead gets it:
-  each notice to the lead that carries a body, and the round's `decide`, `stalled` or `council`
-  notice for the hand-in body that opened the round, adds it, framed as data and capped at 2 KiB,
-  for the lead or the Human to curate into `~/.munsu/prompts/`. No text a seat gets holds it, and
-  neither seats nor munsu write there.
+- A body's `## Remember` section holds lessons for later seats, and only a pane lead gets it:
+  each notice to the task's pane lead that carries a body, and the round's `decide`, `stalled` or
+  `council` notice for the hand-in body that opened the round, adds it, framed as data and capped
+  at 2 KiB, for the lead or the Human to curate into `~/.munsu/prompts/`. A child's PASS brings
+  it to the root task's lead (§4 Standing tasks and child tasks). No text a seat gets holds it, a
+  seat that leads a child task included, and neither seats nor munsu write there.
 - A hand-in seat's sha equal to the current round's is a duplicate; the watcher tests it
   again under the task flock before it opens a round, so two hand-ins of one sha open one
   round. A worker's hand-in is always reported, to the seat it reports to, since a direct
@@ -275,7 +276,7 @@ ends once every advisor has a verdict or is absent (§4 council). Then readers a
 verdicts are ignored, and ended rounds never respawn.
 - A round still open when the next opens, by `munsu review` or a hand-in on a new sha, ends
   first by this table, every reader with no verdict counted absent. Its outcome line and
-  `n+1 sha open` are one write under the task flock; each such reader that was spawned gets
+  `n+1 sha open` are one write under the task flock; each such reader that was recorded gets
   `ABSENT superseded by round n+1`, and the lead gets no `decide` or `stalled` for it (W-97).
 - `munsu review`, from any caller, refuses while the hand-in seat's head is still the task's base
   sha: no round opens, no reader spawns and no open round ends, and the refusal names the commit
@@ -283,17 +284,21 @@ verdicts are ignored, and ended rounds never respawn.
   too. A council's round on the base sha opens by its own path (§4 council) (R-90).
 - The lead gets `decide` or `stalled`; a FAIL also goes to the hand-in seat with every reason.
 
-**Integrate.** A PASS tells the lead which branch and sha passed, to integrate with its own
-git, gh or gh-axi; for a direct task the sha is already on the task branch in the primary.
-munsu itself never pushes, and the core does not check the branch tip at merge time (W-60).
+**Integrate.** A PASS tells the lead, or for a child task the root task's lead (§4 Standing
+tasks and child tasks), which branch and sha passed, to integrate with its own git, gh or
+gh-axi; for a direct task the sha is already on the task branch in the primary. munsu itself
+never pushes, and the core does not check the branch tip at merge time (W-60).
 
 **Stop.** `munsu stop <id>` retires a task, or with `--seat` one dynamic seat, never the
 hand-in seat (R-24); seat indices are never reused.
 - Unmerged work needs `--discard` (R-23). Work is merged once
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary at stop time, so a
-  hand-made squash or rebase merge still needs it. Council and standing tasks never need it,
-  nor does a direct writer, whose work is on the base branch. `--discard` drops only the
-  stopped task's work, never a live child's (§4 Stopping with children).
+  hand-made squash or rebase merge still needs it. A `--seat` stop keeps the hand-in seat's
+  branch, so there a seat's work is also merged when its tips have no commit outside that branch
+  and the base branch; other seats' branches do not count, and a git error refuses. Council and
+  standing tasks never need it, nor does a direct writer, whose work is on the base branch.
+  `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
+  children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - Otherwise it:
   1. saves each screen;
@@ -376,7 +381,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - The requester is the seat whose `rw/` holds the request. That identifies it only under an
   isolation plugin (§2, §9).
 - The request is consumed by a move under the flock. The result is written into the consumed
-  file last, and the requester gets `spawned`, `started`, `managed` or `refused`.
+  file last, and the requester gets `spawned`, `started`, `managed` or `refused`. A seat's
+  requests are taken, and answered, in the order it wrote them.
 - After a crash, a consumed request with no result gets `refused` ("interrupted").
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in
   `rw/req/` or was consumed before the retire: its result is `undelivered`, and the lead of the
@@ -459,7 +465,9 @@ code path knows the words general, captain, sergeant or soldier.
 - **Descent** is by seat. A target qualifies only if its `parent:` links reach exactly the
   requesting seat. The same rule governs `<child>/<seat>` addressing.
 - **The child's lead** is the parent seat. Its notices go to the captain's inbox, and the
-  captain reports up with `send lead`.
+  captain reports up with `send lead`. A round outcome reaches the captain with no integrate
+  step and no `## Remember`, naming only steps its role can run, and a FAIL or STALLED stays
+  with it. A PASS also goes, in the lead's form, to the root task's lead, which integrates it.
 - **`can_manage`** is any subset of review, restart and stop, over descendants only.
   - Flags are closed: `restart` takes `--fresh` and `--harness`, and `stop` takes `--seat`.
   - The watcher runs the lead command's own code, including the rules of §10 `restart`.
@@ -584,11 +592,15 @@ recipient's own `inbox/`. Notices are messages from `munsu`, and their key makes
 once-only. A key is the kind, the task id and its parts, joined by `_`.
 - `send` refuses a text that is empty after trimming whitespace, except with `--dry-run`, and
   one over 256 KiB, `--dry-run` included, reading stdin only one byte past the cap (R-38).
+- A seat's `seat.yaml`, holding its role, records it before it runs: `start` records every
+  writer and `access: none` seat before any seat spawns, a round records its readers when it
+  opens, and `spawn` records a dynamic seat. Mail to a recorded seat waits in its inbox and is
+  rung once the seat runs; a seat that then fails to spawn keeps its record and its mail for the
+  resume that respawns it.
 - `send`, `--dry-run` included, and the watcher refuse a seat other than `lead` that its task
-  has not spawned, one with no `seat.yaml`; the watcher logs it once, removes the file and
-  makes no seat dir. A dynamic seat recorded but never spawned, and a reader whose spawn has
-  not yet written its `seat.yaml`, are refused the same way. A reader of an ended round has a
-  seat, so it is accepted, and `send` takes a bare seat name that has one as it takes the
+  has not recorded, one with no `seat.yaml`; the watcher logs it once, removes the file and
+  makes no seat dir. A dynamic seat whose spawn failed before its record, and a reader of a
+  round not open yet, are refused the same way. A reader of an ended round has a seat, so it is accepted, and `send` takes a bare seat name that has one as it takes the
   qualified form (R-39).
 - `send`, `--dry-run` included, refuses a retired seat and queues nothing. Mail queued before
   the retire is still routed, and escalates as undelivered (R-39, W-110).
@@ -658,7 +670,7 @@ the task's seats (R-41).
 |---|---|---|
 | `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own, hits a code, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
-| `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL |
+| `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | `undelivered` | a retired seat's request is not acted on (§4 Seat requests); keyed by the request's uuid | the seat's task lead only |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
@@ -1311,7 +1323,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-20 | a direct hand-in whose first-parent line holds another committer's commit | §3 Hand-in | Human | TestHandinRefusals | W-66 |
 | R-21 | a hand-in that is not its branch tip, and a malformed `done` | §3 Hand-in | Human | TestHandinRefusals | W-1 |
 | R-22 | a read seat's second `munsu done` | §3 Review round | council studies/council-trial5-2026-10-25.md 3/3 | internal/task.TestDone | W-98 |
-| R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human | TestStopRefusals | W-1 |
+| R-23 | `stop` of unmerged work without `--discard`, of an unknown seat identity, or with a cwd in a tree | §3 Stop | Human, council studies/council-trial12-2026-10-27.md 3/3 | TestStopRefusals | W-1 |
 | R-24 | `stop --seat` of a seat that is not dynamic, and `stop` with `--seat`, `--discard` or `--children` of a stopped task | §3 Stop | Human | TestStopRefusals | W-26, W-106 |
 | R-25 | `gc --older` that is negative or not a duration with a known unit | §3 Stop | Human | TestGCOlder | W-58 |
 | R-26 | a route the layout does not allow, and a name that is no seat of the layout | §4 Routing | Human | TestSendRoutes | W-1 |
@@ -1327,7 +1339,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
 | R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
 | R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
-| R-39 | a message to a seat other than `lead` that its task has not spawned, and `send` or `--dry-run` to a retired seat | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3, council studies/council-trial11-2026-10-27.md 2/3, Human | TestSendRoutes, TestEndedReaderRefusal, TestRetiredQueue | W-98, W-110 |
+| R-39 | a message to a seat other than `lead` that its task has not recorded, and `send` or `--dry-run` to a retired seat | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3, council studies/council-trial11-2026-10-27.md 2/3, council studies/council-trial12-2026-10-27.md 2/3, Human | TestSendRoutes, TestEndedReaderRefusal, TestRetiredQueue | W-98, W-110 |
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |

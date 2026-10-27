@@ -48,6 +48,8 @@ type fakeHost struct {
 	silent bool
 	asked  int
 	flaky  int
+	// spawning runs as each seat's spawn begins, while start still holds the task flock.
+	spawning func(tag string)
 }
 
 func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
@@ -58,6 +60,9 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
 	}
 	if !errors.Is(err, syscall.EWOULDBLOCK) {
 		return fmt.Errorf("spawn of %s outside spawn.lock: %v", tag, err)
+	}
+	if f.spawning != nil {
+		f.spawning(tag)
 	}
 	f.spawned = append(f.spawned, tag)
 	f.state[tag] = pane.Alive
@@ -2059,7 +2064,7 @@ func TestStartInterrupted(t *testing.T) {
 					rerun <- fmt.Errorf("the rerun refused: %w", err)
 					return
 				}
-				if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+				if _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
 					rerun <- fmt.Errorf("the parent's stop refused: %w", err)
 					return
 				}

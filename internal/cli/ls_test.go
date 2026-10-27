@@ -286,9 +286,10 @@ func TestLsStopped(t *testing.T) {
 		outcome    string
 		seats      []dashboard.Seat
 		screen     []string
+		transcript []string
 		verify     bool // a harness verify task verify-0123abcd with a seat soldier-1
 	}{
-		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
+		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; list the tasks with munsu ls"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
 		{name: "an id that is a prefix of a recorded id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
 		{name: "an id that is a prefix up to a dash", records: []rec{solo("gone-x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
@@ -310,7 +311,7 @@ func TestLsStopped(t *testing.T) {
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS",
-			seats: []dashboard.Seat{soldier}, screen: []string{"typed"}},
+			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a transcript of a task ls does not list", verify: true, args: []string{"ls", "verify-0123abcd/soldier-1", "--transcript"}, code: 1,
@@ -379,8 +380,9 @@ func TestLsStopped(t *testing.T) {
 			}
 			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
 			seats := append([]dashboard.Seat{}, tc.seats...)
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) {
-				t.Errorf("got %+v %+v screen %q, want %+v older %+v", got, got.Stopped, s.Screen, want, older)
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
+				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
+				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
 			}
 		})
 	}
