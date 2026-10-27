@@ -317,8 +317,8 @@ func (a *app) doctorCmd() *cobra.Command {
 // plugin, or of only that one. A missing host binary refuses (§8); any other failed check
 // or stuck state exits non-zero too, and the notes never do.
 func (a *app) doctor(pluginsOnly bool, only string) error {
-	var cs []check
-	var notes, unfenced []string
+	cs, notes := []check{}, []string{}
+	var unfenced []string
 	var refusal error
 	c := a.e.Config
 	var projects []string

@@ -25,8 +25,8 @@
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 │                                                                      ││                                              │
-│                                                                      ││                                              │
 ╰──────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
-j/k       move             ⏎   attach       r review     / filter
-pgup/pgdn scroll screen    s   send         R restart    e events pane
-q         quit             1-9 send next    x stop       n notices pane
+j/k       move             ⏎   attach       r review          / filter
+pgup/pgdn scroll screen    s   send         R restart         e events pane
+q         quit             1-9 send next    x stop spawned    n notices pane
+?         less
