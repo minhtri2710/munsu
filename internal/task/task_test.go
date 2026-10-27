@@ -1447,13 +1447,15 @@ func TestHarnessCycles(t *testing.T) {
 
 // TestLeadResolution: a role's harness is the first of the layout's, the project's roles', the
 // defaults' roles', start --harness, the requesting seat's, an ancestor process's and the
-// Human's pick, and layout.yaml records it. Each row sets its source and every later one.
+// Human's pick, and layout.yaml records it. Each row sets its source and every later one; a
+// --harness that no role takes warns that it changes nothing.
 func TestLeadResolution(t *testing.T) {
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
-	sources := []struct {
+	type source struct {
 		name string
 		set  func(f *fixture, o *StartOpts, h string)
-	}{
+	}
+	sources := []source{
 		{"layout", func(f *fixture, _ *StartOpts, h string) {
 			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(strings.Replace(one, "{count", "{harness: "+h+", count", 1)), 0o600)
 		}},
@@ -1499,6 +1501,11 @@ func TestLeadResolution(t *testing.T) {
 			s, _ := tk.seat("captain-1")
 			if h := fmt.Sprintf("h%d", i); !slices.Equal(tk.Layout.Roles["captain"].Harness, []string{h}) || s.Harness != h {
 				t.Fatalf("layout.yaml harness %v, seat harness %s; want %s", tk.Layout.Roles["captain"].Harness, s.Harness, h)
+			}
+			flag := slices.IndexFunc(sources, func(s source) bool { return s.name == "--harness" })
+			ignored := fmt.Sprintf("every role of layout one sets its harness, so --harness h%d changes nothing", flag)
+			if slices.Contains(f.warns, ignored) != (i < flag) {
+				t.Fatalf("warnings %q", f.warns)
 			}
 		})
 	}

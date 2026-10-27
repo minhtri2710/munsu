@@ -3102,7 +3102,7 @@ func TestRunIdleClears(t *testing.T) {
 // new one starts unless a watcher it handed over to holds watch.lock; the caller is warned with
 // only what happened: its replacement started, or the old one's successor runs. None running
 // starts one; a seat never starts it. The old watcher holds watch.lock itself, so the lock frees
-// as it dies.
+// as it dies. The watch.log line is stamped in UTC.
 func TestEnsure(t *testing.T) {
 	const (
 		replaced = "the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1"
@@ -3132,7 +3132,9 @@ func TestEnsure(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			version = func() string { return "v1" }
-			t.Cleanup(func() { version = task.BinaryVersion })
+			local := time.Local
+			time.Local = time.FixedZone("UTC+5", 5*3600)
+			t.Cleanup(func() { version, time.Local = task.BinaryVersion, local })
 			started := false
 			detach = func(store.Home) error {
 				started = true
@@ -3193,8 +3195,16 @@ func TestEnsure(t *testing.T) {
 			}
 			signalled := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
 			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			if line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid); strings.HasSuffix(string(logged), line) != signalled {
+			line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid)
+			if strings.HasSuffix(string(logged), line) != signalled {
 				t.Fatalf("watch.log %q", logged)
+			}
+			if signalled {
+				stamp := strings.TrimSuffix(string(logged), " "+line)
+				stamp = stamp[strings.LastIndex(stamp, "\n")+1:]
+				if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
+					t.Fatalf("stamp %q: %v", stamp, err)
+				}
 			}
 			if want := []string{fmt.Sprintf(tc.warn, old.Process.Pid)}; tc.warn == "" && len(warns) > 0 || tc.warn != "" && !slices.Equal(warns, want) {
 				t.Fatalf("warnings %q, want %q", warns, tc.warn)

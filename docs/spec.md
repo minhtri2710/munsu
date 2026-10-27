@@ -77,9 +77,9 @@ for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
 `fence`, `fence_roles` and the role `fence:` key are core keys. `off` is the core's value;
 the isolation plugin declares every other level (§9 Isolation contract). Whenever no
 isolation plugin is active for a project, because none exists for the platform or the Human
-disabled it, `init` and `doctor` print the reader opt-in step, which never changes `doctor`'s
-exit; `fence` and each `fence_roles` value are `off` or a level of the project's active
-isolation plugin (§10 `init`, `doctor`, `check`).
+disabled it, `doctor` prints the reader opt-in step, which never changes its exit, and `init`
+prints it while an opt-in is still missing; `fence` and each `fence_roles` value are `off` or a
+level of the project's active isolation plugin (§10 `init`, `doctor`, `check`).
 
 **What the core guarantees only while every seat reports `fenced: true`.** These rest on the
 isolation contract (§9), which a conforming plugin enforces:
@@ -1114,9 +1114,11 @@ skips the host, provider, plugin and fence checks; `watch` starts (§6 Watcher).
 Records the config and a project: host, provider, layout, fence and plugins; it is idempotent. Its
 fence flags write the target project's fence, never the defaults, and only after the call's plugins
 are enabled, so a plugin that fails to enable leaves no fence. When no isolation plugin is active
-for its project it prints the reader opt-in line, naming the writers' `--fence off` step only while
-the project has not set `fence: off`; when one is active and the project records `off` in `fence`
-or `fence_roles`, it prints the unfenced opt-in line. It refuses, before it writes anything: a
+for its project it prints the reader opt-in line only while an opt-in is still missing after the
+call: the writers' `--fence off` step while the project has not set `fence: off`, and the
+`--fence-role` step of each read role, of any layout, that still lacks its opt-in; when one is
+active and the project records `off` in `fence` or `fence_roles`, it prints the unfenced opt-in
+line. It refuses, before it writes anything: a
 `--project` not recorded outside a git repository; a `--project` not recorded when the cwd
 repository is recorded under another name; a new project whose name records another path; `--fence`
 or `--fence-role` with no project, with a level the project does not take, or with an empty role or
@@ -1199,8 +1201,8 @@ global or project lists name but that is not active for the project, since a sea
 level until the plugin is active; and any other fence value while a plugin those lists name has a
 manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
 a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
-a built-in plugin's name (W-84), and a read role of a project's layout with no opt-in while no
-isolation plugin is active for the project (§2).
+a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
+role of any built-in or user layout that lacks its opt-in, naming those layouts (§2).
 
 ### `config`
 

@@ -334,16 +334,20 @@ func TestInitFenceOutput(t *testing.T) {
 }
 
 // TestInitOptInNote: with no isolation plugin the reader opt-in note names the --fence off step
-// for writers until the project has set it, then only the reader role step. A config.yaml with no
+// for writers until the project has set it, and each reader role of any layout that still lacks
+// its opt-in after the call; with nothing left to opt in it prints no note. A config.yaml with no
 // plugins key prints plugins as [].
 func TestInitOptInNote(t *testing.T) {
+	const line = "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; "
 	for _, c := range []struct {
 		name string
 		args []string
 		want string
 	}{
-		{"writers not opted in", nil, "writers start only with munsu init --project web --fence off, and each reader role only with munsu init --project web --fence-role <role>=off"},
-		{"fence off set", []string{"--fence", "off"}, "each reader role starts only with munsu init --project web --fence-role <role>=off"},
+		{"writers not opted in", nil, line + "writers start only with munsu init --project web --fence off, and reader roles advisor, reviewer, scout only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off"},
+		{"fence off set", []string{"--fence", "off"}, line + "reader roles advisor, reviewer, scout start only with munsu init --project web --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off"},
+		{"one reader opted in by this call", []string{"--fence", "off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, line + "reader role advisor starts only with munsu init --project web --fence-role advisor=off"},
+		{"every reader opted in by this call", []string{"--fence", "off", "--fence-role", "advisor=off", "--fence-role", "reviewer=off", "--fence-role", "scout=off"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -362,9 +366,8 @@ func TestInitOptInNote(t *testing.T) {
 			if out.Plugins == nil {
 				t.Errorf("plugins is null, want []: %s", r.out.String())
 			}
-			want := "reader opt-in: project web has no active isolation plugin, so its seats run unfenced with full credentials; " + c.want
-			if !slices.Equal(out.Notes, []string{want}) {
-				t.Errorf("notes %q, want %q", out.Notes, want)
+			if want := []string{c.want}; c.want == "" && len(out.Notes) != 0 || c.want != "" && !slices.Equal(out.Notes, want) {
+				t.Errorf("notes %q, want %q", out.Notes, c.want)
 			}
 		})
 	}
