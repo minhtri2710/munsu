@@ -129,10 +129,15 @@ roles:
 			}
 		}
 		r.must("start", "die1", "--layout", "dies", "-m", "soldier: true")
+		// herdr closes a pane with its process, so munsu cannot tell the exit from a close.
+		want := "seat die1/soldier-1 exited on its own"
+		if r.host == "herdr" {
+			want = "the pane of seat die1/soldier-1 is gone"
+		}
 		var inbox string
 		r.waitFor("the exit notice", time.Minute, func() bool {
 			inbox += r.must("inbox")
-			return strings.Contains(inbox, "seat die1/soldier-1 exited on its own")
+			return strings.Contains(inbox, want)
 		})
 		if r.host == "tmux" && !strings.Contains(inbox, "fake: unknown option --nope") {
 			t.Fatalf("exit notice without the harness's last line:\n%s\n%s", inbox, r.evidence())

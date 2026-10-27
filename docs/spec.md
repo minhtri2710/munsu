@@ -500,7 +500,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
-  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, transcript, hold,
+  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
                                brief.md, verdict, handin/, req/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
@@ -634,15 +634,25 @@ body.
   without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
-- Unacked messages are rung again at 90s, three times.
+- Unacked messages are rung again at 90s, three times. The ladder starts over when new mail
+  lands and when the seat runs under a new generation, so a restart or resume rings the seat for
+  the mail that waited once its ring guards pass.
 - Then `undelivered` goes to the recipient's own task lead, up the tree to the root pane. It
   never goes back to the same seat, and at most once per seat per hour. Its key is the task
   id, the seat, the seat's generation and the first 12 hex digits of the sha256 of the sorted
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
   hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
-- A dead endpoint, including a retired seat and a reader of an ended round, escalates at once.
-  Only a pane lead gets `Notify`.
+- A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: the
+  seat exited on its own when the host kept its pane, else its pane is gone. The watcher keeps
+  that reason with the seat's generation, so a restarted watcher gives the same one after it
+  closed the kept pane. The `undelivered` notice says what becomes of the mail by `restart`'s
+  rules: rung once a restart revives the seat, else named to the lead once the seat ends, with
+  the step that is runnable instead. Only a pane lead gets `Notify`.
+- A seat that ended, retired or a reader of an ended round, escalates at once and past the
+  hourly cap, naming the sent mail it never read and counting munsu's notices, whose keys may
+  carry a seat's text. Its key adds `end`, so an earlier escalation of the same mail does not
+  hide it; each generation and set of unread mail is told once.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
@@ -672,7 +682,7 @@ the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
-| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own, hits a code, or goes quiet | lead |
+| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
