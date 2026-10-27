@@ -116,7 +116,9 @@ func Run(e task.Env, once bool) (End, error) {
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
+	log.SetFlags(log.LstdFlags | log.LUTC)
 	w := newWatcher(e)
+	w.e.Warn = func(s string) { w.log("warning: " + s) }
 	ours := true
 	unpid := func() {
 		if ours {
@@ -340,7 +342,7 @@ func logTo(h store.Home, line string) error {
 	if err != nil {
 		return err
 	}
-	log.New(out, "", log.LstdFlags).Print(line)
+	log.New(out, "", log.LstdFlags|log.LUTC).Print(line)
 	return out.Close()
 }
 
