@@ -72,7 +72,7 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	case r.Access == "read" || r.HandIn:
 		return "", fmt.Errorf("role %s is a read or hand-in role, which is never spawned; spawn a worker role", role)
 	case lim.MaxSeats == 0:
-		return "", &refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), fmt.Sprintf("set limits.max_seats in ~/.munsu/layouts/%s.yaml", t.Layout.Name)}
+		return "", &refusal{fmt.Sprintf("layout %s sets no max_seats, so it spawns no seat", t.Layout.Name), "set limits.max_seats with " + t.layoutEdit()}
 	case full != nil:
 		return "", full
 	case depth > lim.MaxDepth:
@@ -119,16 +119,31 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 // full refuses one more live seat when the layout's slots and the live dynamic seats fill
 // max_seats. A dynamic seat whose seat.yaml cannot be read counts as live.
 func (t *Task) full() error {
-	used := t.Layout.Slots()
-	for s := range t.Dynamic {
-		if st, err := t.seat(s); err != nil || !st.Retired {
+	used, live := t.Layout.Slots(), ""
+	for _, s := range slices.Sorted(maps.Keys(t.Dynamic)) {
+		st, err := t.seat(s)
+		if err != nil || !st.Retired {
 			used++
 		}
+		if err == nil && !st.Retired && live == "" {
+			live = s
+		}
 	}
-	if used >= t.Layout.Limits.MaxSeats {
-		return &refusal{fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats), "retire one with munsu stop " + t.ID + " --seat S"}
+	if used < t.Layout.Limits.MaxSeats {
+		return nil
 	}
-	return nil
+	why := fmt.Sprintf("%d seats fill max_seats %d", used, t.Layout.Limits.MaxSeats)
+	if live == "" {
+		return &refusal{why, fmt.Sprintf("only a spawned seat can be retired, and task %s has none live; raise limits.max_seats with %s", t.ID, t.layoutEdit())}
+	}
+	return &refusal{why, fmt.Sprintf("retire one with munsu stop %s --seat %s", t.ID, live)}
+}
+
+// layoutEdit is how a limit of t's layout changes: --editor, since the form edits roles only,
+// and over a built-in it writes the user layout that overrides it. A running task keeps its
+// own copy of the layout.
+func (t *Task) layoutEdit() string {
+	return fmt.Sprintf("munsu layout edit %s --editor; a task started after the edit gets it", t.Layout.Name)
 }
 
 // spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is

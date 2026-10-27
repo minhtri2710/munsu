@@ -137,7 +137,7 @@ func (w *watcher) route(t *task.Task) {
 		outs[w.seatPath(t, s, "released")] = out{s, false}
 	}
 	for dir, o := range outs {
-		ents, _ := os.ReadDir(dir)
+		ents, _ := task.SendOrder(dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
 				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
@@ -835,14 +835,14 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 // every step munsu gives, a wrapped one too, follows a "; ". It then asks the lead; the lead's
 // log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
-	p := w.seatPath(t, s, "req", name)
+	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", p, why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		why += "; ask the lead with munsu send lead"
+		text = "refused: " + why + "; ask the lead with munsu send lead"
 	}
-	c := consumed{Result: plugin.Strip(strings.TrimSpace(result + " " + why))}
+	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
 	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
 		c.Request = string(data)
 	}

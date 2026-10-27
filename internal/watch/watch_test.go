@@ -950,7 +950,7 @@ func TestRequestRefusals(t *testing.T) {
 			store.WriteYAML(f.path("c2", "task.yaml"), &tk)
 			f.host.state["c2/soldier-1"] = pane.Dead
 		}, ""},
-		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "refused start needs --layout naming one of layout stand's children.layouts [duo]; ask the lead with munsu send lead", false, nil, ""},
+		{"start without a layout", captain, name, "kind: start\nid: c2\ntext: go\n", "refused: start needs --layout naming one of layout stand's children.layouts [duo]; ask the lead with munsu send lead", false, nil, ""},
 		{"start of a layout not in children", captain, name, "kind: start\nid: c2\nlayout: trio\ntext: go\n", `layout "trio" is not in layout stand's children.layouts [duo]`, false, nil, ""},
 		{"start with an unknown field", captain, name, "kind: start\nid: c2\nlayout: duo\nbogus: 1\n", "field bogus not found", false, nil, ""},
 		{"start --dry-run", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\ndry_run: true\n", "field dry_run not found", false, nil, ""},
@@ -1033,7 +1033,7 @@ func TestRequestRefusals(t *testing.T) {
 				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead") {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
-				if !strings.HasPrefix(c.Result, "refused") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
+				if !strings.HasPrefix(c.Result, "refused: ") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
 				}
 			} else if _, goneErr := os.Stat(f.path(cmp.Or(tc.gone, "kid"))); c.Result != result || (tc.gone != "") != (goneErr != nil) || tc.gone == "" && len(f.host.spawned) == spawned {
@@ -1176,7 +1176,7 @@ func TestSpawnRequest(t *testing.T) {
 		store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c)
 		results[m] = c.Result
 	}
-	if results[m1] != "spawned boss/captain-2" || results[m2] != "refused 2 seats fill max_seats 2; ask the lead with munsu send lead" {
+	if results[m1] != "spawned boss/captain-2" || results[m2] != "refused: 2 seats fill max_seats 2; ask the lead with munsu send lead" {
 		t.Fatalf("results %v", results)
 	}
 	if b := f.read("boss", "seats", "captain-2", "brief.md"); !strings.HasSuffix(b, "watch the docs\n") {
@@ -1249,7 +1249,7 @@ func TestRestartRequest(t *testing.T) {
 	f.w.files()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m1+".yaml"), 1<<20, &c)
-	if c.Result != "refused kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead" {
+	if c.Result != "refused: kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead" {
 		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
 	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
@@ -1285,7 +1285,7 @@ func TestRequestInterrupted(t *testing.T) {
 	f.w.recover()
 	var c consumed
 	store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c)
-	if c.Result != "refused interrupted; ask the lead with munsu send lead" || c.Request != validReq {
+	if c.Result != "refused: interrupted; ask the lead with munsu send lead" || c.Request != validReq {
 		t.Fatalf("consumed %+v", c)
 	}
 	if n := f.inbox("boss", "captain-1"); len(n) != 1 {
@@ -1413,7 +1413,8 @@ func TestSeatDirContainment(t *testing.T) {
 
 // TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
 // dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
-// The lead's own mail is never held.
+// The lead's own mail is never held. The newest are held, and the lead reads in send order,
+// though names, being uuids, sort in any order.
 func TestMailCap(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
@@ -1432,8 +1433,39 @@ func TestMailCap(t *testing.T) {
 	notices := func() []string {
 		return slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "held_") })
 	}
+	read := func() []string {
+		msgs, err := task.Inbox(f.e, "t1", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, m := range msgs {
+			_, body, _ := strings.Cut(m.Text, "\n")
+			body, _, _ = strings.Cut(body, "\n")
+			if m.From == "munsu" {
+				body, _, _ = strings.Cut(filepath.Base(m.Path), "_")
+			}
+			got = append(got, body)
+		}
+		return got
+	}
 	soldier := f.seatEnv("t1", "soldier-1")
-	send(soldier, "lead", mailCap+2)
+	out, at := f.path("t1", "seats", "soldier-1", "rw", "outbox"), time.Now().Add(-time.Hour)
+	os.MkdirAll(out, 0o700)
+	var names, sent []string
+	for i := 1; i <= mailCap+2; i++ {
+		p := filepath.Join(out, fmt.Sprintf("%08x-0000-4000-8000-000000000000", mailCap+2-i))
+		os.WriteFile(p, fmt.Appendf(nil, "from: t1/soldier-1\nto: t1/lead\n\ncap%d", i), 0o600)
+		os.Chtimes(p, at, at.Add(time.Duration(i)*time.Second))
+		names, sent = append(names, filepath.Base(p)), append(sent, fmt.Sprintf("cap%d", i))
+	}
+	f.w.files()
+	if h, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "held")); len(h) != 2 || h[0].Name() != names[mailCap+1] || h[1].Name() != names[mailCap] {
+		t.Fatalf("held %v, want the newest %v", h, names[mailCap:])
+	}
+	if got := read(); !slices.Equal(got, append(sent[:mailCap:mailCap], "held")) {
+		t.Fatalf("lead read %v", got)
+	}
 	send(f.e, "t1/soldier-1", mailCap+2)
 	send(soldier, "lead", 1)
 	if n := notices(); len(f.inbox("t1", "lead")) != mailCap+1 || held() != 3 || len(n) != 1 || len(f.inbox("t1", "soldier-1")) != mailCap+2 {
@@ -1446,6 +1478,9 @@ func TestMailCap(t *testing.T) {
 	f.w.files()
 	if len(f.inbox("t1", "lead")) != mailCap+4 || held() != 0 {
 		t.Fatalf("after release: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+	if got := read(); !slices.Equal(got, []string{"cap11", "cap12", "x"}) {
+		t.Fatalf("lead read after release %v", got)
 	}
 	f.clock = f.clock.Add(time.Minute)
 	send(soldier, "lead", 1)
