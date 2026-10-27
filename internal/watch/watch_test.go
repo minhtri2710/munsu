@@ -2182,6 +2182,58 @@ func TestRetiredSeat(t *testing.T) {
 	}
 }
 
+// TestRetiredQueue: what a seat queued before it retired is not acted on. Its mail is still
+// routed and escalates as undelivered; its start request starts no child, and the lead is told
+// the request is undelivered. A live seat's mail is rung and its request starts the child.
+func TestRetiredQueue(t *testing.T) {
+	for _, tc := range []struct {
+		row    string
+		retire bool
+	}{
+		{"retired", true},
+		{"live", false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.start("boss", "stand")
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			f.host.screen["boss/captain-2"] = []string{"READY"}
+			if _, err := task.Send(f.e, "boss/captain-2", []byte("x"), false); err != nil {
+				t.Fatal(err)
+			}
+			req := f.path("boss", "seats", "captain-2", "req", m1+".yaml")
+			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
+			if tc.retire {
+				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.w.files()
+			var c consumed
+			store.ReadYAML(req, 1<<20, &c)
+			_, c2Err := os.Stat(f.path("c2"))
+			lead := f.inbox("boss", "lead")
+			if !tc.retire {
+				if c.Result != "started c2" || c2Err != nil || !slices.Contains(f.host.rings, "boss/captain-2") || len(lead) != 0 {
+					t.Fatalf("result %q c2 %v rings %v lead %v", c.Result, c2Err, f.host.rings, lead)
+				}
+				return
+			}
+			if c.Result != "undelivered: the seat is retired, so munsu acted on nothing" || c2Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
+				t.Fatalf("result %q c2 %v rings %v lead %v", c.Result, c2Err, f.host.rings, lead)
+			}
+			f.notice("boss", fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1), []string{"request " + m1 + ".yaml of boss/captain-2 is undelivered: the seat is retired, so munsu acted on nothing; it is kept in " + req}, nil)
+			for _, n := range lead {
+				if !strings.HasSuffix(n, "_"+m1) {
+					f.notice("boss", n, []string{"messages to boss/captain-2 are undelivered: it is retired."}, nil)
+				}
+			}
+		})
+	}
+}
+
 // TestRetiredClimb: mail to a retired seat of a child escalates to its lead, the parent seat,
 // and from a retired parent seat on up to the root lead; a live parent seat is rung instead.
 func TestRetiredClimb(t *testing.T) {
