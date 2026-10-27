@@ -77,7 +77,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 			if err != nil || st.Retired {
 				continue
 			}
-			status, tag, progress := task.ReadStatus(w.e.Home, t.ID, s), t.ID+"/"+s, ""
+			status, tag, progress := task.ReadStatus(w.e.Home.Path("tasks", t.ID, "seats", s)), t.ID+"/"+s, ""
 			if status.Percent != nil {
 				progress = fmt.Sprintf("%d%%", *status.Percent)
 			}
@@ -825,7 +825,8 @@ func (w *watcher) manage(by *task.Task, id, seat string, m manage) (string, erro
 		}
 		return "", err
 	case "stop":
-		return "", task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, By: "request"})
+		return "", err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
@@ -880,7 +881,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
 				w.log(err.Error())
 			}
 		}

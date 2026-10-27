@@ -70,16 +70,24 @@ type pendingApply struct {
 
 var cwdWait = 5 * time.Second
 
-// Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
-// retries only the apply, and stopping a stopped task does nothing. The merged and identity
-// checks, children's included, run before anything is touched (§4 Stopping with children);
-// the cwd refusal follows the kills, per task, as §3 orders it.
-func Stop(e Env, id string, o StopOpts) error {
+// Deleted is a branch a stop deleted in the primary Repo, and the commit Sha it pointed at.
+type Deleted struct {
+	Branch string `json:"branch"`
+	Sha    string `json:"sha"`
+	Repo   string `json:"repo"`
+}
+
+// Stop retires one seat or the whole task (§3 Stop) and returns the branches it deleted, also
+// when a later step fails. A stopped task with a pending apply retries only the apply, and
+// stopping a stopped task does nothing. The merged and identity checks, children's included,
+// run before anything is touched (§4 Stopping with children); the cwd refusal follows the
+// kills, per task, as §3 orders it.
+func Stop(e Env, id string, o StopOpts) ([]Deleted, error) {
 	if err := checkID(id); err != nil {
-		return err
+		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-		return retryApply(e, id)
+		return nil, retryApply(e, id)
 	}
 	p, err := planStop(e, id, o)
 	if errors.As(err, new(childRefusal)) {
@@ -90,10 +98,10 @@ func Stop(e Env, id string, o StopOpts) error {
 		if o.Discard {
 			cmd += " --discard"
 		}
-		return fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
+		return nil, fmt.Errorf("%w; then run %s --children %s again", err, cmd, o.Children)
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	return p.run(e)
 }
@@ -199,62 +207,65 @@ func (p *stopping) childless() error {
 }
 
 // run re-checks for children under the flock, since one may have started after the plan.
-func (p *stopping) run(e Env) error {
+func (p *stopping) run(e Env) ([]Deleted, error) {
+	var gone []Deleted
 	for _, k := range p.stops {
-		if err := k.run(e); err != nil {
-			return err
+		kg, err := k.run(e)
+		if gone = append(gone, kg...); err != nil {
+			return gone, err
 		}
 	}
 	if p.o.Children == "reparent" {
 		for _, k := range p.kids {
 			if err := reparent(e, k.ID, p.lead); err != nil {
-				return err
+				return gone, err
 			}
 		}
 	}
 	t, o, ss := p.t, p.o, p.ss
 	lk, err := store.LockTasks(e.Home, []string{t.ID})
 	if err != nil {
-		return err
+		return gone, err
 	}
 	defer lk.Unlock()
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
-		return err
+		return gone, err
 	}
 	if err := p.childless(); err != nil {
-		return err
+		return gone, err
 	}
-	if err := t.teardown(e, p.host, ss, "munsu stop"); err != nil {
-		return err
+	tg, err := t.teardown(e, p.host, ss, "munsu stop")
+	if gone = append(gone, tg...); err != nil {
+		return gone, err
 	}
 	if o.Seat != "" {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return gone, err
 		}
 		ss[o.Seat].Retired, ss[o.Seat].Tree, ss[o.Seat].Branch = true, worktree.Tree{}, ""
-		return store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
+		return gone, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
 	}
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
-		return err
+		return gone, err
 	}
 	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, time.Now().UTC().Unix()))
 	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
-		return err
+		return gone, err
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
-		return err
+		return gone, err
 	}
 	if err := os.Rename(t.dir, done); err != nil {
-		return err
+		return gone, err
 	}
 	lk.Unlock()
 	err = apply(e, t, done, pa)
 	if direct {
 		t.leave(e, o.Discard)
 	}
-	return err
+	return gone, err
 }
 
 // leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
@@ -271,6 +282,10 @@ func (t *Task) leave(e Env, discard bool) {
 		e.warn(fmt.Sprintf("commits %s..%s stay on %s; undo by hand (git revert)", t.BaseSha, tip, t.BaseBranch))
 	}
 	head, _ := g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD")
+	step := fmt.Sprintf("switch it with git -C %s switch %s", proj.Path, home)
+	if dirty != "" {
+		step = fmt.Sprintf("commit the changes, or stash them with git -C %s stash -u, then %s", proj.Path, step)
+	}
 	var why error
 	switch {
 	case t.BaseBranch == home || head == home:
@@ -286,7 +301,7 @@ func (t *Task) leave(e Env, discard bool) {
 			return
 		}
 	}
-	e.warn(fmt.Sprintf("the primary stays off %s: %v; switch it with git -C %s switch %s", home, why, proj.Path, home))
+	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
 // merged refuses while a writer's work is not in the base branch.
@@ -336,23 +351,24 @@ func (t *Task) merged(e Env, ss map[string]*Seat) error {
 		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop " + t.ID + " --discard"}
 }
 
-// teardown is §3 Stop steps 1-5. The caller holds the task flock; again is its command,
-// which a refusal tells the Human to run again. Every path it deletes or runs git on is
-// proven first, so a refusal stops and deletes nothing.
-func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string) error {
+// teardown is §3 Stop steps 1-5 and returns the branches it deleted, also when a later step
+// fails. The caller holds the task flock; again is its command, which a refusal tells the
+// Human to run again. Every path it deletes or runs git on is proven first, so a refusal
+// stops and deletes nothing.
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string) ([]Deleted, error) {
 	primary, err := t.primary(e)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		if _, err := t.owned(e, name, ss[name]); err != nil {
-			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+			return nil, stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
 	}
 	var trees []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		if err := t.Kill(e, host, name); err != nil {
-			return err
+			return nil, err
 		}
 		// The Human's shell lives in the primary, which a direct seat works in.
 		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && ss[name].Provider != "direct" && err == nil {
@@ -360,26 +376,29 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 		}
 	}
 	if err := cwdFree(trees, again); err != nil {
-		return err
+		return nil, err
 	}
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
-	for name, s := range ss {
+	var gone []Deleted
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		s := ss[name]
 		if err := t.release(e, name, s); err != nil {
-			return err
+			return gone, err
 		}
 		// A direct seat's branch is the task's base branch, which stays.
-		if _, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && s.Provider != "direct" && err == nil {
+		if tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && s.Provider != "direct" && err == nil {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
 				if _, err := g.Run(ctx, "worktree", "remove", "--force", "--", wt); err != nil {
-					return err
+					return gone, err
 				}
 			}
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
-				return err
+				return gone, err
 			}
+			gone = append(gone, Deleted{Branch: s.Branch, Sha: tip, Repo: primary})
 		}
 		if s.Tmp != "" {
 			store.RemoveAll(e.Home.Path("t"), s.Tmp)
@@ -388,7 +407,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	}
 	os.Remove(e.Home.Path("cache", t.ID))
 	os.Remove(t.treesDir(e))
-	return nil
+	return gone, nil
 }
 
 // owned proves that what seat.yaml records for seat name lies where munsu put it before

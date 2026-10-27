@@ -266,9 +266,10 @@ func TestLsStopped(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	type rec struct {
 		name, lay, rounds, reason string
+		seats                     map[string]task.Seat
 	}
-	solo := func(name string) rec { return rec{name, "solo", passed, ""} }
-	because := func(name, reason string) rec { return rec{name, "scout", passed, reason} }
+	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
+	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
 	for _, tc := range []struct {
 		name       string
 		live       bool
@@ -281,6 +282,7 @@ func TestLsStopped(t *testing.T) {
 		at         time.Time
 		why        string
 		outcome    string
+		seats      []dashboard.Seat
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; start it with munsu start gone -m TEXT"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
@@ -295,6 +297,9 @@ func TestLsStopped(t *testing.T) {
 		{name: "stopped with stop --discard", records: []rec{because("gone.100", "discard")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "stopped with munsu stop --discard", outcome: "PASS"},
 		{name: "stopped by the council's watcher", records: []rec{because("gone.100", "council")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), why: "council concluded; its notice was read", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a record keeps the seats that ran", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Status: "tests red", Percent: new(40)},
+				{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "retired", Level: "off"}}},
 		{name: "a task that is live again", live: true, records: []rec{solo("fix.login.100"), solo("fix.login.300")}, args: []string{"ls", "fix.login"}, older: []int64{300, 100}},
 		{name: "a live task with no record", live: true, args: []string{"ls", "fix.login"}},
 	} {
@@ -310,6 +315,13 @@ func TestLsStopped(t *testing.T) {
 				taskDir(t, dir, id, rc.lay, rc.rounds)
 				if rc.reason != "" {
 					write(t, filepath.Join(dir, "stop-reason"), []byte(rc.reason+"\n"))
+				}
+				for name, s := range rc.seats {
+					seatYAML(t, dir, name, s, false)
+				}
+				if rc.seats != nil {
+					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "status"), []byte("text: tests red\npercent: 40\n"))
+					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), []byte("from: gone/soldier-1\n\nhi\n"))
 				}
 			}
 			code := r.run(tc.args...)
@@ -339,7 +351,8 @@ func TestLsStopped(t *testing.T) {
 				return
 			}
 			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || len(got.Seats) != 0 || len(got.Rounds) != 1 {
+			seats := append([]dashboard.Seat{}, tc.seats...)
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 {
 				t.Errorf("got %+v %+v, want %+v older %+v", got, got.Stopped, want, older)
 			}
 		})
@@ -395,6 +408,7 @@ func TestLsStoppedGolden(t *testing.T) {
 				taskDir(t, r.tasks(".done", n), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
 			}
 			write(t, r.tasks(".done", "scout.q.200", "stop-reason"), []byte("council\n"))
+			seatYAML(t, r.tasks(".done", "scout.q.200"), "scout-1.r1", task.Seat{Role: "scout"}, false)
 			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}

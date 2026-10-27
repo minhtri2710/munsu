@@ -160,12 +160,29 @@ func olderList(rs []task.DoneRecord) []dashboard.Older {
 	return out
 }
 
-// stoppedView is a task that is no longer live, from its newest tasks/.done record.
+// stoppedView is a task that is no longer live, from its newest tasks/.done record: each seat
+// that ran, stopped with the task or retired before it, with its last status.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
 		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
 		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir},
 		Older:   olderList(r.Older)}
+	ents, _ := os.ReadDir(filepath.Join(r.Dir, "seats"))
+	for _, d := range ents {
+		var st task.Seat
+		dir := filepath.Join(r.Dir, "seats", d.Name())
+		if d.Name() == "lead" || store.ReadYAML(filepath.Join(dir, "seat.yaml"), 1<<20, &st) != nil {
+			continue
+		}
+		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced, State: "stopped"}
+		if st.Retired {
+			sv.State = "retired"
+		}
+		_, sv.Dynamic = r.Dynamic[d.Name()]
+		status := task.ReadStatus(dir)
+		sv.Status, sv.Percent = status.Text, status.Percent
+		v.Seats = append(v.Seats, sv)
+	}
 	rs, _ := r.Rounds()
 	for _, rd := range rs {
 		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N, func(elem ...string) string { return filepath.Join(append([]string{r.Dir}, elem...)...) })})
@@ -197,7 +214,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))
 		sv.Hold, sv.Held = err == nil, len(held)
-		status := task.ReadStatus(a.e.Home, t.ID, d.Name())
+		status := task.ReadStatus(dir("seats", d.Name()))
 		sv.Status, sv.Percent, sv.Next = status.Text, status.Percent, task.NextLines(task.LatestBody(a.e.Home, t.ID, d.Name()))
 		var id pane.Ident
 		switch {

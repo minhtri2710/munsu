@@ -559,20 +559,34 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			if err := task.Stop(a.e, as[0], o); err != nil {
+			gone, err := task.Stop(a.e, as[0], o)
+			if err != nil {
+				for _, d := range gone {
+					a.warn(deletedLine(d))
+				}
 				return err
 			}
 			what := as[0]
 			if o.Seat != "" {
 				what += "/" + o.Seat
 			}
-			a.emit(map[string]string{"stopped": what}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped")) })
+			a.emit(map[string]any{"stopped": what, "deleted": append([]task.Deleted{}, gone...)}, func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
+				for _, d := range gone {
+					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
+				}
+			})
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
 	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work")
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root pane")
 	return c
+}
+
+// deletedLine names a branch a stop deleted and the command that restores it.
+func deletedLine(d task.Deleted) string {
+	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
 }
 
 func (a *app) attachCmd() *cobra.Command {
