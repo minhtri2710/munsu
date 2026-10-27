@@ -336,26 +336,40 @@ func TestStopRaces(t *testing.T) {
 	}
 }
 
-// TestManageLock: a managed action acts only while its target still descends from the
-// requesting seat, and flocks every task from the requester's down to the target, so a
-// grandchild's restart waits for its parent's flock.
+// TestManageLock: a managed action acts only while its requester is not retired and its
+// target still descends from it, by the chain it flocked; a no-op stop answers the same. It
+// flocks every task from the requester's down to the target, so a grandchild's restart waits
+// for its parent's flock.
 func TestManageLock(t *testing.T) {
+	kidYAML := func(f *fixture) string { return f.e.Home.Path("tasks", "kid", "task.yaml") }
 	for _, tc := range []struct {
-		name     string
-		reparent bool
-		err      string
+		name string
+		// between runs after lockFor's first walk, before its flocks.
+		setup, between func(f *fixture)
+		err            string
 	}{
-		{"a child reparented before the act", true, "task kid does not descend from boss/captain-1"},
-		{"a child that still descends", false, ""},
+		{"a child reparented before the act", func(f *fixture) {
+			if err := reparent(f.e, "kid", "lead:%1"); err != nil {
+				f.t.Fatal(err)
+			}
+		}, nil, "task kid does not descend from boss/captain-1"},
+		{"a child that still descends", func(*fixture) {}, nil, ""},
+		{"a child unreadable at the first walk", func(f *fixture) { os.Rename(kidYAML(f), kidYAML(f)+".x") },
+			func(f *fixture) { os.Rename(kidYAML(f)+".x", kidYAML(f)) }, "task kid does not descend from boss/captain-1"},
+		{"a requester whose own task's parent is unreadable", func(f *fixture) {
+			tk, _ := Load(f.e, "boss")
+			tk.Parent = "gone/captain-1"
+			tk.save()
+		}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
 			f.kid("boss/captain-1", "kid", "duo")
-			if tc.reparent {
-				if err := reparent(f.e, "kid", "lead:%1"); err != nil {
-					t.Fatal(err)
-				}
+			tc.setup(f)
+			if tc.between != nil {
+				beforeLock = func() { beforeLock = func() {}; tc.between(f) }
+				t.Cleanup(func() { beforeLock = func() {} })
 			}
 			n := len(f.host.spawned)
 			err := Restart(f.e, "kid", "soldier-1", false, "", "boss/captain-1")
@@ -366,34 +380,93 @@ func TestManageLock(t *testing.T) {
 		})
 	}
 	for _, tc := range []struct {
+		name string
+		// seat is the child's seat the managed stop names, retired before it; "" stops the
+		// whole child, stopped before it with a pending apply when apply is set.
+		seat          string
+		apply, retire bool
+		err           string
+	}{
+		{"a stopped child's pending apply, its requester retired", "", true, true, "the requesting seat is retired"},
+		{"a stopped child's pending apply, its requester live", "", true, false, ""},
+		{"a stopped child with no apply left, its requester retired", "", false, true, "the requesting seat is retired"},
+		{"a stopped child with no apply left, its requester live", "", false, false, ""},
+		{"a child's retired seat, its requester retired", "captain-2", false, true, "the requesting seat is retired"},
+		{"a child's retired seat, its requester live", "captain-2", false, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			forge := ""
+			if tc.apply {
+				forge = f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			}
+			f.boss("children: {layouts: [duo, post]}\n")
+			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+				t.Fatal(err)
+			}
+			if tc.seat == "" {
+				f.kid("boss/captain-2", "kid", "duo")
+				_, _, err := Stop(f.e, "kid", StopOpts{})
+				if tc.apply {
+					want(t, err, "stop apply failed for forge")
+					os.Remove(filepath.Join(forge, "stop.out"))
+				} else if err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				f.kid("boss/captain-2", "kid", "post")
+				if _, err := Spawn(f.e, "kid", "captain", "", "lead"); err != nil {
+					t.Fatal(err)
+				}
+				if _, _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if tc.retire {
+				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			_, _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
+			want(t, err, tc.err)
+			if tc.apply {
+				_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
+				if retried := perr != nil; retried != (tc.err == "") {
+					t.Fatalf("apply retried %v", retried)
+				}
+			}
+		})
+	}
+	for _, tc := range []struct {
 		name   string
 		retire bool
 		err    string
 	}{
-		{"a stopped child's pending apply, its requester retired", true, "the requesting seat is retired"},
-		{"a stopped child's pending apply, its requester live", false, ""},
+		{"a start request for a live child, its requester retired before the flocks", true, "the requesting seat is retired"},
+		{"a start request for a live child, its requester live", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			forge := f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			f.boss("children: {layouts: [duo]}\n")
 			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
 				t.Fatal(err)
 			}
 			f.kid("boss/captain-2", "kid", "duo")
-			_, _, err := Stop(f.e, "kid", StopOpts{})
-			want(t, err, "stop apply failed for forge")
-			os.Remove(filepath.Join(forge, "stop.out"))
+			f.host.state["kid/soldier-1"] = pane.Dead
 			if tc.retire {
-				if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2"}); err != nil {
-					t.Fatal(err)
+				beforeLock = func() {
+					beforeLock = func() {}
+					if _, _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+						t.Error(err)
+					}
 				}
+				t.Cleanup(func() { beforeLock = func() {} })
 			}
-			_, _, err = Stop(f.e, "kid", StopOpts{Requester: "boss/captain-2"})
+			n := len(f.host.spawned)
+			_, err := Child(f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: "child work", Layout: "duo"})
 			want(t, err, tc.err)
-			_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
-			if retried := perr != nil; retried != (tc.err == "") {
-				t.Fatalf("apply retried %v", retried)
+			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
+				t.Fatalf("respawned %v", f.host.spawned[n:])
 			}
 		})
 	}

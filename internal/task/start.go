@@ -87,7 +87,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
 		}
 		if !o.DryRun {
-			return resume(e, o.ID, o.Gate)
+			return resume(e, o.ID, "", o.Gate)
 		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
@@ -101,7 +101,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
-	if dir, _, err := pending(e.Home, o.ID); err != nil || dir != "" {
+	if dir, pend, err := pending(e.Home, o.ID); err != nil || pend {
 		return nil, cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop " + o.ID})
 	}
 	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
@@ -317,10 +317,11 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock, after gate, if any, accepts the loaded task; a
-// standing task then resumes its children depth-first, taking their flocks after its own.
-func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
-	lk, err := store.LockTasks(e.Home, []string{id})
+// resume is §5 Recovery 1-5 under the task flock, or lockFor's for by, the seat of a start
+// request, after gate, if any, accepts the loaded task; a standing task then resumes its
+// children depth-first, taking their flocks after its own.
+func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
+	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return nil, err
 	}
@@ -357,7 +358,7 @@ func resume(e Env, id string, gate func(*Task) error) (*Task, error) {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
 		for _, k := range kids {
-			_, err := resume(e, k.ID, nil)
+			_, err := resume(e, k.ID, "", nil)
 			errs = append(errs, err)
 		}
 	}
@@ -377,14 +378,14 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		return resume(e, o.ID, nil)
+		return resume(e, o.ID, by, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
 	if err != nil {
 		return nil, err
 	}
-	chain, err := p.ancestors(e)
+	chain, err := p.ancestors(e, "")
 	if err != nil {
 		return nil, err
 	}
@@ -394,7 +395,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	}
 	live := 0
 	for _, t := range ts {
-		if a, err := t.ancestors(e); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
+		if a, err := t.ancestors(e, ""); err == nil && len(a) > 1 && a[len(a)-1].ID == chain[len(chain)-1].ID {
 			live++
 		}
 	}
@@ -694,9 +695,9 @@ func (f facts) Takes(h, key string) bool {
 	return err == nil && a.Takes(key)
 }
 
-// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, if any, and
-// whether a stopped task with that id exists at all.
-func pending(h store.Home, id string) (dir string, stopped bool, err error) {
+// pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, with pend set,
+// or else the newest one, or "" when no stopped task has that id.
+func pending(h store.Home, id string) (dir string, pend bool, err error) {
 	ents, err := os.ReadDir(h.Path("tasks", ".done"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
@@ -706,10 +707,10 @@ func pending(h store.Home, id string) (dir string, stopped bool, err error) {
 		if !ok || sec == "" || strings.Trim(sec, "0123456789") != "" {
 			continue
 		}
-		stopped = true
-		if _, err := os.Lstat(h.Path("tasks", ".done", d.Name(), "pending-apply.yaml")); err == nil {
-			return h.Path("tasks", ".done", d.Name()), true, nil
+		dir = h.Path("tasks", ".done", d.Name())
+		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+			return dir, true, nil
 		}
 	}
-	return "", stopped, err
+	return dir, false, err
 }
