@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -289,7 +290,8 @@ func TestConfigEditKeepsRefusedEdit(t *testing.T) {
 // TestConfigEditEditsDir: a whole-file edit replaces a link at edits with a real dir, says so,
 // and leaves the link's target as it was; the edit's copy lands in the real dir, and a written
 // edit leaves it empty. link is the link's target: "in" a dir in the home, "out" a dir out of
-// it, "file" a file, "dangling" nothing, or "" for no link.
+// it, "file" a file, "dangling" nothing; "fifo" puts a FIFO at edits, refused as a non-dir
+// without opening it, and "" leaves a real dir.
 func TestConfigEditEditsDir(t *testing.T) {
 	for _, c := range []struct {
 		name, link, edit string
@@ -304,6 +306,8 @@ func TestConfigEditEditsDir(t *testing.T) {
 		{"file with edits linked to a file", "file", "max_tasks: 3", []string{"--file", "$IN"}, ""},
 		{"file with edits a dangling link", "dangling", "max_tasks: 3", []string{"--file", "$IN"}, ""},
 		{"file with edits a real dir", "", "max_tasks: 3", []string{"--file", "$IN"}, ""},
+		{"file with edits a FIFO", "fifo", "max_tasks: 3", []string{"--file", "$IN"},
+			"keep the edit in $HOME/.munsu/edits: it is not a directory; config.yaml is unchanged; fix that, then run munsu config edit --file $IN"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -320,7 +324,11 @@ func TestConfigEditEditsDir(t *testing.T) {
 			write(t, filepath.Join(r.home, ".munsu", "prompts", "rules.md"), []byte("in the home\n"))
 			write(t, filepath.Join(out, "keep.txt"), []byte("out of the home\n"))
 			target := map[string]string{"in": "prompts", "out": out, "file": filepath.Join(out, "keep.txt"), "dangling": filepath.Join(out, "gone")}[c.link]
-			if c.link != "" {
+			if c.link == "fifo" {
+				if err := syscall.Mkfifo(edits, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			} else if c.link != "" {
 				if err := os.Symlink(target, edits); err != nil {
 					t.Fatal(err)
 				}
@@ -330,7 +338,14 @@ func TestConfigEditEditsDir(t *testing.T) {
 			for _, a := range c.args {
 				args = append(args, strings.ReplaceAll(a, "$IN", in))
 			}
-			code := r.run(args...)
+			done := make(chan int, 1)
+			go func() { done <- r.run(args...) }()
+			var code int
+			select {
+			case code = <-done:
+			case <-time.After(10 * time.Second):
+				t.Fatalf("config edit %v did not return", c.args)
+			}
 			errOut := strings.ReplaceAll(strings.ReplaceAll(r.err.String(), r.home, "$HOME"), in, "$IN")
 			got, _ := os.ReadFile(cfg)
 			if c.refusal != "" && (code != 1 || !strings.Contains(errOut, c.refusal) || string(got) != "max_tasks: 2\n") {
@@ -339,12 +354,14 @@ func TestConfigEditEditsDir(t *testing.T) {
 			if c.refusal == "" && (code != 0 || string(got) != c.edit+"\n") {
 				t.Errorf("exit %d, config.yaml:\n%s%s", code, got, errOut)
 			}
-			if note := fmt.Sprintf("warning: $HOME/.munsu/edits was a link to %q and is now a real dir\n", target); c.link != "" && !strings.Contains(errOut, note) {
+			if note := fmt.Sprintf("warning: removed the link $HOME/.munsu/edits to %q; munsu keeps edits in a real dir there\n", target); target != "" && !strings.Contains(errOut, note) {
 				t.Errorf("no %q in %s", note, errOut)
 			}
 			if fi, err := os.Lstat(edits); err != nil {
 				t.Error(err)
-			} else if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+			} else if c.link == "fifo" && fi.Mode().Type() != fs.ModeNamedPipe {
+				t.Errorf("edits is %v, want the FIFO left as it was", fi.Mode())
+			} else if c.link != "fifo" && (!fi.IsDir() || fi.Mode().Perm() != 0o700) {
 				t.Errorf("edits is %v, want a 0700 dir", fi.Mode())
 			}
 			if after := map[string]map[string]string{"prompts": readDir(t, filepath.Join(r.home, ".munsu", "prompts")), "out": readDir(t, out)}; !reflect.DeepEqual(after, before) {
@@ -357,7 +374,7 @@ func TestConfigEditEditsDir(t *testing.T) {
 			if c.refusal == "" && len(ents) > 0 {
 				t.Errorf("left %s in %s", ents[0].Name(), edits)
 			}
-			if c.refusal != "" && (len(ents) != 1 || !strings.Contains(errOut, ents[0].Name())) {
+			if c.refusal != "" && c.link != "fifo" && (len(ents) != 1 || !strings.Contains(errOut, ents[0].Name())) {
 				t.Errorf("kept %v in %s, want the copy %s names", ents, edits, errOut)
 			}
 		})

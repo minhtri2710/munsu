@@ -574,15 +574,16 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 		return "", err
 	}
 	defer rt.Close()
-	edits, was, link := a.e.Home.Path("edits"), "", false
+	edits := a.e.Home.Path("edits")
 	if fi, err := rt.Lstat("edits"); err == nil && fi.Mode()&fs.ModeSymlink != 0 {
-		if was, err = rt.Readlink("edits"); err == nil {
+		was, err := rt.Readlink("edits")
+		if err == nil {
 			err = rt.Remove("edits")
 		}
 		if err != nil {
 			return "", err
 		}
-		link = true
+		a.warn(fmt.Sprintf("removed the link %s to %q; munsu keeps edits in a real dir there", edits, was))
 	}
 	if err := rt.Mkdir("edits", 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 		return "", err
@@ -591,16 +592,16 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if !fi.IsDir() {
+		return "", errors.New("it is not a directory")
+	}
 	dir, err := rt.OpenRoot("edits")
 	if err != nil {
 		return "", err
 	}
 	defer dir.Close()
-	if st, err := dir.Stat("."); err != nil || !fi.IsDir() || !os.SameFile(fi, st) {
+	if st, err := dir.Stat("."); err != nil || !os.SameFile(fi, st) {
 		return "", cmp.Or(err, errors.New("it is not a real dir"))
-	}
-	if link {
-		a.warn(fmt.Sprintf("%s was a link to %q and is now a real dir", edits, was))
 	}
 	base := strings.TrimSuffix(name, ".yaml") + "-" + rand.Text()[:8] + ".yaml"
 	f, err := dir.OpenFile(base, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
