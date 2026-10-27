@@ -216,7 +216,7 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 	for _, r := range rs {
 		if slices.ContainsFunc(msgs, func(m task.Message) bool {
 			b := filepath.Base(m.Path)
-			return b == fmt.Sprintf("decide_%s_%d", t.ID, r.N) || b == fmt.Sprintf("stalled_%s_%d", t.ID, r.N)
+			return b == t.NoticeKey("decide", r.N) || b == t.NoticeKey("stalled", r.N)
 		}) {
 			held = r
 		}

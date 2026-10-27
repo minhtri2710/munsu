@@ -465,14 +465,6 @@ func (w *watcher) toLead(t *task.Task, k, text string) {
 
 func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
 
-func key(parts ...any) string {
-	s := make([]string, len(parts))
-	for i, p := range parts {
-		s[i] = fmt.Sprint(p)
-	}
-	return strings.Join(s, "_")
-}
-
 // notice is a core notice: post, then the notice hooks when it is first linked into the pane
 // lead's inbox.
 func (w *watcher) notice(b box, k, text string) {
@@ -532,6 +524,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 		return
 	}
 	id, rest, _ := strings.Cut(rest, "_")
+	_, rest, _ = strings.Cut(rest, "_")
 	about, err := t, error(nil)
 	if id != t.ID {
 		about, err = task.Load(w.e, id)

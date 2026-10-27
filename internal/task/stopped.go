@@ -121,7 +121,7 @@ func (t *Task) CouncilNotice(e Env) (name, inbox, ack string, ok bool) {
 	if !t.Layout.Council || len(rs) == 0 {
 		return "", "", "", false
 	}
-	name, inbox, ack = fmt.Sprintf("council_%s_%d", t.ID, rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
+	name, inbox, ack = t.NoticeKey("council", rs[0].N), t.seatDir("lead", "inbox"), t.seatDir("lead", "ack")
 	if t.Parent != "" {
 		pid, ps, ok := t.ParentSeat()
 		if !ok {
@@ -145,4 +145,33 @@ func (t *Task) CouncilNoticeUnacked(e Env) bool {
 	_, ierr := os.Lstat(filepath.Join(inbox, name))
 	_, aerr := os.Lstat(filepath.Join(ack, name))
 	return ierr == nil && aerr != nil
+}
+
+// Retire stops council t once its lead acks its notice: a council ends with stop, and its result
+// must reach the lead before the task moves to tasks/.done (§4 council). The watcher's pass calls
+// it, and a start of t's id first, so a rerun right after the read never meets the old council.
+// A t loaded before a rerun of its id took the id over is no longer the live task, so it stops
+// nothing.
+func (t *Task) Retire(e Env) error {
+	k, err := Load(e, t.ID)
+	if err != nil || k.UUID != t.UUID {
+		return nil
+	}
+	name, _, ack, ok := k.CouncilNotice(e)
+	if !ok {
+		return nil
+	}
+	if _, err := os.Lstat(filepath.Join(ack, name)); err != nil {
+		return nil
+	}
+	_, err = Stop(e, t.ID, StopOpts{By: "council"})
+	return err
+}
+
+// retireRead runs Retire on task id when it is live.
+func retireRead(e Env, id string) error {
+	if t, err := Load(e, id); err == nil {
+		return t.Retire(e)
+	}
+	return nil
 }

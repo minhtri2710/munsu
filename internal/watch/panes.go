@@ -132,7 +132,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		w.attention(t, s, st, code, screen, false)
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
-		w.toLead(t, key("silent", t.ID, s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
+		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 }
 
@@ -189,7 +189,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
 		}
 	}
-	w.toLead(t, key("exit", t.ID, s, st.Gen), text)
+	w.toLead(t, t.NoticeKey("exit", s, st.Gen), text)
 }
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
@@ -218,7 +218,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	if read && code == "trust_gate" {
 		next += " " + w.trustStep(t, s, st)
 	}
-	w.toLead(t, key("attention", t.ID, s, st.Gen), head+task.Evidence(screen)+"\n"+next)
+	w.toLead(t, t.NoticeKey("attention", s, st.Gen), head+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
@@ -234,7 +234,7 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 	trust := fmt.Sprintf("run %s once in %s and accept", st.Harness, primary)
 	rerun := "munsu review " + t.ID
 	if t.Layout.Council {
-		rerun = councilRerun(t)
+		rerun = "end this council with munsu stop " + t.ID + " and start it again with " + councilRerun(t)
 	}
 	if st.Provider != "clone" {
 		return fmt.Sprintf("To pass the trust gate, %s, then %s.", trust, rerun)
@@ -246,9 +246,9 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 	return fmt.Sprintf("%s; the edit reaches tasks started after it, and task %s keeps the layout it started with.", step, t.ID)
 }
 
-// councilRerun is how the lead runs a council again: it has no round to review again.
+// councilRerun is how a council runs again: it has no round to review again.
 func councilRerun(t *task.Task) string {
-	return fmt.Sprintf("end this council with munsu stop %s and start it again with munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.ID, t.Layout.Name, t.Project)
+	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
 }
 
 // acked reports an ack written since the seat's process started, so an earlier
@@ -314,7 +314,7 @@ func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
 			}
 			return -1
 		}, n.Kind)
-		w.post(b, key(cmp.Or(kind, "notice"), t.ID, id), task.Defang(n.Text))
+		w.post(b, t.NoticeKey(cmp.Or(kind, "notice"), id), task.Defang(n.Text))
 	}
 }
 
@@ -481,5 +481,5 @@ func (w *watcher) undelivered(b box, why string, live bool) {
 	// no notice hook again.
 	st, _, _ := w.seat(b.t, b.seat)
 	sum := sha256.Sum256([]byte(strings.Join(b.t.UnackedMail(b.seat), "\n")))
-	w.notice(lb, key("undelivered", b.t.ID, b.seat, st.Gen, hex.EncodeToString(sum[:6])), msg)
+	w.notice(lb, b.t.NoticeKey("undelivered", b.seat, st.Gen, hex.EncodeToString(sum[:6])), msg)
 }

@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -74,7 +73,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		}
 	}
 	if out == task.RoundStalled && t.Layout.Council {
-		msg += " To run it again, " + councilRerun(t) + "."
+		msg += " To run it again, run " + councilRerun(t) + "."
 	} else if out == task.RoundStalled {
 		msg += fmt.Sprintf(" Open a new round with munsu review %s, or stop the task with munsu stop %s.", t.ID, t.ID)
 	}
@@ -95,11 +94,11 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		body += w.remember(t, hs, req)
 	}
-	tail := ""
+	k, tail := t.NoticeKey(kind, rd.N), ""
 	if t.Layout.Council {
-		kind, tail = "council", concluded(t)
+		k, _, _, _ = t.CouncilNotice(w.e)
+		tail = concluded(t)
 	}
-	k := key(kind, t.ID, rd.N)
 	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, rd.Sha, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
 		if out == task.RoundPass && hs != "" {
@@ -113,7 +112,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
 	if out == task.RoundFail && hs != "" {
-		w.notice(box{t, hs}, key(kind, t.ID, rd.N), msg)
+		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg)
 	}
 }
 
@@ -127,8 +126,8 @@ func seatOutcome(lb box, t *task.Task, out task.Outcome, sha, head string, reaso
 	switch {
 	case out == task.RoundPass && t.HandinSeat() != "":
 		msg += fmt.Sprintf("\nBranch %s at %s passed. The root task's lead integrates it, and munsu sent it this result; %s.", t.Branch(t.HandinSeat()), sha, task.Step(up, "report to %s"))
-	case out == task.RoundStalled && t.Layout.Council && r.CanStart && slices.Contains(r.CanManage, "stop"):
-		msg += "\nTo run it again, " + councilRerun(t) + "."
+	case out == task.RoundStalled && t.Layout.Council && r.CanStart:
+		msg += "\nTo run it again, run " + councilRerun(t) + "."
 	case out == task.RoundStalled && t.Layout.Council:
 		msg += "\nTo run it again, " + task.Step(up, "ask %s") + "."
 	case out == task.RoundStalled && slices.Contains(r.CanManage, "review"):
@@ -156,18 +155,10 @@ func concluded(t *task.Task) string {
 	return fmt.Sprintf("\n\nThe council has concluded; munsu stops %s once this notice is read.", t.ID)
 }
 
-// retire stops a council once its council notice is acked: a council ends with stop (§4), and
-// its result must reach the lead before the task moves to tasks/.done. A refused stop is
-// logged once and tried again on the next pass.
+// retire stops a council once its council notice is acked. A refused stop is logged once and
+// tried again on the next pass.
 func (w *watcher) retire(t *task.Task) {
-	name, _, ack, ok := t.CouncilNotice(w.e)
-	if !ok {
-		return
-	}
-	if _, err := os.Lstat(filepath.Join(ack, name)); err != nil {
-		return
-	}
-	if _, err := task.Stop(w.e, t.ID, task.StopOpts{By: "council"}); err != nil {
+	if err := t.Retire(w.e); err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
 }

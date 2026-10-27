@@ -436,9 +436,10 @@ share the sergeant's checkout, §3 Protocol), the standing `fleet` (below), and 
 - `council`: N `advisor` readers each vote on the base sha, and the round's outcome is the §3
   majority outcome. The lead gets the `council` notice with the tally and each advisor's verdict
   and preview, or why it is absent. The watcher stops the task once the lead acks that notice, so
-  the result is read first; a refused stop is logged and tried again. Every message and preview of
-  a seat's text names the whole text's path, live and under `tasks/.done`, so a report over 2 KiB
-  stays reachable after the stop.
+  the result is read first; a refused stop is logged and tried again. A `start` of its id after
+  that ack stops it first, so a rerun is a new council, never a resume of the old one. Every
+  message and preview of a seat's text names the whole text's path, live and under `tasks/.done`,
+  so a report over 2 KiB stays reachable after the stop.
 - `scout`: a `council` with one `scout` reader. PASS means answered and FAIL or BLOCKED could
   not answer, never approval.
 - `advisor`: a `council` with one `advisor` reader: PASS for go ahead, FAIL for do not (W-58).
@@ -471,6 +472,7 @@ code path knows the words general, captain, sergeant or soldier.
   with it. A PASS also goes, in the lead's form, to the root task's lead, which integrates it.
 - **`can_manage`** is any subset of review, restart and stop, over descendants only.
   - Flags are closed: `restart` takes `--fresh` and `--harness`, and `stop` takes `--seat`.
+  - `stop` of a descendant that has already stopped answers as the lead's does (§3 Stop).
   - The watcher runs the lead command's own code, including the rules of §10 `restart`.
   - `review` runs only after STALLED, or after the head has moved.
   - `--discard` and `--children` are never manageable.
@@ -590,7 +592,9 @@ exited by then is not a spawn failure: the watcher reports it as an exit.
 **Messages.** `munsu send <to> <text|->` writes into `rw/outbox/`. A caller without
 `MUNSU_SEAT` is the lead. The watcher checks the route, then `link(2)`s the message into the
 recipient's own `inbox/`. Notices are messages from `munsu`, and their key makes the link
-once-only. A key is the kind, the task id and its parts, joined by `_`.
+once-only. A key is the kind, the task id, the task's uuid and its parts, joined by `_`, so the
+notices and acks a parent seat keeps from a stopped child never stand in for those of a later
+task with the same id.
 - `send` refuses a text that is empty after trimming whitespace, except with `--dry-run`, and
   one over 256 KiB, `--dry-run` included, reading stdin only one byte past the cap (R-38).
 - A seat's `seat.yaml`, holding its role, records it before it runs: `start` records every

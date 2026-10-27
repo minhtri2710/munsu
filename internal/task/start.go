@@ -73,6 +73,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			lk.Unlock()
 		}
 	}
+	if !o.DryRun {
+		if err := retireRead(e, o.ID); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
 		if !IsTask(e.Home, o.ID) {
 			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}
@@ -395,6 +400,9 @@ var beforeStart = func() {}
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
+		return nil, err
+	}
+	if err := retireRead(e, o.ID); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
