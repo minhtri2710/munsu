@@ -334,8 +334,10 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 }
 
 // lockSpawn takes the home-wide spawn.lock; closing the file releases it.
-func lockSpawn(e Env) (*os.File, error) {
-	lf, err := os.OpenFile(e.Home.Path("spawn.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.Path("spawn.lock")) }
+
+func lockFile(path string) (*os.File, error) {
+	lf, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return nil, err
 	}

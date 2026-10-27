@@ -499,7 +499,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
-~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>
+~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
   seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, transcript, hold,
                                brief.md, verdict, handin/, req/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
@@ -1186,10 +1186,12 @@ It reads only and starts nothing, the watcher included, which it judges by `doct
 rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none, and a seat that never ran is
-`starting`, with none, while a start holds its task's flock. When every asked seat reads dead at
-once it never claims the pane server is gone, since the host cannot tell. Its machine output
-carries the watcher's binary version; while a task is live, it says when that is not its own. A
-stopped id reports its newest `.done` record, exit 0. R-36.
+`starting`, with none, only while a start of its task is spawning seats: that start holds the
+task's `start.lock` from its first spawn until it has spawned the last, and a killed start holds
+none. When every asked seat reads dead at once it never claims the pane server is gone, since
+the host cannot tell. Its machine output carries the watcher's binary version; while a task is
+live, it says when that is not its own. A stopped id reports its newest `.done` record, exit 0.
+R-36.
 
 ### `attach`
 

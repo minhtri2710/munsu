@@ -113,23 +113,26 @@ func TestLsDone(t *testing.T) {
 
 // TestLsDeadStep: a dead seat carries the next step and whether it revives the seat; a seat the
 // host cannot place (unknown) may still run, so it carries none; a reader of an ended round is
-// ended, not dead, and carries none; a seat that never ran reads starting, with none, while a
-// start holds the task's flock.
+// ended, not dead, and carries none; a seat that never ran reads starting, with none, only while
+// a start of its task is spawning. holder holds t1's flock: "start" a start spawning t1, "other"
+// another command, "killed" another command beside the start.lock a killed start left.
 func TestLsDeadStep(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	for _, tc := range []struct {
 		name, seat, role, rounds string
 		unknown, started         bool // started: the seat wrote an ident and its pane reads dead
-		starting                 bool // a start holds t1's flock
+		holder                   string
 		state, step, end         string
 		revives                  bool
 	}{
-		{"a dead writer", "soldier-1", "soldier", passed, false, false, false, "dead", "revive it with munsu restart t1/soldier-1", "", true},
-		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, true, "starting", "", "", false},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, false, "ended", "", "open a new round with munsu review t1", false},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, false, "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true},
-		{"an unknown writer", "soldier-1", "soldier", passed, true, false, false, "unknown", "", "", false},
-		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, false, "unknown", "", "", false},
+		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false},
+		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true},
+		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false},
+		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -140,8 +143,15 @@ func TestLsDeadStep(t *testing.T) {
 			if tc.started {
 				r.host.alive["t1/"+tc.seat] = pane.Dead
 			}
-			if tc.starting {
-				lk, err := store.LockTasks(store.Home{Root: filepath.Join(r.home, ".munsu")}, []string{"t1"})
+			h := store.Home{Root: filepath.Join(r.home, ".munsu")}
+			switch tc.holder {
+			case "start":
+				holdStart(t, h, "t1")
+			case "killed":
+				write(t, h.Path("tasks", "t1", "start.lock"), []byte{})
+				fallthrough
+			case "other":
+				lk, err := store.LockTasks(h, []string{"t1"})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -161,6 +171,25 @@ func TestLsDeadStep(t *testing.T) {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
 		})
+	}
+}
+
+// holdStart holds what a start of task id holds while it spawns its seats: the task's flock and
+// its start.lock.
+func holdStart(t *testing.T, h store.Home, id string) {
+	t.Helper()
+	lk, err := store.LockTasks(h, []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(lk.Unlock)
+	f, err := os.OpenFile(h.Path("tasks", id, "start.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.Close() })
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
 	}
 }
 

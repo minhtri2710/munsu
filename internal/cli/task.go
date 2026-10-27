@@ -645,7 +645,7 @@ func (a *app) attachCmd() *cobra.Command {
 			var ident pane.Ident
 			noIdent := store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "ident"), 1<<20, &ident) != nil
 			dead := func() error {
-				if noIdent && task.Starting(a.e.Home, id) {
+				if noIdent && task.Spawning(a.e.Home, id) {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
 				}
 				step, _ := t.DeadStep(seat)
