@@ -82,9 +82,9 @@ func TestLayoutRefusals(t *testing.T) {
 		refusal      string
 	}{
 		{"new on a built-in name", "", nil, []string{"new", "solo"}, "", "",
-			"layout solo exists; pick another name, or change it with munsu layout edit solo"},
+			"layout solo exists; pick another name, or change it with munsu layout edit solo --file PATH, PATH holding the whole new layout, or with --editor"},
 		{"new on a user name", "", nil, []string{"new", "mine"}, "", "",
-			"layout mine exists; pick another name, or change it with munsu layout edit mine"},
+			"layout mine exists; pick another name, or change it with munsu layout edit mine --file PATH, PATH holding the whole new layout, or with --editor"},
 		{"new on a free name", "", nil, []string{"new", "team"}, "", "", ""},
 		{"new on a 41-character name", "", nil, []string{"new", strings.Repeat("a", 41)}, "", "",
 			`layout name "` + strings.Repeat("a", 41) + `" must match ^[a-z0-9][a-z0-9-]{0,39}$; pick one of lowercase letters, digits and dashes`},

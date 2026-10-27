@@ -387,14 +387,14 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 				}
 				fix := "add the file to prompts/ or drop the entry with " + task.EditConfig + ", then run munsu check"
 				if a.e.Seat != "" {
-					fix = "tell the lead with munsu send lead TEXT"
+					fix = task.Step(a.e.Up(), "tell %s")
 				}
 				cs = append(cs, check{Name: "prompts", Detail: plugin.Strip(strings.Join(causes, "; ")), Fix: fix, group: "Config", label: "prompts"})
 			}
 			if refs := task.DanglingLayouts(c, layout.List(a.e.Home.Path("layouts"))); len(refs) > 0 {
 				fix := task.DanglingLayoutStep + ", then run munsu check"
 				if a.e.Seat != "" {
-					fix = "tell the lead with munsu send lead TEXT"
+					fix = task.Step(a.e.Up(), "tell %s")
 				}
 				cs = append(cs, check{Name: "layouts", Detail: plugin.Strip(strings.Join(refs, "; ")), Fix: fix, group: "Config", label: "layouts"})
 			}

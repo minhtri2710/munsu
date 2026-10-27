@@ -174,7 +174,8 @@ nothing reaches the remote or your session unless you act.
   the held mail you have not released.
 - munsu never types into your pane, so it can never land in the middle of your own turn. Your
   inbox is the only channel: check it before deciding anything.
-- Seats ask questions with `munsu send lead`; reply with `munsu send <id>/<seat>`.
+- Seats ask the seat they report to (you, unless their role's `reports_to` names a role);
+  reply with `munsu send <id>/<seat>`.
   `send` refuses a seat the task has not spawned and a retired seat, queueing nothing;
   `munsu ls <id>` lists its seats. Mail queued before a seat retired, and a request it left,
   come back to you as `undelivered`.

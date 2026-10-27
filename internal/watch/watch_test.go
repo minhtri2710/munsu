@@ -954,6 +954,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"command refuses", captain, name, "kind: manage\nverb: restart\ntarget: kid/nobody-1\n", "nobody-1 is not a seat", false, nil, ""},
 		{"spawn without grant", captain, name, "kind: spawn\nid: boss\nrole: soldier\n", "role captain may not spawn soldier in task boss", false, nil, ""},
 		{"spawn in another task", captain, name, "kind: spawn\nid: kid\nrole: captain\n", "role captain may not spawn captain in task kid", false, nil, ""},
+		{"spawn without grant by a worker", "tr/helper-1", name, "kind: spawn\nid: tr\nrole: helper\n", "role helper may not spawn helper in task tr; ask soldier-1 with munsu send soldier-1 TEXT", false, func(f *fixture) { f.start("tr", "trio") }, ""},
 		{"spawn in a layout with no max_seats", captain, name, "kind: spawn\nid: boss\nrole: captain\n", "layout stand sets no max_seats, so it spawns no seat; ask the lead with munsu send lead TEXT", false, func(f *fixture) {
 			p := f.path("boss", "layout.yaml")
 			data, _ := os.ReadFile(p)
@@ -1051,7 +1052,11 @@ func TestRequestRefusals(t *testing.T) {
 				if plugin.Strip(c.Result) != c.Result {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
-				if !strings.HasSuffix(c.Result, "; ask the lead with munsu send lead TEXT") {
+				ask := "; ask the lead with munsu send lead TEXT"
+				if strings.HasPrefix(tc.from, "tr/") {
+					ask = "; ask soldier-1 with munsu send soldier-1 TEXT"
+				}
+				if !strings.HasSuffix(c.Result, ask) {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
 				if !strings.HasPrefix(c.Result, "refused: ") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {

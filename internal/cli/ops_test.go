@@ -132,8 +132,12 @@ func TestDoctorExit(t *testing.T) {
 	}{
 		{"tool missing", []string{"doctor"}, some, nil, true, 1, "→ install lsof", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
 		{"tools present", []string{"doctor"}, all, nil, true, 0, "✓ lsof", 0, ""},
-		{"provider unknown", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: nope}")}, true, 1,
-			"→ munsu plugin enable nope, or set worktree with munsu config edit --file", 1, "doctor found 1 failed check;"},
+		{"provider unknown", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: nope}")}, false, 1,
+			`"fix": "munsu plugin enable nope, or set worktree with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`, 0, "doctor found 1 failed check;"},
+		{"host not installed", []string{"doctor", "--json"}, "", []func(*testing.T, *rig){func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte("labels: {lead: general}\ndefaults: {host: herdr}\nprojects: {app: {path: /src/app}}\n"))
+		}}, false, 1, `"fix": "install herdr, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`, 0,
+			"pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
 		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
 		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},
