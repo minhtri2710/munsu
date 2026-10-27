@@ -25,7 +25,8 @@ case "$1 $2" in "config show") exec "$(dirname "$0")/munsu" "$@" ;; esac
 printf ran > "$1"
 env > "$1.env"
 cat "$HOME/.munsu/config.yaml" > "$1.config" 2>/dev/null
-command -v munsu hx-cmd > "$1.which"
+command -v munsu > "$1.which"
+command -v hx-cmd >> "$1.which"
 command -v herdr > "$1.herdr" 2>&1
 case $2 in
 -) ;;
@@ -579,6 +580,9 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	}
 	if r.refused != "" || r.hup {
 		return
+	}
+	if res.code != r.wantCode {
+		t.Fatalf("exit %d, want %d\nstdout:\n%s\nstderr:\n%s", res.code, r.wantCode, res.stdout, res.stderr)
 	}
 	raw, err := os.ReadFile(filepath.Join(out, "shot.raw"))
 	if err != nil {
