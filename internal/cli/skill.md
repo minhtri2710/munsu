@@ -130,6 +130,9 @@ nothing reaches the remote or your session unless you act.
    whole stop until you run `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`.
+   A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
+   was already stopped; `--seat`, `--discard` and `--children` on a stopped task refuse, since
+   nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round

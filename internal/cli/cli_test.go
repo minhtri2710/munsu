@@ -434,6 +434,31 @@ func TestStopChildrenFlag(t *testing.T) {
 	}
 }
 
+// TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and
+// writes no stopped receipt; a flag refuses.
+func TestStopStopped(t *testing.T) {
+	r := newRig(t, true)
+	r.fixture(t)
+	d := filepath.Join(r.home, ".munsu", "tasks", ".done", "old.100")
+	l, _ := layout.Load("solo", "")
+	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "old", UUID: "u3", Project: "app", Host: "tmux"})
+	write(t, filepath.Join(d, "layout.yaml"), l)
+	write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
+	for _, c := range []struct {
+		args     string
+		code     int
+		out, err string
+	}{
+		{"stop old", 0, "old already stopped\n", ""},
+		{"stop old --json", 0, `"already_stopped": true`, ""},
+		{"stop old --seat soldier-2", 1, "", "task old is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls old"},
+	} {
+		if code := r.run(strings.Fields(c.args)...); code != c.code || !strings.Contains(r.out.String(), c.out) || !strings.Contains(r.err.String(), c.err) {
+			t.Errorf("%s: exit %d, out %q, err %q", c.args, code, r.out.String(), r.err.String())
+		}
+	}
+}
+
 // spawnHost writes the ident exec-seat would write, so a lead spawn completes.
 type spawnHost struct {
 	pane.Host

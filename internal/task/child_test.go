@@ -192,7 +192,7 @@ func TestStopChildren(t *testing.T) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
-			if _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+			if _, _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
@@ -276,7 +276,7 @@ func TestStopChildren(t *testing.T) {
 			f.kid("boss/captain-1", "kid", "duo")
 			id, o := tc.setup(f)
 			before := f.heads()
-			gone, err := Stop(f.e, id, o)
+			gone, _, err := Stop(f.e, id, o)
 			want(t, err, tc.err)
 			f.wantGone(before, gone)
 			if got := f.live(); !slices.Equal(got, tc.live) {
@@ -430,7 +430,7 @@ func TestCouncilChild(t *testing.T) {
 	}
 	conclude(t, f, c)
 	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
-	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+	if _, _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {
