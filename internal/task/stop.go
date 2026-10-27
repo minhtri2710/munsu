@@ -28,6 +28,8 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
+	// DryRun runs every check of the stop and reports what it would do, changing nothing.
+	DryRun bool
 	// By names who stops the task when it is not the Human's CLI and no seat asked: council (the
 	// watcher, once a council's notice is read), parent (a --children stop) or ByPlugin's text (a
 	// plugin command's then: stop).
@@ -70,9 +72,9 @@ func (o StopOpts) cmd(id string) string {
 	return cmd
 }
 
-// typed is cmd with --children: the command the Human ran, which a rerun step names. A child's
+// Typed is cmd with --children: the command the Human ran, which a rerun step names. A child's
 // plan in a parent's --children stop names its parent's instead, never one for the child.
-func (o StopOpts) typed(id string) string {
+func (o StopOpts) Typed(id string) string {
 	if o.Children == "" {
 		return o.cmd(id)
 	}
@@ -111,12 +113,13 @@ type Deleted struct {
 	Repo   string `json:"repo"`
 }
 
-// StopResult is what a stop did: the branches it Deleted and each child task it Reparented, with
-// the root task's lead it went to, both also when a later step fails; and Already, when the task
-// or seat was stopped before.
+// StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
+// task it Stopped, and each it Reparented, with the root task's lead it went to, all also when a
+// later step fails; and Already, when the task or seat was stopped before.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
+	Stopped    []string
 	Reparented map[string]string
 }
 
@@ -135,9 +138,9 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		err := retryApply(e, id, o)
 		return StopResult{Already: err == nil}, err
 	}
-	p, err := planStop(e, id, o, o.typed(id))
+	p, err := planStop(e, id, o, o.Typed(id))
 	if errors.As(err, new(childRefusal)) && !errors.As(err, new(stepped)) {
-		return StopResult{}, fmt.Errorf("%w; then run %s again", err, o.typed(id))
+		return StopResult{}, fmt.Errorf("%w; then run %s again", err, o.Typed(id))
 	}
 	if err == nil && p == nil && o.Requester != "" {
 		var lk *store.Lock
@@ -224,7 +227,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 	case "stop":
 		// --discard never propagates.
 		for _, k := range p.kids {
-			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent"}, again)
+			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent", DryRun: o.DryRun}, again)
 			if err != nil {
 				return nil, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)}
 			}
@@ -267,9 +270,7 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		at := fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path)
 		out, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 		if err != nil {
-			o.Discard = true
-			return &refusal{fmt.Sprintf("git status in %s failed (%v), so its changes are not proven committed", at, err),
-				"commit them there, or drop them with " + o.cmd(t.ID)}
+			return unread(at, "changes are not proven committed", err, again)
 		}
 		if out != "" {
 			dirty = append(dirty, at)
@@ -280,6 +281,12 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 	}
 	o.Discard = true
 	return &refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}
+}
+
+// unread refuses when git cannot read a seat's tree. Its step does not name --discard: a broken
+// .git fails a git-worktree tree's release too.
+func unread(at, what string, err error, again string) error {
+	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), fmt.Sprintf("fix git in that tree, then run %s again", again)}}
 }
 
 func (p *stopping) childless(e Env) error {
@@ -323,8 +330,9 @@ func (e Env) rootLead(root *Task) string {
 }
 
 // run re-checks for children under the flock, since one may have started after the plan. It
-// records into r what it deleted and reparented as it goes. A child's failure leaves the parent
-// live, so its step also names the parent's rerun.
+// records into r what it stopped, deleted and reparented as it goes. A child's failure leaves
+// the parent live, so its step also names the parent's rerun. A dry run records the same after
+// teardown's proofs, and takes no flock.
 func (p *stopping) run(e Env, r *StopResult) error {
 	for _, k := range p.stops {
 		if err := k.run(e, r); errors.As(err, new(stepped)) {
@@ -332,11 +340,14 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		} else if err != nil {
 			return stepped{fmt.Errorf("%w; then run %s again", err, p.again)}
 		}
+		r.Stopped = append(r.Stopped, k.t.ID)
 	}
 	if p.o.Children == "reparent" {
 		for _, k := range p.kids {
-			if err := reparent(e, k.ID, p.root.Lead); err != nil {
-				return err
+			if !p.o.DryRun {
+				if err := reparent(e, k.ID, p.root.Lead); err != nil {
+					return err
+				}
 			}
 			if r.Reparented == nil {
 				r.Reparented = map[string]string{}
@@ -345,6 +356,11 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		}
 	}
 	t, o, ss := p.t, p.o, p.ss
+	if o.DryRun {
+		tg, err := t.teardown(e, p.host, ss, p.again, true)
+		r.Deleted = append(r.Deleted, tg...)
+		return err
+	}
 	lk, err := lockFor(e, t.ID, o.Requester, "")
 	if err != nil {
 		return err
@@ -356,7 +372,7 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err := p.childless(e); err != nil {
 		return err
 	}
-	tg, err := t.teardown(e, p.host, ss, p.again)
+	tg, err := t.teardown(e, p.host, ss, p.again, false)
 	if r.Deleted = append(r.Deleted, tg...); err != nil {
 		return err
 	}
@@ -445,8 +461,10 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		// The tree's HEAD and the branch teardown deletes can differ, as in a detached tree.
 		var tips []string
 		if _, lerr := os.Lstat(tree.Path); tree.Path != "" && lerr == nil {
-			var head string
-			head, err = e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+			head, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
+			if err != nil {
+				return unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, again)
+			}
 			tips = append(tips, head)
 		}
 		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
@@ -454,7 +472,6 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		} else if len(tips) == 0 {
 			continue // the tree and the branch are both gone: no work is left
 		}
-		read := err == nil
 		for _, c := range tips {
 			if err == nil {
 				_, err = g.Run(ctx, "merge-base", "--is-ancestor", c, "refs/heads/"+t.BaseBranch)
@@ -463,7 +480,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		if err == nil {
 			continue
 		}
-		if hs := t.HandinSeat(); o.Seat != "" && hs != "" && read {
+		if hs := t.HandinSeat(); o.Seat != "" && hs != "" {
 			if hb, herr := t.Tip(e, hs); herr == nil {
 				own, oerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)
 				if oerr == nil && own == "0" {
@@ -478,14 +495,15 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 	}
 	o.Discard = true
 	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch),
-		"merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with " + o.cmd(t.ID)}
+		fmt.Sprintf("merge it in the primary %s, or, if it was squash-merged (a squash reads as unmerged), drop the branch with %s", proj.Path, o.cmd(t.ID))}
 }
 
 // teardown is §3 Stop steps 1-5 and returns the branches it deleted, also when a later step
 // fails. The caller holds the task flock; again is its command, which a refusal tells the
 // Human to run again. Every path it deletes or runs git on is proven first, so a refusal
-// stops and deletes nothing.
-func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string) ([]Deleted, error) {
+// stops and deletes nothing. A dry run stops after the proofs and returns the branches the
+// stop would delete.
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string, dry bool) ([]Deleted, error) {
 	primary, err := t.primary(e)
 	if err != nil {
 		return nil, err
@@ -494,6 +512,17 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 		if _, err := t.owned(e, name, ss[name]); err != nil {
 			return nil, stepped{fmt.Errorf("%w, then run %s again", err, again)}
 		}
+	}
+	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	g := e.Git(primary, proj.CacheEnv)
+	var gone []Deleted
+	if dry {
+		for _, name := range slices.Sorted(maps.Keys(ss)) {
+			if tip, ok := doomed(ctx, g, ss[name]); ok {
+				gone = append(gone, Deleted{Branch: ss[name].Branch, Sha: tip, Repo: primary})
+			}
+		}
+		return gone, nil
 	}
 	var trees []string
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
@@ -508,16 +537,12 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	if err := cwdFree(trees, again); err != nil {
 		return nil, err
 	}
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
-	g := e.Git(primary, proj.CacheEnv)
-	var gone []Deleted
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		if err := t.release(e, name, s); err != nil {
 			return gone, err
 		}
-		// A direct seat's branch is the task's base branch, which stays.
-		if tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); s.Branch != "" && s.Provider != "direct" && err == nil {
+		if tip, ok := doomed(ctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
@@ -538,6 +563,16 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	os.Remove(e.Home.Path("cache", t.ID))
 	os.Remove(t.treesDir(e))
 	return gone, nil
+}
+
+// doomed returns the tip of seat s's branch in the primary g when teardown deletes that branch.
+// A direct seat's branch is the task's base branch, which stays.
+func doomed(ctx context.Context, g worktree.Git, s *Seat) (string, bool) {
+	if s.Branch == "" || s.Provider == "direct" {
+		return "", false
+	}
+	tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch)
+	return tip, err == nil
 }
 
 // owned proves that what seat.yaml records for seat name lies where munsu put it before
@@ -762,6 +797,9 @@ func retryApply(e Env, id string, o StopOpts) error {
 		}
 		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
 			"see its record with munsu ls " + id}
+	}
+	if o.DryRun {
+		return nil
 	}
 	if o.Requester != "" {
 		lk, err := lockFor(e, id, o.Requester, dir)

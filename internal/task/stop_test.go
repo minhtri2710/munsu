@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -63,6 +64,38 @@ func (f *fixture) wantGone(before, gone []Deleted) {
 	}
 }
 
+// snapshot maps each path under the fixture's dir to its mode, and a file's contents or a
+// link's target.
+func (f *fixture) snapshot() map[string]string {
+	f.t.Helper()
+	m := map[string]string{}
+	err := filepath.WalkDir(filepath.Dir(f.primary), func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		fi, err := d.Info()
+		if err != nil {
+			return err
+		}
+		m[p] = fi.Mode().String()
+		switch {
+		case fi.Mode().IsRegular():
+			b, err := os.ReadFile(p)
+			m[p] += string(b)
+			return err
+		case fi.Mode()&fs.ModeSymlink != 0:
+			l, err := os.Readlink(p)
+			m[p] += l
+			return err
+		}
+		return nil
+	})
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return m
+}
+
 // stopped returns the task's .done dirs.
 func (f *fixture) stopped(id string) []string {
 	dirs, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", id+".*"))
@@ -71,7 +104,8 @@ func (f *fixture) stopped(id string) []string {
 
 // TestStopRefusals holds one blocking row and its nearest valid row per stop refusal. A
 // refusal deletes nothing; a whole-task stop clears every tree, branch and pane and moves
-// the task to tasks/.done. A stop of a stopped task or a retired seat changes nothing.
+// the task to tasks/.done. A stop of a stopped task or a retired seat changes nothing. Each row
+// first runs the stop dry, which changes nothing and refuses or reports as the stop does.
 func TestStopRefusals(t *testing.T) {
 	stopFirst := func(f *fixture, o StopOpts) StopOpts {
 		if _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
@@ -95,7 +129,7 @@ func TestStopRefusals(t *testing.T) {
 		err   string
 	}{
 		{"unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} },
-			"munsu/t1-soldier-1 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+			"munsu/t1-soldier-1 not merged into main; merge it in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
 		{"work merged into the base branch", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -218,7 +252,7 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; merge it, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --seat worker-2 --discard"},
+		}, "munsu/t1-worker-2 not merged into main; merge it in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --seat worker-2 --discard"},
 		{"--seat on a dynamic seat with a modified tracked file", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
@@ -251,7 +285,19 @@ func TestStopRefusals(t *testing.T) {
 		{"--seat on a dynamic seat whose tree git cannot read", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
-		}, "git status in t1/worker-2's tree <trees>/worker-2 failed ("},
+		}, "), so its changes are not proven committed; fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
+		{"--seat on a dynamic seat whose tree's HEAD git cannot read", func(f *fixture, w *Seat) StopOpts {
+			tree := spawned(f).Tree.Path
+			git(f.t, tree, "symbolic-ref", "HEAD", "refs/heads/unborn")
+			git(f.t, tree, "read-tree", "--empty")
+			ents, _ := os.ReadDir(tree)
+			for _, d := range ents {
+				if d.Name() != ".git" {
+					os.RemoveAll(filepath.Join(tree, d.Name()))
+				}
+			}
+			return StopOpts{Seat: "worker-2"}
+		}, "), so its commits are not proven merged; fix git in that tree, then run munsu stop t1 --seat worker-2 again"},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
@@ -305,12 +351,25 @@ func TestStopRefusals(t *testing.T) {
 			st := f.host.state["t1/soldier-1"]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			before, recs := f.heads(), f.stopped("t1")
+			dry, killed, state, snap := o, len(f.host.killed), maps.Clone(f.host.state), f.snapshot()
+			dry.DryRun = true
+			d, derr := Stop(f.e, "t1", dry)
+			if len(f.host.killed) != killed || !maps.Equal(f.host.state, state) || !maps.Equal(f.snapshot(), snap) {
+				t.Fatalf("dry run changed something: killed %v, panes %v, files changed %v", f.host.killed, f.host.state, !maps.Equal(f.snapshot(), snap))
+			}
 			f.warns = nil
 			r, err := Stop(f.e, "t1", o)
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, strings.ReplaceAll(tc.err, "<trees>", tk.treesDir(f.e)))
+			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary).Replace(tc.err))
+			// The cwd check follows the kills, which a dry run never reaches.
+			if late := strings.Contains(tc.err, "cwd"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
+				t.Fatalf("dry run err %v, stop err %v", derr, err)
+			}
+			if tc.err == "" && (d.Already != already || !slices.Equal(d.Deleted, gone)) {
+				t.Fatalf("dry run says already %v, deleted %+v; stop says already %v, deleted %+v", d.Already, d.Deleted, already, gone)
+			}
 			if len(recs) != 0 {
 				if gone != nil || already != (tc.err == "") || !slices.Equal(f.stopped("t1"), recs) || len(f.host.killed) != 0 {
 					t.Fatalf("stop of a stopped task: deleted %+v, already %v, records %v, was %v, killed %v", gone, already, f.stopped("t1"), recs, f.host.killed)

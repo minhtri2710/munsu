@@ -571,10 +571,17 @@ func (a *app) stopCmd() *cobra.Command {
 				if o.Children != "" {
 					req["children"] = o.Children
 				}
+				if o.DryRun {
+					req["dry_run"] = true // a seat request has no dry run: the watcher's strict decode refuses it
+				}
 				return a.request(req)
 			}
 			r, err := task.Stop(a.e, as[0], o)
+			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
+				for _, k := range kids {
+					a.warn(k + " stopped with its parent")
+				}
 				for _, d := range r.Deleted {
 					a.warn(deletedLine(d))
 				}
@@ -589,12 +596,31 @@ func (a *app) stopCmd() *cobra.Command {
 			}
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
-			a.emit(map[string]any{"stopped": what, "already_stopped": r.Already, "deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented}, func(w io.Writer) {
+			res := map[string]any{"stopped": what, "already_stopped": r.Already, "stopped_children": append([]string{}, kids...),
+				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "dry_run": o.DryRun}
+			a.emit(res, func(w io.Writer) {
 				if r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
 					return
 				}
+				if o.DryRun {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
+					for _, k := range kids {
+						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would stop with its parent"))
+					}
+					for _, d := range r.Deleted {
+						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would delete branch %s at %s in %s", d.Branch, d.Sha, d.Repo)))
+					}
+					for _, k := range slices.Sorted(maps.Keys(reparented)) {
+						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
+					}
+					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run, nothing changed; run it with"), o.Typed(as[0]))
+					return
+				}
 				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
+				for _, k := range kids {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
+				}
 				for _, d := range r.Deleted {
 					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
 				}
@@ -605,8 +631,9 @@ func (a *app) stopCmd() *cobra.Command {
 			return nil
 		}}
 	c.Flags().StringVar(&o.Seat, "seat", "", "retire one dynamic seat")
-	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work")
+	c.Flags().BoolVar(&o.Discard, "discard", false, "drop unmerged work and writers' uncommitted changes")
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
+	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run every check and print what would be stopped and deleted, change nothing")
 	return c
 }
 
