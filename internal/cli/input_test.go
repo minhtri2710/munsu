@@ -87,14 +87,17 @@ func TestWatchInSeat(t *testing.T) {
 	}
 }
 
-// TestWatchOnceHeld: a lead's watch --once beside a watcher that holds watch.lock runs no pass,
-// says so, names the holder's pid when watch.pid has one, and leaves watch.pid as it was.
-func TestWatchOnceHeld(t *testing.T) {
+// TestWatchHeld: a lead's watch, with or without --once, beside a watcher that holds
+// watch.lock runs no pass, says so, names the holder's pid when watch.pid has one, and leaves
+// watch.pid as it was.
+func TestWatchHeld(t *testing.T) {
 	for _, tc := range []struct {
 		name, pid string
+		args      []string
 	}{
-		{"no watch.pid", ""},
-		{"watch.pid names the holder", "4242\n"},
+		{"no watch.pid", "", []string{"watch", "--once"}},
+		{"watch.pid names the holder", "4242\n", []string{"watch", "--once"}},
+		{"watch without --once names the holder", "4242\n", []string{"watch"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -103,7 +106,7 @@ func TestWatchOnceHeld(t *testing.T) {
 			if tc.pid != "" {
 				write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
 			}
-			if code := r.run("watch", "--once"); code != 0 {
+			if code := r.run(tc.args...); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
 			want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
@@ -131,7 +134,7 @@ func TestWatchEnd(t *testing.T) {
 		{watch.Idle, "the watcher exited once no task was live; a lead call starts it again", "handed over"},
 		{watch.Handover, "the munsu binary changed, so the watcher handed over to a new watcher that runs it", "no task was live"},
 	} {
-		if got := watchEnd("/h", tc.end); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
+		if got := watchEnd(tc.end); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("end %v: %q, want %q", tc.end, got, tc.want)
 		}
 	}

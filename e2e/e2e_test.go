@@ -21,9 +21,14 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// runs holds one root per test. A root holds the munsu home, the repo, its remote, the
-// binaries and the pane server's state, so ending a root ends everything its test made.
-const runs = "/tmp/munsu-v2-e2e"
+// runs is this run's own dir, made by newRun: it holds the built binary and one root per test.
+// A root holds the munsu home, the repo, its remote, the binaries and the pane server's state,
+// so ending a root ends everything its test made. Runs at the same time each judge only their
+// own dir.
+var runs string
+
+// runPrefix names the run dirs under /tmp, which keeps the pane sockets in them short.
+const runPrefix = "munsu-e2e."
 
 // herdrEnv is HERDR_ENV as the run started, before run scrubs it.
 var built, herdrEnv string
@@ -66,27 +71,23 @@ func run(m *testing.M) (int, error) {
 	if len(left) > 0 {
 		return 0, fmt.Errorf("refusing to run: still set after the scrub: %s", strings.Join(left, " "))
 	}
-	if err := os.MkdirAll(runs, 0o700); err != nil {
-		return 0, err
-	}
 	// A killed run cannot clean up after itself, so each run first ends what one left.
-	ents, err := os.ReadDir(runs)
+	olds, err := filepath.Glob(filepath.Join("/tmp", runPrefix+"*"))
 	if err != nil {
 		return 0, err
 	}
-	for _, e := range ents {
-		if err := end(filepath.Join(runs, e.Name())); err != nil {
+	for _, o := range olds {
+		if err := endRun(o, true); err != nil {
 			fmt.Fprintln(os.Stderr, "e2e: left alone:", err)
 		}
 	}
 	before := servers.snap()
-	dir, err := os.MkdirTemp(runs, "bin")
-	if err != nil {
+	if runs, err = newRun(); err != nil {
 		return 0, err
 	}
-	madeRoot(dir)
-	code, err := suite(m, dir)
-	if eerr := end(dir); eerr != nil {
+	madeRoot(runs)
+	code, err := suite(m)
+	if eerr := endRun(runs, false); eerr != nil {
 		err = errors.Join(err, eerr)
 	}
 	if !gate(servers, before) {
@@ -95,11 +96,46 @@ func run(m *testing.M) (int, error) {
 	return code, err
 }
 
-func suite(m *testing.M, dir string) (int, error) {
-	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
-		return 0, err
+// newRun makes a run dir under /tmp owned by this process.
+func newRun() (string, error) {
+	dir, err := os.MkdirTemp("/tmp", runPrefix)
+	if err != nil {
+		return "", err
 	}
-	built = filepath.Join(dir, "munsu")
+	if err := record(filepath.Join(dir, "owner"), os.Getpid()); err != nil {
+		os.Remove(dir)
+		return "", err
+	}
+	return dir, nil
+}
+
+// endRun ends run dir dir once its owner record proves it is this run's or a gone run's. With
+// sweep, it first ends each root a killed run left in it; without, a root still in it keeps
+// dir, so leftovers reports it.
+func endRun(dir string, sweep bool) error {
+	if err := owned(dir); err != nil {
+		return err
+	}
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range ents {
+		switch {
+		case !e.IsDir():
+		case !sweep:
+			return nil
+		default:
+			if err := end(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return os.RemoveAll(dir)
+}
+
+func suite(m *testing.M) (int, error) {
+	built = filepath.Join(runs, "munsu")
 	if out, err := exec.Command("go", "build", "-o", built, "github.com/minhtri2710/munsu").CombinedOutput(); err != nil {
 		return 0, fmt.Errorf("build munsu: %v\n%s", err, out)
 	}
@@ -165,17 +201,25 @@ func state(id pane.Ident) pane.State {
 	return pane.Unknown
 }
 
-// end ends a root only once its owner record proves the root is this run's to end: the
-// owner is this test process, or is gone. It kills each recorded process that still runs
-// (the pane server, the watcher, the seats), waits until each is gone, and removes the
-// owner record last. Anything unproven is left alone and returned as an error.
-func end(root string) error {
+// owned proves from root's owner record that root is this run's to end: the owner is this test
+// process, or is gone.
+func owned(root string) error {
 	owner, err := readIdent(filepath.Join(root, "owner"))
 	if err != nil {
 		return err
 	}
 	if owner.PID != os.Getpid() && state(owner) != pane.Dead {
 		return fmt.Errorf("%s: owner pid %d is not proven gone", root, owner.PID)
+	}
+	return nil
+}
+
+// end ends a root only once owned proves it. It kills each recorded process that still runs
+// (the pane server, the watcher, the seats), waits until each is gone, and removes the
+// owner record last. Anything unproven is left alone and returned as an error.
+func end(root string) error {
+	if err := owned(root); err != nil {
+		return err
 	}
 	var ids []pane.Ident
 	if id, err := readIdent(filepath.Join(root, "server")); err == nil {

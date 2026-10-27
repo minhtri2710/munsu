@@ -231,3 +231,53 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		t.Fatalf("end: %v; root kept %v, tmux server live %v", err, lerr == nil, state(srv) == pane.Alive)
 	}
 }
+
+// TestEndRun: a sweep ends a gone run's roots and then the run, and leaves a live run alone; at
+// its own end a run whose dir still holds a root keeps the dir for leftovers to report.
+func TestEndRun(t *testing.T) {
+	gone := exec.Command("sleep", "60")
+	if err := gone.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { gone.Process.Kill() })
+	dir := func(owner int, child bool) string {
+		d, err := os.MkdirTemp("", "run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { os.RemoveAll(d) })
+		paths := []string{d}
+		if child {
+			paths = append(paths, filepath.Join(d, "root"))
+		}
+		for _, p := range paths {
+			if err := os.MkdirAll(p, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := record(filepath.Join(p, "owner"), owner); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return d
+	}
+	goneRun := dir(gone.Process.Pid, true)
+	liveRun := dir(os.Getppid(), true)
+	gone.Process.Kill()
+	gone.Wait()
+	for _, tc := range []struct {
+		name  string
+		dir   string
+		sweep bool
+		kept  bool
+	}{
+		{"a gone run, swept", goneRun, true, false},
+		{"a live run, swept", liveRun, true, true},
+		{"this run holding a root", dir(os.Getpid(), true), false, true},
+		{"this run holding no root", dir(os.Getpid(), false), false, false},
+	} {
+		endRun(tc.dir, tc.sweep)
+		if _, err := os.Lstat(tc.dir); (err == nil) != tc.kept {
+			t.Errorf("%s: dir kept %v, want %v", tc.name, err == nil, tc.kept)
+		}
+	}
+}

@@ -22,6 +22,7 @@ import (
 const fakeBinary = `#!/bin/sh
 printf ran > "$1"
 env > "$1.env"
+cat "$HOME/.munsu/config.yaml" > "$1.config" 2>/dev/null
 command -v herdr > "$1.herdr" 2>&1
 case $2 in
 -) ;;
@@ -58,7 +59,7 @@ type row struct {
 	name string
 	mode string // "script" runs pty-capture.sh, "guard" runs pty-guard.sh as the pane does, "wrapper" runs the pane's tmux
 	// script mode
-	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, names-real, names-temp, unreadable
+	fixture string // temp, real, parent-of-real, inside-real, file, link-to-real, link-to-temp, inner-link, inner-fifo, names-real, names-temp, unreadable, config-outside, config-inside
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
 	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
@@ -89,8 +90,11 @@ var rows = []row{
 	{name: "fixture is a symlink to a temp home", mode: "script", fixture: "link-to-temp"},
 	{name: "fixture holds a symlink", mode: "script", fixture: "inner-link", refused: "holds a symlink"},
 	{name: "fixture holds no symlink", mode: "script", fixture: "temp"},
+	{name: "fixture holds a FIFO", mode: "script", fixture: "inner-fifo", refused: "holds a symlink or special file"},
 	{name: "fixture file names the real home", mode: "script", fixture: "names-real", refused: "fixture home names the real home"},
 	{name: "fixture file names a temp path", mode: "script", fixture: "names-temp"},
+	{name: "fixture config names a path outside the fixture home", mode: "script", fixture: "config-outside", refused: "fixture config names a path outside the fixture home"},
+	{name: "fixture config names paths inside the fixture home", mode: "script", fixture: "config-inside"},
 	{name: "fixture is unreadable", mode: "script", fixture: "unreadable", refused: "fixture home is not readable"},
 	{name: "fixture is readable", mode: "script", fixture: "temp"},
 	{name: "fixture is a file", mode: "script", fixture: "file", refused: "fixture home is not a directory"},
@@ -248,6 +252,16 @@ func fixtureDir(t *testing.T, kind, real string) string {
 		h := tempHome(t)
 		write(t, filepath.Join(h, "config.yaml"), "path: "+h+"/repo\n", 0o644)
 		return h
+	case "config-outside":
+		h := tempHome(t)
+		write(t, filepath.Join(mkdir(t, filepath.Join(h, ".munsu")), "config.yaml"), "projects:\n    app:\n        path: "+t.TempDir()+"/repo\n", 0o644)
+		return h
+	case "config-inside":
+		h := tempHome(t)
+		m := mkdir(t, filepath.Join(h, ".munsu"))
+		write(t, filepath.Join(m, "config.yaml"), "defaults:\n    roles:\n        soldier:\n            harness:\n                - hx\nprojects:\n    app:\n        path: "+h+"/repo\n", 0o644)
+		write(t, filepath.Join(mkdir(t, filepath.Join(m, "harnesses")), "hx.yaml"), "name: hx\ncommand: [hx-cmd]\n", 0o644)
+		return h
 	case "unreadable":
 		return locked(t, mkdir(t, filepath.Join(t.TempDir(), "locked")))
 	case "file":
@@ -263,6 +277,12 @@ func fixtureDir(t *testing.T, kind, real string) string {
 	case "inner-link":
 		h := tempHome(t)
 		symlink(t, real, filepath.Join(h, "h"))
+		return h
+	case "inner-fifo":
+		h := tempHome(t)
+		if err := syscall.Mkfifo(filepath.Join(h, "fifo"), 0o644); err != nil {
+			t.Fatal(err)
+		}
 		return h
 	}
 	return tempHome(t)
@@ -435,11 +455,19 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	if r.detach {
 		detach = "1"
 	}
+	fixture := fixtureDir(t, r.fixture, real)
+	// The pane PATH holds the binary's dir and, for config-inside, its harness command's.
+	path, panePath := os.Getenv("PATH"), filepath.Dir(bin)
+	if r.fixture == "config-inside" {
+		hx := mkdir(t, filepath.Join(t.TempDir(), "hx"))
+		write(t, filepath.Join(hx, "hx-cmd"), "#!/bin/sh\n", 0o755)
+		path, panePath = hx+":"+path, panePath+":"+hx
+	}
 	cmd := exec.Command("/bin/sh", script(t, "pty-capture.sh"),
-		"-b", bin, "-H", fixtureDir(t, r.fixture, real), "-s", "40x16", "-o", out, "-t", "10",
+		"-b", bin, "-H", fixture, "-s", "40x16", "-o", out, "-t", "10",
 		"-w", text, "-c", "shot", "--", marker, sock, detach, exe)
-	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY=", "TMPDIR="),
-		"HERDR_ENV=1", "HERDR_PANE_ID=1", "HOME="+real, "PTY_CANARY=leak")
+	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY=", "TMPDIR=", "PATH="),
+		"HERDR_ENV=1", "HERDR_PANE_ID=1", "HOME="+real, "PTY_CANARY=leak", "PATH="+path)
 	switch {
 	case r.tmpdir == "tmp":
 		cmd.Env = append(cmd.Env, "TMPDIR=/tmp")
@@ -473,7 +501,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		t.Fatalf("no root line\nstdout:\n%s\nstderr:\n%s", res.stdout, res.stderr)
 	}
 	res.root = m[1]
-	res.wantPath = res.root + "/bin:/bin:/usr/bin"
+	res.wantPath = res.root + "/bin:" + panePath + ":/bin:/usr/bin:/usr/sbin:/sbin"
 	if _, err := os.Stat(res.root); !os.IsNotExist(err) {
 		t.Fatalf("root %s survived the script: %v", res.root, err)
 	}
@@ -490,6 +518,12 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	}
 	if r.detach {
 		assertDetachedGone(t, marker)
+	}
+	if r.fixture == "config-inside" {
+		b, err := os.ReadFile(marker + ".config")
+		if err != nil || !strings.Contains(string(b), "path: "+res.root+"/home/repo\n") || strings.Contains(string(b), fixture) {
+			t.Fatalf("the copied config does not name the copy: %q, %v", b, err)
+		}
 	}
 	if r.refused != "" || r.hup {
 		return

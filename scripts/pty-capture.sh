@@ -6,7 +6,8 @@ set -u
 USAGE='usage: pty-capture.sh -b BINARY -H FIXTURE_HOME -s COLSxROWS -o OUTDIR [-t SECONDS] STEP... [-- ARGS...]
 
   -b BINARY        absolute path of the munsu binary under test
-  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home
+  -H FIXTURE_HOME  directory copied to the pane HOME; never the real home. Its .munsu/config.yaml
+                   may name absolute paths only inside it, and the copy names the copy instead
   -s COLSxROWS     pane size, e.g. 100x30
   -o OUTDIR        existing directory that receives the captures
   -t SECONDS       deadline for each -w step and for settling (default 10)
@@ -192,10 +193,26 @@ case $REAL_RAW in /*) ;; *) refuse "cannot determine the real home" ;; esac
 REAL_HOME=$(cd "$REAL_RAW" 2>/dev/null && pwd -P) || refuse "the real home is not a directory"
 FIX=$(cd "$FIXTURE" && pwd -P) || refuse "fixture home is not readable: $FIXTURE"
 near_real_home "$FIX" && refuse "fixture home is, contains, or is inside the real home: $FIX"
-link=$(find "$FIX" -type l -print | sed -n 1p)
-[ -z "$link" ] || refuse "fixture home holds a symlink: $link"
+# A FIFO would block the scans below, which only ever open regular files.
+link=$(find "$FIX" ! -type f ! -type d -print | sed -n 1p)
+[ -z "$link" ] || refuse "fixture home holds a symlink or special file: $link"
 named=$(grep -rlF -e "$REAL_RAW" -e "$REAL_HOME" "$FIX" 2>/dev/null | sed -n 1p)
 [ -z "$named" ] || refuse "fixture home names the real home: $named"
+# FIXL is the fixture home as given, so a config written with /tmp still matches /private/tmp.
+FIXL=$(cd "$FIXTURE" && pwd -L) || refuse "fixture home is not readable: $FIXTURE"
+CONFIG=$FIX/.munsu/config.yaml
+if [ -f "$CONFIG" ]; then
+	# Each absolute path in the config, such as a project path, must lie in the fixture home,
+	# since the copy rewrites only those to the copy and the binary acts on what the config names.
+	away=$(FIX=$FIX FIXL=$FIXL perl -ne '
+		while (m{(?<![^\s"\x27\[{,])(/[^\s"\x27\]},#]*)}g) {
+			my $p = $1;
+			next if $p !~ m{/\.\.?(?:/|$)} && grep { $p eq $_ || index($p, "$_/") == 0 } $ENV{FIX}, $ENV{FIXL};
+			print "$p\n";
+			exit;
+		}' "$CONFIG") || refuse "cannot read the fixture config: $CONFIG"
+	[ -z "$away" ] || refuse "fixture config names a path outside the fixture home: $away"
+fi
 OUT=$(cd "$OUT" && pwd -P) || refuse "output dir is not readable: $OUT"
 
 TMUX_BIN=$(command -v tmux) || die "tmux not found"
@@ -222,8 +239,50 @@ mkdir "$ROOT/home" "$ROOT/tmux" "$ROOT/bin" "$ROOT/libexec" || die "cannot creat
 ln -s "$TMUX_BIN" "$ROOT/libexec/tmux" || die "cannot link tmux"
 cp "$(dirname "$0")/pty-tmux.sh" "$ROOT/bin/tmux" || die "cannot copy pty-tmux.sh"
 chmod 755 "$ROOT/bin/tmux"
-TPATH=$ROOT/bin:/bin:/usr/bin
 cp -R "$FIX/." "$ROOT/home/" || die "cannot copy the fixture home"
+FIX=$FIX FIXL=$FIXL TO=$ROOT/home perl -MFile::Find -e '
+	find({no_chdir => 1, wanted => sub {
+		return if -l || !-f;
+		my $f = $_;
+		open(my $in, "<", $f) or die "$f: $!\n";
+		my $s = do { local $/; <$in> };
+		close $in;
+		my $n = 0;
+		$n += $s =~ s{(?<![^\s"\x27\[{,:=])\Q$_\E(?=[/\s"\x27\]},:#]|$)}{$ENV{TO}}gm for $ENV{FIX}, $ENV{FIXL};
+		return unless $n;
+		open(my $out, ">", $f) or die "$f: $!\n";
+		print $out $s or die "$f: $!\n";
+		close $out or die "$f: $!\n";
+	}}, $ENV{TO});' || die "cannot point the copy at itself"
+# The pane runs the binary by name too, and seats run each harness command the copy names.
+TPATH=$ROOT/bin:$(dirname "$BIN")
+for c in $(H=$ROOT/home/.munsu perl -e '
+	my %names;
+	my @files = ("$ENV{H}/config.yaml");
+	if (opendir(my $d, "$ENV{H}/layouts")) { push @files, map { "$ENV{H}/layouts/$_" } grep { /\.yaml$/ } readdir $d }
+	for my $f (@files) {
+		open(my $in, "<", $f) or next;
+		my $s = do { local $/; <$in> };
+		while ($s =~ /\bharness:[ \t]*(\[[^\]]*\]|[^\s#,}]+|(?:\n[ \t]*-[ \t]*[^\s#]+)+)/g) {
+			$names{$_} = 1 for grep { $_ ne "-" && !m{^\.|/} } $1 =~ /[^\s\[\],"\x27]+/g;
+		}
+	}
+	for my $n (sort keys %names) {
+		# A built-in adapter runs the command of its name.
+		my $c = $n;
+		if (open(my $in, "<", "$ENV{H}/harnesses/$n.yaml")) {
+			my $s = do { local $/; <$in> };
+			$c = $1 if $s =~ /^command:[ \t]*(?:\[[ \t]*|\n[ \t]*-[ \t]*)["\x27]?([^\s,\]"\x27]+)/m;
+		}
+		print "$c\n";
+	}'); do
+	p=$(command -v "$c") || p=
+	case $p in
+	/*) TPATH=$TPATH:$(dirname "$p") ;;
+	*) printf 'pty-capture: note: harness command %s is not on PATH, so seats that run it cannot start\n' "$c" ;;
+	esac
+done
+TPATH=$TPATH:/bin:/usr/bin:/usr/sbin:/sbin
 cp "$(dirname "$0")/pty-guard.sh" "$ROOT/guard.sh" || die "cannot copy pty-guard.sh"
 SOCK=$ROOT/tmux/sock
 

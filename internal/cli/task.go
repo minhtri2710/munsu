@@ -648,7 +648,7 @@ func (a *app) watchCmd() *cobra.Command {
 				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead")
 			}
 			end, err := watch.Run(a.e, once)
-			if err == nil && once && end == watch.Held {
+			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
 				if pid, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil {
@@ -662,7 +662,7 @@ func (a *app) watchCmd() *cobra.Command {
 			if err != nil || !a.tty {
 				return err
 			}
-			lipgloss.Fprintln(a.out, watchEnd(a.e.Home.Root, end))
+			lipgloss.Fprintln(a.out, watchEnd(end))
 			return nil
 		}}
 	c.Flags().BoolVar(&once, "once", false, "run one pass")
@@ -670,10 +670,8 @@ func (a *app) watchCmd() *cobra.Command {
 }
 
 // watchEnd is the TTY line for why a foreground munsu watch returned.
-func watchEnd(root string, end watch.End) string {
+func watchEnd(end watch.End) string {
 	switch end {
-	case watch.Held:
-		return ui.Dim("a watcher already runs for " + root)
 	case watch.Ran:
 		return ui.Good("watcher ran one pass")
 	case watch.Handover:

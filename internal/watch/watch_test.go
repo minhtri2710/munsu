@@ -1789,7 +1789,7 @@ func TestSidebar(t *testing.T) {
 // lead; a reader's second verdict is late; a watcher that starts after a crash between the
 // deciding verdict and its tally concludes the round.
 func TestRoundEnds(t *testing.T) {
-	branched := "passed.\nIntegrate it with your own git, gh or gh-axi: push munsu/t1-soldier-1, open a PR into main and merge it; munsu never pushes.\n"
+	branched := "passed.\nIntegrate it with your own git, gh or gh-axi: push munsu/t1-soldier-1, open a PR into main and merge it with a merge commit, not a squash or rebase; munsu never pushes.\n"
 	for _, tc := range []struct {
 		v1, again, v2, out, want string
 		direct, crash            bool
