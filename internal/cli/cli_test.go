@@ -446,6 +446,17 @@ func TestStopChildrenFlag(t *testing.T) {
 			t.Errorf("reparent, tty %v: exit %d, want %q in %s%s", tty, code, want, r.out.String(), r.err.String())
 		}
 	}
+	r = newRig(t, false)
+	r.fixture(t)
+	for id, k := range map[string]task.Task{"lone": {ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Plugins: []string{"acme"}},
+		"kid2": {ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1"}} {
+		write(t, filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"), k)
+		write(t, filepath.Join(r.home, ".munsu", "tasks", id, "layout.yaml"), l)
+	}
+	if code := r.run("stop", "lone", "--children", "reparent"); code != 1 || !strings.Contains(r.err.String(), "kid2 handed to the lead of root task lone (general, pane lead:%1)") ||
+		!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone") {
+		t.Errorf("reparent, then the stop apply fails: exit %d %s", code, r.err.String())
+	}
 }
 
 // TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and

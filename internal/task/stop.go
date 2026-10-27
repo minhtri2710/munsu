@@ -136,7 +136,7 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		return StopResult{Already: err == nil}, err
 	}
 	p, err := planStop(e, id, o, o.typed(id))
-	if errors.As(err, new(childRefusal)) {
+	if errors.As(err, new(childRefusal)) && !errors.As(err, new(stepped)) {
 		return StopResult{}, fmt.Errorf("%w; then run %s again", err, o.typed(id))
 	}
 	if err == nil && p == nil && o.Requester != "" {
@@ -284,11 +284,14 @@ func (e Env) rootLead(root *Task) string {
 }
 
 // run re-checks for children under the flock, since one may have started after the plan. It
-// records into r what it deleted and reparented as it goes.
+// records into r what it deleted and reparented as it goes. A child's failure leaves the parent
+// live, so its step also names the parent's rerun.
 func (p *stopping) run(e Env, r *StopResult) error {
 	for _, k := range p.stops {
-		if err := k.run(e, r); err != nil {
+		if err := k.run(e, r); errors.As(err, new(stepped)) {
 			return err
+		} else if err != nil {
+			return stepped{fmt.Errorf("%w; then run %s again", err, p.again)}
 		}
 	}
 	if p.o.Children == "reparent" {
