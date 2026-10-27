@@ -507,6 +507,13 @@ and `Kill` compare all three; the program rule matches the recorded program agai
 command's first token, or its second when an interpreter runs a script, so it holds across
 `exec`. A mismatch reads as dead and is never signalled: its pane stays open, with a warning
 naming it, and a host error reads as unknown.
+- A seat's kill ends what the seat started. While the identity proves the seat, munsu records
+  the pid, start time and command name of each process in the seat's process group, never its
+  arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then
+  ends the group while the seat's identity, or a recorded process that kept its start time and
+  is still in the group, proves it, and ends each recorded process that kept its start time
+  and name. A seat that exits within the grace is never signalled; a failed close or process
+  table read signals nothing.
 
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
@@ -776,9 +783,8 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
   it cannot read, reach or tear down: a `task.yaml` that holds no verify id or does not parse,
   a task that does not load, a pane host that is not installed, since its server may still
   hold live panes, or a failed kill, tree release or branch delete. Teardown, a failed pass's
-  included, first ends each seat's process group while its recorded identity proves the pid is
-  still the seat's process, so what a seat that ignored its pane's hangup left running cannot
-  block the next run; a pid that is gone or that another process holds is never signalled.
+  included, ends what each seat started (§5 Process identity), so what a seat that ignored its
+  pane's hangup left running cannot block the next run.
   That refusal, and a run's own failed teardown, names the earlier seats' pids it can read, and
   munsu keeps the verify dir. A `seat.yaml` path it cannot prove contained (§8 Containment) is
   refused before any kill. Otherwise it removes `~/.munsu/verify` whole, refusing it when it is
@@ -1337,7 +1343,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
-| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit | W-53, W-84, W-107, W-109 |
+| R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit, TestConfigWritersWaitForLock | W-53, W-84, W-107, W-109 |
 | R-64 | `layout new`, `edit` and `rm` refusals, `edit` with both the editor and an input among them | §10 `layout` | Human | TestLayoutRefusals | W-83, W-109 |
 | R-65 | `init` of an unrecorded or conflicting project, a fence flag with no project or a bad level, or a `--layout` that names no layout | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73, W-107 |
 | R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |

@@ -303,7 +303,7 @@ func TestRefusals(t *testing.T) {
 		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
 		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
 		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
-		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit, then run munsu doctor"},
+		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
 		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor"},
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},

@@ -133,7 +133,7 @@ func TestDoctorExit(t *testing.T) {
 		{"tool missing", []string{"doctor"}, some, nil, true, 1, "→ install lsof", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
 		{"tools present", []string{"doctor"}, all, nil, true, 0, "✓ lsof", 0, ""},
 		{"provider unknown", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: nope}")}, true, 1,
-			"→ munsu plugin enable nope, or set worktree with munsu config edit", 1, "doctor found 1 failed check;"},
+			"→ munsu plugin enable nope, or set worktree with munsu config edit --file", 1, "doctor found 1 failed check;"},
 		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
 		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},
@@ -143,8 +143,11 @@ func TestDoctorExit(t *testing.T) {
 		{"plugin enabled again after quarantine", []string{"doctor"}, "", []func(*testing.T, *rig){tamper, reenable}, true, 0, "✓ ok  p1  project app", 0, ""},
 		{"notes only", []string{"doctor"}, "", nil, true, 0, "! app: no active isolation plugin, so its seats run unfenced", 0, ""},
 		{"project layout names no layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: nosuch}")}, true, 1,
-			"→ pick one from munsu layout list and set it with munsu config edit, then", 1, "doctor found 1 failed check;"},
+			"→ pick one from munsu layout list and set it with munsu config edit --file", 1, "doctor found 1 failed check;"},
 		{"project layout a built-in", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: squad}")}, true, 0, "✓ ok  app  direct", 0, ""},
+		{"project layout a user layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: mine}"), func(t *testing.T, r *rig) {
+			write(t, filepath.Join(r.home, ".munsu", "layouts", "mine.yaml"), []byte(mineYAML))
+		}}, true, 0, "✓ ok  app  direct", 0, ""},
 		{"plugin doctor fails in JSON", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, false, 1, `"ok": false`, 0, one},
 		{"plugin doctor fails on a TTY", []string{"plugin", "doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, one},
@@ -207,7 +210,7 @@ func TestCheck(t *testing.T) {
 			"config.yaml": "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout council-review --project app"`},
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},
 		{"prompts file missing", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n"}, 1,
-			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit"`},
+			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},
 		{"prompts file present", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n", "prompts/rules.md": "rules"}, 0, `"warnings": []`},
 		{"prompts role in no layout", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [painter]}]\n", "prompts/rules.md": "rules"}, 0, "prompts[0] (rules.md): no layout has role painter"},
 		{"plugin manifest does not parse", map[string]string{"plugins/p1/plugin.yaml": "name: p1\nhook: [doctor]\n"}, 1, "plugin p1: "},
@@ -216,7 +219,7 @@ func TestCheck(t *testing.T) {
 			`"errors": [],` + "\n  " + `"warnings": [` + "\n    " + `"$HOME/.munsu/plugins/notify is ignored: notify is a built-in plugin name"`},
 		{"plugin dir with an ordinary name", map[string]string{"plugins/notifyx/plugin.yaml": "name: notifyx\nhooks: [doctor]\n"}, 0, `"errors": [],` + "\n  " + `"warnings": []`},
 		{"project layout names no layout", map[string]string{"config.yaml": "projects: {app: {path: /src/app, layout: nosuch}}\n"}, 1,
-			`"$HOME/.munsu/config.yaml: projects.app.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit"`},
+			`"$HOME/.munsu/config.yaml: projects.app.layout \"nosuch\" names no built-in or user layout; pick one from munsu layout list and set it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},
 		{"project layout a user layout", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed,
 			"config.yaml": "projects: {app: {path: /src/app, layout: mine}}\n"}, 0, `"errors": [],`},
 		{"enabled plugin without its pin", map[string]string{"config.yaml": "plugins: {enabled: [p1]}\n", "plugins/p1/plugin.yaml": "name: p1\nhooks: [doctor]\n"}, 1, "plugin p1: no pin; fix it, then run munsu plugin enable p1"},
@@ -245,9 +248,9 @@ func TestDoctorPrompts(t *testing.T) {
 		out   string
 	}{
 		{"prompts file missing", map[string]string{}, "", 1, "rules.md is not in "},
-		{"prompts file missing, for the lead", map[string]string{}, "", 1, "add the file to prompts/ or drop the entry with munsu config edit"},
-		{"prompts file missing, fix in the json", map[string]string{}, "", 1, `"fix": "add the file to prompts/ or drop the entry with munsu config edit, then run munsu check"`},
-		{"prompts file missing, in a seat", map[string]string{}, "soldier-1", 1, "tell the lead with munsu send lead"},
+		{"prompts file missing, for the lead", map[string]string{}, "", 1, "add the file to prompts/ or drop the entry with munsu config edit --file"},
+		{"prompts file missing, fix in the json", map[string]string{}, "", 1, `"fix": "add the file to prompts/ or drop the entry with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu check"`},
+		{"prompts file missing, in a seat", map[string]string{}, "soldier-1", 1, "tell the lead with munsu send lead TEXT"},
 		{"prompts file present", map[string]string{"prompts/rules.md": "rules"}, "", 0, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

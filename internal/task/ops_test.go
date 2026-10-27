@@ -345,7 +345,7 @@ func TestRolePrompt(t *testing.T) {
 		make func(path string)
 		err  string // {dir} is the prompts dir
 	}{
-		{"prompts file missing", func(string) {}, "config.yaml prompts file rules.md for role reviewer: rules.md is not in {dir}/; add it there, or drop it from prompts with munsu config edit"},
+		{"prompts file missing", func(string) {}, "config.yaml prompts file rules.md for role reviewer: rules.md is not in {dir}/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"prompts file is a symlink", func(p string) { os.Symlink("/etc/hosts", p) },
 			"config.yaml prompts file rules.md for role reviewer: {dir}/rules.md is a symbolic link, not a regular file; replace it with a regular file"},
 		{"prompts file present", func(p string) { os.WriteFile(p, []byte("rules"), 0o600) }, ""},
@@ -437,7 +437,7 @@ func TestCheckConfigRoles(t *testing.T) {
 // a level of the project's active isolation plugin; a level of a named plugin that is not
 // active, or any level while a named plugin's manifest cannot be read, is a warning.
 func TestCheckConfigFence(t *testing.T) {
-	const next = "; pick one with munsu config edit --project p"
+	const next = "; pick one with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"
 	enableOnly := func(names ...string) func(*fixture) {
 		return func(f *fixture) {
 			store.UpdateConfig(f.e.Home, func(c *store.Config) error {
@@ -450,7 +450,7 @@ func TestCheckConfigFence(t *testing.T) {
 		return func(f *fixture) { f.e.Plugins.Disable("fence", project) }
 	}
 	inactive := func(level string) string {
-		return `projects.p.fence "` + level + `" is a level of plugin fence, which is not active for project p; a seat does not get that level until it is: run munsu plugin enable fence --project p, or pick another with munsu config edit --project p`
+		return `projects.p.fence "` + level + `" is a level of plugin fence, which is not active for project p; a seat does not get that level until it is: run munsu plugin enable fence --project p, or pick another with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor`
 	}
 	unread := func(level string) string {
 		return `projects.p.fence "` + level + `" is not one of off; it cannot be checked until the manifest of ghost can be read: install or fix it`

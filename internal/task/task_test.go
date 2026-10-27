@@ -40,6 +40,8 @@ type fakeHost struct {
 	exits bool
 	// killErr fails every Kill, as a host command that errs.
 	killErr error
+	// hup is a pid whose group a Kill of its pane hangs up, as closing a real pane does.
+	hup int
 	// silent spawns seats that never run exec-seat; asked counts PanePID calls; flaky fails
 	// that many PanePID calls, as a transient host error.
 	silent bool
@@ -133,6 +135,9 @@ func (f *fakeHost) Kill(tag string, id pane.Ident) error {
 	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.
 	if st, ok := f.state[tag]; id.PID == 0 && (!ok || st == pane.Alive) {
 		return map[bool]error{true: pane.ErrMismatch, false: nil}[ok]
+	}
+	if f.hup != 0 && id.PID == f.hup {
+		syscall.Kill(-f.hup, syscall.SIGHUP)
 	}
 	f.killed = append(f.killed, tag)
 	f.state[tag] = pane.Dead
@@ -252,11 +257,23 @@ func newFixture(t *testing.T) *fixture {
 		f.execs[m["MUNSU_SEAT"]] = execCall{bin, argv, m}
 		return nil
 	}
-	t.Cleanup(func() { probe, execve, identWait = pane.Probe, realExec, 10*time.Second })
+	// A seat's pid here is the test process's own, so no group or member is signalled.
+	endedGroups = nil
+	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
+	procs = func() (map[int]pane.Proc, error) { return nil, nil }
+	// Every seat here reads alive, so none would exit on the hangup.
+	hangupWait = 0
+	t.Cleanup(func() {
+		probe, execve, identWait, killGroup, procs = pane.Probe, realExec, 10*time.Second, realKillGroup, pane.Procs
+		hangupWait = realHangupWait
+	})
 	return f
 }
 
-var realExec = execve
+var realExec, realKillGroup, realHangupWait = execve, killGroup, hangupWait
+
+// endedGroups are the pids the fixture's killGroup was asked to end.
+var endedGroups []int
 
 // leadless drops the harness from duo's roles, so they run the lead's.
 func (f *fixture) leadless() {
@@ -389,7 +406,7 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
-		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit"},
+		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"`},
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
 		{"provider clone", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "clone"; f.e.Config.Projects["p"] = p }, "t1", ""},
@@ -408,7 +425,7 @@ func TestStartRefusals(t *testing.T) {
 		{"unknown project", func(f *fixture) { f.project = "nope" }, "t1", `no project "nope" in config.yaml; pass --project`},
 		{"recorded project", func(f *fixture) { f.project = "p" }, "t1", ""},
 		{"recorded project whose path is gone", func(f *fixture) { os.Rename(f.primary, f.primary+".gone") }, "t1",
-			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
+			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 		{"role prompt missing", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: nope.md", 1)), 0o600)
 		}, "t1", "role reviewer prompt"},
@@ -471,7 +488,7 @@ func TestStartRefusals(t *testing.T) {
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
 		{"direct on a branch", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
 		{"direct whose path is gone", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.Rename(f.primary, f.primary+".gone") }, "t1",
-			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
+			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 		{"direct on an untracked file", func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
@@ -487,7 +504,7 @@ func TestStartRefusals(t *testing.T) {
 		{"direct beside a half-made task dir", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.MkdirAll(f.e.Home.Path("tasks", "t2"), 0o700) }, "t1", ""},
 		{"prompts file missing", func(f *fixture) {
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
-		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit"},
+		}, "t1", ".munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"--layout names no layout", func(f *fixture) { f.layout = "nosuch" }, "t1", `--layout: no layout "nosuch" in `},
 		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
 			`projects.p.layout in config.yaml: no layout "nosuch" in `},
@@ -893,7 +910,7 @@ func TestReviewRefusals(t *testing.T) {
 	}{
 		{"a council", board, map[string]string{"advisor": "off"}, false, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
 		{"readers only", scout, map[string]string{"scout": "off"}, false, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
-		{"hand-in head at the base sha", duo, map[string]string{"reviewer": "off"}, false, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1), then run munsu review t1 again"},
+		{"hand-in head at the base sha", duo, map[string]string{"reviewer": "off"}, false, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
 		{"hand-in head committed before done", duo, map[string]string{"reviewer": "off"}, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1011,9 +1028,9 @@ func TestResumeRefusals(t *testing.T) {
 		}, "tree failed adoption"},
 		{"intact tree", func(*fixture, *Task) {}, ""},
 		{"git-worktree tree, primary gone", func(f *fixture, _ *Task) { os.Rename(f.primary, f.primary+".gone") },
-			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit"},
+			"repo does not exist; nothing deleted; fix the path of project p with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"direct tree, primary gone", func(f *fixture, _ *Task) { os.Rename(f.primary, f.primary+".gone") },
-			"repo of project p does not exist; fix it with munsu config edit, then run the command again"},
+			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 		{"direct tree, primary intact", func(*fixture, *Task) {}, ""},
 		{"session dir with no session file", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
 		{"session dir with a session file", withSessionDir("fake", "s.jsonl"), ""},
@@ -1120,16 +1137,16 @@ func TestDone(t *testing.T) {
 		{"body over 256 KiB", "soldier-1", "", MaxBody + 1, nil, "over the 256 KiB cap; shorten it, or write it to a file"},
 		{"body at the cap", "soldier-1", "", MaxBody, commit, ""},
 		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.Remove(filepath.Join(tree, ".git")) },
-			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead"},
+			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead TEXT"},
 		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ *fixture, _ string) { t.Setenv("PATH", t.TempDir()) },
-			"git not found on the filtered PATH, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead"},
+			"git not found on the filtered PATH, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead TEXT"},
 		{"writer tree gone", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
-			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead"},
+			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead TEXT"},
 		{"writer tree without a commit", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) {
 			exec.Command("git", "-C", tree, "checkout", "-q", "--orphan", "empty").Run()
 		},
 			"/soldier-1 has no commit yet; commit your work there, then run munsu done again"},
-		{"hand-in seat at the base sha", "soldier-1", "", 10, nil, "is the task's base sha, so there is nothing to review; commit your work, then run munsu done again, or tell the lead with munsu send lead"},
+		{"hand-in seat at the base sha", "soldier-1", "", 10, nil, "is the task's base sha, so there is nothing to review; commit your work, then run munsu done again, or tell the lead with munsu send lead TEXT"},
 		{"hand-in seat past the base sha", "soldier-1", "", 10, commit, ""},
 		{"hand-in seat at the latest round's sha", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
@@ -1146,16 +1163,16 @@ func TestDone(t *testing.T) {
 		{"reader with verdict", "reviewer-1.r1", "FAIL", 10, nil, ""},
 		{"writer with verdict", "soldier-1", "PASS", 10, nil, "a writer hands in with munsu done -m summary"},
 		{"reader's second verdict while the first waits", "reviewer-1.r1", "FAIL", 10, doneAs("reviewer-1.r1", "PASS", "one"),
-			"your verdict PASS waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+			"your verdict PASS waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
 		{"reader's verdict already recorded", "reviewer-1.r1", "FAIL", 10, recorded("reviewer-1.r1", "PASS req1\n"),
-			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+			"seat reviewer-1.r1 already gave its verdict for round 1, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
 		{"reader's verdict while a hand-written done without one waits", "reviewer-1.r1", "FAIL", 10, func(t *testing.T, f *fixture, _ string) {
 			if err := store.WriteYAML(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "rw", "done"), Handin{Body: "one"}); err != nil {
 				t.Fatal(err)
 			}
-		}, "your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead"},
+		}, "your verdict waits for the watcher, and a reader's first verdict is final; tell the lead anything more with munsu send lead TEXT"},
 		{"reader recorded absent", "reviewer-1.r1", "PASS", 10, recorded("reviewer-1.r1", "ABSENT superseded by round 2\n"),
-			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead"},
+			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead TEXT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)

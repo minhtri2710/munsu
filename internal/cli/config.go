@@ -323,7 +323,7 @@ func (a *app) configView(d configDoc) string {
 		if len(blocked) > 1 {
 			p = "<name>"
 		}
-		steps = append(steps, "set fence: off with munsu config edit --project "+p+", or enable an isolation plugin")
+		steps = append(steps, "set projects."+p+".fence: off with "+task.EditConfig+"; or enable an isolation plugin")
 	}
 	return strings.Join([]string{r.Header("config", cut(ui.Tilde(d.Path), r.W-24, true)), "", grid, r.Footer(notes, steps)}, "\n")
 }
@@ -549,10 +549,12 @@ func (a *app) editFile(file string, argv []string, path string, disk, start []by
 		return false, nil
 	}
 	retry := "then run " + cmd + " --file " + kept
-	if err := a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry); err != nil {
-		return false, err
-	}
-	if same, err := writeIfSame(a.e.Home, path, disk, after); err != nil {
+	same, refused, err := writeIfSame(a.e.Home, path, disk, after, func() error {
+		return a.passesCheck(path, check, after, "your edit is kept in "+kept+"; fix it there, "+retry)
+	})
+	if refused != nil {
+		return false, refused
+	} else if err != nil {
 		return false, fmt.Errorf("%w; %s is unchanged and your edit is kept in %s; fix that, %s", err, name, kept, retry)
 	} else if !same {
 		return false, fmt.Errorf("%s not written; it changed while you edited, and your edit is kept in %s; carry the new %s's changes into it, %s", name, kept, name, retry)
@@ -616,22 +618,26 @@ func (a *app) keepEdit(name string, data []byte) (string, error) {
 	return filepath.Join(edits, base), nil
 }
 
-// writeIfSame writes after to path under store.LockConfig only if path still holds before, nil
-// for no file, and reports whether it did.
-func writeIfSame(h store.Home, path string, before, after []byte) (bool, error) {
+// writeIfSame writes after to path under store.LockConfig only if check passes and path still
+// holds before, nil for no file, and reports whether path held before. check runs under the
+// lock, so no other writer changes what it read before the write; its error is refused.
+func writeIfSame(h store.Home, path string, before, after []byte, check func() error) (same bool, refused, err error) {
 	l, err := store.LockConfig(h)
 	if err != nil {
-		return false, err
+		return false, nil, err
 	}
 	defer l.Unlock()
+	if err := check(); err != nil {
+		return false, err, nil
+	}
 	now, err := readFile(path)
 	if err != nil || !bytes.Equal(now, before) {
-		return false, err
+		return false, nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return false, err
+		return false, nil, err
 	}
-	return true, store.WriteFile(path, after, 0o600)
+	return true, nil, store.WriteFile(path, after, 0o600)
 }
 
 // readFile is path's bytes, nil when it does not exist.

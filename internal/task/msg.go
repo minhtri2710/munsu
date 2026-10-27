@@ -187,11 +187,20 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	return readInbox(boxes, all)
 }
 
-// CheckInbox returns the error Inbox would give for id before it reads a box: a task that is
-// not there or is stopped.
+// CheckInbox returns the error WaitInbox would give for id before it reads a box: a task that
+// is not there or is stopped, or no live task.
 func CheckInbox(e Env, id string) error {
-	_, err := inboxDirs(e, id)
+	_, err := waitDirs(e, id)
 	return err
+}
+
+// waitDirs are the boxes WaitInbox polls; no box is an error, since nothing could arrive.
+func waitDirs(e Env, id string) ([]inboxDir, error) {
+	boxes, err := inboxDirs(e, id)
+	if err == nil && len(boxes) == 0 {
+		err = errors.New("no live task to wait on")
+	}
+	return boxes, err
 }
 
 // ErrNoMessage is WaitInbox running out of time.
@@ -204,10 +213,7 @@ var ErrNoMessage = errors.New("no message arrived")
 func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	for {
-		boxes, err := inboxDirs(e, id)
-		if err == nil && len(boxes) == 0 {
-			err = errors.New("no live task to wait on")
-		}
+		boxes, err := waitDirs(e, id)
 		if err != nil {
 			return nil, fmt.Errorf("stopped waiting: %w", err)
 		}

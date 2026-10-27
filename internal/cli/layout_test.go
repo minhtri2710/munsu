@@ -117,7 +117,7 @@ func TestLayoutRefusals(t *testing.T) {
 			"no user layout solo in $HOME/.munsu/layouts/; rm removes user layouts only; list them with munsu layout list"},
 		{"rm of a user layout", "", nil, []string{"rm", "mine"}, "", "", ""},
 		{"rm of a layout config.yaml names", bad, nil, []string{"rm", "mine"}, "", "",
-			"config.yaml names layout mine in defaults.layout, and no built-in has that name; set another layout there with munsu config edit, then run munsu layout rm mine"},
+			"config.yaml names layout mine in defaults.layout, and no built-in has that name; set another layout there with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu layout rm mine"},
 		{"rm of a layout a project names", "projects: {app: {path: /src/app, layout: mine}}\n", nil, []string{"rm", "mine"}, "", "",
 			"config.yaml names layout mine in projects.app.layout, and no built-in has that name"},
 		{"rm of an override config.yaml names", "projects: {app: {path: /src/app}}\ndefaults: {layout: solo}\n",

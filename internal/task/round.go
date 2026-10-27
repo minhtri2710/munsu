@@ -86,7 +86,7 @@ func Review(e Env, id, by string) (n int, superseded Round, err error) {
 		return 0, Round{}, err
 	}
 	if sha == t.BaseSha {
-		return 0, Round{}, fmt.Errorf("the head of %s is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send %[1]s), then run munsu review %[3]s again", t.tag(s), sha, id)
+		return 0, Round{}, fmt.Errorf("the head of %s is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send %[1]s TEXT), then run munsu review %[3]s again", t.tag(s), sha, id)
 	}
 	rs, err := t.Rounds()
 	if err != nil {
