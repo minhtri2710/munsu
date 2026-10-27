@@ -43,6 +43,8 @@ nothing reaches the remote or your session unless you act.
    starts it until `munsu harness verify <name> --project P` passes, which needs the
    project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
+   `munsu help plugin` sketches the manifest with every hook name; `timeouts:` is 30s by default,
+   at most 60s for a hook and 10m for a command.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
@@ -99,7 +101,8 @@ nothing reaches the remote or your session unless you act.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
    respawns a stuck seat. On tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell
-   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. Leave an
+   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. A live
+   seat's `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an
    attach with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat
    running; from inside tmux, press the prefix twice, then `d`. To type in
    a seat's pane yourself, hold it first, because the watcher rings unheld seats by typing a
@@ -196,17 +199,21 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
 - `munsu status -m LINE` sets the one line `munsu ls` shows for it, `--percent N` the progress.
 - `munsu send lead TEXT` or `munsu send <seat> TEXT` sends; the layout's `reports_to` edges decide the route.
 - `munsu done -m SUMMARY` is a writer's hand-in, with no verdict. A hand-in with no commit past
-  the task's base is refused to the seat alone; you get no notice. A reader ends with
+  the task's base is refused to the seat alone; you get no notice. A worker, any writer but the
+  hand-in role, is exempt: its hand-in, even at the base, goes to the seat it reports to (you,
+  in squad); the hand-in seat merges the worker's branch with `git merge --no-ff`, in squad once
+  you name it to it. A reader ends with
   `munsu done PASS|FAIL|BLOCKED -m REASONS`. A seat whose role has access `none` cannot run `done`
   and reports with `send`.
 - `munsu inbox` reads and acks the seat's own inbox, and `munsu ls` shows the tasks.
 - `munsu hold` and `munsu release` refuse in a seat. `munsu start`, `spawn`, `review`, `restart` and
   `stop` become requests that the watcher refuses unless the role holds the grant (`can_start`,
   `can_spawn`, `can_manage`); the answer or the refusal lands in the seat's inbox, and a refused
-  seat asks the seat it reports to. `can_spawn` is a role's power to add seats in its own
-  task. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
+  seat asks the seat it reports to. `can_spawn` lists the roles a seat may add in its own
+  task, such as `can_spawn: [soldier]`, never `true`. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
-  `can_manage` is a captain's power over its child tasks, in a standing layout only.
+  `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
+  roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
 - A refused request reaches the seat as its first clause only; the whole reason, with its
   step, is the `request ... refused:` line in `~/.munsu/watch.log`.
 
@@ -216,7 +223,9 @@ Start a standing `fleet` task instead of leading each task yourself. Its captain
 child tasks on `solo`, `council-review`, `squad` or `scout`, leads them, and reports to you
 with `munsu send lead`. A child start names its layout with `--layout`, one of the parent
 layout's `children.layouts` (`munsu layout show fleet`); without it the start is refused.
-You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task with live children needs `--children stop` or `--children reparent`. Only a role with
+You talk to the captain, and `munsu ls` shows the whole tree. Stopping a task with live children needs `--children stop` or `--children reparent`,
+and so does retiring a seat with live children (`munsu stop <id> --seat <seat> --children reparent`);
+reparent hands them to the root task's lead, so their mail reaches your inbox. Only a role with
 `can_start` (the captain of `fleet`) can start a child task from a seat; elsewhere the request is
 refused. `max_tasks` (default 16) caps only those child starts, never your own `munsu start`,
 and counts every task in `~/.munsu/tasks`, finished ones not yet stopped included; a captain it

@@ -49,11 +49,11 @@ munsu ls fix.login/soldier-1 --transcript
 munsu ls --json`},
 	"munsu dashboard": {"task", `munsu dashboard`},
 	"munsu send": {"seat", `munsu send fix.login/soldier-1 "merge main in first"
-# from inside a seat
-munsu send lead "which config file wins?"
 git diff | munsu send fix.login/reviewer-1.r1 -
 # explain the route, send nothing
-munsu send fix.login/soldier-1 hi --dry-run`},
+munsu send fix.login/soldier-1 hi --dry-run
+# inside a seat only: ask the lead
+munsu send lead "which config file wins?"`},
 	"munsu inbox": {"seat", `munsu inbox
 munsu inbox fix.login --all
 # wait for a message: 10m by default
@@ -70,7 +70,7 @@ munsu status -m "tests green, writing the hand-in" --percent 80
 # clear it
 munsu status`},
 	"munsu review": {"review", `munsu review fix.login`},
-	"munsu done": {"review", `# a writer hands in
+	"munsu done": {"review", `# inside a seat only; a writer hands in
 munsu done -m "login redirect fixed; tests added"
 # a reader ends its round
 munsu done PASS -m "diff matches the brief"
@@ -114,7 +114,9 @@ munsu layout new mine --from squad`},
 munsu layout show squad --json`},
 	"munsu layout new": {"", `munsu layout new mine
 munsu layout new big-review --from council-review`},
-	"munsu layout edit": {"", `munsu layout edit mine
+	"munsu layout edit": {"", `# edit only a layout that exists: make yours with layout new first
+munsu layout new mine
+munsu layout edit mine
 # a built-in: the write makes a user file that overrides it
 munsu layout edit solo
 # edit the YAML in $EDITOR; an invalid file is refused
@@ -129,7 +131,15 @@ munsu harness verify claude --project app`},
 	"munsu harness verify": {"", `munsu harness verify claude --project app
 munsu harness verify pi --project app --layout council-review`},
 	"munsu plugin": {"admin", `munsu plugin list
-munsu plugin enable notify`},
+munsu plugin enable notify
+# your own plugin: write ~/.munsu/plugins/forge/plugin.yaml, then munsu plugin enable forge
+#   name: forge
+#   version: 1
+#   exec: forge                    # in its dir, run as forge hook <hook> or forge command <cmd> <args>
+#   hooks: [start, spawn_wrap, seat_probe, done, tick, notice, stop, doctor, worktree]
+#   commands: [pr]                 # run as munsu pr <id> [args]
+#   platforms: [darwin, linux]
+#   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command`},
 	"munsu plugin list": {"", `munsu plugin list`},
 	"munsu plugin enable": {"", `munsu plugin enable notify
 munsu plugin enable notify --project app`},
