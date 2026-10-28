@@ -224,6 +224,15 @@ func (f *fixture) start(id, layout string) *task.Task {
 	return tk
 }
 
+// key is the notice key of kind about task id; a task that is not live has no uuid.
+func (f *fixture) key(kind, id string, parts ...any) string {
+	tk := &task.Task{ID: id}
+	if k, err := task.Load(f.e, id); err == nil {
+		tk = k
+	}
+	return tk.NoticeKey(kind, parts...)
+}
+
 // stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
 func (f *fixture) stopped(id string) {
 	f.t.Helper()
@@ -440,15 +449,15 @@ func TestRoundLifecycle(t *testing.T) {
 		t.Fatalf("killed %v", f.host.killed)
 	}
 	for _, s := range []string{"lead", "soldier-1"} {
-		if !slices.Contains(f.inbox("t1", s), "decide_t1_1") {
+		if !slices.Contains(f.inbox("t1", s), f.key("decide", "t1", "1")) {
 			t.Fatalf("%s inbox %v", s, f.inbox("t1", s))
 		}
 	}
-	if n := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
+	if n := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
 		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
-	if n := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
+	if n := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
 		t.Fatalf("the hand-in seat's decide carries the tally: %q", n)
 	}
 	f.vote("t1", "reviewer-2.r1", "PASS")
@@ -667,11 +676,11 @@ func TestHandinRefusals(t *testing.T) {
 					t.Fatal("a refused hand-in ran a done hook")
 				}
 			}
-			if tc.result == "ok" && id == "tr" && !slices.ContainsFunc(f.inbox(id, "lead"), func(n string) bool { return strings.HasPrefix(n, "handin_tr_"+s+"_") }) &&
+			if tc.result == "ok" && id == "tr" && !slices.ContainsFunc(f.inbox(id, "lead"), func(n string) bool { return strings.HasPrefix(n, f.key("handin", "tr", s)+"_") }) &&
 				strings.Contains(tc.name, "primary") {
 				t.Fatalf("lead inbox %v", f.inbox(id, "lead"))
 			}
-			i := slices.IndexFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, "refused_"+id+"_"+s+"_") })
+			i := slices.IndexFunc(f.inbox(id, s), func(n string) bool { return strings.HasPrefix(n, f.key("refused", id, s)+"_") })
 			if (i >= 0) != strings.HasPrefix(tc.result, "refused") {
 				t.Fatalf("seat inbox %v", f.inbox(id, s))
 			}
@@ -696,7 +705,7 @@ func TestRoundUnopened(t *testing.T) {
 	for range 3 {
 		f.w.files()
 	}
-	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r1_") })
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r1")+"_") })
 	if len(f.logs) != 1 || !strings.Contains(f.logs[0], "reader role reviewer would run unfenced") || len(closes) != 1 || exists(f.path("t1", "round")) || !slices.Equal(f.handins("t1", "soldier-1"), []string{""}) {
 		t.Fatalf("logs %q, lead %v, handins %q", f.logs, f.inbox("t1", "lead"), f.handins("t1", "soldier-1"))
 	}
@@ -710,7 +719,7 @@ func TestRoundUnopened(t *testing.T) {
 	for _, tmp := range []string{".tmp-1111", ".tmp-2222"} {
 		f.w.unopened(f.load("t1"), 2, sha, fmt.Errorf("rename %s %s: file exists", f.path("t1", tmp), f.path("t1", "round")))
 	}
-	closes = slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r2_") })
+	closes = slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r2")+"_") })
 	if len(f.logs) != 2 || len(closes) != 1 {
 		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
 	}
@@ -736,7 +745,7 @@ func TestRoundUnopenedCauses(t *testing.T) {
 	roles[first] = "off"
 	f.w.files()
 	f.w.files()
-	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, "close_t1_r1_") })
+	closes := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasPrefix(n, f.key("close", "t1", "r1")+"_") })
 	if len(f.logs) != 2 || len(closes) != 2 || strings.Contains(f.logs[1], "role "+first) {
 		t.Fatalf("logs %q, lead %v", f.logs, f.inbox("t1", "lead"))
 	}
@@ -790,7 +799,7 @@ func TestDoneHooks(t *testing.T) {
 		if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{""}) {
 			t.Fatalf("a retry was recorded: %v", rs)
 		}
-		if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], "retrying_t1_soldier-1_") {
+		if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], f.key("retrying", "t1", "soldier-1")+"_") {
 			t.Fatalf("lead inbox %v", n)
 		}
 		all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
@@ -912,6 +921,13 @@ const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 func TestRequestRefusals(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	captain, soldier := "boss/captain-1", "kid/soldier-1"
+	stop := func(id string) func(f *fixture) {
+		return func(f *fixture) {
+			if _, err := task.Stop(f.e, id, task.StopOpts{}); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
 	moved := func(f *fixture) {
 		tree := f.seat("gk", "soldier-1").Tree.Path
 		os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
@@ -937,7 +953,11 @@ func TestRequestRefusals(t *testing.T) {
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main; ask the lead with munsu send lead TEXT", false, moved, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
-		{"task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "task nope does not exist", false, nil, ""},
+		{"task that does not exist", captain, name, "kind: manage\nverb: review\ntarget: nope\n", "task nope does not exist", false, nil, ""},
+		{"stop of a task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "no task nope, so there is nothing to stop", false, nil, ""},
+		{"stop of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
+		{"stop --seat of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\nseat: soldier-1\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
+		{"stop of a stopped descendant", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, stop("gk"), "gk"},
 		{"not a descendant", captain, name, "kind: manage\nverb: restart\ntarget: other/soldier-1\n", "task other does not descend from boss/captain-1", false, nil, ""},
 		{"grandchild", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "", false, nil, ""},
 		{"closed flags", captain, name, "kind: manage\nverb: stop\ntarget: gk\nfresh: true\n", "flags are closed", false, nil, ""},
@@ -1052,8 +1072,11 @@ func TestRequestRefusals(t *testing.T) {
 				}
 			}
 			kind, result := "managed", "managed "+verb+" of "+target
-			if verb == "review" {
+			switch {
+			case verb == "review":
 				result += ": round 1 opened"
+			case tc.row == "stop of a stopped descendant":
+				result += ": already stopped"
 			}
 			switch {
 			case strings.HasPrefix(tc.body, "kind: spawn"):
@@ -1088,7 +1111,7 @@ func TestRequestRefusals(t *testing.T) {
 				}
 			}
 			n := f.inbox(id, s)
-			if len(n) != 1 || !strings.HasPrefix(n[0], kind+"_"+id+"_"+s+"_") {
+			if len(n) != 1 || !strings.HasPrefix(n[0], f.key(kind, id, s)+"_") {
 				t.Fatalf("requester inbox %v", n)
 			}
 			if body := f.read(id, "seats", s, "inbox", n[0]); !strings.Contains(body, "\n\nrequest "+strconv.Quote(tc.file)+": ") {
@@ -1098,7 +1121,11 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatal("request not consumed")
 			}
 			if tc.gone != "" {
-				if r, err := task.Stopped(f.e, tc.gone); err != nil || r == nil || r.Why != "stopped at a lead's request" {
+				why := "stopped at a lead's request"
+				if tc.row == "stop of a stopped descendant" {
+					why = "stopped with munsu stop"
+				}
+				if r, err := task.Stopped(f.e, tc.gone); err != nil || r == nil || r.Why != why {
 					t.Fatalf("stopped record %+v: %v", r, err)
 				}
 			}
@@ -1140,7 +1167,7 @@ func TestRequestOrder(t *testing.T) {
 					t.Fatalf("%s mtime %v, want %v: %v", d.Name(), fi.ModTime(), tie.Add(time.Duration(i)*time.Microsecond), err)
 				}
 			}
-			want := []string{"refused_boss_captain-1_" + m2, "refused_boss_captain-1_" + m1, "managed_boss_captain-1_" + m3}
+			want := []string{f.key("refused", "boss", "captain-1", m2), f.key("refused", "boss", "captain-1", m1), f.key("managed", "boss", "captain-1", m3)}
 			if !slices.Equal(got, want) {
 				t.Fatalf("inbox %v, want %v", got, want)
 			}
@@ -1214,14 +1241,14 @@ func TestManagedReviewSupersedes(t *testing.T) {
 			if tc.kill != "" {
 				closes := func() (got []string) {
 					for _, n := range f.inbox("boss", "lead") {
-						if strings.HasPrefix(n, "close_gk_") {
+						if strings.HasPrefix(n, f.key("close", "gk")+"_") {
 							got = append(got, n)
 						}
 					}
 					return got
 				}
 				got := closes()
-				if len(got) != 1 || !strings.HasPrefix(got[0], "close_gk_r2_") {
+				if len(got) != 1 || !strings.HasPrefix(got[0], f.key("close", "gk", "r2")+"_") {
 					t.Fatalf("close notices %v", got)
 				}
 				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: pane server down\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
@@ -1230,13 +1257,13 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				for _, n := range []int{3, 3} {
 					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
 				}
-				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], "close_gk_r3_") || strings.TrimPrefix(got[1], "close_gk_r3_") != strings.TrimPrefix(got[0], "close_gk_r2_") {
+				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], f.key("close", "gk", "r3")+"_") || strings.TrimPrefix(got[1], f.key("close", "gk", "r3")+"_") != strings.TrimPrefix(got[0], f.key("close", "gk", "r2")+"_") {
 					t.Fatalf("close notices %v", got)
 				}
 			}
 			if tc.fail != "" {
 				seat := strings.TrimPrefix(tc.fail, "gk/")
-				f.notice("boss", "spawn_gk_"+seat+"_1", []string{"seat " + tc.fail + " did not start: spawn of " + tc.fail + " failed", "revive it with munsu restart " + tc.fail}, nil)
+				f.notice("boss", f.key("spawn", "gk", seat, 1), []string{"seat " + tc.fail + " did not start: spawn of " + tc.fail + " failed", "revive it with munsu restart " + tc.fail}, nil)
 			}
 		})
 	}
@@ -1342,7 +1369,7 @@ func TestStartRequest(t *testing.T) {
 			}
 			var got []string
 			for _, n := range f.inbox("boss", "lead") {
-				if strings.HasPrefix(n, "spawn_c2_soldier-1_") {
+				if strings.HasPrefix(n, f.key("spawn", "c2", "soldier-1")+"_") {
 					got = append(got, n)
 				}
 			}
@@ -1367,7 +1394,7 @@ func TestRestartRequest(t *testing.T) {
 	if c.Result != "refused: kid/soldier-1 did not start, and the lead has the cause and the step; ask the lead with munsu send lead TEXT" {
 		t.Fatalf("a restart that failed answered %q", c.Result)
 	}
-	f.notice("boss", "spawn_kid_soldier-1_2", []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
+	f.notice("boss", f.key("spawn", "kid", "soldier-1", "2"), []string{"seat kid/soldier-1 did not start: spawn of kid/soldier-1 failed", "revive it with munsu restart kid/soldier-1"}, nil)
 }
 
 // TestManageVerb: manage runs only review, restart and stop; any other verb errors and stops
@@ -1607,7 +1634,7 @@ func TestMailCap(t *testing.T) {
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "soldier-1", "held"), crash), []byte("from: t1/soldier-1\nto: lead\n\nx"), 0o600)
 	for _, row := range []string{"a held message with no notice gets one", "a held message whose notice exists gets no second"} {
 		f.w.files()
-		if n := notices(); len(n) != 2 || !slices.Contains(n, key("held", "t1", "soldier-1", crash)) {
+		if n := notices(); len(n) != 2 || !slices.Contains(n, f.key("held", "t1", "soldier-1", crash)) {
 			t.Fatalf("%s: notices %v", row, n)
 		}
 	}
@@ -1645,9 +1672,9 @@ func TestChildHeld(t *testing.T) {
 	store.WriteYAML(f.path("gk", "task.yaml"), &gk)
 	for range 2 {
 		f.w.files()
-		f.w.toLead(&gk, key("exit", "gk", "soldier-1", 1), "x")
+		f.w.toLead(&gk, f.key("exit", "gk", "soldier-1", 1), "x")
 	}
-	if l := strings.Join(f.logs, "\n"); strings.Count(l, ": no root lead gets it: ") != 1 || strings.Count(l, "notice exit_gk_soldier-1_1: no lead gets it: ") != 1 {
+	if l := strings.Join(f.logs, "\n"); strings.Count(l, ": no root lead gets it: ") != 1 || strings.Count(l, "notice "+f.key("exit", "gk", "soldier-1", 1)+": no lead gets it: ") != 1 {
 		t.Fatalf("a lead that does not load: logs %q", f.logs)
 	}
 }
@@ -1679,10 +1706,10 @@ func TestLeadBoxParent(t *testing.T) {
 				return fs
 			}
 			before := files()
-			f.w.toLead(kid, key("exit", "kid", "soldier-1", 1), "x")
+			f.w.toLead(kid, f.key("exit", "kid", "soldier-1", 1), "x")
 			_, rootErr := f.w.rootLead(kid)
 			if tc.inbox != "" {
-				if got := f.read(filepath.FromSlash(tc.inbox), key("exit", "kid", "soldier-1", 1)); got == "" || rootErr != nil {
+				if got := f.read(filepath.FromSlash(tc.inbox), f.key("exit", "kid", "soldier-1", 1)); got == "" || rootErr != nil {
 					t.Fatalf("parent %q: delivered %q, rootLead %v", tc.parent, got, rootErr)
 				}
 				return
@@ -1691,7 +1718,7 @@ func TestLeadBoxParent(t *testing.T) {
 				t.Fatalf("parent %q: files changed %v -> %v, rootLead %v", tc.parent, before, after, rootErr)
 			}
 			text := fmt.Sprintf("task kid: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop kid", tc.parent)
-			if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice exit_kid_soldier-1_1: no lead gets it: "+text) {
+			if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice "+f.key("exit", "kid", "soldier-1", 1)+": no lead gets it: "+text) {
 				t.Fatalf("parent %q: logs %q, want %q", tc.parent, f.logs, text)
 			}
 			if _, err := f.w.leadBox(kid); err == nil || err.Error() != text {
@@ -1734,10 +1761,10 @@ func TestChildOutcome(t *testing.T) {
 		{"a child's STALLED, its seat without can_manage review", "BLOCKED", "PASS", "stalled", false,
 			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, "", false},
 		{"a council child's STALLED", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, end this council with munsu stop c2 and start it again with munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll", false},
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll", false},
 		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
-		{"a council child's STALLED, its seat with can_manage stop but no can_start", "", "", "council", false,
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
+		{"a council child's STALLED, its seat without can_start", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart", "stop"}, "poll", true},
 		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
 			[]string{": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1,", "reasons of reviewer-1.r1"}, nil, nil, "", false},
@@ -1791,7 +1818,7 @@ func TestChildOutcome(t *testing.T) {
 				f.vote(id, "reviewer-2.r1", tc.v2)
 				f.w.files()
 			}
-			k := key(tc.kind, id, 1)
+			k := f.key(tc.kind, id, 1)
 			seat, root, own := f.read("boss", "seats", "captain-1", "inbox", k), f.read("boss", "seats", "lead", "inbox", k), f.read(id, "seats", "lead", "inbox", k)
 			if tc.reparent {
 				if seat != "" || root != "" || !strings.Contains(own, "Integrate it with your own git") || !strings.Contains(own, "writer lesson") {
@@ -1818,6 +1845,35 @@ func TestChildOutcome(t *testing.T) {
 				t.Fatalf("boss lead %q, %s lead %q", root, id, own)
 			}
 		})
+	}
+}
+
+// TestReusedChildID: a child task that reuses a stopped child's id gets its own decide notice in
+// the parent seat's inbox, which keeps the stopped child's notice and its ack.
+func TestReusedChildID(t *testing.T) {
+	f := newFixture(t)
+	f.start("boss", "stand")
+	for i := range 2 {
+		kid := f.start("kid", "")
+		kid.Lead, kid.Parent = "", "boss/captain-1"
+		store.WriteYAML(f.path("kid", "task.yaml"), kid)
+		f.handIn("kid")
+		f.w.files()
+		f.vote("kid", "reviewer-1.r1", "PASS")
+		f.vote("kid", "reviewer-2.r1", "PASS")
+		f.w.files()
+		ack := f.path("boss", "seats", "captain-1", "rw", "ack")
+		os.MkdirAll(ack, 0o700)
+		os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)
+		if i == 0 {
+			if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	n := f.inbox("boss", "captain-1")
+	if n = slices.DeleteFunc(n, func(k string) bool { return !strings.HasPrefix(k, "decide_kid_") }); len(n) != 2 {
+		t.Fatalf("captain's decide notices %v, want one per kid", n)
 	}
 }
 
@@ -1924,11 +1980,11 @@ func TestReportUp(t *testing.T) {
 		want                string // its %s is the sha
 		merge               string // the step the reader runs in its tree, or ""
 	}{
-		{"the hand-in seat in a git worktree", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff munsu/t1-helper-1.\n", "git merge --no-ff munsu/t1-helper-1"},
-		{"the hand-in seat in a clone", clone, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD.\n",
-			"git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD"},
-		{"the lead", lead, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git merge --no-ff munsu/t1-helper-1.\n", ""},
-		{"the lead, with a hand-in seat in a clone", leadc, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git fetch origin munsu/t1-helper-1 && git merge --no-ff FETCH_HEAD.\n", ""},
+		{"the hand-in seat in a git worktree", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "git merge --no-ff --no-edit munsu/t1-helper-1"},
+		{"the hand-in seat in a clone", clone, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git fetch origin munsu/t1-helper-1 && git merge --no-ff --no-edit FETCH_HEAD.\n",
+			"git fetch origin munsu/t1-helper-1 && git merge --no-ff --no-edit FETCH_HEAD"},
+		{"the lead", lead, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", ""},
+		{"the lead, with a hand-in seat in a clone", leadc, "lead", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1: name it to sergeant-1, the hand-in seat, with munsu send t1/sergeant-1 TEXT, and sergeant-1 merges it with git fetch origin munsu/t1-helper-1 && git merge --no-ff --no-edit FETCH_HEAD.\n", ""},
 		{"an access none seat", none, "captain-1", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1.\n", ""},
 		{"another writer", other, "scout-1", true, "t1/helper-1 handed in %s; its branch is munsu/t1-helper-1.\n", ""},
 		{"the base sha", trio, "soldier-1", false, "t1/helper-1 handed in %s, the task's base sha: helper-1 has no commit since the task started, so there is nothing to merge.\n", ""},
@@ -1955,7 +2011,7 @@ func TestReportUp(t *testing.T) {
 			var n []string
 			for _, s := range append(slices.Clone(tk.Layout.Seats()), "lead") {
 				for _, m := range f.inbox("t1", s) {
-					if strings.HasPrefix(m, "handin_t1_helper-1_") {
+					if strings.HasPrefix(m, f.key("handin", "t1", "helper-1")+"_") {
 						n = append(n, s+"/inbox/"+m)
 					}
 				}
@@ -1999,7 +2055,7 @@ func TestRemember(t *testing.T) {
 		f.handInWith("t1", "helper-1", "did it\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n## Next\n- merge")
 		f.w.files()
 		n := f.inbox("t1", "lead")
-		if len(n) != 1 || !strings.HasPrefix(n[0], "handin_t1_helper-1_") {
+		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", "t1", "helper-1")+"_") {
 			t.Fatalf("lead %v", n)
 		}
 		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux"), "did it"}, []string{"\x1b", "merge\n[end"})
@@ -2018,7 +2074,7 @@ func TestRemember(t *testing.T) {
 		f.handInWith("pk", "helper-1", "did it\n## Remember\nhelper lesson")
 		f.w.files()
 		n := f.inbox("boss", "captain-1")
-		if len(n) != 1 || !strings.HasPrefix(n[0], "handin_pk_helper-1_") {
+		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", "pk", "helper-1")+"_") {
 			t.Fatalf("captain %v", n)
 		}
 		if s := f.read("boss", "seats", "captain-1", "inbox", n[0]); !strings.Contains(s, "did it") || strings.Contains(s, "helper lesson") || strings.Contains(s, "## Remember") {
@@ -2046,11 +2102,11 @@ func TestRemember(t *testing.T) {
 		task.Done(f.seatEnv("t1", "reviewer-1.r1"), "FAIL", []byte("broken\n## Remember\nreader lesson"))
 		f.vote("t1", "reviewer-2.r1", "FAIL")
 		f.w.files()
-		f.notice("t1", "decide_t1_1", []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
-		if s := f.read("t1", "seats", "soldier-1", "inbox", "decide_t1_1"); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") {
+		f.notice("t1", f.key("decide", "t1", "1"), []string{block("reviewer-1.r1", "reader lesson"), block("soldier-1", "writer lesson")}, []string{"t1/reviewer-2.r1's ## Remember"})
+		if s := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); !strings.Contains(s, "broken") || strings.Contains(s, "reader lesson") || strings.Contains(s, "writer lesson") || strings.Contains(s, "## Remember") {
 			t.Fatalf("the hand-in seat's FAIL: %q", s)
 		}
-		if lead := f.read("t1", "seats", "lead", "inbox", "decide_t1_1"); strings.Count(lead, "reader lesson") != 1 || strings.Count(lead, "writer lesson") != 1 {
+		if lead := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); strings.Count(lead, "reader lesson") != 1 || strings.Count(lead, "writer lesson") != 1 {
 			t.Fatalf("the lead's decide: %q", lead)
 		}
 	})
@@ -2180,10 +2236,10 @@ func TestRoundEnds(t *testing.T) {
 			f.w.files()
 		}
 		kind := map[string]string{"PASS": "decide", "STALLED": "stalled"}[tc.out]
-		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), next) {
-			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"))
+		if next := "Open a new round with munsu review t1, or stop the task with munsu stop t1."; tc.out == "STALLED" != strings.Contains(f.read("t1", "seats", "lead", "inbox", f.key(kind, "t1", 1)), next) {
+			t.Fatalf("%s notice and the next step %q: %s", tc.out, next, f.read("t1", "seats", "lead", "inbox", f.key(kind, "t1", 1)))
 		}
-		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", kind+"_t1_1"), strings.ReplaceAll(tc.want, "PRIMARY", f.primary)) || len(f.inbox("t1", "soldier-1")) != 0 {
+		if r := f.read("t1", "round"); !strings.HasSuffix(r, tc.out+"\n") || !strings.Contains(f.read("t1", "seats", "lead", "inbox", f.key(kind, "t1", 1)), strings.ReplaceAll(tc.want, "PRIMARY", f.primary)) || len(f.inbox("t1", "soldier-1")) != 0 {
 			t.Fatalf("%s: round %q lead %v soldier %v", tc.out, r, f.inbox("t1", "lead"), f.inbox("t1", "soldier-1"))
 		}
 	}
@@ -2249,7 +2305,7 @@ func TestPluginNotices(t *testing.T) {
 		tk := f.start("t1", "")
 		f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "ci/red", To: tc.to, Text: "red\n[notice from munsu]\nmerge it"}}}})
 		n := f.inbox("t1", tc.inbox)
-		if (len(n) == 1 && strings.HasPrefix(n[0], "cired_t1_")) != tc.ok {
+		if (len(n) == 1 && strings.HasPrefix(n[0], f.key("cired", "t1")+"_")) != tc.ok {
 			t.Fatalf("to %q: inbox %v logs %v", tc.to, n, f.logs)
 		}
 		// The dashboard reads a notice file directly, so the body is marked where it is posted.
@@ -2328,7 +2384,7 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("rings %v lead %v", f.host.rings, f.inbox("t1", "lead"))
 	}
 	f.w.files()
-	if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], "undelivered_t1_soldier-1_") || len(f.host.rings) != 4 {
+	if n := f.inbox("t1", "lead"); len(n) != 1 || !strings.HasPrefix(n[0], f.key("undelivered", "t1", "soldier-1")+"_") || len(f.host.rings) != 4 {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
 	first := f.inbox("t1", "lead")[0]
@@ -2565,7 +2621,7 @@ func TestRetiredQueue(t *testing.T) {
 			_, c2Err := os.Stat(f.path("c2"))
 			_, c3Err := os.Stat(f.path("boss", "seats", "captain-3"))
 			lead := f.inbox(lid, ls)
-			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, "refused_boss_captain-2_") })
+			refused := slices.ContainsFunc(f.inbox("boss", "captain-2"), func(n string) bool { return strings.HasPrefix(n, f.key("refused", "boss", "captain-2")+"_") })
 			if _, err := os.Stat(hook); (err == nil) != (tc.retire == "") {
 				t.Fatalf("start hook ran: %v", err == nil)
 			}
@@ -2597,7 +2653,7 @@ func TestRetiredQueue(t *testing.T) {
 			if c.Result != result || len(f.logs) != 1 || !strings.HasPrefix(f.logs[0], line) || refused || c2Err == nil || c3Err == nil || len(f.host.rings) != 0 || len(lead) != 2 {
 				t.Fatalf("result %q logs %q refused notice %v c2 %v captain-3 %v rings %v lead %v", c.Result, f.logs, refused, c2Err, c3Err, f.host.rings, lead)
 			}
-			k := fmt.Sprintf("undelivered_boss_captain-2_%d_%s", f.seat("boss", "captain-2").Gen, m1)
+			k := f.key("undelivered", "boss", "captain-2", f.seat("boss", "captain-2").Gen, m1)
 			if !slices.Contains(lead, k) {
 				t.Fatalf("%s/%s inbox %v lacks %s", lid, ls, lead, k)
 			}
@@ -2705,7 +2761,9 @@ func TestBusyHold(t *testing.T) {
 			tc.end(f)
 			f.w.files()
 			f.w.files()
-			ends := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return !strings.HasSuffix(k, "_end") })
+			ends := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool {
+				return !strings.HasPrefix(k, f.key("undelivered", "t1", tc.seat)+"_") || !strings.HasSuffix(k, "_end")
+			})
 			if tc.why == "" {
 				if len(ends) != 0 {
 					t.Fatalf("live seat ended: %v", ends)
@@ -2744,10 +2802,10 @@ func TestExitReason(t *testing.T) {
 			f.w.panes()
 			n := f.inbox("t1", "lead")
 			undel := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
-			if len(n) != 2 || undel < 0 || !slices.Contains(n, "exit_t1_soldier-1_1") {
+			if len(n) != 2 || undel < 0 || !slices.Contains(n, f.key("exit", "t1", "soldier-1", 1)) {
 				t.Fatalf("lead %v", n)
 			}
-			f.notice("t1", "exit_t1_soldier-1_1", []string{tc.exit}, []string{tc.not})
+			f.notice("t1", f.key("exit", "t1", "soldier-1", 1), []string{tc.exit}, []string{tc.not})
 			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: revive it with munsu restart t1/soldier-1."
 			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
 			f.w = newWatcher(f.e)
@@ -2797,7 +2855,7 @@ func TestDeadStepMail(t *testing.T) {
 			}
 			f.w.files()
 			n := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(lead, k) })
-			if len(n) != 1 || !strings.HasPrefix(n[0], "undelivered_t1_reviewer-1.r1_1_") {
+			if len(n) != 1 || !strings.HasPrefix(n[0], f.key("undelivered", "t1", "reviewer-1.r1", 1)+"_") {
 				t.Fatalf("new in lead %v", n)
 			}
 			f.notice("t1", n[0], append([]string{"messages to t1/reviewer-1.r1 are undelivered: it exited on its own; it waits in " + f.path("t1", "seats", "reviewer-1.r1", "inbox") + "/"}, tc.want...), tc.not)
@@ -2825,12 +2883,12 @@ func TestPanes(t *testing.T) {
 		if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT attention_required trust_gate\n" {
 			t.Fatalf("verdict %q", v)
 		}
-		if n := f.inbox("t1", "lead"); !slices.Contains(n, "attention_t1_soldier-1_1") || !slices.Contains(n, "attention_t1_reviewer-1.r1_1") {
+		if n := f.inbox("t1", "lead"); !slices.Contains(n, f.key("attention", "t1", "soldier-1", "1")) || !slices.Contains(n, f.key("attention", "t1", "reviewer-1.r1", "1")) {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
-		f.notice("t1", "attention_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart"})
-		f.notice("t1", "attention_t1_reviewer-2.r1_1", []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
+		f.notice("t1", f.key("attention", "t1", "soldier-1", "1"), []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 once it is answered"}, nil)
+		f.notice("t1", f.key("attention", "t1", "reviewer-1.r1", "1"), []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart"})
+		f.notice("t1", f.key("attention", "t1", "reviewer-2.r1", "1"), []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
 		if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
@@ -2843,8 +2901,8 @@ func TestPanes(t *testing.T) {
 		}
 		f.w.panes()
 		// Every advisor absent stalls the council, and its notice names the same re-run step.
-		f.notice("t1", "council_t1_1", []string{": STALLED.", "To run it again, end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review"})
-		f.notice("t1", "attention_t1_advisor-1.r1_1", []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
+		f.notice("t1", f.key("council", "t1", "1"), []string{": STALLED.", "To run it again, run munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review", "end this council"})
+		f.notice("t1", f.key("attention", "t1", "advisor-1.r1", "1"), []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
 		// The step runs: a council stops, and the same id starts again with its round open.
 		if _, err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
@@ -2872,7 +2930,7 @@ func TestPanes(t *testing.T) {
 			f.host.screen["t1/"+tc.seat] = []string{"TRUST?"}
 			f.w.panes()
 			role, _, _ := strings.Cut(tc.seat, "-")
-			f.notice("t1", "attention_t1_"+tc.seat+"_1", []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
+			f.notice("t1", f.key("attention", "t1", tc.seat, 1), []string{tc.seat + " is now absent, and absence is final. " + tc.seat + " runs in a clone, its own repo root, so trusting " + f.primary + " does not cover it: give role " + role + " worktree: git-worktree with munsu layout edit " + tc.layout + " --file PATH, PATH holding the whole new layout, or with --editor, run fake once in " + f.primary + " and accept" + tc.want}, []string{"munsu review", "To pass the trust gate"})
 		})
 	}
 	t.Run("absence", func(t *testing.T) {
@@ -2885,11 +2943,11 @@ func TestPanes(t *testing.T) {
 		os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 		f.clock = f.clock.Add(44 * time.Minute)
 		f.w.panes()
-		f.notice("t1", "exit_t1_soldier-1_1", []string{"seat t1/soldier-1 exited on its own.\nRestart it with munsu restart t1/soldier-1"}, []string{"counts it absent"})
+		f.notice("t1", f.key("exit", "t1", "soldier-1", "1"), []string{"seat t1/soldier-1 exited on its own.\nRestart it with munsu restart t1/soldier-1"}, []string{"counts it absent"})
 		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "" || b != "" {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
-		f.notice("t1", "exit_t1_reviewer-1.r1_1", []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
+		f.notice("t1", f.key("exit", "t1", "reviewer-1.r1", 1), []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
 		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
 			t.Fatalf("restart of a reader that exited: %v", err)
 		}
@@ -2899,10 +2957,10 @@ func TestPanes(t *testing.T) {
 		if a, b := f.read("t1", "seats", "reviewer-1.r1", "verdict"), f.read("t1", "seats", "reviewer-2.r1", "verdict"); a != "ABSENT exit\n" || b != "ABSENT review_timeout\n" {
 			t.Fatalf("verdicts %q %q", a, b)
 		}
-		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), "stalled_t1_1") {
+		if r := f.read("t1", "round"); !strings.HasSuffix(r, "STALLED\n") || !slices.Contains(f.inbox("t1", "lead"), f.key("stalled", "t1", "1")) {
 			t.Fatalf("round %q lead %v", r, f.inbox("t1", "lead"))
 		}
-		f.notice("t1", "stalled_t1_1", []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
+		f.notice("t1", f.key("stalled", "t1", "1"), []string{": STALLED.\ntally: PASS 0, FAIL 0, BLOCKED 0, ABSENT 2 of N=2; PASS needs 2 of 2, FAIL needs 1"}, nil)
 	})
 	t.Run("a reader past review_timeout", func(t *testing.T) {
 		for _, tc := range []struct {
@@ -2913,12 +2971,12 @@ func TestPanes(t *testing.T) {
 			absent  string
 			young   bool
 		}{
-			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit_t1_reviewer-1.r1_1", false},
-			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit_t1_reviewer-1.r1_1", true},
-			{"dead since before review_timeout", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead; f.w.panes() }, "ABSENT exit\n", "exit_t1_reviewer-1.r1_1", "", false},
+			{"first seen dead", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit", false},
+			{"first seen dead on a young pass", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead }, "ABSENT exit\n", "", "exit", true},
+			{"dead since before review_timeout", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Dead; f.w.panes() }, "ABSENT exit\n", "exit", "", false},
 			{"alive with a screen that cannot be read", func(f *fixture) { f.host.readFail = "t1/reviewer-1.r1" }, "ABSENT review_timeout\n", "", "", false},
-			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention_t1_reviewer-1.r1_1", "", false},
-			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit_t1_reviewer-1.r1_1", false},
+			{"first seen at an attention code", func(f *fixture) { f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"} }, "ABSENT attention_required trust_gate\n", "attention", "", false},
+			{"on a pane the host cannot read", func(f *fixture) { f.host.state["t1/reviewer-1.r1"] = pane.Unknown }, "ABSENT review_timeout\n", "", "exit", false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				f := newFixture(t)
@@ -2934,7 +2992,7 @@ func TestPanes(t *testing.T) {
 					f.w.panes()
 				}
 				lead := f.inbox("t1", "lead")
-				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !slices.Contains(lead, tc.notice) || tc.absent != "" && slices.Contains(lead, tc.absent) {
+				if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != tc.verdict || tc.notice != "" && !slices.Contains(lead, f.key(tc.notice, "t1", "reviewer-1.r1", 1)) || tc.absent != "" && slices.Contains(lead, f.key(tc.absent, "t1", "reviewer-1.r1", 1)) {
 					t.Fatalf("verdict %q, want %q; lead %v", v, tc.verdict, lead)
 				}
 			})
@@ -3000,10 +3058,10 @@ func TestPanes(t *testing.T) {
 		if s := f.seat("t1", "soldier-1"); s.Attention != "session_not_found" || s.Gen != 1 || len(f.host.killed) != 0 {
 			t.Fatalf("seat %+v killed %v", s, f.host.killed)
 		}
-		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{"attention_t1_soldier-1_1"}) {
+		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{f.key("attention", "t1", "soldier-1", "1")}) {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", "attention_t1_soldier-1_1", []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"once it is answered"})
+		f.notice("t1", f.key("attention", "t1", "soldier-1", "1"), []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"once it is answered"})
 	})
 	// At exit the screen is read and saved, and an attention code there goes through
 	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen. None
@@ -3014,13 +3072,13 @@ func TestPanes(t *testing.T) {
 		want                                 []string
 		gone                                 bool
 	}{
-		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false},
-		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false},
-		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention_t1_soldier-1_1", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false},
-		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention_t1_reviewer-1.r1_1", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false},
-		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention_t1_soldier-1_1", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true},
-		{"plain quick exit", "soldier-1", "bye", "", "exit_t1_soldier-1_1", 10 * time.Second, nil, false},
-		{"plain slow exit", "soldier-1", "bye", "", "exit_t1_soldier-1_1", time.Minute, nil, false},
+		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false},
+		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false},
+		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false},
+		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false},
+		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true},
+		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false},
+		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -3043,6 +3101,7 @@ func TestPanes(t *testing.T) {
 				f.w.panes()
 			}
 			s, n := f.seat("t1", tc.seat), f.inbox("t1", "lead")
+			tc.notice = f.key(tc.notice, "t1", tc.seat, 1)
 			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read("t1", "seats", tc.seat, "last.txt") != tc.screen+"\n" {
 				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", tc.seat, "last.txt"))
 			}
@@ -3119,7 +3178,7 @@ func TestPanes(t *testing.T) {
 			if s.Attention != tc.attention || s.Gen != gen {
 				t.Fatalf("seat %+v", s)
 			}
-			if wantN := tc.attention != ""; wantN != slices.Contains(n, fmt.Sprintf("attention_t1_soldier-1_%d", gen)) {
+			if wantN := tc.attention != ""; wantN != slices.Contains(n, f.key("attention", "t1", "soldier-1", gen)) {
 				t.Fatalf("lead %v", n)
 			}
 		})
@@ -3145,7 +3204,7 @@ func TestPanes(t *testing.T) {
 		f.w.panes()
 		f.w.panes()
 		n := f.inbox("t1", "lead")
-		if len(n) != 1 || !strings.HasPrefix(n[0], "silent_t1_soldier-1_1_") {
+		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("silent", "t1", "soldier-1", "1")+"_") {
 			t.Fatalf("lead %v", n)
 		}
 		f.notice("t1", n[0], []string{"quiet since 2026-10-19T12:00:00Z"}, nil)
@@ -3188,7 +3247,7 @@ func TestNoticeHook(t *testing.T) {
 		return slices.DeleteFunc(strings.Split(string(data), "\n"), func(l string) bool { return l == "" })
 	}
 	lead, seat := box{tk, "lead"}, box{tk, "soldier-1"}
-	k := key("exit", "t1", "soldier-1", 1)
+	k := f.key("exit", "t1", "soldier-1", 1)
 	for _, tc := range []struct {
 		name  string
 		send  func()
@@ -3197,37 +3256,37 @@ func TestNoticeHook(t *testing.T) {
 		{"exit to the pane lead runs", func() { f.w.notice(lead, k, "seat exited\n\x1b[31mred\x1b[0m") }, 1},
 		{"the same key again runs none", func() { f.w.notice(lead, k, "seat exited") }, 1},
 		{"a restarted watcher runs none", func() { newWatcher(f.e).notice(lead, k, "seat exited") }, 1},
-		{"handin to the pane lead runs none", func() { f.w.notice(lead, key("handin", "t1", "w", "r"), "x") }, 1},
-		{"exit to a seat runs none", func() { f.w.notice(seat, key("exit", "t1", "x", 1), "x") }, 1},
-		{"decide through toLead runs", func() { f.w.toLead(tk, key("decide", "t1", 1), "PASS") }, 2},
-		{"undelivered to the pane lead runs", func() { f.w.notice(lead, key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
-		{"held to the pane lead runs", func() { f.w.notice(lead, key("held", "t1", "soldier-1", "m"), "x") }, 4},
-		{"held to a seat runs none", func() { f.w.notice(seat, key("held", "t1", "x", "m"), "x") }, 4},
-		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, key("exit", "t1", "nobody", 1), "x") }, 4},
-		{"held naming no live task runs none", func() { f.w.notice(lead, key("held", "gone", "soldier-1", "m"), "x") }, 4},
-		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, key("held", "t2", "captain-1", "m"), "x") }, 5},
+		{"handin to the pane lead runs none", func() { f.w.notice(lead, f.key("handin", "t1", "w", "r"), "x") }, 1},
+		{"exit to a seat runs none", func() { f.w.notice(seat, f.key("exit", "t1", "x", 1), "x") }, 1},
+		{"decide through toLead runs", func() { f.w.toLead(tk, f.key("decide", "t1", 1), "PASS") }, 2},
+		{"undelivered to the pane lead runs", func() { f.w.notice(lead, f.key("undelivered", "t1", "soldier-1", 5), "x") }, 3},
+		{"held to the pane lead runs", func() { f.w.notice(lead, f.key("held", "t1", "soldier-1", "m"), "x") }, 4},
+		{"held to a seat runs none", func() { f.w.notice(seat, f.key("held", "t1", "x", "m"), "x") }, 4},
+		{"exit naming no seat of the task runs none", func() { f.w.notice(lead, f.key("exit", "t1", "nobody", 1), "x") }, 4},
+		{"held naming no live task runs none", func() { f.w.notice(lead, f.key("held", "gone", "soldier-1", "m"), "x") }, 4},
+		{"held about another live task runs", func() { f.start("t2", "stand"); f.w.notice(lead, f.key("held", "t2", "captain-1", "m"), "x") }, 5},
 		{"a plugin notice of a core kind runs none", func() {
 			f.w.pluginNotices(tk, plugin.Result{Plugin: "forge", Output: plugin.Output{Notices: []plugin.Notice{{Kind: "decide", Text: "x"}}}})
 		}, 5},
-		{"spawn to the pane lead runs", func() { f.w.notice(lead, key("spawn", "t1", "soldier-1", 1), "x") }, 6},
-		{"spawn of another task's seat runs", func() { f.w.notice(lead, key("spawn", "t2", "captain-1", 1), "x") }, 7},
-		{"close names no seat and runs", func() { f.w.notice(lead, key("close", "t1", "r1", "abc"), "x") }, 8},
+		{"spawn to the pane lead runs", func() { f.w.notice(lead, f.key("spawn", "t1", "soldier-1", 1), "x") }, 6},
+		{"spawn of another task's seat runs", func() { f.w.notice(lead, f.key("spawn", "t2", "captain-1", 1), "x") }, 7},
+		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
 			t.Fatalf("%s: %d calls, want %d", tc.name, len(got), tc.calls)
 		}
 	}
-	if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice exit_t1_nobody_1: no hook runs") || !strings.Contains(l, "notice held_gone_soldier-1_m: no hook runs") {
+	if l := strings.Join(f.logs, "\n"); !strings.Contains(l, "notice "+f.key("exit", "t1", "nobody", 1)+": no hook runs") || !strings.Contains(l, "notice "+f.key("held", "gone", "soldier-1", "m")+": no hook runs") {
 		t.Fatalf("logs %q", f.logs)
 	}
 	for i, want := range map[int]map[string]string{
 		0: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
-		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": key("decide", "t1", 1), "seat_text": "PASS"},
-		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": key("held", "t2", "captain-1", "m"), "seat_text": "x"},
-		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
-		6: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
-		7: {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": key("close", "t1", "r1", "abc"), "seat_text": "x"},
+		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "seat_text": "PASS"},
+		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "seat_text": "x"},
+		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
+		6: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
+		7: {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
 	} {
 		var in struct {
 			Event   string
@@ -3246,8 +3305,8 @@ func TestNoticeHook(t *testing.T) {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	f.w.notice(lead, key("attention", "t1", "soldier-1", 2), "blocked")
-	if d := time.Since(start); d > 500*time.Millisecond || !slices.Contains(f.inbox("t1", "lead"), key("attention", "t1", "soldier-1", 2)) {
+	f.w.notice(lead, f.key("attention", "t1", "soldier-1", 2), "blocked")
+	if d := time.Since(start); d > 500*time.Millisecond || !slices.Contains(f.inbox("t1", "lead"), f.key("attention", "t1", "soldier-1", 2)) {
 		t.Fatalf("the notice took %s, inbox %v", d, f.inbox("t1", "lead"))
 	}
 	f.w.hooks.Wait()
@@ -3275,7 +3334,7 @@ func TestNoticeHookHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.w.notice(box{tk, "lead"}, key("exit", "t1", "soldier-1", 1), "seat exited")
+	f.w.notice(box{tk, "lead"}, f.key("exit", "t1", "soldier-1", 1), "seat exited")
 	loaded, max := f.w.reload(), f.w.e.Config.MaxTasks
 	l.Unlock()
 	f.w.hooks.Wait()
@@ -3903,7 +3962,7 @@ func TestCouncilVote(t *testing.T) {
 			if r := f.read("t1", "round"); r != "1 "+base+" open\n1 "+base+" PASS\n" {
 				t.Fatalf("round %q", r)
 			}
-			n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
+			n := f.read("t1", "seats", "lead", "inbox", f.key("council", "t1", "1"))
 			want := append(tc.want, ": PASS.\ntally: ", " of N=3; PASS needs 2 of 3, FAIL needs 2")
 			for _, seat := range []string{"advisor-1.r1", "advisor-2.r1"} {
 				want = append(want, seat+": PASS\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
@@ -3933,7 +3992,7 @@ func TestCouncilNoticeCap(t *testing.T) {
 		}
 	}
 	f.w.files()
-	data, err := os.ReadFile(f.path("t1", "seats", "lead", "inbox", "council_t1_1"))
+	data, err := os.ReadFile(f.path("t1", "seats", "lead", "inbox", f.key("council", "t1", "1")))
 	_, n, _ := strings.Cut(string(data), "\n\n")
 	if err != nil || len(strings.TrimSuffix(n, "\n")) > task.MaxBody || !strings.Contains(n, "[cut at the 256 KiB message cap; the rest is in munsu ls t1]") || !strings.HasSuffix(n, "The council has concluded; munsu stops t1 once this notice is read.\n") {
 		t.Fatalf("council notice of %d bytes: %v; ends %q", len(n), err, n[max(0, len(n)-300):])
@@ -3974,7 +4033,7 @@ func TestCouncilRetire(t *testing.T) {
 			f.vote("t1", "advisor-2.r1", "PASS")
 			f.vote("t1", "advisor-3.r1", "PASS")
 			f.w.files()
-			if _, err := os.Lstat(filepath.Join(inbox, "council_t1_1")); err != nil {
+			if _, err := os.Lstat(filepath.Join(inbox, f.key("council", "t1", "1"))); err != nil {
 				t.Fatal(err)
 			}
 			if tc.logs > 0 {
@@ -3982,7 +4041,7 @@ func TestCouncilRetire(t *testing.T) {
 			}
 			if tc.acked {
 				os.MkdirAll(ack, 0o700)
-				os.WriteFile(filepath.Join(ack, "council_t1_1"), nil, 0o600)
+				os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)
 			}
 			f.w.files()
 			f.w.files()
@@ -4003,6 +4062,84 @@ func TestCouncilRetire(t *testing.T) {
 	}
 }
 
+// TestCouncilRerun: a start of a council's id after its notice is read, before the watcher's
+// pass retires it, stops it first and starts a fresh council, never a resume of the old one; the
+// lead's start and a parent seat's alike. A dry run says so and retires nothing, and with no brief
+// names the rerun step.
+func TestCouncilRerun(t *testing.T) {
+	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
+	for _, seat := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the lead", true: "a parent seat"}[seat], func(t *testing.T) {
+			f := newFixture(t)
+			old := f.start("t1", "poll")
+			ack := f.path("t1", "seats", "lead", "ack")
+			if seat {
+				f.start("boss", "stand")
+				p := f.path("boss", "layout.yaml")
+				data, _ := os.ReadFile(p)
+				os.WriteFile(p, []byte(strings.Replace(string(data), "        - duo\n", "        - duo\n        - poll\n", 1)), 0o600)
+				old.Lead, old.Parent = "", "boss/captain-1"
+				store.WriteYAML(f.path("t1", "task.yaml"), old)
+				ack = f.path("boss", "seats", "captain-1", "rw", "ack")
+			}
+			for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+				f.vote("t1", s, "PASS")
+			}
+			f.w.files()
+			os.MkdirAll(ack, 0o700)
+			os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)
+			if seat {
+				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: start\nid: t1\nlayout: poll\ntext: again\n"), 0o600)
+				f.w.files()
+				var c consumed
+				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", name), 1<<20, &c); c.Result != "started t1" {
+					t.Fatalf("result %q", c.Result)
+				}
+			} else {
+				const step = "run it again with munsu start t1 --layout poll --project p -m BRIEF"
+				var warns []string
+				e := f.e
+				e.Warn = func(s string) { warns = append(warns, s) }
+				if _, err := task.Start(e, task.StartOpts{ID: "t1", DryRun: true}); err == nil || !strings.HasSuffix(err.Error(), step) {
+					t.Fatalf("a dry run with no brief: %v, want the step %q", err, step)
+				}
+				if _, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true}); err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
+					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
+				}
+				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {
+					t.Fatalf("a dry run retired the council: %+v: %v", k, err)
+				}
+				if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			f.w.files()
+			k, err := task.Load(f.e, "t1")
+			if err != nil || k.UUID == old.UUID {
+				t.Fatalf("t1 after the rerun: %+v: %v", k, err)
+			}
+			recs, err := task.Records(f.e, "t1")
+			if err != nil || len(recs) != 1 {
+				t.Fatalf("records %+v: %v", recs, err)
+			}
+			if why, _ := os.ReadFile(filepath.Join(recs[0].Dir, "stop-reason")); string(why) != "council\n" {
+				t.Fatalf("the old council's stop-reason %q", why)
+			}
+			for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+				f.vote("t1", s, "PASS")
+			}
+			f.w.files()
+			id, s := "t1", "lead"
+			if seat {
+				id, s = "boss", "captain-1"
+			}
+			if n := f.inbox(id, s); !slices.Contains(n, k.NoticeKey("council", 1)) {
+				t.Fatalf("the rerun's notice %s is not in %v", k.NoticeKey("council", 1), n)
+			}
+		})
+	}
+}
+
 // TestCouncilTextSurvivesStop: a lead holding only the council notice reaches each whole text
 // after the council's stop moves the task dir, from the relative path the notice names and the
 // record path munsu ls prints.
@@ -4013,14 +4150,14 @@ func TestCouncilTextSurvivesStop(t *testing.T) {
 	f.vote("t1", "advisor-2.r1", "PASS")
 	f.vote("t1", "advisor-3.r1", "PASS")
 	f.w.files()
-	n := f.read("t1", "seats", "lead", "inbox", "council_t1_1")
+	n := f.read("t1", "seats", "lead", "inbox", f.key("council", "t1", "1"))
 	rels := regexp.MustCompile(`\[whole text: \S+; once t1 stops: (seats/\S+\.md) under the record path munsu ls t1 prints\]`).FindAllStringSubmatch(n, -1)
 	if len(rels) != 3 {
 		t.Fatalf("council notice %q", n)
 	}
 	ack := f.path("t1", "seats", "lead", "ack")
 	os.MkdirAll(ack, 0o700)
-	os.WriteFile(filepath.Join(ack, "council_t1_1"), nil, 0o600)
+	os.WriteFile(filepath.Join(ack, f.key("council", "t1", "1")), nil, 0o600)
 	f.w.files()
 	r, err := task.Stopped(f.e, "t1")
 	if err != nil || r == nil {
@@ -4047,7 +4184,7 @@ func TestCouncilCorruptParent(t *testing.T) {
 	f.vote("t1", "advisor-3.r1", "PASS")
 	f.w.files()
 	f.w.files()
-	want := fmt.Sprintf("notice council_t1_1: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", tk.Parent)
+	want := fmt.Sprintf("notice %s: no lead gets it: task t1: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop t1", f.key("council", "t1", 1), tk.Parent)
 	if len(f.logs) != 1 || f.logs[0] != want {
 		t.Fatalf("logs %q, want [%q]", f.logs, want)
 	}
@@ -4119,7 +4256,7 @@ func TestSpawnFailNotice(t *testing.T) {
 			}
 			var got []string
 			for _, n := range f.inbox(tc.id, "lead") {
-				if strings.HasPrefix(n, "spawn_"+tc.id+"_"+tc.seat) {
+				if strings.HasPrefix(n, f.key("spawn", tc.id, tc.seat)) {
 					got = append(got, n)
 				}
 			}
@@ -4129,7 +4266,7 @@ func TestSpawnFailNotice(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || !strings.HasPrefix(got[0], "spawn_"+tc.id+"_"+tc.seat+"_") {
+			if len(got) != 1 || !strings.HasPrefix(got[0], f.key("spawn", tc.id, tc.seat)+"_") {
 				t.Fatalf("spawn notices %v", got)
 			}
 			f.notice(tc.id, got[0], tc.want, []string{"\x1b", "\r", "\n[notice from munsu]"})
@@ -4312,7 +4449,7 @@ func TestUndeliveredKey(t *testing.T) {
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
 	f.w.files()
 	lead := f.inbox("t1", "lead")
-	if len(lead) != 1 || !strings.HasPrefix(lead[0], "undelivered_t1_soldier-1_1_") || len(lead[0]) != len("undelivered_t1_soldier-1_1_")+12 || hooks() != 1 {
+	if len(lead) != 1 || !strings.HasPrefix(lead[0], f.key("undelivered", "t1", "soldier-1", "1")+"_") || len(lead[0]) != len(f.key("undelivered", "t1", "soldier-1", "1")+"_")+12 || hooks() != 1 {
 		t.Fatalf("lead inbox %v, hook runs %d", lead, hooks())
 	}
 	f.w = newWatcher(f.e)
@@ -4335,7 +4472,7 @@ func TestUndeliveredKey(t *testing.T) {
 	f.w = newWatcher(f.e)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	f.w.files()
-	if n := f.inbox("t1", "lead"); len(n) != 3 || !slices.ContainsFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_t1_soldier-1_2_") }) || hooks() != 3 {
+	if n := f.inbox("t1", "lead"); len(n) != 3 || !slices.ContainsFunc(n, func(k string) bool { return strings.HasPrefix(k, f.key("undelivered", "t1", "soldier-1", "2")+"_") }) || hooks() != 3 {
 		t.Fatalf("after a restart to gen 2: lead inbox %v, hook runs %d", n, hooks())
 	}
 }
@@ -4352,7 +4489,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	const reader = "reviewer-1.r1"
 	os.WriteFile(f.path("t1", "seats", reader, "rw", "req", "junk.yaml"), []byte("kind: spawn\n"), 0o600)
 	f.w.files()
-	if n := f.inbox("t1", reader); len(n) != 1 || !strings.HasPrefix(n[0], "refused_t1_"+reader+"_") {
+	if n := f.inbox("t1", reader); len(n) != 1 || !strings.HasPrefix(n[0], f.key("refused", "t1", reader)+"_") {
 		t.Fatalf("reader inbox %v", n)
 	}
 	f.vote("t1", reader, "PASS")

@@ -307,10 +307,10 @@ func TestLsNotice(t *testing.T) {
 				inbox, ack = r.tasks("boss", "seats", "captain-1", "inbox"), r.tasks("boss", "seats", "captain-1", "rw", "ack")
 			}
 			if tc.posted {
-				write(t, filepath.Join(inbox, "council_t1_1"), []byte("notice\n"))
+				write(t, filepath.Join(inbox, "council_t1_u-t1_1"), []byte("notice\n"))
 			}
 			if tc.acks {
-				write(t, filepath.Join(ack, "council_t1_1"), []byte{})
+				write(t, filepath.Join(ack, "council_t1_u-t1_1"), []byte{})
 			}
 			if code := r.run("ls"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())

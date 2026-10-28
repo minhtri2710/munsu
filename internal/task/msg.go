@@ -150,6 +150,17 @@ func Defang(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, notMunsu+noticeFrame, noticeFrame), noticeFrame, notMunsu+noticeFrame)
 }
 
+// NoticeKey is the name of t's notice of kind: the kind, t's id, its uuid and parts, joined by
+// "_". The uuid keeps it apart from the notices and acks of an earlier task of the same id, which
+// a parent seat's inbox keeps after that task stops.
+func (t *Task) NoticeKey(kind string, parts ...any) string {
+	s := []string{kind, t.ID, t.UUID}
+	for _, p := range parts {
+		s = append(s, fmt.Sprint(p))
+	}
+	return strings.Join(s, "_")
+}
+
 // Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the
 // body, and Path holds the whole message.
 type Message struct {

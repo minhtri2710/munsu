@@ -9,9 +9,9 @@ only the lead.
   file two soldiers would touch goes to one of them. When the lead says a soldier is done, run
   the check and commit that soldier's files.
 - A soldier with its own branch, `munsu/<task>-soldier-<n>`, forks from yours. Merge only a
-  branch the lead names, one at a time, with `git merge --no-ff`, so its commits stay off your
-  branch's first-parent line. Note your HEAD, merge, then run the check on the result. Update
-  from any other branch with `git merge` too, never a fast-forward.
+  branch the lead names, one at a time, with `git merge --no-ff --no-edit`, so its commits stay
+  off your branch's first-parent line. Note your HEAD, merge, then run the check on the result.
+  Update from any other branch with `git merge` too, never a fast-forward.
 - On a conflict or a failing check, undo that merge (`git merge --abort`, or `git revert -m 1`
   of the merge commit) and send the lead the branch with the conflicting files or the failing
   output. Do not fix a soldier's work yourself.

@@ -253,14 +253,14 @@ func (w *watcher) heldNotice(t *task.Task, s string) {
 	if len(ents) == 0 {
 		return
 	}
-	k := key("held", t.ID, s, ents[0].Name())
+	k := t.NoticeKey("held", s, ents[0].Name())
 	root, err := w.rootLead(t)
 	if err != nil {
 		w.once("notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 		return
 	}
 	for _, d := range ents {
-		if exists(filepath.Join(w.inbox(root), key("held", t.ID, s, d.Name()))) {
+		if exists(filepath.Join(w.inbox(root), t.NoticeKey("held", s, d.Name()))) {
 			return
 		}
 	}
@@ -356,7 +356,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		}
 		if err != nil {
 			h = handin{Result: "refused: " + err.Error()}
-			w.notice(box{t, s}, key("refused", t.ID, s, req), "munsu refused your hand-in: "+oneLine(err))
+			w.notice(box{t, s}, t.NoticeKey("refused", s, req), "munsu refused your hand-in: "+oneLine(err))
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
@@ -387,7 +387,7 @@ func (w *watcher) lateNotice(t *task.Task, s, req, verdict string) {
 	if why, absent := strings.CutPrefix(string(v), "ABSENT "); absent {
 		text = fmt.Sprintf("your verdict %s for round %d was ignored: you were recorded absent (%s)", verdict, rd.N, strings.TrimSpace(why))
 	}
-	w.notice(box{t, s}, key("late", t.ID, s, req), text)
+	w.notice(box{t, s}, t.NoticeKey("late", s, req), text)
 }
 
 // record writes a consumed file whole, p in a seat dir's handin/ or req/; a seat-planted dir
@@ -418,7 +418,7 @@ func (w *watcher) worker(id, s, req string, h task.Handin) {
 			first, _, _ := strings.Cut(err.Error(), "\n")
 			why := notTip(h.Sha, t.Branch(s), tip, " ("+first+")")
 			w.record(p, handin{h, "refused: " + why})
-			w.notice(box{t, s}, key("refused", id, s, req), why)
+			w.notice(box{t, s}, t.NoticeKey("refused", s, req), why)
 			return
 		}
 		w.record(p, handin{h, "ok"})
@@ -447,9 +447,9 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	store.ReadYAML(w.seatPath(t, hs, "seat.yaml"), 1<<20, &hst)
 	// merge is the step the hand-in seat runs in its own tree; a clone fetches the branch first.
-	merge := "git merge --no-ff " + st.Branch
+	merge := "git merge --no-ff --no-edit " + st.Branch
 	if hst.Provider == "clone" {
-		merge = fmt.Sprintf("git fetch origin %s && git merge --no-ff FETCH_HEAD", st.Branch)
+		merge = fmt.Sprintf("git fetch origin %s && git merge --no-ff --no-edit FETCH_HEAD", st.Branch)
 	}
 	text := func(reader string) string {
 		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
@@ -475,11 +475,11 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 		if lb.seat == "lead" {
 			lt += w.remember(t, s, req)
 		}
-		w.notice(lb, key("handin", t.ID, s, req), lt)
+		w.notice(lb, t.NoticeKey("handin", s, req), lt)
 	}
 	for _, o := range t.Layout.Seats() {
 		if r, _ := t.Layout.SeatRole(o); r == up {
-			w.notice(box{t, o}, key("handin", t.ID, s, req), text(o))
+			w.notice(box{t, o}, t.NoticeKey("handin", s, req), text(o))
 		}
 	}
 }
@@ -569,8 +569,8 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		p := w.seatPath(t, s, "handin", req)
 		if refusal != "" {
 			w.record(p, handin{h, "refused: " + refusal})
-			w.notice(box{t, s}, key("refused", id, s, req), refusal)
-			w.toLead(t, key("refused", id, s, req), refusal)
+			w.notice(box{t, s}, t.NoticeKey("refused", s, req), refusal)
+			w.toLead(t, t.NoticeKey("refused", s, req), refusal)
 			return
 		}
 		rs, _ := t.Rounds()
@@ -610,7 +610,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 		return
 	}
 	w.once(k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
-	w.toLead(t, key("close", t.ID, fmt.Sprintf("r%d", n), cause),
+	w.toLead(t, t.NoticeKey("close", fmt.Sprintf("r%d", n), cause),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, plugin.Strip(err.Error())))
 }
 
@@ -620,7 +620,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seat(t, s)
 	step, _ := t.DeadStep(s)
-	w.toLead(to, key("spawn", t.ID, s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
+	w.toLead(to, t.NoticeKey("spawn", s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
 }
 
 // seatsFailed tells the lead of by, a requester's task, which seats of task id in err did not
@@ -634,11 +634,11 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 			w.spawnFailed(by, t, f.Seat, f)
 			seats = append(seats, id+"/"+f.Seat)
 		}
+		for _, e := range rest {
+			sum := sha256.Sum256([]byte(e.Error()))
+			w.toLead(by, t.NoticeKey("close", fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
+		}
 	})
-	for _, e := range rest {
-		sum := sha256.Sum256([]byte(e.Error()))
-		w.toLead(by, key("close", id, fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
-	}
 	switch {
 	case len(rest) == 0:
 		return strings.Join(seats, ", ") + " did not start, and the lead has the cause and the step"
@@ -669,7 +669,7 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 	b.next = now().Add(b.delay)
 	if !b.told && now().Sub(b.since) >= time.Hour {
 		b.told = true
-		w.toLead(t, key("retrying", t.ID, s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
+		w.toLead(t, t.NoticeKey("retrying", s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
 }
 
@@ -807,7 +807,7 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 	default:
 		step = "; read it there before you act on it yourself"
 	}
-	w.toLead(t, key("undelivered", t.ID, s, st.Gen, n),
+	w.toLead(t, t.NoticeKey("undelivered", s, st.Gen, n),
 		fmt.Sprintf("request %q of %s/%s is %s; it is kept in %s%s", name, t.ID, s, c.Result, p, step))
 }
 
@@ -939,9 +939,11 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):
 		why = "restart names <id>/<seat>; review and stop name <id>"
-	case !exists(w.e.Home.Path("tasks", id)):
+	// A stop of a stopped task goes on to task.Stop, which answers it as the lead's stop does and
+	// checks descent against its record.
+	case !exists(w.e.Home.Path("tasks", id)) && m.Verb != "stop":
 		why = fmt.Sprintf("task %s does not exist", id)
-	case !task.Descends(w.e, id, t.ID+"/"+s):
+	case exists(w.e.Home.Path("tasks", id)) && !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}
 	return func() (string, string, error) {
@@ -990,14 +992,18 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		}
 		return "restart of " + id + "/" + seat, err
 	case "stop":
-		_, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
-		if m.Seat == "" {
-			return "stop of " + id, err
+		r, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
+		what := id
+		if m.Seat != "" {
+			what += "/" + m.Seat
 		}
-		if err == nil {
-			w.log(fmt.Sprintf("seat %s/%s retired at %s's request", id, m.Seat, req))
+		if r.Already {
+			return "stop of " + what + ": already stopped", err
 		}
-		return "stop of " + id + "/" + m.Seat, err
+		if m.Seat != "" && err == nil {
+			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
+		}
+		return "stop of " + what, err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }
@@ -1019,7 +1025,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 		c.Request = string(data)
 	}
 	w.record(p, c)
-	w.notice(box{t, s}, key(result, t.ID, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
+	w.notice(box{t, s}, t.NoticeKey(result, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
 // recover is §5 Recovery 6: a consumed request with no result gets refused ("interrupted"),

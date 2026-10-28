@@ -697,7 +697,7 @@ func Diagnose(e Env) ([]Finding, error) {
 			_, verr := os.Lstat(t.seatDir(s, "verdict"))
 			nerr := os.ErrNotExist
 			if inbox != "" {
-				_, nerr = os.Lstat(filepath.Join(inbox, fmt.Sprintf("exit_%s_%s_%d", t.ID, s, st.Gen)))
+				_, nerr = os.Lstat(filepath.Join(inbox, t.NoticeKey("exit", s, st.Gen)))
 			}
 			if err != nil || ierr != nil || st.Retired {
 				continue

@@ -47,7 +47,7 @@ func TestLateVerdictNotice(t *testing.T) {
 			}
 			var late []string
 			for _, n := range f.inbox("t1", seat) {
-				if strings.HasPrefix(n, "late_t1_"+seat+"_") {
+				if strings.HasPrefix(n, f.key("late", "t1", seat)+"_") {
 					late = append(late, n)
 				}
 			}

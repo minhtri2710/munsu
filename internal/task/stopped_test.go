@@ -30,7 +30,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 		{"a parent with no seat", "boss", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			tk := &Task{ID: "c1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: t.TempDir()}
+			tk := &Task{ID: "c1", UUID: "u1", Parent: tc.parent, Layout: &layout.Layout{Council: true}, dir: t.TempDir()}
 			if err := os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
@@ -38,7 +38,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 			if tc.parent == "" {
 				tc.inbox, tc.ack = tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
 			}
-			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name != "council_c1_1" {
+			if ok != tc.ok || inbox != tc.inbox || ack != tc.ack || name != "council_c1_u1_1" {
 				t.Errorf("CouncilNotice(%q) = %q, %q, %q, %v; want %q, %q, %v", tc.parent, name, inbox, ack, ok, tc.inbox, tc.ack, tc.ok)
 			}
 		})
