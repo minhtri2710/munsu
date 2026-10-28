@@ -456,7 +456,7 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	return true
 }
 
-// exitWhy is the reason seat s's exit of generation gen was handled with, "" before that.
+// exitWhy is the reason kept for seat s's generation gen by its first read, "" before one.
 func (w *watcher) exitWhy(t *task.Task, s string, gen int) string {
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "exit"), 256)
 	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
