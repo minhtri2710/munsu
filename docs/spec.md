@@ -419,9 +419,11 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   requests are taken, and answered, in the order it wrote them.
 - The consumed file records that its action began before the action runs. After a crash, a
   consumed request with no result whose action never began gets `refused` ("interrupted"). One
-  whose action began is replayed: a `spawn`, `start` or `stop` finds what it already did and is
-  answered with that, and a `review` or `restart`, which would act twice, gets `refused`
-  ("interrupted, perhaps after it ran").
+  whose action began is validated again, as the consumer validates it, and replayed: a `spawn`
+  or `stop` finds what it already did and is answered with that, and so is a `start` whose
+  child is live and descends from the seat, which resumes it. A `start` whose child is gone, a
+  `review` and a `restart` would act twice, so each gets `refused` ("interrupted, perhaps after
+  it ran").
 - A request belongs to the task, by uuid, that queued it: once a later task holds the id, it is
   neither acted on nor answered, and the watcher log names it.
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in

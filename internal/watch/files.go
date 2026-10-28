@@ -828,7 +828,14 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 	n, _ := reqUUID(name)
 	p := w.seatPath(t, s, "req", name)
 	why, line := "so munsu acted on nothing", fmt.Sprintf("request %s undelivered: the seat is retired", p)
-	if cause != nil && !errors.Is(cause, task.ErrRetired) {
+	switch {
+	case errors.As(cause, new(began)):
+		why = "and its action began before a crash and may have run"
+		line += ", " + why
+		if !errors.Is(cause, task.ErrRetired) {
+			line += fmt.Sprintf(": %v", cause)
+		}
+	case cause != nil && !errors.Is(cause, task.ErrRetired):
 		why = "and its action failed, perhaps partway; the watcher log has the cause"
 		line += fmt.Sprintf(", and its action failed: %v", cause)
 	}
@@ -904,22 +911,25 @@ func leadCommand(data []byte, project string) string {
 	return cmd
 }
 
-// validate checks a request's name and file, then its action's.
+// validate reads request file p, then checks it as action does.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
-	if _, ok := reqUUID(name); !ok {
-		return nil, nil, "the file name is not <uuid>.yaml"
-	}
 	data, err := store.ReadNoFollow(p, 64<<10)
-	if err != nil {
+	if _, ok := reqUUID(name); ok && err != nil {
 		return nil, nil, err.Error()
 	}
 	act, why = w.action(t, s, name, data)
 	return act, data, why
 }
 
-// action checks request name's fields and grant, and returns the action a valid one runs after
-// the flock is released.
+// action checks request name's name, size, fields and grant, and returns the action a valid one
+// runs after the flock is released. A replay checks the request its consumed file holds here too.
 func (w *watcher) action(t *task.Task, s, name string, data []byte) (act func() (result, detail string, err error), why string) {
+	if _, ok := reqUUID(name); !ok {
+		return nil, "the file name is not <uuid>.yaml"
+	}
+	if len(data) > 64<<10 {
+		return nil, fmt.Sprintf("the request is over %d bytes", 64<<10)
+	}
 	var k struct{ Kind string }
 	yaml.Unmarshal(data, &k)
 	role, _ := t.Layout.SeatRole(s)
@@ -1120,22 +1130,36 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 }
 
 // replay acts again on request name, whose action began before a crash and may have run, so
-// it is answered with what it did. A spawn, start or stop finds what it already did: the seat
-// spawned for the request, the child, which it resumes, or the stopped task. A review or
-// restart would act twice, so it is refused as perhaps run.
+// it is answered with what it did. A spawn or stop finds what it already did: the seat spawned
+// for the request, or the stopped task. A start finds its child only while it is live and
+// descends from the seat, and resumes it; a start whose child is gone, a review or a restart
+// would act twice, so it is refused as perhaps run.
 func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
-	var m manage
-	yaml.Unmarshal(data, &m)
+	var k struct{ Kind, Verb, ID string }
+	yaml.Unmarshal(data, &k)
 	act, why := w.action(t, s, name, data)
 	switch {
-	case m.Kind == "manage" && m.Verb != "stop":
-		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran")
 	case why != "":
 		w.answer(t, s, name, "refused", why)
+	case k.Kind == "manage" && k.Verb != "stop", k.Kind == "start" && !task.Descends(w.e, k.ID, t.ID+"/"+s):
+		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran")
 	default:
-		w.later = append(w.later, func() { w.act(t, s, name, leadCommand(data, t.Project), data, act) })
+		w.later = append(w.later, func() {
+			w.act(t, s, name, leadCommand(data, t.Project), data, func() (string, string, error) {
+				result, detail, err := act()
+				if err != nil {
+					err = began{err}
+				}
+				return result, detail, err
+			})
+		})
 	}
 }
+
+// began is the error of a replayed action, which began before a crash and may have run.
+type began struct{ error }
+
+func (b began) Unwrap() error { return b.error }
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal
 // reaches the seat as its reason, the first line of its text before its first "; ", since
