@@ -45,7 +45,7 @@ type seen struct {
 func (w *watcher) panes() {
 	gc := map[string][]string{}
 	for _, t := range w.tasks() {
-		w.locked(t.ID, func(t *task.Task) {
+		w.locked(t, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
 				w.poll(t, s, true)
 			}
@@ -296,7 +296,7 @@ func (w *watcher) tick(t *task.Task) {
 		return
 	}
 	rs := w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)})
-	w.locked(t.ID, func(t *task.Task) {
+	w.locked(t, func(t *task.Task) {
 		for _, r := range rs {
 			if r.Failed != nil {
 				w.log(r.Failed.Error())
@@ -423,7 +423,7 @@ func (w *watcher) gone(b box, gen int) string {
 		_, err = host.Read(b.addr(), 1)
 	}
 	why := whyFrom(err)
-	w.locked(b.t.ID, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
+	w.locked(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
 	return why
 }
 
