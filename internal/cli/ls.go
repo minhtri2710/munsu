@@ -112,6 +112,8 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		case state == "alive" || state == "unknown" || shown(s.Screen):
 		case state == "starting":
 			s.ScreenNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no screen", tag)
+		case v.Seats[0].Exit != "":
+			s.ScreenNote = fmt.Sprintf("%s has no saved screen; it ran and stopped: %s", tag, v.Seats[0].Exit)
 		default:
 			s.ScreenNote = fmt.Sprintf("%s has no saved screen: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
 		}
@@ -194,7 +196,7 @@ func olderList(rs []task.DoneRecord) []dashboard.Older {
 }
 
 // stoppedView is a task that is no longer live, from its newest tasks/.done record: each seat
-// that ran, stopped, with its last status.
+// that ran, stopped, with its last status, its unacked mail and why it exited.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
 		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
@@ -207,7 +209,8 @@ func stoppedView(r *task.Record) dashboard.Task {
 		if d.Name() == "lead" || store.ReadYAML(filepath.Join(dir, "seat.yaml"), 1<<20, &st) != nil {
 			continue
 		}
-		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced, State: "stopped"}
+		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced, State: "stopped",
+			Unacked: len(r.UnackedMail(d.Name())), Exit: r.ExitWhy(d.Name(), st.Gen)}
 		_, sv.Dynamic = r.Dynamic[d.Name()]
 		status := task.ReadStatus(dir)
 		sv.Status, sv.Percent = status.Text, status.Percent
@@ -236,7 +239,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			continue
 		}
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced,
-			Unacked: len(t.UnackedMail(d.Name())), State: "dead"}
+			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen), State: "dead"}
 		if t.Layout.Roles[st.Role].Access == "write" {
 			sv.Tree, sv.Branch = plugin.Strip(st.Tree.Path), plugin.Strip(st.Branch)
 		}

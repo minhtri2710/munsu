@@ -112,6 +112,8 @@ type Seat struct {
 	Tree   string `json:"tree,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Held   int    `json:"held"` // its messages the mail cap holds
+	// Exit is why the seat's process is gone, as the watcher kept it for its generation.
+	Exit string `json:"exit,omitempty"`
 	// DeadStep is the runnable next step for a dead or retired seat.
 	DeadStep string `json:"dead_step,omitempty"`
 	// EndStep is the runnable next step for a reader of an ended round, which never runs again.

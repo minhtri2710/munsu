@@ -225,6 +225,8 @@ func TestLsSeatNotes(t *testing.T) {
 		allDead           bool
 		step              string
 		tree              string // soldier-1's tree and branch
+		exit              string // soldier-1's exit file
+		why, note         string // soldier-1's exit reason and ls t1/soldier-1's screen note
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
@@ -242,6 +244,14 @@ func TestLsSeatNotes(t *testing.T) {
 		{name: "a reader of an ended round beside a dead writer", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " PASS\n",
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead}},
+		{name: "a writer that exited on its own", lay: "solo", rounds: open,
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 it exited on its own\n",
+			why: "it exited on its own", note: "t1/soldier-1 has no saved screen; it ran and stopped: it exited on its own"},
+		{name: "a writer whose pane was killed", lay: "solo", rounds: open,
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 its pane is gone\n",
+			why: "its pane is gone", note: "t1/soldier-1 has no saved screen; it ran and stopped: its pane is gone"},
+		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
+			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]pane.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
 		{name: "a writer with a tree", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Branch: "x", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
@@ -273,6 +283,29 @@ func TestLsSeatNotes(t *testing.T) {
 				if sv.Role == "reviewer" && (sv.Tree != "" || sv.Branch != "") {
 					t.Errorf("reader %s carries tree %q branch %q", sv.Name, sv.Tree, sv.Branch)
 				}
+			}
+			if tc.exit == "" {
+				return
+			}
+			write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "exit"), []byte(tc.exit))
+			if code := r.run("ls", "t1/soldier-1"); code != 0 {
+				t.Fatalf("exit %d: %s", code, r.err.String())
+			}
+			var one struct {
+				Tasks []struct {
+					Seats []struct{ Exit string }
+				}
+				ScreenNote string `json:"screen_note"`
+			}
+			if err := json.Unmarshal(r.out.Bytes(), &one); err != nil || len(one.Tasks) != 1 || len(one.Tasks[0].Seats) != 1 {
+				t.Fatalf("%v: %s", err, r.out.String())
+			}
+			if got := one.Tasks[0].Seats[0].Exit; got != tc.why || one.ScreenNote != tc.note || strings.Contains(r.out.String(), `"exit"`) != (tc.why != "") {
+				t.Errorf("exit %q note %q, want %q %q: %s", got, one.ScreenNote, tc.why, tc.note, r.out.String())
+			}
+			r.a.tty = true
+			if code := r.run("ls", "t1/soldier-1"); code != 0 || strings.Contains(r.out.String(), "("+tc.why+")") != (tc.why != "") {
+				t.Errorf("TTY: exit %d, want reason %q: %s", code, tc.why, r.out.String())
 			}
 		})
 	}
@@ -330,6 +363,8 @@ func TestLsStopped(t *testing.T) {
 	type rec struct {
 		name, lay, rounds, reason string
 		seats                     map[string]task.Seat
+		mail                      string // soldier-1's sent mail: "unread", or "read" with its ack
+		exit                      string // soldier-2's exit file
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
@@ -376,6 +411,12 @@ func TestLsStopped(t *testing.T) {
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat the record keeps with no saved screen", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen: its pane never opened"},
+		{name: "a record whose seat never read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "unread"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+		{name: "a record whose seat read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "read"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+		{name: "a seat the record keeps that exited with no saved screen", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Exit: "its pane is gone"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen; it ran and stopped: its pane is gone"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS",
@@ -412,6 +453,16 @@ func TestLsStopped(t *testing.T) {
 					write(t, filepath.Join(dir, "seats", "soldier-1", "last.txt"), []byte("saved \x1b[1mscreen\x1b[0m\n"))
 					write(t, filepath.Join(dir, "seats", "soldier-1", "transcript"), []byte("\x1b[2Jtyped\r\n"))
 					write(t, filepath.Join(dir, "seats", "lead", "inbox", "m1"), []byte("from: gone/soldier-1\n\nhi\n"))
+				}
+				const uuid = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+				if rc.mail != "" {
+					write(t, filepath.Join(dir, "seats", "soldier-1", "inbox", uuid), []byte("from: lead\n\nx\n"))
+				}
+				if rc.mail == "read" {
+					write(t, filepath.Join(dir, "seats", "soldier-1", "rw", "ack", uuid), []byte{})
+				}
+				if rc.exit != "" {
+					write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte(rc.exit))
 				}
 			}
 			code := r.run(tc.args...)
