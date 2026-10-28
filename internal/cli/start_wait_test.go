@@ -104,9 +104,10 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 	}
 	notice := filepath.Join(in, "council_sc1_u-sc1_1")
 	os.Remove(notice)
-	done := make(chan struct{})
-	t.Cleanup(func() { close(done) })
+	done, landed := make(chan struct{}), make(chan struct{})
+	t.Cleanup(func() { close(done); <-landed })
 	go func() {
+		defer close(landed)
 		for !r.acked("sc1", probe) {
 			select {
 			case <-done:

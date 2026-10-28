@@ -376,7 +376,7 @@ var ErrNoMessage = errors.New("no message arrived")
 // a live box and before it reads or acks; an ensure error ends the wait. With skip set, a plugin
 // notice does not end the wait: with pass set, a read that claimed only plugin notices goes to
 // pass; else each plugin notice is read once and left unclaimed until the wait ends, then claimed
-// and returned with the rest. The wait ends with an error if the task is gone or stopped, and with
+// and returned with the rest, a stop included. The wait ends with an error if the task is gone or stopped, and with
 // ErrNoMessage after timeout.
 func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
@@ -385,7 +385,7 @@ func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure f
 	for {
 		boxes, err := waitDirs(e, id)
 		if err != nil {
-			return nil, fmt.Errorf("stopped waiting: %w", err)
+			return kept, fmt.Errorf("stopped waiting: %w", err)
 		}
 		if ensure != nil {
 			if err := ensure(); err != nil {

@@ -395,6 +395,52 @@ func TestWaitInbox(t *testing.T) {
 	}
 }
 
+// TestWaitInboxHeldRival: a wait that holds plugin notices claims one with the message that
+// would end it, which a rival reader claims first; the claimed notice is returned whether the
+// task then stops or the time runs out.
+func TestWaitInboxHeldRival(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop bool
+		err  string
+	}{
+		{"then the task stops", true, "stopped waiting: task t1 stopped"},
+		{"then the deadline", false, ErrNoMessage.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+			os.MkdirAll(in, 0o700)
+			p, q := filepath.Join(in, "probe_t1_x_0123456789ab"), filepath.Join(in, "silent_t1_x")
+			os.WriteFile(p, []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
+			os.WriteFile(q, []byte("from: munsu\n\nsilent\n"), 0o600)
+			old := time.Now().Add(-time.Minute)
+			os.Chtimes(p, old, old)
+			claims := 0
+			beforeClaim = func() {
+				if claims++; claims != 2 {
+					return
+				}
+				os.MkdirAll(ack, 0o700)
+				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
+				if tc.stop {
+					// After this read's claims and before the next poll.
+					done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+					os.MkdirAll(filepath.Dir(done), 0o700)
+					time.AfterFunc(5*time.Millisecond, func() { os.Rename(tk.dir, done) })
+				}
+			}
+			t.Cleanup(func() { beforeClaim = func() {} })
+			msgs, err := WaitInbox(f.e, "t1", false, 300*time.Millisecond, 100*time.Millisecond, nil, true, nil)
+			want(t, err, tc.err)
+			if len(msgs) != 1 || msgs[0].Path != p {
+				t.Fatalf("messages %+v, want only %s", msgs, p)
+			}
+		})
+	}
+}
+
 // TestInboxClaim: an ack is a claim. A rival that acks between a reader's read and its claim
 // takes the message, and the loser skips it, or with --all lists it acked. Each row ends with
 // one ack file and one acked:false copy across both calls.
