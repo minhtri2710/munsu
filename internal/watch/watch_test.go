@@ -211,21 +211,50 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
+const fixtureGitconfig = "[user]\n\tname = Human\n\temail = h@x\n"
+
+// repoTemplate is the primary each fixture copies, built once: main with one commit of a.txt.
+var repoTemplate string
+
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "watch-repo")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	repoTemplate = filepath.Join(dir, "repo")
+	gc := filepath.Join(dir, "gitconfig")
+	os.WriteFile(gc, []byte(fixtureGitconfig), 0o600)
+	os.MkdirAll(repoTemplate, 0o700)
+	os.WriteFile(filepath.Join(repoTemplate, "a.txt"), []byte("a\n"), 0o644)
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "a.txt"}, {"commit", "-q", "-m", "init"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir, cmd.Env = repoTemplate, append(os.Environ(), "HOME="+dir, "GIT_CONFIG_GLOBAL="+gc, "GIT_CONFIG_NOSYSTEM=1")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			fmt.Fprintf(os.Stderr, "git %v: %v: %s", args, err, out)
+			os.RemoveAll(dir)
+			os.Exit(1)
+		}
+	}
+	code := m.Run()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
+
 func newFixture(t *testing.T) *fixture {
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	gc := filepath.Join(dir, "gitconfig")
-	os.WriteFile(gc, []byte("[user]\n\tname = Human\n\temail = h@x\n"), 0o600)
+	os.WriteFile(gc, []byte(fixtureGitconfig), 0o600)
 	t.Setenv("HOME", dir)
 	t.Setenv("GIT_CONFIG_GLOBAL", gc)
 	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	primary := filepath.Join(dir, "repo")
-	git(t, dir, "init", "-q", "-b", "main", primary)
-	os.WriteFile(filepath.Join(primary, "a.txt"), []byte("a\n"), 0o644)
-	git(t, primary, "add", "a.txt")
-	git(t, primary, "commit", "-q", "-m", "init")
+	if err := os.CopyFS(primary, os.DirFS(repoTemplate)); err != nil {
+		t.Fatal(err)
+	}
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/poll.yaml": poll,
 		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, args: 4938677602d0}\n"} {
@@ -2114,10 +2143,9 @@ func TestChildOutcome(t *testing.T) {
 				id = "c2"
 				project := "p"
 				if tc.child == "q" {
-					git(t, filepath.Dir(q), "init", "-q", "-b", "main", q)
-					os.WriteFile(filepath.Join(q, "a.txt"), []byte("a\n"), 0o644)
-					git(t, q, "add", "a.txt")
-					git(t, q, "commit", "-q", "-m", "init")
+					if err := os.CopyFS(q, os.DirFS(repoTemplate)); err != nil {
+						t.Fatal(err)
+					}
 					pq := f.e.Config.Projects["p"]
 					pq.Path, project = q, "q"
 					f.e.Config.Projects["q"] = pq

@@ -1394,19 +1394,20 @@ func TestRestartSession(t *testing.T) {
 }
 
 const (
-	// hupTrap is a seat that ignores its pane's hangup.
-	hupTrap = `trap "" HUP; while :; do sleep 1; done`
+	// hupTrap is a seat that ignores its pane's hangup. Its sleeps are short, as are hupChild's,
+	// so a sleep a wrong kill orphans is gone before a "kept" row looks.
+	hupTrap = `trap "" HUP; while :; do sleep 0.05; done`
 	// hupChild is a seat that exits on the hangup and leaves a member that ignores it.
-	hupChild = `(trap "" HUP; while :; do sleep 1; done) & wait`
-	// hupSlow is a seat that takes a second to exit on the hangup, then writes the file $0.
-	hupSlow = `trap 'sleep 1; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
-	// hupFork is hupChild whose member forks during the hangup wait; the trailing true keeps
-	// dash from execing the last command in place of the member.
-	hupFork = `(trap "" HUP; sleep 2; sleep 30; true) & wait`
-	// hupExec is hupChild whose member execs during the hangup wait, on every shell.
-	hupExec = `sh -c 'trap "" HUP; sleep 2; exec sleep 30' & wait`
-	// hupLeave is hupChild whose member moves to a group of its own during the hangup wait.
-	hupLeave = `perl -e '$SIG{HUP} = "IGNORE"; sleep 2; setpgrp(0, 0); sleep 30' & wait`
+	hupChild = `(trap "" HUP; while :; do sleep 0.05; done) & wait`
+	// hupSlow is a seat that takes 0.2s to exit on the hangup, then writes the file $0.
+	hupSlow = `trap 'sleep 0.2; touch "$0"; exit 0' HUP; while :; do sleep 0.2; done`
+	// hupFork is hupChild whose member forks on the hangup, so inside the hangup wait.
+	hupFork = `(trap 'sleep 30 &' HUP; sleep 30; wait) & wait`
+	// hupExec is hupChild whose member execs on the hangup, on every shell; the trailing true
+	// keeps dash from execing the sleep in place of the member.
+	hupExec = `sh -c 'trap "exec sleep 30" HUP; sleep 30; true' & wait`
+	// hupLeave is hupChild whose member moves to a group of its own on the hangup.
+	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
 
 // TestCloseEndsSeatGroup: stop, restart, a round's supersede and verify's teardown give the
@@ -1552,6 +1553,10 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.Copy(seen, ps)
 				return ps
 			}
+			// acted: a read after the group's snapshot found a live member new to it, or one whose
+			// program or group changed; a zombie reads as program <defunct>, so it never counts.
+			var snap map[int]pane.Proc
+			acted := false
 			procs = func() (map[int]pane.Proc, error) {
 				if reads++; reads == tc.failRead {
 					return nil, errors.New("ps failed")
@@ -1562,6 +1567,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 						p.Start = p.Start.Add(time.Hour)
 					}
 					ps[k] = p
+					was, ok := snap[k]
+					acted = acted || snap != nil && !strings.HasSuffix(p.Program, "<defunct>") && (!ok || was.Program != p.Program || was.PGID != p.PGID)
+				}
+				if snap == nil {
+					snap = ps
 				}
 				return ps, nil
 			}
@@ -1576,10 +1586,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				signalled = true
 				return realKillGroup(p)
 			}
-			// Only a seat or member that acts during the wait needs the whole of it.
-			hangupWait = time.Second
-			if tc.cmd != hupTrap && tc.cmd != hupChild {
-				hangupWait = realHangupWait
+			hangupWait = 200 * time.Millisecond
+			if tc.cmd == hupSlow {
+				hangupWait = time.Second
 			}
 			f.host.hup = pid
 			if tc.closeFails {
@@ -1596,6 +1605,9 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
 				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
 			}
+			if slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd) && !acted {
+				t.Fatalf("seat %s's member did not act in the hangup wait", tag)
+			}
 			switch tc.want {
 			case "ended":
 				for end := time.Now().Add(2 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
@@ -1611,7 +1623,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 					t.Fatalf("seat %s was signalled (%v) before its hangup handler finished: %v", tag, signalled, err)
 				}
 			case "kept":
-				time.Sleep(time.Second)
+				time.Sleep(200 * time.Millisecond)
 				if left := mine(); len(left) == 0 || signalled {
 					t.Fatalf("a process was signalled with no proof that it is the seat's: group %v, group signalled %v", left, signalled)
 				}
