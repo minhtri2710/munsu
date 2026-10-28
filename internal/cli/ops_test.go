@@ -196,10 +196,10 @@ func TestCheck(t *testing.T) {
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: probe}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
 			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\", fence_roles: {advisor: \"off\", reviewer: \"off\", scout: \"off\"}}}\n"}
 	}
-	// worker is probe with a pass for git-worktree only, its soldier on git-worktree and a direct
-	// writer worker that lists harness, if any.
-	worker := func(harness string) map[string]string {
-		files := probe("git-worktree")
+	// worker is probe with passes for git-worktree and providers, its soldier on git-worktree and a
+	// direct writer worker that lists harness, if any.
+	worker := func(harness string, providers ...string) map[string]string {
+		files := probe(append([]string{"git-worktree"}, providers...)...)
 		files["layouts/mine.yaml"] = "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: git-worktree}\n" +
 			"  worker: {" + harness + "count: 1, access: write, reports_to: soldier, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n"
 		return files
@@ -238,7 +238,9 @@ func TestCheck(t *testing.T) {
 		{"harness with a pass, a plugin-provider role with none", probe("git-worktree"), 0,
 			`"harness fake has no live pass for probe at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a plugin-provider role with one", probe("git-worktree", "probe"), 0, `"warnings": []`},
-		{"harness with a pass, only another layout's role with no harness lacks one", worker(""), 0, `"warnings": []`},
+		{"harness with a pass, a role with no harness in another layout that lists it lacks one, since it takes the lead's", worker(""), 0,
+			`"harness fake has no live pass for direct at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
+		{"harness with a pass, a role with no harness in another layout that lists it has one", worker("", "direct"), 0, `"warnings": []`},
 		{"harness with a pass, another layout's role that lists it lacks one", worker("harness: fake, "), 0,
 			`"harness fake has no live pass for direct at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},

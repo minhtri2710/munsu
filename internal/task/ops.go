@@ -430,10 +430,11 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 // noPass is check's warning for harness a with no live pass that start would want, ended with
 // a munsu harness verify that runs as given: in the first project whose own layout runs a, else
 // with the first layout whose role lists a in a project, after the opt-ins its seats need while
-// no isolation plugin is active. A harness with a pass is named only for a key start wants that
-// no pass covers. Another layout's role with no harness runs a only as a lead's harness, so it is
-// not named. When only user layouts with errors, in broken, would use a harness with no pass, it
-// names them instead. With cfgBad, config.yaml does not load, so it names no step.
+// no isolation plugin is active. Of those layouts, every role that runs a counts, one with no
+// harness too, since start gives it the lead's harness (§7). A harness with a pass is named only
+// for a key start wants that no pass covers. When only user layouts with errors, in broken, would
+// use a harness with no pass, it names them instead. With cfgBad, config.yaml does not load, so
+// it names no step.
 func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout, a *harness.Adapter, cfgBad bool) string {
 	h, none := a.Name, "harness "+a.Name+" has no live pass"
 	passed := slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == h })
@@ -456,14 +457,13 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 		return &Task{Project: p, Layout: &c}
 	}
 	own := func(p string) string { return cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout) }
-	// wants reports whether role r of layout ln, in project p, runs h, when ln is p's own layout,
-	// or else lists h.
-	wants := func(p, ln string, r layout.Role) bool {
-		return ln == own(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
-	}
+	// uses reports whether layout ln of ls, in project p, has a role that runs h, when it is p's
+	// own layout, or else one that lists h.
 	uses := func(ls map[string]*layout.Layout, p, ln string) bool {
 		t := applied(p, ls[ln])
-		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return wants(p, ln, r) })
+		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool {
+			return ln == own(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
+		})
 	}
 	step := func(p, ln, verify string) string {
 		var flags []string
@@ -487,16 +487,13 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 	}
 	// uncovered is the first key, by role, that layout ln wants in project p and no pass covers.
 	uncovered := func(p, ln string) (harness.Key, bool) {
-		t := applied(p, loaded[ln])
-		if t == nil {
+		if !uses(loaded, p, ln) {
 			return harness.Key{}, false
 		}
-		for _, rn := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
-			if !wants(p, ln, t.Layout.Roles[rn]) {
-				continue
-			}
-			if k := t.passKey(e, a, rn); !v.Covers(h, k) {
-				return k, true
+		keys := applied(p, loaded[ln]).verifyRoles(e, a)
+		for _, rn := range slices.Sorted(maps.Keys(keys)) {
+			if !v.Covers(h, keys[rn]) {
+				return keys[rn], true
 			}
 		}
 		return harness.Key{}, false

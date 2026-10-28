@@ -1312,7 +1312,8 @@ project's active isolation plugin (R-4), except two warnings: a level of an isol
 global or project lists name but that is not active for the project, since a seat does not get that
 level until the plugin is active; and any other fence value while a plugin those lists name has a
 manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass
-for a key the §7 start gate would want of it, a model or effort its resolved harness has no key
+for a key the §7 start gate would want of it in the project's own layout or a layout that lists
+it, a model or effort its resolved harness has no key
 for, a role no layout has, a plugins dir with a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
 role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
 with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
