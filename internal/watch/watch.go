@@ -243,10 +243,16 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	// read a starting watcher as starting.
 	b := task.Beat{Ident: id, Time: s.now()}
 	b.Service, _ = store.LookupEnv(e.Environ, "MUNSU_SERVICE")
+	exe, err := os.Executable()
+	if err == nil {
+		b.Exe, err = task.ExeOf(exe)
+	}
+	if err != nil {
+		return Ran, err
+	}
 	if err := store.WriteYAML(h.Path("watch.beat"), b); err != nil {
 		return Ran, err
 	}
-	exe, _ := os.Executable()
 	w.log(fmt.Sprintf("watcher pid %d started (%s)%s", id.PID, exe, map[bool]string{true: " for service " + b.Service}[b.Service != ""]))
 	var next time.Time
 	for {

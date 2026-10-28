@@ -132,7 +132,10 @@ func watching(f *fixture) {
 	f.t.Cleanup(func() { store.Unflock(lk) })
 }
 
-var beatID = pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+var (
+	beatID  = pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	beatExe = Exe{Dev: 1, Ino: 2, Size: 3, MTime: 4}
+)
 
 // beat makes f's watcher read as state: a stopped one writes no beat, a stale one beat at
 // beatID's start, an unknown one's process table fails.
@@ -144,7 +147,7 @@ func beat(f *fixture, state string) {
 		if state == WatcherStale {
 			at = beatID.Start
 		}
-		store.WriteYAML(f.e.Home.Path("watch.beat"), Beat{Ident: beatID, Ready: beatID.Start, Time: at})
+		store.WriteYAML(f.e.Home.Path("watch.beat"), Beat{Ident: beatID, Ready: beatID.Start, Time: at, Exe: beatExe})
 	}
 	f.e.Sys.probe = func(int) (pane.Ident, error) {
 		return beatID, map[bool]error{true: errors.New("ps failed")}[state == WatcherUnknown]
@@ -152,12 +155,13 @@ func beat(f *fixture, state string) {
 }
 
 // TestWatcherState: ls, doctor and the start gate read the watcher from watch.beat by process
-// identity, the lock it holds, its first pass and the age of its beat, taking no lock.
+// identity, the lock it holds, its first pass and the age of its beat, taking no lock; a beat
+// that names no executable is unreadable.
 func TestWatcherState(t *testing.T) {
 	t.Parallel()
 	id := beatID
 	now := id.Start.Add(time.Hour)
-	ready := Beat{Ident: id, Ready: now.Add(-time.Minute), Time: now.Add(-StaleAfter)}
+	ready := Beat{Ident: id, Ready: now.Add(-time.Minute), Time: now.Add(-StaleAfter), Exe: beatExe}
 	for _, tc := range []struct {
 		name  string
 		beat  any
@@ -168,14 +172,15 @@ func TestWatcherState(t *testing.T) {
 	}{
 		{"no beat", nil, true, id, nil, WatcherStopped},
 		{"ready watcher", ready, true, id, nil, WatcherReady},
-		{"watcher before its first loaded pass", Beat{Ident: id, Time: now}, true, id, nil, WatcherStarting},
-		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second)}, true, id, nil, WatcherStale},
+		{"watcher before its first loaded pass", Beat{Ident: id, Time: now, Exe: beatExe}, true, id, nil, WatcherStarting},
+		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second), Exe: beatExe}, true, id, nil, WatcherStale},
 		{"watch.lock free", ready, false, id, nil, WatcherStopped},
 		{"watcher process gone", ready, true, id, pane.ErrNoProcess, WatcherStopped},
 		{"pid reused by a later process", ready, true, pane.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
 		{"pid reused by another program", ready, true, pane.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
 		{"process table unreadable", ready, true, id, errors.New("ps failed"), WatcherUnknown},
 		{"beat unreadable", "ident: [\n", true, id, nil, WatcherUnknown},
+		{"beat that names no executable", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time}, true, id, nil, WatcherUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

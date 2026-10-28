@@ -90,13 +90,13 @@ func (m *fake) run(_ time.Duration, argv ...string) error {
 }
 
 // watcher stands in for the service's watcher in e's home: up holds watch.lock and writes a
-// ready beat for an identity, down frees the lock.
+// ready beat for an identity started from exe, down frees the lock.
 type watcher struct {
-	t     *testing.T
-	e     task.Env
-	label string
-	now   func() time.Time
-	lk    *os.File
+	t          *testing.T
+	e          task.Env
+	label, exe string
+	now        func() time.Time
+	lk         *os.File
 }
 
 func (w *watcher) up(id pane.Ident) func() {
@@ -106,8 +106,12 @@ func (w *watcher) up(id pane.Ident) func() {
 			err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 		}
 		now := w.now()
+		b := task.Beat{Ident: id, Service: w.label, Ready: now, Time: now}
 		if err == nil {
-			err = store.WriteYAML(w.e.Home.Path("watch.beat"), task.Beat{Ident: id, Service: w.label, Ready: now, Time: now})
+			b.Exe, err = task.ExeOf(w.exe)
+		}
+		if err == nil {
+			err = store.WriteYAML(w.e.Home.Path("watch.beat"), b)
 		}
 		if err != nil {
 			w.t.Fatal(err)
@@ -322,9 +326,10 @@ func words(t *testing.T, v string, exec bool) []string {
 	return out
 }
 
-// TestLifecycle: what each command asks of each manager, step by step: a restart kills a watcher
-// that ignores SIGTERM through launchd, never through systemd, and fails on one its stop leaves;
-// uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
+// TestLifecycle: what each command asks of each manager, step by step: status needs a restart
+// once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
+// the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
+// through systemd, and fails on one its stop leaves; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
@@ -336,6 +341,26 @@ func TestLifecycle(t *testing.T) {
 			s := New(goos, dir, uid, m.run)
 			clock := time.Now()
 			s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
+			bin, at := filepath.Join(t.TempDir(), "munsu"), time.Unix(1700000000, 0)
+			// put writes bin, in place or moved over it, with mtime at.
+			put := func(data string, at time.Time, moved bool) {
+				p := bin
+				if moved {
+					p += ".new"
+				}
+				err := os.WriteFile(p, []byte(data), 0o700)
+				if err == nil {
+					err = os.Chtimes(p, at, at)
+				}
+				if err == nil {
+					err = os.Rename(p, bin)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			put("v1", at, false)
+			s.exe = func() (string, error) { return bin, nil }
 			u, err := s.unit(e)
 			if err != nil {
 				t.Fatal(err)
@@ -356,7 +381,29 @@ func TestLifecycle(t *testing.T) {
 			fresh := pick([]string{"launchctl list " + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
 			loaded := pick([]string{"launchctl list " + L}, []string{"systemctl --user is-active --quiet " + N})
-			w := &watcher{t: t, e: e, label: L, now: s.now}
+			w := &watcher{t: t, e: e, label: L, exe: bin, now: s.now}
+			// restarted records bin as a watcher that started from it now does.
+			restarted := func() {
+				b, err := task.ReadBeat(e.Home)
+				if err == nil {
+					b.Exe, err = task.ExeOf(bin)
+				}
+				if err == nil {
+					err = store.WriteYAML(e.Home.Path("watch.beat"), b)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			status := func(need bool) func() (any, error) {
+				return func() (any, error) {
+					st, err := s.Status(e)
+					if err == nil && st.RestartNeeded != need {
+						err = fmt.Errorf("restart needed %v, want %v", st.RestartNeeded, need)
+					}
+					return st, err
+				}
+			}
 			m.down = w.down
 			t.Cleanup(w.down)
 			other := s.m.path(Label(uid, "/elsewhere/.munsu"))
@@ -382,7 +429,11 @@ func TestLifecycle(t *testing.T) {
 					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
 						[]string{"systemctl --user stop " + N, "systemctl --user start " + N}),
 					self.PID, first.PID},
-				{"status", nil, func() (any, error) { return s.Status(e) }, self, loaded, self.PID, 0},
+				{"status", nil, status(false), self, loaded, self.PID, 0},
+				{"status after a binary is moved over it", func() { put("v1", at, true) }, status(true), self, loaded, self.PID, 0},
+				{"status after it is rewritten in place", func() { restarted(); put("v1.1", at, false) }, status(true), self, loaded, self.PID, 0},
+				{"status after its mtime moved", func() { restarted(); put("v1.1", at.Add(time.Nanosecond), false) }, status(true), self, loaded, self.PID, 0},
+				{"status on a binary whose mtime is after its watcher's start", func() { put("v1.1", self.Start.Add(2*time.Second), false); restarted() }, status(false), self, loaded, self.PID, 0},
 				{"restart a watcher its stop leaves", func() { m.ignore = []string{"launchctl kill", "systemctl --user stop"} }, func() (any, error) {
 					if _, err := s.Restart(e); err == nil || !strings.Contains(err.Error(), "did not exit") || !strings.Contains(err.Error(), "munsu service status") {
 						return nil, fmt.Errorf("restart: %v", err)
@@ -426,7 +477,7 @@ func TestLifecycle(t *testing.T) {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Status:
-					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != step.pid || r.Next != "" {
+					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != step.pid || r.Next != map[bool]string{true: "munsu service restart"}[r.RestartNeeded] {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Uninstalled:
@@ -486,7 +537,7 @@ func TestRefusals(t *testing.T) {
 					if err := os.WriteFile(s.m.path(u.Label), []byte("old"), 0o600); err != nil {
 						t.Fatal(err)
 					}
-					w := &watcher{t: t, e: e, label: u.Label, now: s.now}
+					w := &watcher{t: t, e: e, label: u.Label, exe: u.Argv[0], now: s.now}
 					w.up(child(t))()
 					t.Cleanup(w.down)
 					m.loaded = true

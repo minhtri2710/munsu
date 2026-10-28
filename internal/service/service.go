@@ -43,6 +43,7 @@ type Service struct {
 	uid   int
 	now   func() time.Time
 	sleep func(time.Duration)
+	exe   func() (string, error)
 }
 
 // OS is the service of this OS user: its registration dir comes from the user database, never
@@ -66,7 +67,7 @@ func New(goos, dir string, uid int, run Run) *Service {
 	if goos == "darwin" {
 		m = launchd{run, dir, uid}
 	}
-	return &Service{m: m, uid: uid, now: time.Now, sleep: time.Sleep}
+	return &Service{m: m, uid: uid, now: time.Now, sleep: time.Sleep, exe: os.Executable}
 }
 
 func execRun(timeout time.Duration, argv ...string) error {
@@ -125,7 +126,7 @@ func (s *Service) unit(e task.Env) (unit, error) {
 	if err != nil {
 		return unit{}, err
 	}
-	exe, err := os.Executable()
+	exe, err := s.exe()
 	if err == nil {
 		exe, err = filepath.Abs(exe)
 	}
@@ -294,7 +295,8 @@ type Status struct {
 	Beat  time.Time `json:"beat,omitzero"`
 	// Current is whether the registration is what install would write now.
 	Current bool `json:"current"`
-	// RestartNeeded is whether munsu's binary changed after the watcher started.
+	// RestartNeeded is whether munsu's executable is another file than the one the watcher
+	// started from.
 	RestartNeeded bool   `json:"restart_needed"`
 	Next          string `json:"next,omitempty"`
 }
@@ -327,10 +329,8 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	}
 	if st.State == "running" || st.State == task.WatcherReady || st.State == task.WatcherStale {
 		st.PID, st.Beat = b.Ident.PID, b.Time
-		// A start time has whole seconds, so a binary written in the second the watcher started
-		// reads as older.
-		fi, err := os.Stat(u.Argv[0])
-		st.RestartNeeded = err == nil && fi.ModTime().Truncate(time.Second).After(b.Ident.Start)
+		x, err := task.ExeOf(u.Argv[0])
+		st.RestartNeeded = err != nil || x != b.Exe
 	}
 	switch {
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:

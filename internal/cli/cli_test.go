@@ -177,7 +177,7 @@ func (r *rig) watcher(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: now, Time: now})
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: now, Time: now, Exe: task.Exe{Ino: 1}})
 	if r.lock != nil {
 		return
 	}

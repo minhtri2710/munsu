@@ -605,7 +605,7 @@ func TestLsWatcher(t *testing.T) {
 			t.Fatal(err)
 		}
 		at := time.Now().Add(-2 * task.StaleAfter)
-		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at})
+		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
 	}
 	const staleNote = "the watcher has not beaten for 1m30s"
 	for _, tc := range []struct {
