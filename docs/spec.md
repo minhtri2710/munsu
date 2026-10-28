@@ -555,8 +555,9 @@ naming it, and a host error reads as unknown.
 **Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
-watcher closes the dead pane after the notice. herdr closes a pane with its process, so a
-herdr `exit` notice carries no screen (W-40).
+watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
+`seats/<s>/exit`, so a later read gives the same reason. herdr closes a pane with its process,
+so a herdr `exit` notice carries no screen (W-40).
 
 **Transcript.** A tmux seat's pane pipes its output into `transcript` through
 `/usr/bin/head -c` with only the munsu-chosen path, quoted, so each spawn appends at most
