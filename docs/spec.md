@@ -336,12 +336,13 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice; a root task's lead gets it, and its trees' release notices, in
-  the record's lead inbox, and one ring of its pane names that inbox. The lead's own stop of a
-  root task prints those release notices.
+  lead in an `undelivered` notice, and passes it the `stop` hooks' notices; a root task's lead
+  gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
+  names that inbox. The lead's own stop of a root task prints those notices, and `--children
+  stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
-  the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
-  retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
+  the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
+  a seat already retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
   `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - A stop acts only on the task it checked: under the flock, the task dir must still hold that
   task's uuid. When that task has moved, or its id now holds another task, one still being
@@ -541,7 +542,8 @@ link, holding `task.yaml`. Every reader of `tasks/` skips any other entry. A dir
 `doctor` reports and munsu never removes.
 
 **Writes.** Each task has one writer at a time, under its flock.
-- The watcher re-checks that the task exists, so a racing `stop` wins.
+- The watcher re-checks that the id still holds the task it loaded, by uuid, so a racing `stop`
+  wins and a later task at the id is left alone.
 - Ancestor flocks are taken before descendant ones. Inbox links take no flock.
 - Whole files go through tmp, fsync and rename.
 
@@ -1023,7 +1025,7 @@ through a shell.
   request's retry of a pending `stop` apply under the requester's flocks (§4).
 - A root task's `start`, `done`, `tick`, `notice`, a `stop` apply otherwise, and `doctor` run
   outside every task flock. munsu records a `done`, `tick` or `notice` result under the flock
-  after the task-exists re-check, and discards a result that lost to `stop`.
+  after the re-check of §5 Writes, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
   fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
@@ -1267,7 +1269,9 @@ name (R-64).
 
 Lists and shows adapter files and their passes, and runs `verify` (§7 Verification). **`harness
 list`** says, for each provider, level and fingerprint a configured project needs, what the §7
-start gate would refuse or warn. **`harness show`** holds only the keys the file sets. An
+start gate would refuse or warn. **`harness show`** holds only the keys the file sets, and marks
+stale a pass whose fingerprint no layout role's args give under the adapter's current `command`
+and `version_cmd`, since that gate refuses it. An
 adapter file that does not load is named by path in every command that loads it (W-97). R-45,
 R-47, R-49.
 
@@ -1298,9 +1302,9 @@ built-in or user layout (W-107), and a fence value that is not `off` or a level 
 project's active isolation plugin (R-4), except two warnings: a level of an isolation plugin the
 global or project lists name but that is not active for the project, since a seat does not get that
 level until the plugin is active; and any other fence value while a plugin those lists name has a
-manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
-a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
-a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
+manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass
+for a key the §7 start gate would want of it, a model or effort its resolved harness has no key
+for, a role no layout has, a plugins dir with a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
 role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
 with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
 

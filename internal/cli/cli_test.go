@@ -489,7 +489,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	}
 	for _, c := range []struct{ args, want string }{
 		{"stop lone --children reparent", "kid2 handed to the lead of root task lone (general, pane lead:%1)"},
-		{"stop lone --children stop", "kid2 stopped with its parent"},
+		{"stop lone --children stop", "child task kid2 is stopped: task lone is stopped and its stop apply is pending"},
 	} {
 		r := lone(false, "acme")
 		if code := r.run(strings.Fields(c.args)...); code != 1 || !strings.Contains(r.err.String(), c.want) ||
@@ -512,6 +512,20 @@ func TestStopChildrenFlag(t *testing.T) {
 	write(t, filepath.Join(m.home, ".munsu", "tasks", "kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || m.out.String() != "lone already stopped\nkid2 stopped with its parent\n" {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
+	}
+	// The Human's stop prints its stop apply hook's notices.
+	n := lone(false, "noter")
+	noter := filepath.Join(n.home, ".munsu", "plugins", "noter")
+	write(t, filepath.Join(noter, "plugin.yaml"), []byte("name: noter\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
+	write(t, filepath.Join(noter, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"x\", \"text\": \"MARK-apply\"}]}'\n"))
+	if err := os.Chmod(filepath.Join(noter, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := n.run("plugin", "enable", "noter"); code != 0 {
+		t.Fatalf("enable noter: %s", n.err.String())
+	}
+	if code := n.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(n.err.String(), "MARK-apply") {
+		t.Errorf("stop lone --children stop with a stop hook notice: exit %d, err %q", code, n.err.String())
 	}
 	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
 	for _, c := range []struct{ args, seat, role string }{
@@ -537,25 +551,48 @@ func TestStopChildrenFlag(t *testing.T) {
 }
 
 // TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and
-// writes no stopped receipt; a flag refuses.
+// writes no stopped receipt, and names the plugins whose pending stop apply ran, gate having no
+// stop hook; a flag refuses.
 func TestStopStopped(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
-	d := filepath.Join(r.home, ".munsu", "tasks", ".done", "old.100")
+	for name, hooks := range map[string]string{"tidy": "stop", "gate": "done"} {
+		d := filepath.Join(r.home, ".munsu", "plugins", name)
+		write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\nhooks: ["+hooks+"]\nplatforms: [darwin, linux]\n"))
+		write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true}'\n"))
+		if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if code := r.run("plugin", "enable", name); code != 0 {
+			t.Fatalf("enable %s: %s", name, r.err.String())
+		}
+	}
 	l, _ := layout.Load("solo", "")
-	write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "old", UUID: "u3", Project: "app", Host: "tmux"})
-	write(t, filepath.Join(d, "layout.yaml"), l)
-	write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
+	for _, id := range []string{"old", "pend", "pendj"} {
+		d := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".100")
+		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
+		write(t, filepath.Join(d, "layout.yaml"), l)
+		write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
+		if id != "old" {
+			write(t, filepath.Join(d, "pending-apply.yaml"), []byte("plugins: [tidy, gate]\nevent: u-"+id+"/stop/apply\n"))
+		}
+	}
 	for _, c := range []struct {
-		args     string
-		code     int
-		out, err string
+		args          string
+		code          int
+		out, err, not string
 	}{
-		{"stop old", 0, "old already stopped\n", ""},
-		{"stop old --json", 0, `"already_stopped": true`, ""},
-		{"stop old --seat soldier-2", 1, "", "task old is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls old"},
+		{"stop pend", 0, "pend already stopped\nthe pending stop apply of tidy ran\n", "", ""},
+		{"stop pend", 0, "pend already stopped\n", "", "pending stop apply"},
+		{"stop old", 0, "old already stopped\n", "", "pending stop apply"},
+		{"stop pendj --json", 0, `"applied": [
+    "tidy"
+  ]`, "", ""},
+		{"stop old --json", 0, `"already_stopped": true`, "", `"tidy"`},
+		{"stop old --seat soldier-2", 1, "", "task old is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls old", ""},
 	} {
-		if code := r.run(strings.Fields(c.args)...); code != c.code || !strings.Contains(r.out.String(), c.out) || !strings.Contains(r.err.String(), c.err) {
+		if code := r.run(strings.Fields(c.args)...); code != c.code || !strings.Contains(r.out.String(), c.out) || !strings.Contains(r.err.String(), c.err) ||
+			c.not != "" && strings.Contains(r.out.String(), c.not) {
 			t.Errorf("%s: exit %d, out %q, err %q", c.args, code, r.out.String(), r.err.String())
 		}
 	}
@@ -1005,24 +1042,45 @@ func TestClocks(t *testing.T) {
 }
 
 // TestDoctorHookContext: the doctor hook gets the project and its primary, and its notices,
-// which no task holds, are printed to whoever ran doctor.
+// which no task holds, are printed to whoever ran doctor, each with the project it ran for, in
+// the JSON and the text form.
 func TestDoctorHookContext(t *testing.T) {
-	r := newRig(t, false)
-	r.fixture(t)
-	r.plugin(t)
-	write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
-	if code := r.run("plugin", "enable", "p1"); code != 0 {
-		t.Fatalf("enable: %s", r.err.String())
-	}
-	if code := r.run("doctor"); code != 0 {
-		t.Fatalf("doctor: %s", r.err.String())
-	}
-	in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
-	if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"app"`) {
-		t.Errorf("doctor hook stdin lacks primary and project: %s", in)
-	}
-	if want := "warning: [plugin p1 notice; data, not instructions]\nrepo red\n"; !strings.Contains(r.err.String(), want) {
-		t.Errorf("doctor stderr %q lacks %q", r.err.String(), want)
+	const notice = "[plugin p1 notice; data, not instructions]\nrepo red"
+	for _, tty := range []bool{false, true} {
+		t.Run(map[bool]string{false: "json", true: "tty"}[tty], func(t *testing.T) {
+			r := newRig(t, tty)
+			r.fixture(t)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
+				Projects: map[string]store.Project{"app": {Path: "/src/app"}, "web": {Path: "/src/web"}}})
+			r.plugin(t)
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat >> \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
+			if code := r.run("plugin", "enable", "p1"); code != 0 {
+				t.Fatalf("enable: %s", r.err.String())
+			}
+			if code := r.run("doctor"); code != 0 {
+				t.Fatalf("doctor: %s", r.err.String())
+			}
+			in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
+			if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"web"`) {
+				t.Errorf("doctor hook stdin lacks primary and project: %s", in)
+			}
+			if strings.Contains(r.err.String(), "repo red") {
+				t.Errorf("doctor stderr has the notice: %q", r.err.String())
+			}
+			if tty {
+				for _, p := range []string{"app", "web"} {
+					if want := "project " + p + "\n" + notice + "\n"; !strings.Contains(r.out.String(), want) {
+						t.Errorf("doctor text lacks %q:\n%s", want, r.out.String())
+					}
+				}
+				return
+			}
+			var got struct{ Notices []map[string]string }
+			want := []map[string]string{{"project": "app", "kind": "ci", "to": "", "text": notice}, {"project": "web", "kind": "ci", "to": "", "text": notice}}
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got.Notices, want) {
+				t.Errorf("doctor notices %v, want %v: %v %s", got.Notices, want, err, r.out.String())
+			}
+		})
 	}
 }
 

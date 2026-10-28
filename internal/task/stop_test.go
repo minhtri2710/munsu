@@ -826,15 +826,16 @@ func (f *fixture) treePlugin(path string) {
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
 // worktree release's notices are returned for whoever stopped it to deliver, neither printed nor
-// posted; a child's go to the parent seat, which stays unless the same stop moves the parent
-// too, and then they are returned with the parent's.
+// posted; a child's go to the parent seat, which stays unless the same stop moves or retires
+// the parent seat too, and then they are returned with the parent's.
 func TestReleaseNotices(t *testing.T) {
 	for _, tc := range []struct {
-		row, id, children, inbox string // inbox is the live one a delivered notice lands in
+		row, id, seat, children, inbox string // inbox is the live one a delivered notice lands in
 	}{
-		{"whole stop of a root task", "t1", "", ""},
-		{"whole stop of a child task", "kid", "", "boss/captain-1"},
-		{"--children stop of a root parent", "boss", "stop", ""},
+		{"whole stop of a root task", "t1", "", "", ""},
+		{"whole stop of a child task", "kid", "", "", "boss/captain-1"},
+		{"--children stop of a root parent", "boss", "", "stop", ""},
+		{"--children stop of a parent seat", "boss", "captain-2", "stop", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -853,12 +854,19 @@ func TestReleaseNotices(t *testing.T) {
 			}
 			if owner == "kid" {
 				f.boss("children: {layouts: [duo]}\n")
-				f.kid("boss/captain-1", "kid", "duo")
+				parent := "boss/captain-1"
+				if tc.seat != "" {
+					if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+						t.Fatal(err)
+					}
+					parent = "boss/" + tc.seat
+				}
+				f.kid(parent, "kid", "duo")
 			} else {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Discard: true, Children: tc.children})
+			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: true, Children: tc.children})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -989,7 +997,7 @@ func TestStopSeatRetires(t *testing.T) {
 }
 
 // TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
-// and stop <id> retries only the failed plugin's apply.
+// and stop <id> retries only the failed plugin's apply and names it.
 func TestStopApplyRetry(t *testing.T) {
 	f := newFixture(t)
 	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
@@ -1020,8 +1028,8 @@ func TestStopApplyRetry(t *testing.T) {
 	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
 	r, err = Stop(f.e, "t1", StopOpts{})
-	if want(t, err, ""); !r.Already {
-		t.Fatal("the retried apply of a stopped task is not already stopped")
+	if want(t, err, ""); !r.Already || !slices.Equal(r.Applied, []string{"forge"}) {
+		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r.Already, r.Applied)
 	}
 	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
 		t.Fatal("pending-apply.yaml kept after the retry passed")
