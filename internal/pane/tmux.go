@@ -18,12 +18,13 @@ type tmux struct {
 	sock string // the seat server's socket, in the munsu home
 }
 
-// keep is the /bin/sh script a seat pane runs, with tmux as $0, the transcript pipe as $1 and
-// the seat's argv after it. The pane sets its own options and pipes its output before it
+// keep is the /bin/sh script a seat pane runs, with tmux as $0, the seat socket as $1, the
+// transcript pipe as $2 and the seat's argv after them. Each call names the socket, since $TMUX
+// cuts a path at its first comma. The pane sets its own options and pipes its output before it
 // execs the seat, so its pid stays the seat's and no output is missed; a failed step starts
 // nothing. An empty remain-on-exit-format leaves the harness's last line at the bottom of a
 // dead pane.
-const keep = `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" pipe-pane -t "$TMUX_PANE" "$1" && shift && exec "$@"`
+const keep = `"$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" -S "$1" pipe-pane -t "$TMUX_PANE" "$2" && shift 2 && exec "$@"`
 
 type tpane struct {
 	srv  []string
@@ -94,7 +95,7 @@ func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) error {
 	var out []byte
 	var err error
 	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
-		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, pipeTo(transcript))
+		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, t.sock, pipeTo(transcript))
 		if out, err = t.tm(t.seats(), append(args, argv...)...); err == nil {
 			break
 		}
