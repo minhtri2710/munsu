@@ -1407,7 +1407,7 @@ const (
 	// keeps dash from execing the sleep in place of the member.
 	hupExec = `sh -c 'trap "exec sleep 30" HUP; sleep 30; true' & wait`
 	// hupLeave is hupChild whose member moves to a group of its own on the hangup.
-	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30 while 1' & wait`
+	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
 
 // TestCloseEndsSeatGroup: stop, restart, a round's supersede and verify's teardown give the
@@ -1553,8 +1553,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.Copy(seen, ps)
 				return ps
 			}
-			// acted: a read after the group's snapshot found a member new to it, or one whose
-			// program or group changed.
+			// acted: a read after the group's snapshot found a live member new to it, or one whose
+			// program or group changed; a zombie reads as program <defunct>, so it never counts.
 			var snap map[int]pane.Proc
 			acted := false
 			procs = func() (map[int]pane.Proc, error) {
@@ -1568,7 +1568,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 					}
 					ps[k] = p
 					was, ok := snap[k]
-					acted = acted || snap != nil && (!ok || was.Program != p.Program || was.PGID != p.PGID)
+					acted = acted || snap != nil && !strings.HasSuffix(p.Program, "<defunct>") && (!ok || was.Program != p.Program || was.PGID != p.PGID)
 				}
 				if snap == nil {
 					snap = ps
