@@ -8,13 +8,14 @@ import (
 	"strings"
 )
 
-// tmux runs seats on the private server `tmux -L munsu`, one window per seat tagged
-// @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
+// tmux runs seats on a private server whose socket is in the munsu home, one window per seat
+// tagged @munsu_seat. A seat's pane stays after its process exits, so its last screen can be read;
 // Kill closes it. The lead pane lives on the Human's server, tagged @munsu_lead; its tag is
 // "lead:<value>:<socket>".
 type tmux struct {
 	deps
-	bin string // the tmux munsu runs, resolved by New
+	bin  string // the tmux munsu runs, resolved by New
+	sock string // the seat server's socket, in the munsu home
 }
 
 // keep is the /bin/sh script a seat pane runs, with tmux as $0, the transcript pipe as $1 and
@@ -24,8 +25,6 @@ type tmux struct {
 // dead pane.
 const keep = `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" pipe-pane -t "$TMUX_PANE" "$1" && shift && exec "$@"`
 
-var seatServer = []string{"tmux", "-L", "munsu"}
-
 type tpane struct {
 	srv  []string
 	id   string
@@ -33,12 +32,14 @@ type tpane struct {
 	dead bool
 }
 
+func (t *tmux) seats() []string { return []string{"tmux", "-S", t.sock} }
+
 func (t *tmux) tm(srv []string, args ...string) ([]byte, error) {
 	return t.run(false, append(append([]string{}, srv...), args...)...)
 }
 
 func (t *tmux) resolve(tag string) (tpane, error) {
-	srv, opt, val := seatServer, "@munsu_seat", tag
+	srv, opt, val := t.seats(), "@munsu_seat", tag
 	if rest, ok := strings.CutPrefix(tag, leadPrefix); ok {
 		v, sock, _ := strings.Cut(rest, ":")
 		if sock == "" {
@@ -94,14 +95,14 @@ func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) error {
 	var err error
 	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
 		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, pipeTo(transcript))
-		if out, err = t.tm(seatServer, append(args, argv...)...); err == nil {
+		if out, err = t.tm(t.seats(), append(args, argv...)...); err == nil {
 			break
 		}
 	}
 	if err != nil {
 		return err
 	}
-	_, err = t.tm(seatServer, "set-option", "-p", "-t", strings.TrimSpace(string(out)), "@munsu_seat", tag)
+	_, err = t.tm(t.seats(), "set-option", "-p", "-t", strings.TrimSpace(string(out)), "@munsu_seat", tag)
 	return err
 }
 
