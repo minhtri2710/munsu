@@ -2775,27 +2775,40 @@ func TestBusyHold(t *testing.T) {
 }
 
 // TestExitReason: a seat whose pane the host kept exited on its own; a seat whose pane is gone
-// lost it. Its exit notice and its mail's undelivered notice give the same reason, also from a
-// restarted watcher after the kept pane was closed; the mail waits, and a restart rings the seat
-// for it once it can take it.
+// lost it. Its exit notice and its mail's undelivered notice give the same reason, the first
+// read's, also from a restarted watcher after the kept pane was closed; a reason that cannot be
+// kept leaves the pane open. The mail waits, and a restart rings the seat for it once it can take
+// it.
 func TestExitReason(t *testing.T) {
+	gone := func(f *fixture) { f.host.readFail, f.host.gone = "", []string{"t1/soldier-1"} }
+	unreadable := func(f *fixture) { f.host.readFail = "t1/soldier-1" }
 	for _, tc := range []struct {
 		row, exit, why, not string
-		gone                bool
+		before, after       func(f *fixture)
+		open                bool
 	}{
-		{"pane kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", false},
-		{"pane gone", "the pane of seat t1/soldier-1 is gone.", "its pane is gone", "exited", true},
+		{"pane kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", nil, nil, false},
+		{"pane gone", "the pane of seat t1/soldier-1 is gone.", "its pane is gone", "exited", gone, nil, false},
+		{"read fails, then the pane closes", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", unreadable, gone, false},
+		{"read fails on both", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", unreadable, nil, false},
+		{"reason cannot be kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.path("t1", "seats", "soldier-1", "exit"), 0o700) }, nil, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
 			f.host.state["t1/soldier-1"] = pane.Dead
-			if tc.gone {
-				f.host.gone = []string{"t1/soldier-1"}
+			if tc.before != nil {
+				tc.before(f)
 			}
 			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
 			f.w.files()
+			if tc.after != nil {
+				tc.after(f)
+			}
 			f.w.panes()
+			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || open && !slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") }) {
+				t.Fatalf("pane open %v, logs %q", open, f.logs)
+			}
 			n := f.inbox("t1", "lead")
 			undel := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
 			if len(n) != 2 || undel < 0 || !slices.Contains(n, f.key("exit", "t1", "soldier-1", 1)) {
@@ -2814,6 +2827,7 @@ func TestExitReason(t *testing.T) {
 				t.Fatalf("after a watcher restart: new in lead %v", n)
 			}
 			f.notice("t1", n[0], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
+			f.host.readFail = ""
 			if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
