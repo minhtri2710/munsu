@@ -308,9 +308,16 @@ func (t *Task) deliver(e Env) func([]plugin.Notice) {
 }
 
 // PrintNotices prints plugin notices, framed and stripped by the plugin host, to whoever ran the
-// command, for a hook with no task to deliver them to (§9 Plugin rules). A reader that ran it,
-// or a seat whose task does not load, gets none.
+// command, for a hook with no task to deliver them to (§9 Plugin rules).
 func (e Env) PrintNotices(ns []plugin.Notice) {
+	for _, n := range e.CallerNotices(ns) {
+		e.warn(n.Text)
+	}
+}
+
+// CallerNotices are the notices of ns whoever ran the command may read: all of them, or none for
+// a reader or a seat whose task does not load, which gets the refusal of each instead.
+func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 	reader := e.Seat != ""
 	if reader {
 		if t, err := Load(e, e.Task); err == nil {
@@ -318,13 +325,13 @@ func (e Env) PrintNotices(ns []plugin.Notice) {
 			reader = err != nil || t.Layout.Roles[role].Access == "read"
 		}
 	}
-	for _, n := range ns {
-		if reader {
-			e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
-		} else {
-			e.warn(n.Text)
-		}
+	if !reader {
+		return ns
 	}
+	for _, n := range ns {
+		e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
+	}
+	return nil
 }
 
 // Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the

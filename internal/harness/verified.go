@@ -22,6 +22,11 @@ type VerifiedRow struct {
 // its isolation level and its args fingerprint.
 type Key struct{ Provider, Level, Args string }
 
+// Describe names k as the §7 start gate does.
+func (k Key) Describe() string {
+	return fmt.Sprintf("%s at level %s with args, command and version_cmd fingerprint %s", k.Provider, k.Level, k.Args)
+}
+
 // ArgsKey is a role's args fingerprint under a: the first 12 hex digits of the sha256 of a's
 // command and version_cmd and the role's args, each word quoted.
 func (a *Adapter) ArgsKey(args []string) string {

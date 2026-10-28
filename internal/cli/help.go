@@ -159,7 +159,10 @@ munsu plugin enable notify
 #   notice      ok, and no notices
 #   stop        ok or refuse
 #   doctor      checks, a list of lines
-#   worktree    path, git_dir and common_dir, for context.op acquire, release or inspect`},
+#   worktree    runs only for a seat whose role, project or defaults set worktree: <plugin>;
+#               context.op acquire, with context.spec {primary, dest, branch, base, sha,
+#               reader}, and inspect, with context.path, return the tree as path, git_dir and
+#               common_dir; release, with context.tree {path, git_dir, common_dir}, returns ok`},
 	"munsu plugin list": {"", `munsu plugin list`},
 	"munsu plugin enable": {"", `munsu plugin enable notify
 munsu plugin enable notify --project app`},
