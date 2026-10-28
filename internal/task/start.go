@@ -254,13 +254,13 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	// The start hooks' notices go to the task once it is written; a start that writes none
-	// prints them.
+	// gives them to whoever asked for it.
 	var ns []plugin.Notice
 	var refused error
 	written := false
 	defer func() {
 		if !written {
-			e.PrintNotices(ns)
+			t.unwritten(e, ns)
 		}
 	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
