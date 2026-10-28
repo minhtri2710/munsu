@@ -39,8 +39,8 @@ func TestConfigRefusals(t *testing.T) {
 		{"form on a terminal", "", "2\n2\n6\n", "", nil, nil, "", "worktree: git-worktree", ""},
 		{"form for an unknown project", project, "1\n", "", nil, []string{"--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
-		// Project keys: host 3 = tmux, provider 1 = default, layout 1 = default, fence 2 = off.
-		{"form for a known project", project, "3\n1\n1\n2\n", "", nil, []string{"--project", "app"}, "", "fence: \"off\"", ""},
+		// Project keys: host 3 = tmux, provider 1 = default, layout 1 = default.
+		{"form for a known project", project, "3\n1\n1\n", "", nil, []string{"--project", "app"}, "", "host: tmux", ""},
 		{"editor for an unknown project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "web"},
 			`no project \"web\" in config.yaml; list them with munsu config show`, "", ""},
 		{"editor for a known project", project, "", project + "max_tasks: 3\n", nil, []string{"--editor", "--project", "app"}, "", "max_tasks: 3", ""},
@@ -461,7 +461,7 @@ func TestConfigShowGolden(t *testing.T) {
 	const cfg = "defaults: {host: tmux, layout: solo, roles: {reviewer: {harness: [pi, claude], effort: high}}}\nlabels: {lead: general}\nmax_load: 2\n" +
 		"prompts: [{file: rules.md, roles: [soldier]}]\nprojects:\n  app: {path: $HOME/src/app}\n" +
 		"  scratch: {path: /private/var/folders/ld/_87cbjv92b97mzw2z2g_z0dr0000gp/T/tmp.RgCs6zv0bd, base: dev, roles: {soldier: {model: opus}}, " +
-		"layout: council-review, fence: \"off\", fence_roles: {reviewer: \"off\"}, cache_env: [GOCACHE]}\n"
+		"layout: council-review, cache_env: [GOCACHE]}\n"
 	for _, c := range []struct {
 		name  string
 		tty   bool
@@ -510,49 +510,6 @@ func TestDoctorGolden(t *testing.T) {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
 			golden(t, c.name, strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
-		})
-	}
-}
-
-// TestDoctorOptInNote: the reader opt-in note names the real project and the init flags, and
-// wraps at spaces, so no flag breaks at its hyphens; several projects get a note each. It
-// names each reader role of any layout, a user's included, that lacks its opt-in, and the
-// writers' step only while they lack their opt-in, fence off or a disabled isolation plugin.
-func TestDoctorOptInNote(t *testing.T) {
-	const others = "advisor: \"off\", reviewer: \"off\", scout: \"off\""
-	for _, c := range []struct {
-		name, projects, want string
-		// disabled installs the isolation plugin iso and records the Human's disable of it.
-		disabled bool
-	}{
-		{"one project", "{app: {path: /src/app}}", "--project app --fence off", false},
-		{"two projects", "{app: {path: /src/app}, web: {path: /src/web}}", "web: no active isolation plugin, so its seats run unfenced with full credentials; writers start only with munsu init --project web --fence off", false},
-		{"user layout reader without opt-in", "{app: {path: /src/app, fence: \"off\", fence_roles: {" + others + "}}}",
-			"full credentials; reader role checker starts only with munsu init --project app --fence-role checker=off.", false},
-		{"user layout reader opted in", "{app: {path: /src/app, fence: \"off\", fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", false},
-		{"writers opted in by the disabled isolation plugin", "{app: {path: /src/app, fence_roles: {checker: \"off\", " + others + "}}}", "full credentials.", true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, true)
-			r.a.width = 80
-			r.fixture(t)
-			write(t, filepath.Join(r.home, ".munsu", "layouts", "lay2.yaml"), []byte("name: lay2\nroles:\n  coder: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {count: 2, access: read, prompt: reviewer.md}\n"))
-			cfg := "defaults: {host: tmux}\nprojects: " + c.projects + "\n"
-			if c.disabled {
-				r.installIso(t, "iso")
-				cfg += "plugins: {disabled: [iso]}\n"
-			}
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), []byte(cfg))
-			r.run("doctor")
-			out := r.out.String()
-			if flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " "); !strings.Contains(flat, c.want) {
-				t.Errorf("no %q in\n%s", c.want, out)
-			}
-			for _, l := range strings.Split(out, "\n") {
-				if body := strings.TrimRight(strings.Trim(l, "│ "), " "); strings.HasSuffix(body, "-") {
-					t.Errorf("a flag breaks at a hyphen: %q in\n%s", l, out)
-				}
-			}
 		})
 	}
 }

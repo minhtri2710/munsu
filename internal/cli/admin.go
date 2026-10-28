@@ -274,7 +274,6 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 			return cut(args, 24, false)
 		}, nil},
 		{"WORKTREE", func(x layout.Role) string { return plugin.Strip(x.Worktree) }, nil},
-		{"FENCE", func(x layout.Role) string { return plugin.Strip(x.Fence) }, nil},
 		{"REPORTS TO", func(x layout.Role) string { return plugin.Strip(x.ReportsTo) }, nil},
 		{"CAN SPAWN", func(x layout.Role) string { return list(x.CanSpawn) }, nil},
 		{"CAN START", func(x layout.Role) string { return yes(x.CanStart) }, func(x layout.Role) bool { return x.CanStart }},
@@ -451,7 +450,7 @@ type shownPass struct {
 type harnessRow struct {
 	name, source, version, min string
 	failed                     bool
-	current                    map[string][]string
+	current                    map[string]bool
 	none, stale                []string
 	older                      int
 	notes, steps               []string
@@ -459,7 +458,7 @@ type harnessRow struct {
 
 // harnessLine runs adapter n's version_cmd and checks each need against the §7 start gate.
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
-	h := harnessRow{name: plugin.Strip(n), current: map[string][]string{}}
+	h := harnessRow{name: plugin.Strip(n), current: map[string]bool{}}
 	ad, err := harness.Load(n, dir)
 	if err != nil {
 		h.version, h.failed = "invalid", true
@@ -488,7 +487,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		switch {
 		case r.Harness != n:
 		case r.Version == ver:
-			h.current[r.Provider] = append(h.current[r.Provider], plugin.Strip(r.Level))
+			h.current[r.Provider] = true
 		default:
 			h.older++
 		}
@@ -515,7 +514,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 		if !ok {
 			note, step, _ = strings.Cut(note, "; ")
 		}
-		note = fmt.Sprintf("project %s needs %s/%s: %s", plugin.Strip(nd.Project), plugin.Strip(nd.Provider), plugin.Strip(nd.Level), note)
+		note = fmt.Sprintf("project %s needs %s: %s", plugin.Strip(nd.Project), plugin.Strip(nd.Provider), note)
 		if !slices.Contains(h.notes, note) {
 			h.notes = append(h.notes, note)
 		}
@@ -526,7 +525,7 @@ func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessR
 	return h
 }
 
-// harnessTable is one row per adapter with a column per provider: the levels it passed at the
+// harnessTable is one row per adapter with a column per provider: whether it passed at the
 // installed version, or whether a configured project needs a pass there that it lacks.
 func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 	r := a.r()
@@ -572,8 +571,8 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 			switch {
 			case slices.Contains(h.none, p):
 				row = append(row, ui.Mark(ui.Failed, "no pass"))
-			case len(h.current[p]) > 0:
-				row = append(row, ui.Mark(ui.OK, strings.Join(slices.Compact(slices.Sorted(slices.Values(h.current[p]))), ",")))
+			case h.current[p]:
+				row = append(row, ui.Mark(ui.OK, "pass"))
 			case slices.Contains(h.stale, p):
 				row = append(row, ui.Mark(ui.Warning, "older"))
 			case h.failed:
@@ -593,7 +592,7 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 		notes[i] = ui.Tilde(notes[i])
 	}
 	var legend []string
-	for _, it := range []string{"✓ level passed at this version", "! needed, older version passed", "✕ needed, never passed", "· not verified"} {
+	for _, it := range []string{"✓ passed at this version", "! needed, older version passed", "✕ needed, never passed", "· not verified"} {
 		if n := len(legend) - 1; n >= 0 && lipgloss.Width(legend[n]+"   "+it) < r.W {
 			legend[n] += "   " + it
 		} else {
@@ -655,13 +654,13 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	} else {
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
-			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date), ui.Mark(ui.OK, "live")}
+			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Date), ui.Mark(ui.OK, "live")}
 			if p.Stale != "" {
-				rows[i][4] = ui.Mark(ui.Warning, "stale")
-				notes = append(notes, plugin.Strip(fmt.Sprintf("%s %s/%s is stale: %s", p.Version, p.Provider, p.Level, p.Stale)))
+				rows[i][3] = ui.Mark(ui.Warning, "stale")
+				notes = append(notes, plugin.Strip(fmt.Sprintf("%s %s is stale: %s", p.Version, p.Provider, p.Stale)))
 			}
 		}
-		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE", "STATE"}, rows))
+		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "DATE", "STATE"}, rows))
 		if len(notes) > 0 {
 			steps = append(steps, "munsu harness verify "+name)
 		}
@@ -696,7 +695,7 @@ func (a *app) verifyCmd() *cobra.Command {
 		}
 		a.emit(ps, func(w io.Writer) {
 			for _, p := range ps {
-				fmt.Fprintf(w, "%s %s %s/%s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, p.Level, ui.Dim(p.Seat))
+				fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(p.Harness), p.Version, p.Provider, ui.Dim(p.Seat))
 				for _, c := range p.Checks {
 					mark := ui.Good("pass")
 					if !c.OK {

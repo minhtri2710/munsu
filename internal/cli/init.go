@@ -40,66 +40,9 @@ func atTop(path, top string) bool {
 	return path == top || err == nil && real == top
 }
 
-// optInLine is the reader opt-in note for project, which has no active isolation plugin, with
-// the steps for its writers and the reader roles in readers that still lack an opt-in.
-func optInLine(e task.Env, project string, readers []string) string {
-	line := fmt.Sprintf("reader opt-in: project %s has no active isolation plugin, so its seats run unfenced with full credentials", project)
-	if steps := optInSteps(e, project, readers); steps != "" {
-		line += "; " + steps
-	}
-	return line
-}
-
-// optInSteps names the init flags that opt in project's writers, while they lack their opt-in,
-// and the reader roles in readers. It is empty when nothing needs an opt-in.
-func optInSteps(e task.Env, project string, readers []string) string {
-	var steps []string
-	if !task.WritersOptedIn(e, project) {
-		steps = append(steps, fmt.Sprintf("writers start only with munsu init --project %s --fence off", project))
-	}
-	if len(readers) > 0 {
-		flags := make([]string, len(readers))
-		for i, r := range readers {
-			flags[i] = "--fence-role " + r + "=off"
-		}
-		role, verb := "reader role "+readers[0], "starts "
-		if len(readers) > 1 {
-			role, verb = "reader roles "+strings.Join(readers, ", "), "start "
-		}
-		if len(steps) > 0 {
-			role, verb = "and "+role, ""
-		}
-		steps = append(steps, fmt.Sprintf("%s %sonly with munsu init --project %s %s", role, verb, project, strings.Join(flags, " ")))
-	}
-	return strings.Join(steps, ", ")
-}
-
-// unfencedLine is the note for a project whose recorded opt-ins run seats unfenced under an
-// active isolation plugin; it is empty when pc records none.
-func unfencedLine(project string, pc store.Project) string {
-	var on []string
-	if pc.Fence == "off" {
-		on = append(on, "writers (fence: off)")
-	}
-	var roles []string
-	for _, r := range slices.Sorted(maps.Keys(pc.FenceRoles)) {
-		if pc.FenceRoles[r] == "off" {
-			roles = append(roles, r)
-		}
-	}
-	if len(roles) > 0 {
-		on = append(on, "roles "+strings.Join(roles, ", ")+" (fence_roles: off)")
-	}
-	if len(on) == 0 {
-		return ""
-	}
-	return fmt.Sprintf("unfenced opt-in: project %s runs %s unfenced with full credentials", project, strings.Join(on, " and "))
-}
-
 func (a *app) initCmd() *cobra.Command {
-	var project, host, wt, ly, fence string
-	var fenceRoles map[string]string
-	var plugins, drop []string
+	var project, host, wt, ly string
+	var plugins []string
 	c := &cobra.Command{Use: "init",
 		Short: "Write config, project, host, provider, layout and plugins; idempotent", Args: args(0, 0),
 		RunE: func(*cobra.Command, []string) error {
@@ -143,11 +86,6 @@ func (a *app) initCmd() *cobra.Command {
 					s.plugins = &plugins
 				}
 				if err := a.settingsForm(s); err != nil {
-					return err
-				}
-			}
-			if fence != "" || len(fenceRoles) > 0 {
-				if err := a.checkFence(name, fence, fenceRoles, plugins); err != nil {
 					return err
 				}
 			}
@@ -210,8 +148,6 @@ func (a *app) initCmd() *cobra.Command {
 			}); err != nil {
 				return err
 			}
-			// Plugins are enabled before the fence is recorded, so a plugin that cannot be
-			// enabled never leaves a fence behind.
 			for _, p := range plugins {
 				if slices.Contains(now.Plugins.Enabled, p) && now.Plugins.Pins[p].Quarantine == "" {
 					continue
@@ -224,55 +160,15 @@ func (a *app) initCmd() *cobra.Command {
 				changed = true
 			}
 			var notes []string
-			if err := write(func(c *store.Config) error {
-				// Without a project only a drop gets here; checkFence refused the rest.
-				if name == "" || fence == "" && len(fenceRoles) == 0 && len(drop) == 0 {
-					return nil
-				}
-				if err := c.HasProject(name); err != nil {
-					return err
-				}
-				pc := c.Projects[name]
-				for _, r := range drop {
-					if _, ok := pc.FenceRoles[r]; !ok {
-						notes = append(notes, fmt.Sprintf("nothing dropped for role %s: project %s has no fence_roles entry for it", r, name))
-					}
-				}
-				pc.Fence = cmp.Or(fence, pc.Fence)
-				if len(fenceRoles) > 0 && pc.FenceRoles == nil {
-					pc.FenceRoles = map[string]string{}
-				}
-				maps.Copy(pc.FenceRoles, fenceRoles)
-				for _, r := range drop {
-					delete(pc.FenceRoles, r)
-				}
-				c.Projects[name] = pc
-				return nil
-			}); err != nil {
-				return err
-			}
-			if name == "" && len(drop) > 0 {
-				notes = append(notes, "nothing dropped: --drop-fence-role needs a project and this directory is not a git repository; run munsu init --project NAME --drop-fence-role ROLE")
-			}
 			pc := now.Projects[name]
 			if recorded && gerr == nil && !atTop(pc.Path, top) {
 				notes = append(notes, fmt.Sprintf("project %s keeps its recorded path %s, not this repository %s; to move it, edit its path with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor", name, pc.Path, top))
 			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
-			} else if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(name)); iso == "" {
-				if readers := task.UnoptedReaders(a.e, name); optInSteps(a.e, name, readers) != "" {
-					notes = append(notes, optInLine(a.e, name, readers))
-				}
-			} else if line := unfencedLine(name, pc); line != "" {
-				notes = append(notes, line)
-			}
-			if pc.FenceRoles == nil {
-				pc.FenceRoles = map[string]string{}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,
-				"fence": pc.Fence, "fence_roles": pc.FenceRoles,
 				"plugins": names(a.e.Config.Plugins.Enabled), "changed": changed, "notes": notes}, func(w io.Writer) {
 				head := ui.Bold("config")
 				if changed {
@@ -293,38 +189,8 @@ func (a *app) initCmd() *cobra.Command {
 	c.Flags().StringVar(&host, "host", "", "pane host: tmux or herdr (default: herdr when present)")
 	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: direct)")
 	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
-	c.Flags().StringVar(&fence, "fence", "", "the project's fence level: off, or a level of its isolation plugin; off runs its writers unfenced with full credentials")
-	c.Flags().StringToStringVar(&fenceRoles, "fence-role", nil, "ROLE=LEVEL entry of the project's fence_roles, with the levels of --fence; ROLE=off lets that role run unfenced; repeatable")
-	c.Flags().StringSliceVar(&drop, "drop-fence-role", nil, "ROLE whose fence_roles entry to remove; the role then takes the strictest of the project's fence and its layout's, so a writer role can run unfenced under --fence off; wins over --fence-role; repeatable")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")
 	return c
-}
-
-// checkFence refuses --fence and --fence-role values outside plugin.Host.FenceLevels, the levels
-// of the plugins that are active once this init call enables its --plugin values.
-func (a *app) checkFence(project, fence string, roles map[string]string, enabling []string) error {
-	if project == "" {
-		return errors.New("--fence and --fence-role set a project's fence; run munsu init inside a git repository, or pass --project NAME")
-	}
-	valid := a.e.Plugins.FenceLevels(project, enabling...)
-	check := func(flag, level string) error {
-		if level != "" && !slices.Contains(valid, level) {
-			return fmt.Errorf("%s: %q is not one of %s for project %s; pick one of them, or enable an isolation plugin that declares it", flag, level, strings.Join(valid, ", "), project)
-		}
-		return nil
-	}
-	if err := check("--fence", fence); err != nil {
-		return err
-	}
-	for _, r := range slices.Sorted(maps.Keys(roles)) {
-		if r == "" || roles[r] == "" {
-			return errors.New("--fence-role takes ROLE=LEVEL, such as scout=off")
-		}
-		if err := check("--fence-role "+r, roles[r]); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 type check struct {
@@ -355,7 +221,6 @@ func (a *app) doctorCmd() *cobra.Command {
 // or stuck state exits non-zero too, and the notes never do.
 func (a *app) doctor(pluginsOnly bool, only string) error {
 	cs, notes := []check{}, []string{}
-	var unfenced []string
 	var refusal error
 	c := a.e.Config
 	var projects []string
@@ -372,7 +237,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = append(cs, check{Name: "tool " + tool, OK: err == nil, Detail: errText(err), Fix: "install " + tool, group: "Tools", label: tool})
 		}
 		if a.cfgErr != nil {
-			skipped = "host, provider, plugin and fence checks skipped: " + configDoesNotLoad
+			skipped = "host, provider and plugin checks skipped: " + configDoesNotLoad
 			notes = append(notes, skipped)
 			cs = append(cs, check{Name: "config", Detail: plugin.Strip(a.cfgErr.Error()), Fix: a.configStep(), group: "Config", label: "config.yaml"})
 		}
@@ -422,9 +287,6 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
 				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
-			if iso, _ := a.e.Plugins.Isolation(a.e.Plugins.Active(p)); iso == "" && p != "" {
-				unfenced = append(unfenced, p)
-			}
 		}
 	}
 	enabled, notices := false, []doctorNotice{}
@@ -451,16 +313,6 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			cs = slices.DeleteFunc(cs, func(ch check) bool { return ch.group == "Plugins" && ch.label == s.Name })
 			cs = append(cs, check{Name: "plugin " + s.Name + " quarantined", Detail: s.Cause, Fix: "fix it, then run munsu plugin enable " + s.Name, group: "Plugins", label: s.Name, meta: "quarantined"})
 		}
-	}
-	readers := map[string][]string{}
-	for _, p := range unfenced {
-		readers[p] = task.UnoptedReaders(a.e, p)
-		notes = append(notes, optInLine(a.e, p, readers[p]))
-	}
-	unconfined := false
-	if s, err := a.snapshot("", ""); err == nil && s.Unconfined {
-		notes = append(notes, unconfinedLine)
-		unconfined = true
 	}
 	failed := 0
 	for i, ch := range cs {
@@ -494,16 +346,6 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes, "notices": notices}, func(w io.Writer) {
 		var tty []string
-		for _, p := range unfenced {
-			line := plugin.Strip(p) + ": no active isolation plugin, so its seats run unfenced with full credentials"
-			if steps := optInSteps(a.e, p, readers[p]); steps != "" {
-				line += "; " + plugin.Strip(steps)
-			}
-			tty = append(tty, line+".")
-		}
-		if unconfined {
-			tty = append(tty, unconfinedLine)
-		}
 		if skipped != "" {
 			tty = append(tty, skipped)
 		}

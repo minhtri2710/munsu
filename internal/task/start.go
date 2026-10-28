@@ -33,8 +33,8 @@ type StartOpts struct {
 	DryRun bool
 	// Gate refuses on the task, once it is resolved and before anything is written or resumed.
 	Gate func(*Task) error
-	// set by Child: the requesting seat, its fence level and its harness.
-	parent, floor, seatHarness string
+	// set by Child: the requesting seat and its harness.
+	parent, seatHarness string
 }
 
 // noProject refuses a project config.yaml does not record; an empty name means the cwd's
@@ -139,7 +139,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, noProject(o.Project)
 	}
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
-		FenceFloor: o.floor, Plugins: e.Plugins.Active(o.Project), PluginData: map[string]any{}, dir: e.Home.Path("tasks", o.ID)}
+		Plugins: e.Plugins.Active(o.Project), dir: e.Home.Path("tasks", o.ID)}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, configHost(err)
@@ -227,13 +227,6 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
-	iso, _ := t.isolation(e)
-	for _, s := range append(t.Layout.Seats(), t.Readers(1)...) {
-		role, _, _ := t.role(s)
-		if err := t.optIn(e, role); iso == "" && err != nil {
-			return nil, err
-		}
-	}
 	if o.DryRun {
 		return t, nil
 	}
@@ -278,9 +271,6 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		ns = append(ns, r.Notices...)
 		if !r.OK && refused == nil {
 			refused = fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
-		}
-		if r.PluginData != nil {
-			t.PluginData[r.Plugin] = r.PluginData
 		}
 	}
 	if refused != nil {
@@ -502,7 +492,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	o.parent, o.floor, o.seatHarness = by, s.Wrap.Level, s.Harness
+	o.parent, o.seatHarness = by, s.Harness
 	beforeStart()
 	return Start(e, o)
 }
@@ -630,7 +620,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 
 // passKey is the key of the live pass the §7 start gate wants for a seat of role running a.
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
-	return harness.Key{Provider: t.defaultProvider(e, role), Level: t.level(e, role), Args: a.ArgsKey(t.Layout.Roles[role].Args)}
+	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(t.Layout.Roles[role].Args)}
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {
@@ -685,45 +675,8 @@ func (t *Task) shared(e Env) error {
 	return nil
 }
 
-// isolation returns the project's active isolation plugin and its levels.
-func (t *Task) isolation(e Env) (string, []string) {
-	return e.Plugins.Isolation(e.Plugins.Active(t.Project))
-}
-
-func (t *Task) level(e Env, role string) string {
-	p, r := e.Config.Projects[t.Project], t.Layout.Roles[role]
-	_, levels := t.isolation(e)
-	return plugin.ResolveLevel(plugin.LevelInputs{Project: p.Fence, Role: r.Fence, ProjectRole: p.FenceRoles[role],
-		Floor: t.FenceFloor, Reader: r.Access == "read"}, levels)
-}
-
-// optIn is the §2 rule for a seat of role that runs unfenced: a writer needs WritersOptedIn, a
-// reader its per-role opt-in.
-func (t *Task) optIn(e Env, role string) error {
-	p, r := e.Config.Projects[t.Project], t.Layout.Roles[role]
-	if r.Access == "read" {
-		if r.Fence == "off" || p.FenceRoles[role] == "off" {
-			return nil
-		}
-		return &refusal{fmt.Sprintf("reader role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence-role %s=off", t.Project, role)}
-	}
-	if WritersOptedIn(e, t.Project) {
-		return nil
-	}
-	return &refusal{fmt.Sprintf("role %s would run unfenced with full credentials", role), fmt.Sprintf("opt in with munsu init --project %s --fence off", t.Project)}
-}
-
-// WritersOptedIn is the §2 writers' opt-in of project p: its fence: off, or the Human's disable
-// of the isolation plugin while none is active.
-func WritersOptedIn(e Env, p string) bool {
-	pc := e.Config.Projects[p]
-	active, _ := e.Plugins.Isolation(e.Plugins.Active(p))
-	disabled, _ := e.Plugins.Isolation(slices.Concat(e.Config.Plugins.Disabled, pc.DisabledPlugins))
-	return pc.Fence == "off" || active == "" && disabled != ""
-}
-
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
-// for the role's provider and level; a pass at another version only warns, once per warning.
+// for the role's provider and args; a pass at another version only warns, once per warning.
 func (t *Task) verify(e Env, fell map[string]string) error {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {

@@ -24,8 +24,6 @@ import (
 
 const configDoesNotLoad = "config.yaml does not load"
 
-const unconfinedLine = "unconfined seat present: isolation guarantees void for the whole home"
-
 // binaryVersion is hashed once, since the dashboard takes a snapshot every refresh.
 var binaryVersion = sync.OnceValue(task.BinaryVersion)
 
@@ -75,8 +73,7 @@ func (a *app) lsCmd() *cobra.Command {
 }
 
 // snapshot reads every live task, or one, and with seat that seat's screen. A stopped id is
-// read from its newest record, its seats included. Unconfined is home-wide: it counts every
-// live task's seats (§2).
+// read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e.Home)]}
 	if s.Watcher == "" {
@@ -132,14 +129,11 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		}
 	}
 	for _, t := range ts {
-		v, host := a.taskView(t, statuses)
-		v.Done = v.Done && !parents[t.ID]
-		for _, sv := range v.Seats {
-			s.Unconfined = s.Unconfined || sv.State == "alive" && !sv.Fenced
-		}
 		if id != "" && t.ID != id {
 			continue
 		}
+		v, host := a.taskView(t, statuses)
+		v.Done = v.Done && !parents[t.ID]
 		if id != "" && seat == "" {
 			old, _ := task.Records(a.e, id)
 			v.Older = olderList(old)
@@ -199,7 +193,7 @@ func olderList(rs []task.DoneRecord) []dashboard.Older {
 // unacked mail, and each seat that ran, stopped, with its last status, its unacked mail and why
 // it exited.
 func stoppedView(r *task.Record) dashboard.Task {
-	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
+	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, State: "stopped",
 		Unacked: len(r.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
 		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, PendingApply: r.PendingApply()},
 		Older:   olderList(r.Older)}
@@ -210,7 +204,7 @@ func stoppedView(r *task.Record) dashboard.Task {
 		if d.Name() == "lead" || store.ReadYAML(filepath.Join(dir, "seat.yaml"), 1<<20, &st) != nil {
 			continue
 		}
-		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced, State: "stopped",
+		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, State: "stopped",
 			Unacked: len(r.UnackedMail(d.Name())), Exit: r.ExitWhy(d.Name(), st.Gen)}
 		_, sv.Dynamic = r.Dynamic[d.Name()]
 		status := task.ReadStatus(dir)
@@ -227,7 +221,7 @@ func stoppedView(r *task.Record) dashboard.Task {
 
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
-	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, FenceFloor: t.FenceFloor, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
+	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
 		Unacked: len(t.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
 	// From inside a seat Host refuses, so a seat with a pane reads unknown (§6).
 	inSeat := a.e.Seat != ""
@@ -239,7 +233,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		if d.Name() == "lead" || store.ReadYAML(dir("seats", d.Name(), "seat.yaml"), 1<<20, &st) != nil {
 			continue
 		}
-		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention, Level: st.Wrap.Level, Fenced: st.Wrap.Fenced,
+		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention,
 			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen), State: "dead"}
 		if t.Layout.Roles[st.Role].Access == "write" {
 			sv.Tree, sv.Branch = plugin.Strip(st.Tree.Path), plugin.Strip(st.Branch)
@@ -429,7 +423,7 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	if len(s.Tasks) == 1 {
 		n = "1 task"
 	}
-	fmt.Fprintln(w, r.Header("ls", n, dashboard.Pills(s, false)...))
+	fmt.Fprintln(w, r.Header("ls", n, dashboard.Pills(s)...))
 	if s.ConfigError != "" {
 		fmt.Fprintln(w, " "+ui.Mark(ui.Failed, configDoesNotLoad+": "+s.ConfigError))
 	}
@@ -457,9 +451,6 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 		if t.AllDead {
 			notes = append(notes, fmt.Sprintf("every seat of %s reads dead at once, as when munsu's pane server is gone", t.ID))
 		}
-	}
-	if s.Unconfined {
-		notes = append(notes, unconfinedLine)
 	}
 	if f := r.Footer(notes, dashboard.Steps(s)); f != "" {
 		fmt.Fprintln(w, f)

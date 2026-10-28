@@ -21,7 +21,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -260,71 +259,11 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err := a.Prepare(sp); err != nil {
 		return t.resumeErr(name, err)
 	}
-	env, err := t.seatEnv(e, name, s, a, sp)
-	if err != nil {
+	if _, err := t.seatEnv(e, name, s, a, sp); err != nil {
 		return err
 	}
-	ctx, proj, active := context.Background(), e.Config.Projects[t.Project], e.Plugins.Active(t.Project)
-	sockets := []string{s.Tmp, filepath.Join(cmp.Or(os.Getenv("TMUX_TMPDIR"), "/tmp"), fmt.Sprintf("tmux-%d", os.Getuid()))}
-	if p := os.Getenv("HERDR_SOCKET_PATH"); p != "" {
-		sockets = append(sockets, filepath.Dir(p))
-	}
-	ic := plugin.IsolationContext{Task: t.ID, Seat: name, Primary: proj.Path, Home: e.Home.Root, Env: env,
-		WriteRoots: []string{t.seatDir(name, "rw"), t.seatDir(name, "cfg"), s.Tmp, sp.Cwd},
-		SocketDirs: sockets,
-		WatchProbe: e.Home.Path("watch.probe"), Level: t.level(e, roleName)}
-	for _, k := range proj.CacheEnv {
-		ic.WriteRoots = append(ic.WriteRoots, env[k])
-	}
-	others, _ := filepath.Glob(e.Home.Path("tasks", "*", "seats", "*"))
-	vs, _ := filepath.Glob(e.Home.Path("verify", "task", "seats", "*"))
-	others = append(others, vs...)
-	for _, o := range t.seats() {
-		if d := t.seatDir(o); !slices.Contains(others, d) {
-			others = append(others, d)
-		}
-	}
-	for _, d := range others {
-		if d != t.seatDir(name) {
-			ic.DenyRead = append(ic.DenyRead, filepath.Join(d, "cfg"), filepath.Join(d, "inbox"), filepath.Join(d, "work"), filepath.Join(d, "files"))
-		}
-	}
-	ic.DenyRead = append(ic.DenyRead, e.Home.Path("secrets"))
-	if s.Tree.Path != "" {
-		ic.Trees = []worktree.Tree{s.Tree}
-	}
-	if s.Branch != "" {
-		ic.Branch = "refs/heads/" + s.Branch
-	}
-	ev := fmt.Sprintf("%s/%%s/%s.%d", t.UUID, name, s.Gen)
-	var ns []plugin.Notice
-	s.Wrap, ns, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic)
-	t.notices(e, ns)
-	if err != nil {
+	if err := t.gitconfig(e, name); err != nil {
 		return err
-	}
-	if !s.Wrap.Fenced {
-		if err := t.optIn(e, roleName); err != nil {
-			return err
-		}
-		e.warn(fmt.Sprintf("seat %s/%s runs unfenced, full credentials", t.ID, name))
-	}
-	for k, v := range s.Wrap.Env {
-		ic.Env[k] = v
-	}
-	if err := t.gitconfig(e, name, s.Wrap.GitConfig); err != nil {
-		return err
-	}
-	probes, err := e.Plugins.Probe(ctx, t.Project, fmt.Sprintf(ev, "seat_probe"), active, ic)
-	for _, r := range probes {
-		t.notices(e, r.Notices)
-	}
-	if err != nil {
-		return err
-	}
-	s.Probe = nil
-	for _, r := range probes {
-		s.Probe = append(s.Probe, r.Plugin)
 	}
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
@@ -481,8 +420,8 @@ func (t *Task) resumeErr(name string, err error) error {
 
 var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
 
-// seatEnv is the one core seat env (§6 exec-seat 2): the spawner hands it to spawn_wrap
-// and seat_probe, and exec-seat execs with it.
+// seatEnv is the one core seat env (§6 exec-seat 2): the spawner builds it to fail before the
+// pane opens, and exec-seat execs with it.
 func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
 	env := map[string]string{}
 	for _, kv := range os.Environ() {
@@ -527,22 +466,22 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 }
 
 // gitconfig writes the munsu-made gitconfig: the Human's identity and aliases, the
-// credential.helper reset and gc.auto=0, then the spawn_wrap entries.
-func (t *Task) gitconfig(e Env, name string, extra []plugin.KV) error {
+// credential.helper reset and gc.auto=0.
+func (t *Task) gitconfig(e Env, name string) error {
 	out, _ := e.Git("", nil).Run(context.Background(), "config", "--global", "--get-regexp", `^(user\.(name|email)|alias\..*)$`)
-	var kv []plugin.KV
+	var kv [][2]string
 	for _, line := range strings.Split(out, "\n") {
 		if k, v, ok := strings.Cut(line, " "); ok {
-			kv = append(kv, plugin.KV{Key: k, Value: v})
+			kv = append(kv, [2]string{k, v})
 		}
 	}
-	kv = append(append(kv, plugin.KV{Key: "credential.helper"}, plugin.KV{Key: "gc.auto", Value: "0"}), extra...)
+	kv = append(kv, [2]string{"credential.helper"}, [2]string{"gc.auto", "0"})
 	path := t.seatDir(name, "gitconfig")
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	for _, c := range kv {
-		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c.Key, c.Value); err != nil {
+		if _, err := e.Git("", nil).Run(context.Background(), "config", "--file", path, "--add", c[0], c[1]); err != nil {
 			return err
 		}
 	}
@@ -650,15 +589,10 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 	}
 }
 
-// ExecSeat is the hidden exec-seat (§6): refuse inside a fence, build the allowlisted env,
-// apply the composed spawn_wrap, write ident, then exec the harness.
+// ExecSeat is the hidden exec-seat (§6): build the allowlisted env, write ident, then exec the
+// harness.
 func ExecSeat(e Env, id, name string) error {
 	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), e.Roots()))
-	f, err := os.OpenFile(e.Home.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return fmt.Errorf("exec-seat refuses to run inside a fence: cannot create %s: %w", e.Home.Path("watch.probe"), err)
-	}
-	f.Close()
 	t, err := Load(e, id)
 	if err != nil {
 		return err
@@ -676,16 +610,10 @@ func ExecSeat(e Env, id, name string) error {
 	if err != nil {
 		return err
 	}
-	for k, v := range s.Wrap.Env {
-		if _, core := env[k]; !core {
-			env[k] = v
-		}
-	}
 	argv, err := a.Argv(sp)
 	if err != nil {
 		return err
 	}
-	argv = append(slices.Clone(s.Wrap.Prefix), argv...)
 	bin, err := exec.LookPath(argv[0])
 	if err != nil {
 		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)

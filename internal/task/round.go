@@ -189,13 +189,6 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 		return 0, Round{}, err
 	}
 	n = len(rs) + 1
-	if iso, _ := t.isolation(e); iso == "" {
-		for _, name := range t.Readers(n) {
-			if role, _, _ := t.role(name); t.optIn(e, role) != nil {
-				return 0, Round{}, t.optIn(e, role)
-			}
-		}
-	}
 	path := filepath.Join(t.dir, "round")
 	data, err := os.ReadFile(path)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {

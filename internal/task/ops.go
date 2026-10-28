@@ -333,46 +333,6 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
 		checkRoles("projects."+p+".roles", c.Projects[p].Roles)
 	}
-	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		pc, levels := c.Projects[p], host.FenceLevels(p)
-		inactive, unreadable := host.FenceSources(p)
-		inactiveNames := slices.Sorted(maps.Keys(inactive))
-		set := map[string]string{"fence": pc.Fence}
-		for r, l := range pc.FenceRoles {
-			set["fence_roles."+r] = l
-		}
-		for _, k := range slices.Sorted(maps.Keys(set)) {
-			l := set[k]
-			if l == "" || slices.Contains(levels, l) {
-				continue
-			}
-			at := h.Path("config.yaml")
-			by := slices.IndexFunc(inactiveNames, func(n string) bool { return slices.Contains(inactive[n], l) })
-			switch {
-			case by >= 0:
-				name, enable := inactiveNames[by], ""
-				if cur, _ := host.Isolation(host.Active(p)); cur != "" {
-					enable = fmt.Sprintf("munsu plugin disable %s --project %s, then ", cur, p)
-				}
-				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is a level of plugin %s, which is not active for project %s; a seat does not get that level until it is: run %smunsu plugin enable %s --project %s, or pick another with %s", at, p, k, l, name, p, enable, name, p, EditConfig))
-			case len(unreadable) > 0:
-				warns = append(warns, fmt.Sprintf("%s: projects.%s.%s %q is not one of %s; it cannot be checked until the manifest of %s can be read: install or fix it", at, p, k, l, strings.Join(levels, ", "), strings.Join(unreadable, ", ")))
-			default:
-				bad(at, fmt.Errorf("projects.%s.%s %q is not one of %s; pick one with %s", p, k, l, strings.Join(levels, ", "), EditConfig))
-			}
-		}
-	}
-	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
-		if iso, _ := host.Isolation(host.Active(p)); iso != "" {
-			continue
-		}
-		un := unoptedReaders(e, loaded, p)
-		for _, rn := range slices.Sorted(maps.Keys(un)) {
-			ls := un[rn]
-			err := (&Task{Project: p, Layout: loaded[ls[0]]}).optIn(e, rn)
-			warns = append(warns, fmt.Sprintf("%s: project %s, %s %s: %v", h.Path("config.yaml"), p, map[bool]string{true: "layout", false: "layouts"}[len(ls) == 1], strings.Join(ls, ", "), err))
-		}
-	}
 	ps := host.List()
 	for _, s := range ps {
 		if s.State == "quarantined" {
@@ -429,8 +389,7 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 
 // noPass is check's warning for harness a with no live pass that start would want, ended with
 // a munsu harness verify that runs as given: in the first project whose own layout runs a, else
-// with the first layout whose role lists a in a project, after the opt-ins its seats need while
-// no isolation plugin is active. Of those layouts, every role that runs a counts, one with no
+// with the first layout whose role lists a in a project. Of those layouts, every role that runs a counts, one with no
 // harness too, since start gives it the lead's harness (§7). A harness with a pass is named only
 // for a key start wants that no pass covers. When only user layouts with errors, in broken, would
 // use a harness with no pass, it names them instead. With cfgBad, config.yaml does not load, so
@@ -465,26 +424,6 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 			return ln == own(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
 		})
 	}
-	step := func(p, ln, verify string) string {
-		var flags []string
-		if iso, _ := e.Plugins.Isolation(e.Plugins.Active(p)); iso == "" {
-			t := applied(p, loaded[ln])
-			for _, rn := range slices.Sorted(maps.Keys(t.verifyRoles(e, a))) {
-				flag := "--fence off"
-				if t.Layout.Roles[rn].Access == "read" {
-					flag = "--fence-role " + rn + "=off"
-				}
-				if t.optIn(e, rn) != nil && !slices.Contains(flags, flag) {
-					flags = append(flags, flag)
-				}
-			}
-		}
-		if len(flags) == 0 {
-			return "; run " + verify
-		}
-		slices.Sort(flags)
-		return fmt.Sprintf("; its seats run unfenced, so first opt in with munsu init --project %s %s, then run %s", p, strings.Join(flags, " "), verify)
-	}
 	// uncovered is the first key, by role, that layout ln wants in project p and no pass covers.
 	uncovered := func(p, ln string) (harness.Key, bool) {
 		if !uses(loaded, p, ln) {
@@ -506,13 +445,13 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 	}
 	for _, p := range ps {
 		if k, ok := uncovered(p, own(p)); ok {
-			return warn(k, step(p, own(p), "munsu harness verify "+h+" --project "+p))
+			return warn(k, "; run munsu harness verify "+h+" --project "+p)
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
 			if k, ok := uncovered(p, ln); ok {
-				return warn(k, step(p, ln, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p)))
+				return warn(k, fmt.Sprintf("; run munsu harness verify %s --layout %s --project %s", h, ln, p))
 			}
 		}
 	}
@@ -554,9 +493,6 @@ func LayoutVerifies(e Env, name string) []string {
 		}
 		l.Apply(e.Config, p)
 		t := &Task{Project: p, Layout: l}
-		if iso, _ := t.isolation(e); iso == "" && slices.ContainsFunc(slices.Collect(maps.Keys(l.Roles)), func(rn string) bool { return t.optIn(e, rn) != nil }) {
-			continue
-		}
 		var hs []string
 		for _, r := range l.Roles {
 			hs = append(hs, r.Harness...)
@@ -575,33 +511,6 @@ func LayoutVerifies(e Env, name string) []string {
 		}
 	}
 	return steps
-}
-
-// unoptedReaders maps each read role of the layouts in loaded that has no opt-in for project p
-// to the layouts that have it.
-func unoptedReaders(e Env, loaded map[string]*layout.Layout, p string) map[string][]string {
-	out := map[string][]string{}
-	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
-		t := &Task{Project: p, Layout: loaded[ln]}
-		for rn, r := range t.Layout.Roles {
-			if r.Access == "read" && t.optIn(e, rn) != nil {
-				out[rn] = append(out[rn], ln)
-			}
-		}
-	}
-	return out
-}
-
-// UnoptedReaders are the read roles of the built-in and user layouts that have no opt-in for
-// project p.
-func UnoptedReaders(e Env, p string) []string {
-	loaded := map[string]*layout.Layout{}
-	for _, n := range layout.List(e.Home.Path("layouts")) {
-		if l, err := layout.Load(n, e.Home.Path("layouts")); err == nil {
-			loaded[n] = l
-		}
-	}
-	return slices.Sorted(maps.Keys(unoptedReaders(e, loaded, p)))
 }
 
 // configProjects are the projects of c, or the defaults alone when it has none.

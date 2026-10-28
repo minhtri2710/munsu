@@ -2,7 +2,6 @@ package plugin
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -30,7 +29,7 @@ import (
 )
 
 // reserved holds the built-in plugin names (§9 Trust); those in builtins ship in the binary.
-var reserved = []string{"fence-darwin", "notify", "treehouse"}
+var reserved = []string{"notify", "treehouse"}
 
 // Reserved reports whether name is a built-in plugin name (§9 Trust).
 func Reserved(name string) bool { return slices.Contains(reserved, name) }
@@ -49,13 +48,12 @@ var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "
 	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion", "__complete", "__completeNoDesc"}
 
 // failClosed hooks refuse the call on a failure; done retries, the rest fail open.
-var failClosed = []string{"start", "spawn_wrap", "seat_probe", "worktree"}
+var failClosed = []string{"start", "worktree"}
 
 // fields lists the output fields each hook may return besides ok, refuse and notices.
 var fields = map[string][]string{
-	"start": {"plugin_data"}, "done": {"retry"}, "tick": {"status"},
-	"doctor": {"checks"}, "worktree": {"path", "git_dir", "common_dir"},
-	"spawn_wrap": {"env", "gitconfig"}, "isolation": {"prefix", "fenced", "level"}, "command": {"then"},
+	"done": {"retry"}, "tick": {"status"}, "doctor": {"checks"},
+	"worktree": {"path", "git_dir", "common_dir"}, "command": {"then"},
 }
 
 type Manifest struct {
@@ -66,8 +64,6 @@ type Manifest struct {
 	Commands  []string
 	Config    map[string]string
 	Platforms []string
-	Isolation bool
-	Levels    []string
 	Timeouts  map[string]time.Duration
 	dir, exec string // the resolved plugin dir and exec
 	sum       string
@@ -302,9 +298,6 @@ func (p *Host) Enable(name, project string) error {
 	if err != nil {
 		return err
 	}
-	if m.Isolation && !slices.Contains(m.Hooks, "seat_probe") {
-		return broken{fmt.Errorf("isolation plugin %s does not implement seat_probe", name)}
-	}
 	for _, c := range m.Commands {
 		if slices.Contains(CoreCommands, c) {
 			return broken{fmt.Errorf("plugin %s command %q collides with a core command", name, c)}
@@ -315,9 +308,9 @@ func (p *Host) Enable(name, project string) error {
 		scopes = append(scopes, slices.Sorted(maps.Keys(p.c.Projects))...)
 	}
 	for _, s := range scopes {
-		scope, where := " --project "+s, fmt.Sprintf("project %q", s)
+		scope := " --project " + s
 		if s == "" {
-			scope, where = "", "all projects"
+			scope = ""
 		}
 		if s != project && slices.Contains(p.c.Projects[s].DisabledPlugins, name) {
 			continue
@@ -326,9 +319,6 @@ func (p *Host) Enable(name, project string) error {
 			om, _ := p.load(o)
 			if o == name || om == nil {
 				continue
-			}
-			if m.Isolation && om.Isolation {
-				return stepped{fmt.Errorf("plugin %s: isolation plugin %s is already enabled for %s; disable it first with munsu plugin disable %s%s", name, o, where, o, scope)}
 			}
 			for _, c := range m.Commands {
 				if slices.Contains(om.Commands, c) {
@@ -466,13 +456,10 @@ func source(name string) string {
 
 // Active is the global list, then the project's, each plugin once at its first position,
 // without the project's disabled plugins (§9 Ordering).
-func (p *Host) Active(project string) []string { return p.active(project, nil) }
-
-// active is Active as it would be once enabling were enabled globally.
-func (p *Host) active(project string, enabling []string) []string {
+func (p *Host) Active(project string) []string {
 	pc := p.c.Projects[project]
 	var out []string
-	for _, n := range slices.Concat(p.c.Plugins.Enabled, enabling, pc.Plugins) {
+	for _, n := range slices.Concat(p.c.Plugins.Enabled, pc.Plugins) {
 		if !slices.Contains(pc.DisabledPlugins, n) {
 			out = add(out, n)
 		}
@@ -495,25 +482,14 @@ type Notice struct {
 	Plugin string `json:"-"`
 }
 
-type KV struct {
-	Key   string `json:"key"`
-	Value string `json:"value"`
-}
-
 type Output struct {
-	OK         bool              `json:"ok"`
-	Refuse     string            `json:"refuse"`
-	Retry      bool              `json:"retry"`
-	Notices    []Notice          `json:"notices"`
-	PluginData map[string]any    `json:"plugin_data"`
-	Status     string            `json:"status"`
-	Then       string            `json:"then"`
-	Checks     []string          `json:"checks"`
-	Env        map[string]string `json:"env"`
-	GitConfig  []KV              `json:"gitconfig"`
-	Prefix     []string          `json:"prefix"`
-	Fenced     bool              `json:"fenced"`
-	Level      string            `json:"level"`
+	OK      bool     `json:"ok"`
+	Refuse  string   `json:"refuse"`
+	Retry   bool     `json:"retry"`
+	Notices []Notice `json:"notices"`
+	Status  string   `json:"status"`
+	Then    string   `json:"then"`
+	Checks  []string `json:"checks"`
 	worktree.Tree
 }
 
@@ -651,8 +627,6 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
 		kind, args = "command", append([]string{"command", c.Hook}, c.Args...)
-	} else if c.Hook == "spawn_wrap" && m.Isolation {
-		kind = "isolation"
 	}
 	data, err := json.Marshal(map[string]any{"v": 1, args[0]: c.Hook, "event": c.Event, "context": c.Context,
 		"config": p.c.Projects[c.Project].PluginKeys[name], "git_argv": worktree.GitArgv()})
@@ -786,11 +760,6 @@ func decode(name, kind string, data []byte) (Output, string) {
 	if set := slices.DeleteFunc([]bool{o.OK, o.Refuse != "", o.Retry}, func(b bool) bool { return !b }); len(set) != 1 {
 		return o, "output needs exactly one of ok, refuse or retry"
 	}
-	for _, k := range slices.Sorted(maps.Keys(o.Env)) {
-		if k == "" || k == "PATH" || k == "HOME" || strings.HasPrefix(k, "GIT_CONFIG_") || strings.ContainsAny(k, "=\x00") {
-			return o, fmt.Sprintf("spawn_wrap sets the forbidden env key %q", k)
-		}
-	}
 	if len(o.Status) > 200 || strings.Contains(o.Status, "\n") {
 		return o, "status is not one line of at most 200 bytes"
 	}
@@ -869,157 +838,6 @@ func escLen(s string) int {
 	return len(s)
 }
 
-// IsolationContext is the closed spawn_wrap and seat_probe context (§9). Env is the core
-// seat env, which no plugin key may collide with. Wrap and Probe canonicalize the paths.
-type IsolationContext struct {
-	Task       string            `json:"task"`
-	Seat       string            `json:"seat"`
-	WriteRoots []string          `json:"write_roots"`
-	DenyRead   []string          `json:"deny_read"`
-	Trees      []worktree.Tree   `json:"trees"`
-	Branch     string            `json:"branch"`
-	Primary    string            `json:"primary"`
-	Home       string            `json:"home"`
-	Ancestors  []string          `json:"ancestors"`
-	SocketDirs []string          `json:"socket_dirs"`
-	WatchProbe string            `json:"watch_probe"`
-	Env        map[string]string `json:"env"`
-	Level      string            `json:"level"`
-}
-
-func (ic *IsolationContext) canon() {
-	for _, l := range []*[]string{&ic.WriteRoots, &ic.DenyRead, &ic.SocketDirs} {
-		*l = slices.Clone(*l)
-		for i := range *l {
-			(*l)[i] = canon((*l)[i])
-		}
-	}
-	ic.Primary, ic.Home, ic.WatchProbe = canon(ic.Primary), canon(ic.Home), canon(ic.WatchProbe)
-	ic.Trees = slices.Clone(ic.Trees)
-	roots := []string{ic.Primary, ic.Home}
-	for i, t := range ic.Trees {
-		ic.Trees[i] = worktree.Tree{Path: canon(t.Path), GitDir: canon(t.GitDir), CommonDir: canon(t.CommonDir)}
-		roots = append(roots, ic.Trees[i].Path, ic.Trees[i].CommonDir)
-	}
-	ic.Ancestors = nil
-	for _, r := range roots {
-		for d := filepath.Dir(r); r != "" && !slices.Contains(ic.Ancestors, d); d = filepath.Dir(d) {
-			ic.Ancestors = append(ic.Ancestors, d)
-		}
-	}
-}
-
-// canon resolves symlinks in the longest existing prefix of p.
-func canon(p string) string {
-	if r, err := filepath.EvalSymlinks(p); err == nil && p != "" {
-		return r
-	}
-	if d := filepath.Dir(p); d != p && p != "" {
-		return filepath.Join(canon(d), filepath.Base(p))
-	}
-	return p
-}
-
-type Wrap struct {
-	Env       map[string]string
-	GitConfig []KV
-	Prefix    []string
-	Fenced    bool
-	Level     string
-}
-
-// Wrap composes spawn_wrap: the other plugins in order, then the isolation plugin with the
-// composed env (§9 spawn_wrap composition). It returns the notices of each plugin that ran,
-// a refusal's too.
-func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string, ic IsolationContext) (Wrap, []Notice, error) {
-	ic.canon()
-	w := Wrap{Env: map[string]string{}, Level: ic.Level}
-	call := Call{Hook: "spawn_wrap", Event: event, Project: project, Context: ic}
-	var iso string
-	var ns []Notice
-	for _, name := range plugins {
-		m, cause, pin := p.check(name)
-		if m != nil && !slices.Contains(m.Hooks, "spawn_wrap") {
-			continue
-		}
-		if m != nil && m.Isolation {
-			iso = name
-			continue
-		}
-		r := p.invoke(ctx, name, m, cause, pin, call, false)
-		ns = append(ns, r.Notices...)
-		if !r.OK {
-			return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap refused: %q", name, r.Refuse)
-		}
-		for _, k := range slices.Sorted(maps.Keys(r.Env)) {
-			if _, core := ic.Env[k]; core {
-				return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap env %s collides with the core seat env", name, k)
-			}
-			if _, dup := w.Env[k]; dup {
-				return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap env %s collides with an earlier plugin", name, k)
-			}
-			w.Env[k] = r.Env[k]
-		}
-		w.GitConfig = append(w.GitConfig, r.GitConfig...)
-	}
-	if iso == "" {
-		return w, ns, nil
-	}
-	env := maps.Clone(w.Env)
-	maps.Copy(env, ic.Env)
-	ic.Env = env
-	call.Context = ic
-	m, cause, pin := p.check(iso)
-	r := p.invoke(ctx, iso, m, cause, pin, call, false)
-	ns = append(ns, r.Notices...)
-	if !r.OK {
-		return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap refused: %q", iso, r.Refuse)
-	}
-	if r.Level != ic.Level {
-		return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap level %q differs from the resolved level %q", iso, r.Level, ic.Level)
-	}
-	w.Prefix, w.Fenced, w.Level = r.Prefix, r.Fenced, r.Level
-	return w, ns, nil
-}
-
-// Probe runs every seat_probe; all must pass.
-func (p *Host) Probe(ctx context.Context, project, event string, plugins []string, ic IsolationContext) ([]Result, error) {
-	ic.canon()
-	rs := p.Run(ctx, plugins, Call{Hook: "seat_probe", Event: event, Project: project, Context: ic})
-	for _, r := range rs {
-		if !r.OK {
-			return rs, fmt.Errorf("plugin %s seat_probe failed: %q", r.Plugin, r.Refuse)
-		}
-	}
-	return rs, nil
-}
-
-// LevelInputs are a seat's fence settings: the project's fence, the role's fence, the
-// project's fence_roles entry for the role, and the task's fence_floor.
-type LevelInputs struct {
-	Project, Role, ProjectRole, Floor string
-	Reader                            bool
-}
-
-// ResolveLevel returns the strictest of the inputs (§9 Levels). levels are the isolation
-// plugin's, loosest first, after the core's off. An unset project fence and an unknown
-// level read as the strictest; a reader without the per-role opt-in is the strictest.
-func ResolveLevel(in LevelInputs, levels []string) string {
-	all := append([]string{"off"}, levels...)
-	strictest, got := len(all)-1, 0
-	for _, l := range []string{cmp.Or(in.Project, all[strictest]), in.Role, in.ProjectRole, in.Floor} {
-		if i := slices.Index(all, l); i >= 0 || l == "" {
-			got = max(got, i)
-		} else {
-			got = strictest
-		}
-	}
-	if in.Reader && in.Role != "off" && in.ProjectRole != "off" {
-		got = strictest
-	}
-	return all[got]
-}
-
 // Provider returns the worktree provider of the plugin with that name, if the task's
 // snapshot holds it. event is <task uuid>/worktree/<seat>; each call appends .<op> and hands
 // its notices to notices.
@@ -1028,40 +846,6 @@ func (p *Host) Provider(name, project, event string, snapshot []string, notices 
 		return nil, false
 	}
 	return provider{p, name, project, event, notices}, true
-}
-
-// Isolation returns the first isolation plugin among names and its levels, loosest first.
-func (p *Host) Isolation(names []string) (string, []string) {
-	for _, n := range names {
-		if m, _ := p.load(n); m != nil && m.Isolation {
-			return n, m.Levels
-		}
-	}
-	return "", nil
-}
-
-// FenceLevels are the values a project's fence and fence_roles take: off, then the levels of
-// its active isolation plugin, loosest first. enabling are plugins about to be enabled
-// globally, counted as active unless the project disables them.
-func (p *Host) FenceLevels(project string, enabling ...string) []string {
-	_, levels := p.Isolation(p.active(project, enabling))
-	return append([]string{"off"}, levels...)
-}
-
-// FenceSources are the plugins the global lists and the project's lists name, beyond the
-// active isolation plugin: the levels of each isolation plugin that is not active for the
-// project, and the plugins whose manifest cannot be read here, so whose levels are unknown.
-func (p *Host) FenceSources(project string) (inactive map[string][]string, unreadable []string) {
-	pc, active := p.c.Projects[project], p.Active(project)
-	inactive = map[string][]string{}
-	for _, n := range slices.Concat(p.c.Plugins.Enabled, p.c.Plugins.Disabled, pc.Plugins, pc.DisabledPlugins) {
-		if m, _ := p.load(n); m == nil {
-			unreadable = add(unreadable, n)
-		} else if m.Isolation && !slices.Contains(active, n) {
-			inactive[n] = m.Levels
-		}
-	}
-	return inactive, unreadable
 }
 
 type provider struct {

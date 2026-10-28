@@ -119,15 +119,11 @@ type configDefaults struct {
 }
 
 type configProject struct {
-	Path     string          `json:"path"`
-	Host     setting[string] `json:"host"`
-	Worktree setting[string] `json:"worktree"`
-	Layout   setting[string] `json:"layout"`
-	Base     string          `json:"base,omitempty"`
-	Fence    setting[string] `json:"fence"`
-	// WritersBlocked is set when the fence is on and no isolation plugin is active.
-	WritersBlocked  bool                  `json:"writers_blocked"`
-	FenceRoles      map[string]string     `json:"fence_roles"`
+	Path            string                `json:"path"`
+	Host            setting[string]       `json:"host"`
+	Worktree        setting[string]       `json:"worktree"`
+	Layout          setting[string]       `json:"layout"`
+	Base            string                `json:"base,omitempty"`
 	Roles           map[string]configRole `json:"roles"`
 	CacheEnv        []string              `json:"cache_env"`
 	Plugins         []string              `json:"plugins"`
@@ -191,28 +187,15 @@ func (a *app) effectiveConfig(path string) configDoc {
 	}
 	projects := make(map[string]configProject, len(c.Projects))
 	for name, pc := range c.Projects {
-		active := a.e.Plugins.Active(name)
-		iso, levels := a.e.Plugins.Isolation(active)
-		off, _ := a.e.Plugins.Isolation(slices.Concat(c.Plugins.Disabled, pc.DisabledPlugins))
-		fence := setting[string]{pc.Fence, sourceOf(pc.Fence != "")}
-		if pc.Fence == "" {
-			fence.Value = "on"
-			if len(levels) > 0 {
-				fence.Value = levels[len(levels)-1]
-			}
-		}
 		projects[name] = configProject{
 			Path:            pc.Path,
 			Host:            pick(pc.Host, c.Defaults.Host),
 			Worktree:        pick(pc.Worktree, cmp.Or(c.Defaults.Worktree, "direct")),
 			Layout:          pick(pc.Layout, c.Defaults.Layout),
 			Base:            pc.Base,
-			Fence:           fence,
-			WritersBlocked:  iso == "" && pc.Fence != "off" && off == "",
-			FenceRoles:      copyMap(pc.FenceRoles),
 			Roles:           configRoles(pc.Roles),
 			CacheEnv:        names(pc.CacheEnv),
-			Plugins:         names(active),
+			Plugins:         names(a.e.Plugins.Active(name)),
 			DisabledPlugins: names(pc.DisabledPlugins),
 			PluginKeys:      names(slices.Sorted(maps.Keys(pc.PluginKeys))),
 		}
@@ -220,8 +203,7 @@ func (a *app) effectiveConfig(path string) configDoc {
 	return configDoc{Path: path, Defaults: d, Projects: projects}
 }
 
-// configView is the defaults and each project's effective values, each marked set or default,
-// then the projects whose writers cannot start.
+// configView is the defaults and each project's effective values, each marked set or default.
 func (a *app) configView(d configDoc) string {
 	r := a.r()
 	unset := ui.Mark(ui.Warning, "unset")
@@ -269,25 +251,11 @@ func (a *app) configView(d configDoc) string {
 	defs = append(defs, roles(df.Roles)...)
 	short := false
 	cells := []ui.Cell{a.panel("Defaults", defs, &short)}
-	var blocked []string
 	for _, name := range slices.Sorted(maps.Keys(d.Projects)) {
 		pc, n := d.Projects[name], plugin.Strip(name)
 		rows := [][3]string{row("host", pc.Host), row("worktree", pc.Worktree), row("layout", pc.Layout)}
 		if pc.Base != "" {
 			rows = append(rows, set("base", plugin.Strip(pc.Base)))
-		}
-		fence := row("fence", pc.Fence)
-		if pc.WritersBlocked {
-			blocked = append(blocked, n)
-			fence[1] = ui.Warn(fence[1])
-		}
-		rows = append(rows, fence)
-		if len(pc.FenceRoles) > 0 {
-			var fr []string
-			for _, k := range slices.Sorted(maps.Keys(pc.FenceRoles)) {
-				fr = append(fr, plugin.Strip(k+": "+pc.FenceRoles[k]))
-			}
-			rows = append(rows, set("fence roles", strings.Join(fr, ", ")))
 		}
 		rows = append(rows, roles(pc.Roles)...)
 		if len(pc.CacheEnv) > 0 {
@@ -313,19 +281,11 @@ func (a *app) configView(d configDoc) string {
 		})
 	}
 	grid := r.Grid(cells...)
-	var notes, steps []string
+	var steps []string
 	if short {
 		steps = append(steps, "munsu config show --yaml")
 	}
-	if len(blocked) > 0 {
-		notes = []string{strings.Join(blocked, ", ") + ": fence is on and no isolation plugin is active, so writers cannot start"}
-		p := blocked[0]
-		if len(blocked) > 1 {
-			p = "<name>"
-		}
-		steps = append(steps, "set projects."+p+".fence: off with "+task.EditConfig+"; or enable an isolation plugin")
-	}
-	return strings.Join([]string{r.Header("config", cut(ui.Tilde(d.Path), r.W-24, true)), "", grid, r.Footer(notes, steps)}, "\n")
+	return strings.Join([]string{r.Header("config", cut(ui.Tilde(d.Path), r.W-24, true)), "", grid, r.Footer(nil, steps)}, "\n")
 }
 
 // configForm asks the settings form for the defaults or one project, then re-reads
@@ -348,21 +308,21 @@ func (a *app) configForm(project string) error {
 			return err
 		}
 	}
-	// keys are the host, provider, layout and, for a project, fence the form asks.
-	get := func(c *store.Config) [4]string {
+	// keys are the host, provider and layout the form asks.
+	get := func(c *store.Config) [3]string {
 		if project == "" {
-			return [4]string{c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout}
+			return [3]string{c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout}
 		}
 		pc := c.Projects[project]
-		return [4]string{pc.Host, pc.Worktree, pc.Layout, pc.Fence}
+		return [3]string{pc.Host, pc.Worktree, pc.Layout}
 	}
-	set := func(c *store.Config, k [4]string) {
+	set := func(c *store.Config, k [3]string) {
 		if project == "" {
 			c.Defaults.Host, c.Defaults.Worktree, c.Defaults.Layout = k[0], k[1], k[2]
 			return
 		}
 		pc := c.Projects[project]
-		pc.Host, pc.Worktree, pc.Layout, pc.Fence = k[0], k[1], k[2], k[3]
+		pc.Host, pc.Worktree, pc.Layout = k[0], k[1], k[2]
 		c.Projects[project] = pc
 	}
 	was := get(c)
@@ -370,8 +330,7 @@ func (a *app) configForm(project string) error {
 	var plugins []string
 	s := settings{host: &v[0], worktree: &v[1], layout: &v[2], plugins: &plugins, offer: a.offer(project)}
 	if project != "" {
-		s.levels = a.e.Plugins.FenceLevels(project)
-		s.fence, s.inherit = &v[3], &c.Defaults
+		s.inherit = &c.Defaults
 	}
 	if err := a.settingsForm(s); err != nil {
 		return err
@@ -674,10 +633,10 @@ func (a *app) edited(changed bool) {
 
 // settings is what init and config edit ask; a nil field is not asked.
 type settings struct {
-	name, host, worktree, layout, fence *string
-	plugins                             *[]string
-	// offer is the plugins to offer for enabling, levels the fence choices: off, then the isolation plugin's levels.
-	offer, levels []string
+	name, host, worktree, layout *string
+	plugins                      *[]string
+	// offer is the plugins to offer for enabling.
+	offer []string
 	// inherit is set for a project: each key then offers "", which takes the default.
 	inherit *store.Defaults
 }
@@ -704,7 +663,6 @@ func (a *app) settingsForm(s settings) error {
 	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux")
 	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
 	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.List(a.e.Home.Path("layouts"))...)
-	sel("Fence", s.fence, "none", s.levels...)
 	if s.plugins != nil && len(s.offer) > 0 {
 		// huh v2.0.3 sizes an unset height to the options less the title, hiding the last one.
 		fs = append(fs, huh.NewMultiSelect[string]().Title("Enable plugins").Options(huh.NewOptions(s.offer...)...).Height(len(s.offer)+1).Value(s.plugins))

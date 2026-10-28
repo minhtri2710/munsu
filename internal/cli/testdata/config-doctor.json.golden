@@ -22,9 +22,6 @@
     }
   ],
   "findings": [],
-  "notes": [
-    "reader opt-in: project app has no active isolation plugin, so its seats run unfenced with full credentials; writers start only with munsu init --project app --fence off, and reader roles advisor, reviewer, scout only with munsu init --project app --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off",
-    "unconfined seat present: isolation guarantees void for the whole home"
-  ],
+  "notes": [],
   "notices": []
 }

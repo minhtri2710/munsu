@@ -16,35 +16,21 @@ nothing reaches the remote or your session unless you act.
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
-   any other before it writes. When no isolation plugin is active, `--fence off` and
-   `--fence-role <role>=off` are the explicit opt-in that lets writers and reader roles
-   (reviewer, advisor and scout) run unfenced; a reader role starts without a fence plugin only
-   with its `--fence-role` opt-in, and `munsu start`, `--dry-run` included, refuses a layout
-   whose reader lacks it. Set them only when the user agreed, and never by editing the
-   YAML by hand. `munsu init --project <p> --drop-fence-role <role>` removes the role's
-   `fence_roles` entry: a reader then keeps an opt-in only through its layout's `fence: off`,
-   and a writer takes the strictest of the project's `fence` and its layout's, so under
-   `fence: off` it can run unfenced. With no `--project` outside a git repository it drops
-   nothing and says so.
+   any other before it writes.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
-   fails on a layout `config.yaml` names that does not exist. For each project with no active
-   isolation plugin it adds a note, which never fails it: the project's seats run unfenced, and
-   it names the `munsu init --project <p>` flags for its writers and reader roles that still
-   lack their opt-in.
+   fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
    restarts it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
-   While no isolation plugin is active it warns, without failing, for each reader role of any
-   layout, built-in or yours, that lacks its `--fence-role` opt-in; for a harness with no live
-   pass it names the `harness verify` to run and any opt-in that verify needs first.
+   For a harness with no live pass it warns, without failing, and names the `harness verify` to
+   run.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
-   starts it until `munsu harness verify <name> --project P` passes, which needs the
-   project's fence opt-in first. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
+   starts it until `munsu harness verify <name> --project P` passes. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
    prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command.
@@ -63,9 +49,7 @@ nothing reaches the remote or your session unless you act.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
-   built-in layout sets none; run from a shell no harness runs in, pass `--harness`, and the
-   built-in `scout` and `advisor` roles, which are readers, also need their `--fence-role` opt-in
-   when no isolation plugin is active. To pin a role, set `harness:` on it in a copy of the layout, or
+   built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a role, set `harness:` on it in a copy of the layout, or
    set the role's in `config.yaml` with `munsu config edit`.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.

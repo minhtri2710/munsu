@@ -84,7 +84,7 @@ func verdict(v string) ui.Kind {
 	return ui.Warning
 }
 
-// taskLine is a task's title: its id, then layout, project, lead, unacked and fence floor.
+// taskLine is a task's title: its id, then layout, project, lead and unacked.
 func taskLine(label func(string) string, t Task) string {
 	lead := label("lead") + " " + cmp.Or(t.Lead, t.Parent)
 	if t.Lead == "" && t.Parent == "" {
@@ -94,14 +94,11 @@ func taskLine(label func(string) string, t Task) string {
 	if t.Unacked > 0 {
 		meta = append(meta, ui.Warn(fmt.Sprintf("%d unacked", t.Unacked)))
 	}
-	if t.FenceFloor != "" {
-		meta = append(meta, ui.Dim("fence floor "+t.FenceFloor))
-	}
 	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 
-// seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role, harness
-// and fence; then what needs the Human; then its progress and status, inline from 100 columns;
+// seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role and
+// harness; then what needs the Human; then its progress and status, inline from 100 columns;
 // then its hold, held mail and unacked mail.
 func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
@@ -118,16 +115,13 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 	if s.Exit != "" {
 		head += " " + ui.Dim("("+s.Exit+")")
 	}
-	head += "  " + ui.Dim(strings.Join([]string{label(s.Role), s.Harness, "fence " + cmp.Or(s.Level, "?")}, " · "))
+	head += "  " + ui.Dim(strings.Join([]string{label(s.Role), s.Harness}, " · "))
 	if clock != "" {
 		head += "  " + clock
 	}
 	var urgent, rest []string
 	if s.Attention != "" {
 		urgent = append(urgent, ui.Badge(ui.Warning, "NEEDS YOU")+" "+s.Attention)
-	}
-	if !s.Fenced && s.State == "alive" {
-		urgent = append(urgent, ui.Badge(ui.Warning, "UNFENCED"))
 	}
 	if s.Hold {
 		rest = append(rest, ui.Badge(ui.Held, "ON HOLD"))
@@ -366,9 +360,9 @@ func Panels(label func(string) string, s Snapshot, r ui.R) string {
 	return strings.Join(out, "\n")
 }
 
-// Pills are the title bar's counts: seats that need the Human, the unconfined warning when
-// asked, seats on hold or holding mail, and seats by state.
-func Pills(s Snapshot, unconfined bool) []string {
+// Pills are the title bar's counts: seats that need the Human, seats on hold or holding mail,
+// and seats by state.
+func Pills(s Snapshot) []string {
 	n := map[string]int{}
 	for _, t := range s.Tasks {
 		for _, st := range t.Seats {
@@ -388,9 +382,6 @@ func Pills(s Snapshot, unconfined bool) []string {
 		}
 	}
 	add(ui.Warning, n["needs"], "NEEDS YOU %d")
-	if unconfined && s.Unconfined {
-		out = append(out, ui.Badge(ui.Warning, "UNCONFINED"))
-	}
 	add(ui.Held, n["held"], "HELD %d")
 	add(ui.OK, n["alive"], "%d ALIVE")
 	add(ui.Warning, n["unknown"], "%d UNKNOWN")
@@ -637,7 +628,7 @@ func (m *model) header(r ui.R) string {
 	if unacked > 0 {
 		sub += fmt.Sprintf(" · %d unacked", unacked)
 	}
-	lines := strings.Split(r.Header("dashboard", sub, Pills(m.snap, true)...), "\n")
+	lines := strings.Split(r.Header("dashboard", sub, Pills(m.snap)...), "\n")
 	if m.snap.WatcherStep != "" {
 		lines = append(lines, ui.Warn(m.snap.WatcherNote+": "+m.snap.WatcherStep))
 	}

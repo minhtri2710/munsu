@@ -65,12 +65,6 @@
         "value": "solo",
         "source": "default"
       },
-      "fence": {
-        "value": "on",
-        "source": "default"
-      },
-      "writers_blocked": true,
-      "fence_roles": {},
       "roles": {},
       "cache_env": [],
       "plugins": [],
@@ -92,14 +86,6 @@
         "source": "set"
       },
       "base": "dev",
-      "fence": {
-        "value": "off",
-        "source": "set"
-      },
-      "writers_blocked": false,
-      "fence_roles": {
-        "reviewer": "off"
-      },
       "roles": {
         "soldier": {
           "harness": [],

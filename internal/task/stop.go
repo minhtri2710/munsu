@@ -84,7 +84,7 @@ func (o StopOpts) Typed(id string) string {
 	return o.cmd(id) + " --children " + o.Children
 }
 
-// reparent hands child task id to the root task's lead, keeping its plugin_data and fence_floor.
+// reparent hands child task id to the root task's lead.
 func reparent(e Env, id, lead string) error {
 	lk, err := store.LockTasks(e.Home, []string{id})
 	if err != nil {

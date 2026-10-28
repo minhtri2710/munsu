@@ -142,12 +142,20 @@ func TestDashboardEndsHook(t *testing.T) {
 					return pane.Ident{}
 				}
 				r.plugin()
+				// The soldier's tree comes from the fake's worktree hook, which the restart's adoption
+				// calls.
+				solo, err := os.ReadFile("testdata/solo.yaml")
+				if err != nil {
+					t.Fatal(err)
+				}
+				r.write("h/.munsu/layouts/solo.yaml", strings.Replace(string(solo), "prompt: soldier.md}", "prompt: soldier.md, worktree: fake}", 1))
+				r.must("harness", "verify", "fake", "--project", "app")
 				r.must("start", "dash1", "-m", "a seat to restart")
 				r.waitFor("dash1/soldier-1 alive", 30*time.Second, func() bool {
 					tk, _ := r.task("dash1")
 					return len(tk.Seats) == 1 && tk.Seats[0].State == "alive"
 				})
-				r.write("h/.munsu/plugins/fake/hang.spawn_wrap", "")
+				r.write("h/.munsu/plugins/fake/hang.worktree", "")
 
 				quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 				line := "stty cols 120 rows 40; echo $$ > " + quote(r.path("dash.pid")) + "; exec " + quote(r.path("bin", "munsu")) + " dashboard"
@@ -193,7 +201,7 @@ func TestDashboardEndsHook(t *testing.T) {
 				r.waitFor("the restart confirm", 10*time.Second, shows("restart dash1/soldier-1?"))
 				keys.WriteString("y")
 				var hook pane.Ident
-				r.waitFor("the hung spawn_wrap's pid", 30*time.Second, func() bool {
+				r.waitFor("the hung worktree hook's pid", 30*time.Second, func() bool {
 					hook = hold(r.path("h", ".munsu", "plugins", "fake", "pid"))
 					return hook.PID > 0
 				})
@@ -205,7 +213,7 @@ func TestDashboardEndsHook(t *testing.T) {
 				}
 				for end := time.Now().Add(10 * time.Second); state(dash) != pane.Dead || state(hook) != pane.Dead; time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(end) {
-						t.Fatalf("10s after %s, munsu dashboard %d dead: %t, the spawn_wrap hook %d dead: %t", tc.name,
+						t.Fatalf("10s after %s, munsu dashboard %d dead: %t, the worktree hook %d dead: %t", tc.name,
 							dash.PID, state(dash) == pane.Dead, hook.PID, state(hook) == pane.Dead)
 					}
 				}

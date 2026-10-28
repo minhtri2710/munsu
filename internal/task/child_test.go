@@ -60,21 +60,8 @@ func (f *fixture) live() []string {
 	return ids
 }
 
-// setLevel makes seat report level in its seat.yaml.
-func (f *fixture) setLevel(id, seat, level string) {
-	f.t.Helper()
-	tk, _ := Load(f.e, id)
-	s, err := tk.seat(seat)
-	if err != nil {
-		f.t.Fatal(err)
-	}
-	s.Wrap.Level = level
-	store.WriteYAML(tk.seatDir(seat, "seat.yaml"), s)
-}
-
 // TestChildRefusals holds one blocking row and its nearest valid row per §4 Starting a child
-// check. A refusal creates no task. A started child records the requesting seat as parent and
-// its reported level as fence_floor; a resumed descendant keeps the floor it was written with.
+// check. A refusal creates no task. A started child records the requesting seat as parent.
 func TestChildRefusals(t *testing.T) {
 	const both = "children: {layouts: [duo, post], depth: 2}\n"
 	for _, tc := range []struct {
@@ -83,57 +70,56 @@ func TestChildRefusals(t *testing.T) {
 		by             string
 		o              StartOpts
 		err            string
-		resumed        bool
 	}{
-		{"bad id", "children: {layouts: [duo]}\n", nil, "", StartOpts{ID: "Kid_1"}, `task id "Kid_1" is not valid`, false},
-		{"valid id", "children: {layouts: [duo]}\n", nil, "", StartOpts{}, "", false},
-		{"no children block", "", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts []`, false},
-		{"layout not listed", "children: {layouts: [post]}\n", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts [post]`, false},
-		{"layout listed", "children: {layouts: [post, duo]}\n", nil, "", StartOpts{}, "", false},
-		{"project not the parent's", "children: {layouts: [duo]}\n", nil, "", StartOpts{Project: "q"}, "project q is not in children.projects [p]", false},
-		{"project listed", "children: {layouts: [duo], projects: [p, q]}\n", nil, "", StartOpts{Project: "q"}, "", false},
-		{"project listed, not in config.yaml", "children: {layouts: [duo], projects: [p, q]}\n", func(f *fixture) { delete(f.e.Config.Projects, "q") }, "", StartOpts{Project: "q"}, `no project "q" in config.yaml`, false},
+		{"bad id", "children: {layouts: [duo]}\n", nil, "", StartOpts{ID: "Kid_1"}, `task id "Kid_1" is not valid`},
+		{"valid id", "children: {layouts: [duo]}\n", nil, "", StartOpts{}, ""},
+		{"no children block", "", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts []`},
+		{"layout not listed", "children: {layouts: [post]}\n", nil, "", StartOpts{}, `layout "duo" is not in layout post's children.layouts [post]`},
+		{"layout listed", "children: {layouts: [post, duo]}\n", nil, "", StartOpts{}, ""},
+		{"project not the parent's", "children: {layouts: [duo]}\n", nil, "", StartOpts{Project: "q"}, "project q is not in children.projects [p]"},
+		{"project listed", "children: {layouts: [duo], projects: [p, q]}\n", nil, "", StartOpts{Project: "q"}, ""},
+		{"project listed, not in config.yaml", "children: {layouts: [duo], projects: [p, q]}\n", func(f *fixture) { delete(f.e.Config.Projects, "q") }, "", StartOpts{Project: "q"}, `no project "q" in config.yaml`},
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
-		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead TEXT", false},
+		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead TEXT"},
 		{"root's tree has room", "children: {layouts: [duo, post], max: 3, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
-		}, "", StartOpts{}, "", false},
+		}, "", StartOpts{}, ""},
 		{"default children.max 4 full", "children: {layouts: [duo]}\n", func(f *fixture) {
 			for i := 1; i <= 4; i++ {
 				f.kid("boss/captain-1", fmt.Sprintf("k%d", i), "duo")
 			}
-		}, "", StartOpts{}, "4 live descendants of task boss fill children.max 4", false},
+		}, "", StartOpts{}, "4 live descendants of task boss fill children.max 4"},
 		{"default children.max 4 room", "children: {layouts: [duo]}\n", func(f *fixture) {
 			for i := 1; i <= 3; i++ {
 				f.kid("boss/captain-1", fmt.Sprintf("k%d", i), "duo")
 			}
-		}, "", StartOpts{}, "", false},
-		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT", false},
-		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, "", false},
+		}, "", StartOpts{}, ""},
+		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
+		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, ""},
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "post")
-		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2", false},
-		{"at children.depth", both, func(f *fixture) { f.kid("boss/captain-1", "k1", "post") }, "k1/captain-1", StartOpts{}, "", false},
+		}, "k2/captain-1", StartOpts{}, "a child of k2/captain-1 would be at depth 3, past children.depth 2"},
+		{"at children.depth", both, func(f *fixture) { f.kid("boss/captain-1", "k1", "post") }, "k1/captain-1", StartOpts{}, ""},
 		{"an ancestor's lower children.depth", "children: {layouts: [duo, post]}\n", func(f *fixture) {
 			f.writePost(both)
 			f.kid("boss/captain-1", "k1", "post")
-		}, "k1/captain-1", StartOpts{}, "would be at depth 2, past children.depth 1", false},
+		}, "k1/captain-1", StartOpts{}, "would be at depth 2, past children.depth 1"},
 		{"existing id that does not descend", "children: {layouts: [duo]}\n", func(f *fixture) { f.mustStart("kid") }, "", StartOpts{},
-			"task kid exists and does not descend from boss/captain-1; pick another id", false},
+			"task kid exists and does not descend from boss/captain-1; pick another id"},
 		{"existing id from a sibling seat", "children: {layouts: [duo]}\n", func(f *fixture) {
 			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			f.kid("boss/captain-2", "kid", "duo")
-		}, "", StartOpts{}, "task kid exists and does not descend from boss/captain-1", false},
+		}, "", StartOpts{}, "task kid exists and does not descend from boss/captain-1"},
 		{"existing descendant resumes", "children: {layouts: [duo]}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "kid", "duo")
 			f.host.state["kid/soldier-1"] = pane.Dead
-		}, "", StartOpts{}, "", true},
+		}, "", StartOpts{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -143,8 +129,6 @@ func TestChildRefusals(t *testing.T) {
 				tc.setup(f)
 			}
 			by := cmp.Or(tc.by, "boss/captain-1")
-			pid, seat, _ := strings.Cut(by, "/")
-			f.setLevel(pid, seat, "strict")
 			o := tc.o
 			o.ID, o.Layout, o.Brief = cmp.Or(o.ID, "kid"), "duo", "child work"
 			before, n := f.live(), len(f.host.spawned)
@@ -160,8 +144,7 @@ func TestChildRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			floor := map[bool]string{false: "strict", true: "off"}[tc.resumed]
-			if got.Parent != by || got.Lead != "" || got.FenceFloor != floor || got.Project != cmp.Or(tc.o.Project, "p") || !slices.Equal(f.host.spawned[n:], []string{"kid/soldier-1"}) {
+			if got.Parent != by || got.Lead != "" || got.Project != cmp.Or(tc.o.Project, "p") || !slices.Equal(f.host.spawned[n:], []string{"kid/soldier-1"}) {
 				t.Fatalf("child %+v spawned %v", got, f.host.spawned[n:])
 			}
 		})
@@ -170,8 +153,7 @@ func TestChildRefusals(t *testing.T) {
 
 // TestStopChildren holds the §4 Stopping with children pairs. A refusal stops nothing, and a
 // child's refusal refuses the whole command; --children stop recurses without --discard, and
-// reparent hands the child to the root task's lead with its plugin_data and fence_floor, and
-// names that lead. Each row first runs the stop dry, which changes nothing and refuses or
+// reparent hands the child to the root task's lead and names that lead. Each row first runs the stop dry, which changes nothing and refuses or
 // reports as the stop does.
 func TestStopChildren(t *testing.T) {
 	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
@@ -205,7 +187,7 @@ func TestStopChildren(t *testing.T) {
 			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
 				f.t.Fatal(err)
 			}
-			f.e.Config.Projects["q"] = store.Project{Path: repo2, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}
+			f.e.Config.Projects["q"] = store.Project{Path: repo2}
 			x, err := Child(f.e, "boss/captain-1", StartOpts{ID: "x3", Brief: "child work", Layout: "duo", Project: "q"})
 			if err != nil {
 				f.t.Fatal(err)
@@ -302,15 +284,12 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"reparent", func(f *fixture) (string, StopOpts) {
-			k, _ := Load(f.e, "kid")
-			k.PluginData, k.FenceFloor = map[string]any{"forge": map[string]any{"pr": 7}}, "strict"
-			k.save()
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
 			return "boss", StopOpts{Children: "reparent"}
 		}, "", []string{"gk", "k1", "kid"}, func(f *fixture, _ StopResult) {
 			k, _ := Load(f.e, "kid")
-			if k.Parent != "" || k.Lead != "lead:%1" || k.FenceFloor != "strict" || fmt.Sprint(k.PluginData) != "map[forge:map[pr:7]]" {
+			if k.Parent != "" || k.Lead != "lead:%1" {
 				f.t.Errorf("reparented kid %+v", k)
 			}
 			if g, _ := Load(f.e, "gk"); g.Parent != "k1/captain-1" {
@@ -806,9 +785,6 @@ func TestResumeFleet(t *testing.T) {
 func TestCouncilChild(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-	p := f.e.Config.Projects["p"]
-	p.FenceRoles = map[string]string{"advisor": "off"}
-	f.e.Config.Projects["p"] = p
 	f.boss("children: {layouts: [board]}\n")
 	c := f.kid("boss/captain-1", "c1", "board")
 	for _, d := range []string{filepath.Join(c.dir, "round"), filepath.Join(c.dir, "seats"), f.e.Home.Path("trees", "c1")} {

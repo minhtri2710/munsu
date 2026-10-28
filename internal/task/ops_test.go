@@ -385,9 +385,6 @@ func TestRolePrompt(t *testing.T) {
 // keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
-// optedIn opts in every read role of the fixture's layouts.
-const optedIn = "fence_roles: {advisor: \"off\", reviewer: \"off\", scout: \"off\"}"
-
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
 // harness the role resolves to, the layout's or the config's, has no key for it: start refuses
 // it, but a write that adds it must not fail.
@@ -396,9 +393,9 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 		name, config, err string
 		keys              string
 	}{
-		{"project role model on a layout harness without the key", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: m2}}}}\n",
+		{"project role model on a layout harness without the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n",
 			`projects.p.roles.reviewer: role reviewer: harness fake has no model key, and model "m2" comes from projects.p.roles.reviewer in config.yaml; drop it there or pick a harness that has one`, ""},
-		{"project role model on a layout harness with the key", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: m2}}}}\n", "", keyed},
+		{"project role model on a layout harness with the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed},
 		{"defaults role effort on its own harness without the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n",
 			`defaults.roles.captain: role captain: harness fake has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml; drop it there or pick a harness that has one`, ""},
 		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed},
@@ -416,23 +413,19 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 }
 
 // TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
-// model or effort is not a token, and a warning when no layout has the role; a read role of any
-// layout with no opt-in for a project with no isolation plugin is a warning, once per role.
+// model or effort is not a token, and a warning when no layout has the role.
 func TestCheckConfigRoles(t *testing.T) {
 	for _, tc := range []struct {
 		name, config, err, warn string
 	}{
 		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, ""},
 		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", ""},
-		{"project role model not a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
-		{"project role model a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
-		{"project role effort not a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
-		{"project role effort a token", "projects: {p: {path: /r, " + optedIn + ", roles: {reviewer: {effort: high}}}}\n", "", ""},
+		{"project role model not a token", "projects: {p: {path: /r, roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
+		{"project role model a token", "projects: {p: {path: /r, roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
+		{"project role effort not a token", "projects: {p: {path: /r, roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
+		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", ""},
 		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter"},
 		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
-		{"reader of user and built-in layouts without opt-in", "defaults: {layout: stand}\nprojects: {p: {path: /r, fence_roles: {advisor: \"off\", scout: \"off\"}}}\n", "",
-			"project p, layouts council-review, duo, solo, squad: reader role reviewer would run unfenced with full credentials; opt in with munsu init --project p --fence-role reviewer=off"},
-		{"reader of user and built-in layouts opted in", "defaults: {layout: stand}\nprojects: {p: {path: /r, " + optedIn + "}}\n", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -446,110 +439,6 @@ func TestCheckConfigRoles(t *testing.T) {
 				if want := []string{at + c.want}; c.want == "" && len(c.got) != 0 || c.want != "" && !slices.Equal(c.got, want) {
 					t.Fatalf("errors %q, warnings %q; want error %q, warning %q", errs, warns, tc.err, tc.warn)
 				}
-			}
-		})
-	}
-}
-
-// TestCheckConfigFence: a project's fence and fence_roles level is an error unless it is off or
-// a level of the project's active isolation plugin; a level of a named plugin that is not
-// active, or any level while a named plugin's manifest cannot be read, is a warning.
-func TestCheckConfigFence(t *testing.T) {
-	const next = "; pick one with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"
-	enableOnly := func(names ...string) func(*fixture) {
-		return func(f *fixture) {
-			store.UpdateConfig(f.e.Home, func(c *store.Config) error {
-				c.Plugins.Enabled = names
-				return nil
-			})
-		}
-	}
-	disable := func(project string) func(*fixture) {
-		return func(f *fixture) { f.e.Plugins.Disable("fence", project) }
-	}
-	inactive := func(level string) string {
-		return `projects.p.fence "` + level + `" is a level of plugin fence, which is not active for project p; a seat does not get that level until it is: run munsu plugin enable fence --project p, or pick another with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor`
-	}
-	unread := func(level string) string {
-		return `projects.p.fence "` + level + `" is not one of off; it cannot be checked until the manifest of ghost can be read: install or fix it`
-	}
-	for _, tc := range []struct {
-		name       string
-		iso        bool
-		setup      func(*fixture)
-		project    store.Project
-		err, warn  string
-		ghostError bool
-	}{
-		{name: "fence level of no plugin", project: store.Project{Path: "/r", Fence: "strict"}, err: `projects.p.fence "strict" is not one of off` + next},
-		{name: "fence off", project: store.Project{Path: "/r", Fence: "off"}},
-		{name: "fence level the plugin does not declare", iso: true, project: store.Project{Path: "/r", Fence: "loose"}, err: `projects.p.fence "loose" is not one of off, standard, strict` + next},
-		{name: "fence level the plugin declares", iso: true, project: store.Project{Path: "/r", Fence: "standard"}},
-		{name: "fence_roles level of no plugin", project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
-			err: `projects.p.fence_roles.reviewer "strict" is not one of off` + next},
-		{name: "fence_roles off", project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "off"}}},
-		{name: "fence_roles level the plugin does not declare", iso: true, project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "loose"}},
-			err: `projects.p.fence_roles.reviewer "loose" is not one of off, standard, strict` + next},
-		{name: "fence_roles level the plugin declares", iso: true, project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}}},
-		{name: "level of a plugin the Human disabled", iso: true, setup: disable(""), project: store.Project{Path: "/r", Fence: "strict"}, warn: inactive("strict")},
-		{name: "level of a plugin the project disabled", iso: true, setup: disable("p"), project: store.Project{Path: "/r", Fence: "strict"}, warn: inactive("strict")},
-		{name: "fence_roles level of a plugin the Human disabled", iso: true, setup: disable(""), project: store.Project{Path: "/r", FenceRoles: map[string]string{"reviewer": "strict"}},
-			warn: strings.Replace(inactive("strict"), "p.fence ", "p.fence_roles.reviewer ", 1)},
-		{name: "level of an inactive plugin while another isolation plugin is active", setup: func(f *fixture) {
-			f.e.Plugins.Disable("fence", "")
-			f.fakePlugin("other", "isolation: true\nhooks: [spawn_wrap, seat_probe]\nlevels: [basic, tight]", nil)
-		}, iso: true, project: store.Project{Path: "/r", Fence: "strict"}, warn: strings.Replace(inactive("strict"), "plugin enable fence", "plugin disable other --project p, then munsu plugin enable fence", 1)},
-		{name: "level a disabled plugin does not declare", iso: true, setup: disable(""), project: store.Project{Path: "/r", Fence: "loose"}, err: `projects.p.fence "loose" is not one of off` + next},
-		{name: "unknown level, a named plugin is not installed", setup: enableOnly("ghost"), project: store.Project{Path: "/r", Fence: "strict"}, warn: unread("strict"), ghostError: true},
-		{name: "unknown level, a disabled plugin is not installed", setup: func(f *fixture) {
-			store.UpdateConfig(f.e.Home, func(c *store.Config) error {
-				c.Plugins.Disabled = []string{"ghost"}
-				return nil
-			})
-		}, project: store.Project{Path: "/r", Fence: "strict"}, warn: unread("strict")},
-		{name: "unknown level, every named plugin is installed", setup: func(f *fixture) { f.fakePlugin("gate", "hooks: [start]", nil) },
-			project: store.Project{Path: "/r", Fence: "strict"}, err: `projects.p.fence "strict" is not one of off` + next},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			f := newFixture(t)
-			if tc.iso {
-				f.fakePlugin("fence", isoManifest, nil)
-			}
-			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
-				c.Projects = map[string]store.Project{"p": tc.project}
-				return nil
-			}); err != nil {
-				t.Fatal(err)
-			}
-			if tc.setup != nil {
-				tc.setup(f)
-			}
-			errs, warns := CheckFiles(f.e.Home)
-			at := f.e.Home.Path("config.yaml") + ": "
-			var wantErrs, wantWarns []string
-			if tc.err != "" {
-				wantErrs = []string{at + tc.err}
-			}
-			if tc.warn != "" {
-				wantWarns = []string{at + tc.warn}
-			}
-			if tc.ghostError {
-				if len(errs) != 1 || !strings.Contains(errs[0], "plugin ghost") {
-					t.Fatalf("errors %q, want only the error of plugin ghost", errs)
-				}
-				errs = nil
-			}
-			if !slices.Equal(errs, wantErrs) {
-				t.Errorf("errors %q, want %q", errs, wantErrs)
-			}
-			var fenceWarns []string
-			for _, w := range warns {
-				if strings.Contains(w, "projects.p.fence") {
-					fenceWarns = append(fenceWarns, w)
-				}
-			}
-			if !slices.Equal(fenceWarns, wantWarns) {
-				t.Errorf("warnings %q, want %q", fenceWarns, wantWarns)
 			}
 		})
 	}
@@ -603,25 +492,19 @@ func TestLayoutVerifiesPerKey(t *testing.T) {
 	}
 }
 
-// TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
-// reader without its opt-in and names no opt-in before a verify; while none is, it does both,
-// except for a layout with errors, which gets no warning and no verify: check names it as the
-// layout that uses the harness instead.
-func TestCheckActiveIsolation(t *testing.T) {
+// TestCheckVerifyStep: check names the verify a harness with no live pass needs, except for a
+// layout with errors, which gets no verify: check names it as the layout that uses the harness
+// instead.
+func TestCheckVerifyStep(t *testing.T) {
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name   string
-		iso    bool
-		reader bool
 		verify string
 		// broken makes chk fail validation: a write role reports to its read role.
 		broken bool
 	}{
-		{"isolation plugin active", true, false, "harness h2 has no live pass; run munsu harness verify h2 --project p", false},
-		{"no isolation plugin", false, true,
-			"harness h2 has no live pass; its seats run unfenced, so first opt in with munsu init --project p --fence-role checker=off, then run munsu harness verify h2 --project p", false},
-		{"no isolation plugin, a layout with errors", false, false,
-			"harness h2 has no live pass; layout chk uses it and has errors; fix it, then run munsu check", true},
+		{"a layout that loads", "harness h2 has no live pass; run munsu harness verify h2 --project p", false},
+		{"a layout with errors", "harness h2 has no live pass; layout chk uses it and has errors; fix it, then run munsu check", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -631,9 +514,6 @@ func TestCheckActiveIsolation(t *testing.T) {
 				l = strings.Replace(chk, "prompt: soldier.md}", "prompt: soldier.md, reports_to: checker}", 1)
 			}
 			os.WriteFile(f.e.Home.Path("layouts", "chk.yaml"), []byte(l), 0o600)
-			if tc.iso {
-				f.fakePlugin("fence", isoManifest, nil)
-			}
 			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
 				p := c.Projects["p"]
 				p.Layout = "chk"
@@ -643,11 +523,8 @@ func TestCheckActiveIsolation(t *testing.T) {
 				t.Fatal(err)
 			}
 			_, warns := CheckFiles(f.e.Home)
-			unfenced := func(sub string) bool {
-				return slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, sub) })
-			}
-			if unfenced("reader role checker would run unfenced") != tc.reader || tc.iso && unfenced("would run unfenced") || !slices.Contains(warns, tc.verify) {
-				t.Fatalf("warnings %q; want checker's reader warning %v and %q", warns, tc.reader, tc.verify)
+			if !slices.Contains(warns, tc.verify) {
+				t.Fatalf("warnings %q, want %q", warns, tc.verify)
 			}
 		})
 	}

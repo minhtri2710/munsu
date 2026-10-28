@@ -259,25 +259,25 @@ func TestConfig(t *testing.T) {
 	c.Plugins.Enabled = []string{"acme-forge"}
 	c.Plugins.Pins = map[string]Pin{"acme-forge": {Manifest: "aa", Exec: "bb", Quarantine: "exec changed"}}
 	c.Projects = map[string]Project{"munsu": {
-		Path: "/src/munsu", Fence: "off", DisabledPlugins: []string{"fence-darwin"}, FenceRoles: map[string]string{"reviewer": "off"},
+		Path: "/src/munsu", DisabledPlugins: []string{"notify"},
 		CacheEnv: []string{"GOMODCACHE"}, PluginKeys: map[string]map[string]any{"acme-forge": {"repo": "o/r"}},
 	}}
 	if _, err := UpdateConfig(h, func(got *Config) error { *got = *c; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	back, err := LoadConfig(h)
-	if err != nil || back.Projects["munsu"].FenceRoles["reviewer"] != "off" ||
+	if err != nil ||
 		back.Projects["munsu"].PluginKeys["acme-forge"]["repo"] != "o/r" || back.Plugins.Pins["acme-forge"].Exec != "bb" ||
-		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"fence-darwin"}) {
+		back.Plugins.Pins["acme-forge"].Quarantine != "exec changed" || !slices.Equal(back.Projects["munsu"].DisabledPlugins, []string{"notify"}) {
 		t.Fatalf("round trip: %+v, %v", back, err)
 	}
 
 	for _, tc := range []struct {
 		name, yaml, refuse string
 	}{
-		{"unknown project key refused", "projects:\n  p:\n    path: /p\n    fence_role: {reviewer: off}\n", "field fence_role not found"},
-		{"known project key loads", "projects:\n  p:\n    path: /p\n    fence_roles: {reviewer: off}\n", ""},
-		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [fence-darwin]\n", ""},
+		{"unknown project key refused", "projects:\n  p:\n    path: /p\n    cacheenv: [GOCACHE]\n", "field cacheenv not found"},
+		{"known project key loads", "projects:\n  p:\n    path: /p\n    cache_env: [GOCACHE]\n", ""},
+		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [notify]\n", ""},
 		{"unknown top key refused", "maxtasks: 3\n", "field maxtasks not found"},
 		{"known top key loads", "max_tasks: 3\n", ""},
 		{"negative max_load refused", "max_load: -1\n", "max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"},
@@ -417,7 +417,7 @@ func TestReadYAMLNamesPathOnce(t *testing.T) {
 func TestUpdateConfig(t *testing.T) {
 	refused := errors.New("refused")
 	dropScout := func(project string) func(*Config) error {
-		return func(c *Config) error { delete(c.Projects[project].FenceRoles, "scout"); return nil }
+		return func(c *Config) error { delete(c.Projects[project].PluginKeys["f"], "scout"); return nil }
 	}
 	for _, tc := range []struct {
 		name, yaml string
@@ -429,15 +429,15 @@ func TestUpdateConfig(t *testing.T) {
 		{"config that decodes is written", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil, "max_tasks: 3\n"},
 		{"change error writes nothing", "max_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return refused }, refused, "max_tasks: 2\n"},
 		{"no change writes nothing", "max_tasks: 2\n", func(*Config) error { return nil }, nil, "max_tasks: 2\n"},
-		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, fence_roles: {scout: off}}\n",
+		{"flow style and comments stay, only changed keys move", "# mine\ndefaults: {host: tmux}\nplugins:\n  enabled: [a]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {scout: off}}}\n",
 			func(c *Config) error {
 				p := c.Projects["app"]
 				c.Defaults.Layout, p.Layout = "solo", "fleet"
 				c.Plugins.Enabled = append(c.Plugins.Enabled, "b")
-				delete(p.FenceRoles, "scout")
+				delete(p.PluginKeys["f"], "scout")
 				c.Projects["app"] = p
 				return nil
-			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, fence_roles: {}, layout: fleet}\n"},
+			}, nil, "# mine\ndefaults: {host: tmux, layout: solo}\nplugins:\n  enabled: [a, b]\nprojects:\n  app: {path: /src/app, plugin_keys: {f: {}}, layout: fleet}\n"},
 		{"a block sequence keeps its indent", "prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
 			"prompts:\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
 		{"an anchored block mapping keeps its indent", "labels: &l\n  lead: general\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
@@ -446,16 +446,16 @@ func TestUpdateConfig(t *testing.T) {
 			"labels: {}\nmax_tasks: 2\n"},
 		{"an anchored block sequence keeps its indent", "prompts: &p\n  - file: a.md\n    roles: [x]\nmax_tasks: 2\n", func(c *Config) error { c.MaxTasks = 3; return nil }, nil,
 			"prompts: &p\n  - file: a.md\n    roles: [x]\nmax_tasks: 3\n"},
-		{"a dropped anchor leaves its alias a plain value", "projects:\n  app: {path: /src/app, fence_roles: {scout: &o off}}\n  web: {path: /src/web, fence_roles: {reviewer: *o}}\n",
-			dropScout("app"), nil, "projects:\n  app: {path: /src/app, fence_roles: {}}\n  web: {path: /src/web, fence_roles: {reviewer: off}}\n"},
-		{"a change to an aliased value leaves the alias's project as it was", "projects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}}\n  web: {path: /src/web, fence_roles: *ro}\n",
-			func(c *Config) error { c.Projects["app"].FenceRoles["reviewer"] = "off"; return nil }, nil,
-			"projects:\n  app: {path: /src/app, fence_roles: &ro {scout: off, reviewer: \"off\"}}\n  web: {path: /src/web, fence_roles: {scout: off}}\n"},
-		{"a key from a merge key is dropped", "projects:\n  web: {path: /src/web, fence_roles: &fr {scout: off}}\n  app: {path: /src/app, fence_roles: {<<: *fr}}\n",
-			dropScout("app"), nil, "projects:\n  web: {path: /src/web, fence_roles: &fr {scout: off}}\n  app: {path: /src/app, fence_roles: {}}\n"},
-		{"anchors and aliases off the changed path stay", "defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}}\n  web: {path: /src/web, fence_roles: *ro}\n",
+		{"a dropped anchor leaves its alias a plain value", "projects:\n  app: {path: /src/app, plugin_keys: {f: {scout: &o off}}}\n  web: {path: /src/web, plugin_keys: {f: {reviewer: *o}}}\n",
+			dropScout("app"), nil, "projects:\n  app: {path: /src/app, plugin_keys: {f: {}}}\n  web: {path: /src/web, plugin_keys: {f: {reviewer: off}}}\n"},
+		{"a change to an aliased value leaves the alias's project as it was", "projects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n",
+			func(c *Config) error { c.Projects["app"].PluginKeys["f"]["reviewer"] = "off"; return nil }, nil,
+			"projects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off, reviewer: \"off\"}}}\n  web: {path: /src/web, plugin_keys: {f: {scout: off}}}\n"},
+		{"a key from a merge key is dropped", "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {<<: *fr}}}\n",
+			dropScout("app"), nil, "projects:\n  web: {path: /src/web, plugin_keys: {f: &fr {scout: off}}}\n  app: {path: /src/app, plugin_keys: {f: {}}}\n"},
+		{"anchors and aliases off the changed path stay", "defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n",
 			func(c *Config) error { p := c.Projects["app"]; p.Layout = "fleet"; c.Projects["app"] = p; return nil }, nil,
-			"defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, fence_roles: &ro {scout: off}, layout: fleet}\n  web: {path: /src/web, fence_roles: *ro}\n"},
+			"defaults: {host: &h tmux, worktree: *h}\nprojects:\n  app: {path: /src/app, plugin_keys: {f: &ro {scout: off}}, layout: fleet}\n  web: {path: /src/web, plugin_keys: {f: *ro}}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := Home{Root: t.TempDir()}

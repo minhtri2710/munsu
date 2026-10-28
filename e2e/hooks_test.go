@@ -9,8 +9,6 @@ import (
 	"time"
 )
 
-const wrapStep = `soldier: printf '%s %s %s %s\n' "$FAKE_PLUGIN" "$FAKE2_PLUGIN" "$(git config --get fake.plugin)" "$(git config --get fake2.plugin)" > "$FAKE_DIR/wrap"`
-
 type doctorCheck struct {
 	Name, Detail string
 	OK           bool
@@ -29,7 +27,7 @@ func (r *rig) order() map[string][]string {
 
 // TestHookOrder: hooks run in the order of the global plugins list, then the project's,
 // and a plugin on both lists runs once, at its global position. Both plugins see every
-// hook of a full loop, and their spawn_wrap env and gitconfig compose in the seat.
+// hook of a full loop.
 func TestHookOrder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.install("fake")
@@ -37,7 +35,7 @@ func TestHookOrder(t *testing.T) {
 		r.must("plugin", "enable", "fake2")
 		r.must("plugin", "enable", "fake", "--project", "app")
 		r.must("plugin", "enable", "fake2", "--project", "app")
-		r.must("start", "ord1", "-m", strings.Join([]string{wrapStep,
+		r.must("start", "ord1", "-m", strings.Join([]string{
 			"soldier: printf 'o\\n' > o.txt && git add o.txt && git commit -qm o && munsu done -m o",
 			"reviewer: munsu done PASS -m ok",
 		}, "\n"))
@@ -52,9 +50,6 @@ func TestHookOrder(t *testing.T) {
 			}
 			return false
 		})
-		if got := read(r.fake("ord1", "soldier-1", "wrap")); got != "1 1 1 1\n" {
-			t.Fatalf("the soldier saw both plugins' env and gitconfig as %q", got)
-		}
 		r.git(r.repo, "merge", "-q", "--no-edit", sha)
 		r.must("stop", "ord1")
 		seen := map[string]bool{}
@@ -68,7 +63,7 @@ func TestHookOrder(t *testing.T) {
 				t.Errorf("event %s called %v, want [fake2 fake]", ev, ps)
 			}
 		}
-		for _, h := range []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "stop"} {
+		for _, h := range []string{"start", "done", "tick", "stop"} {
 			if !seen[h] {
 				t.Errorf("no %s event for %s:\n%s", h, uuid, strings.Join(r.calls(""), "\n"))
 			}
@@ -76,62 +71,15 @@ func TestHookOrder(t *testing.T) {
 	})
 }
 
-// TestSpawnWrapComposition: the core merges each plugin's spawn_wrap env and refuses the
-// spawn on a key an earlier plugin or the core env set. A forbidden key quarantines the
-// plugin, so its spawns refuse until the Human clears it.
-func TestSpawnWrapComposition(t *testing.T) {
-	hosts(t, func(t *testing.T, r *rig) {
-		r.install("fake")
-		r.install("fake2")
-		r.must("plugin", "enable", "fake")
-		r.must("plugin", "enable", "fake2")
-		for i, tc := range []struct {
-			name, env, refused string
-		}{
-			{"two plugins compose", "", ""},
-			{"a key an earlier plugin set", "FAKE_PLUGIN", "spawn_wrap env FAKE_PLUGIN collides with an earlier plugin"},
-			{"a key of the core seat env", "MUNSU_TASK", "spawn_wrap env MUNSU_TASK collides with the core seat env"},
-			{"a forbidden key", "PATH", "plugin fake2 is quarantined: spawn_wrap sets the forbidden env key"},
-		} {
-			for _, m := range []string{"FAKE_PLUGIN", "MUNSU_TASK", "PATH"} {
-				os.Remove(r.path("h", ".munsu", "plugins", "fake2", "env."+m))
-			}
-			if tc.env != "" {
-				r.write("h/.munsu/plugins/fake2/env."+tc.env, "")
-			}
-			id := "wrap" + string(rune('a'+i))
-			_, err := r.munsu("start", id, "-m", wrapStep)
-			if tc.refused == "" {
-				if err != nil {
-					t.Fatalf("%s: %v", tc.name, err)
-				}
-				r.waitFor(tc.name, 30*time.Second, func() bool { return read(r.fake(id, "soldier-1", "wrap")) == "1 1 1 1\n" })
-				continue
-			}
-			if err == nil || !strings.Contains(err.Error(), tc.refused) {
-				t.Fatalf("%s: %v", tc.name, err)
-			}
-			if _, err := os.Lstat(r.fake(id, "soldier-1", "log")); err == nil {
-				t.Fatalf("%s: the soldier ran", tc.name)
-			}
-		}
-		var ps []struct{ Name, State, Cause string }
-		if out := r.must("plugin", "list"); json.Unmarshal([]byte(out), &ps) != nil ||
-			!slices.ContainsFunc(ps, func(p struct{ Name, State, Cause string }) bool { return p.Name == "fake2" && p.State == "quarantined" }) {
-			t.Fatalf("fake2 is not listed quarantined:\n%s", out)
-		}
-	})
-}
-
 // TestHookErrors: each hook's error rule, a failing call beside the same call passing.
-// start, spawn_wrap and seat_probe fail closed. tick fails open. done retries with backoff
+// start fails closed. tick fails open. done retries with backoff
 // and the same event id. doctor reports the failure.
 func TestHookErrors(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
 		marker := func(name string) { r.write("h/.munsu/plugins/fake/"+name, "") }
 		clear := func() {
-			for _, m := range []string{"fail.start", "fail.spawn_wrap", "fail.seat_probe", "fail.tick", "fail.doctor"} {
+			for _, m := range []string{"fail.start", "fail.tick", "fail.doctor"} {
 				os.Remove(r.path("h", ".munsu", "plugins", "fake", m))
 			}
 		}
@@ -140,8 +88,6 @@ func TestHookErrors(t *testing.T) {
 		}{
 			{"start refused", "fail.start", "errstart", "plugin fake refused start"},
 			{"start passes", "", "okstart", ""},
-			{"spawn_wrap refused", "fail.spawn_wrap", "errwrap", "plugin fake spawn_wrap refused"},
-			{"seat_probe refused", "fail.seat_probe", "errprobe", "seat_probe"},
 		} {
 			clear()
 			if tc.marker != "" {

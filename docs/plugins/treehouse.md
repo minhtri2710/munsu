@@ -19,5 +19,5 @@ It provides the `treehouse` worktree provider through the `worktree` hook.
 - **No fallback:** a missing or failing `treehouse` fails the acquire closed (R-88).
 - **`doctor`:** checks `treehouse --version` and `status --json`.
 
-A slot an unfenced holder tampered with is not checked; the home-taint rule (core §2) covers it.
+A slot its holder tampered with is not checked (core §2).
 `harness verify` checks that a returned slot comes back with an empty `git status --porcelain`.

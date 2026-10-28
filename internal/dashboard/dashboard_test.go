@@ -28,19 +28,19 @@ import (
 var update = flag.Bool("update", false, "rewrite golden files")
 
 func fixture() Snapshot {
-	return Snapshot{Unconfined: true, Tasks: []Task{
+	return Snapshot{Tasks: []Task{
 		{ID: "fix.login", Project: "munsu", Layout: "solo", Lead: "lead:%1", Unacked: 1,
 			Seats: []Seat{
-				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Level: "strict", Fenced: true, Dynamic: true,
+				{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "alive", Dynamic: true,
 					Busy: true, Quiet: 140 * time.Second, SilentAfter: 20 * time.Minute, Status: "writing tests", Percent: new(40)},
-				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Level: "off", Attention: "permission prompt", Unacked: 2,
+				{Name: "reviewer-1.r1", Role: "reviewer", Harness: "pi", State: "alive", Attention: "permission prompt", Unacked: 2,
 					Quiet: 25 * time.Minute, SilentAfter: 20 * time.Minute, Next: []string{"Add the missing tests", "Fix lint"}},
 			},
 			Rounds: []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "FAIL", Reasons: []Reason{{Seat: "reviewer-1.r1", Verdict: "FAIL", Text: "tests missing"}}},
 				{N: 2, Sha: "fedcba9876543210", Outcome: "open", Reasons: []Reason{}, Age: 5 * time.Minute, Timeout: 45 * time.Minute}},
-			Plugins: []Plugin{{Name: "fence", State: "enabled", Status: "fenced 1/2"}}},
+			Plugins: []Plugin{{Name: "notify", State: "enabled", Status: "sent 1/2"}}},
 		{ID: "fix.child", Project: "munsu", Layout: "solo", Parent: "fix.login/soldier-1",
-			Seats:  []Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "dead", Level: "strict", Fenced: true}},
+			Seats:  []Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "dead"}},
 			Rounds: []Round{}, Plugins: []Plugin{}},
 	}}
 }
@@ -219,7 +219,6 @@ func TestLines(t *testing.T) {
 		{taskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
 		{taskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
 		{taskLine(label, Task{ID: "a"}), "general has no pane"},
-		{taskLine(label, Task{ID: "a", Parent: "b/captain-1", FenceFloor: "strict"}), "general b/captain-1 · fence floor strict"},
 		{roundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
 		{roundLine(Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},
 		{roundLine(Round{N: 2, Outcome: "STALLED"}), ui.Badge(ui.Failed, "STALLED")},
@@ -271,7 +270,7 @@ func TestConfirm(t *testing.T) {
 // doneFixture adds two done tasks to the fixture: a council whose notice is unread, and a solo.
 func doneFixture() Snapshot {
 	s := fixture()
-	dead := []Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead", Level: "strict", Fenced: true}}
+	dead := []Seat{{Name: "soldier-9", Role: "soldier", Harness: "claude", State: "dead"}}
 	pass := []Round{{N: 1, Sha: "0123456789abcdef", Outcome: "PASS", Reasons: []Reason{}}}
 	s.Tasks = append(s.Tasks,
 		Task{ID: "scout.q", Project: "munsu", Layout: "scout", Lead: "lead:%2", Done: true, NoticeUnacked: true, Unacked: 1, Seats: dead, Rounds: pass, Plugins: []Plugin{}},
@@ -624,7 +623,7 @@ func TestTimers(t *testing.T) {
 	r := newRig(t, fixture())
 	r.m.Update(tea.WindowSizeMsg{Width: 200, Height: 30})
 	got := plain(frame(t, r.m))
-	for _, want := range []string{"silent in 17m40s", "round 2  fedcba987654   ‖ OPEN   40m0s left", "fence off  silent"} {
+	for _, want := range []string{"silent in 17m40s", "round 2  fedcba987654   ‖ OPEN   40m0s left", "pi  silent"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("frame lacks %q:\n%s", want, got)
 		}
@@ -638,7 +637,7 @@ func TestTimers(t *testing.T) {
 	snap.Tasks[0].Rounds[1].Age = time.Hour
 	r.snap = snap
 	r.m.Update(r.m.fetch()())
-	if got := plain(frame(t, r.m)); !strings.Contains(got, "claude · fence strict  silent") || !strings.Contains(got, "OPEN   past review_timeout") {
+	if got := plain(frame(t, r.m)); !strings.Contains(got, "claude  silent") || !strings.Contains(got, "OPEN   past review_timeout") {
 		t.Errorf("run-out timers:\n%s", got)
 	}
 	snap.Tasks[0].Seats[0].Quiet = 0
@@ -694,7 +693,7 @@ func TestClickBelowNext(t *testing.T) {
 		y   int
 		sel string
 	}{
-		{20, "fix.child/soldier-1"},
+		{19, "fix.child/soldier-1"},
 		{10, "fix.login/reviewer-1.r1"},
 	} {
 		r := newRig(t, fixture())
@@ -783,11 +782,12 @@ func TestClip(t *testing.T) {
 	}
 	snap := fixture()
 	snap.Tasks[0].Seats[0].State = "retired"
+	snap.Tasks[1].Seats[0].Hold = true
 	r := newRig(t, snap)
 	r.m.screen = []string{strings.Repeat("w", 200), "\tx\ttab"}
 	r.m.Update(tea.WindowSizeMsg{Width: 40, Height: 14})
 	got := frame(t, r.m)
-	for _, want := range []string{"! NEEDS YOU 1   ! UNCONFINED   ✓ 1 ALI…", "w… │", "◌ soldier-1  retired"} {
+	for _, want := range []string{"! NEEDS YOU 1   ‖ HELD 1   ✓ 1 ALIVE  …", "w… │", "◌ soldier-1  retired"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("40x14 frame lacks %q:\n%s", want, got)
 		}

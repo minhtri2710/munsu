@@ -18,7 +18,6 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
@@ -51,7 +50,7 @@ func (r *rig) waiters(t *testing.T) {
 		if c.layout == "scout" {
 			write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
 		} else {
-			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: true, Wrap: plugin.Wrap{Level: "off"}})
+			write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: true})
 		}
 	}
 }
