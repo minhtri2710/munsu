@@ -488,7 +488,7 @@ func TestVerifyRefusals(t *testing.T) {
 		{"an earlier verify's seat does not end", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			f.host.killErr = errors.New("kill-window failed")
-		}, "an earlier harness verify in HOME/verify: kill-window failed; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
+		}, "an earlier harness verify in HOME/verify: the stop of VID/soldier-1 failed and every tree is kept: kill-window failed; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's host is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			p := f.e.Home.Path("verify", "task", "task.yaml")

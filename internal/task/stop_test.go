@@ -20,6 +20,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -146,6 +147,22 @@ func TestStopRefusals(t *testing.T) {
 		return k
 	}
 	const dirty = "uncommitted changes in t1/worker-2's tree <trees>/worker-2; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"
+	reviewed := func(f *fixture, w *Seat) {
+		tk, _ := Load(f.e, "t1")
+		f.work(tk)
+		if _, _, err := Review(f.e, "t1", ""); err != nil {
+			f.t.Fatal(err)
+		}
+		git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+		f.host.killErr, f.host.killAt = errors.New("close failed"), "t1/reviewer-2.r1"
+	}
+	lockBranch := func(f *fixture, w *Seat) string {
+		p := filepath.Join(f.primary, ".git", "refs", "heads", w.Branch+".lock")
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			f.t.Fatal(err)
+		}
+		return p
+	}
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture, w *Seat) StopOpts
@@ -174,6 +191,25 @@ func TestStopRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			return StopOpts{}
+		}, ""},
+		{"a reader's kill fails after another reader's", func(f *fixture, w *Seat) StopOpts { reviewed(f, w); return StopOpts{} },
+			"t1/reviewer-1.r1 is stopped, the stop of t1/reviewer-2.r1 failed, t1/soldier-1 is not stopped and every tree is kept: close failed"},
+		{"a reader's kill failed after another reader's, then the stop run again", func(f *fixture, w *Seat) StopOpts {
+			reviewed(f, w)
+			_, err := Stop(f.e, "t1", StopOpts{})
+			want(f.t, err, "close failed")
+			f.host.killErr, f.host.killed = nil, nil
+			return StopOpts{}
+		}, ""},
+		{"a branch git cannot delete", func(f *fixture, w *Seat) StopOpts { lockBranch(f, w); return StopOpts{} },
+			"the seats of t1 are stopped and every tree is released: git branch -D munsu/t1-soldier-1: "},
+		{"a branch git could not delete, then the stop run again", func(f *fixture, w *Seat) StopOpts {
+			lock := lockBranch(f, w)
+			_, err := Stop(f.e, "t1", StopOpts{})
+			want(f.t, err, "git branch -D munsu/t1-soldier-1: ")
+			os.Remove(lock)
+			f.host.killed = nil
 			return StopOpts{}
 		}, ""},
 		{"uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateEdit(w.Tree.Path); return StopOpts{} },
@@ -408,7 +444,7 @@ func TestStopRefusals(t *testing.T) {
 			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
-			late := strings.Contains(tc.err, " is kept: ")
+			late := strings.Contains(tc.err, " is kept: ") || strings.Contains(tc.err, " is released: ")
 			if late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
@@ -434,7 +470,7 @@ func TestStopRefusals(t *testing.T) {
 			if tc.err != "" {
 				// Those late checks refuse after the kill, and every other refusal before it.
 				killed := (len(f.host.killed) != 0) != late
-				if strings.HasPrefix(tc.name, "tree gone") {
+				if strings.HasPrefix(tc.name, "tree gone") || strings.Contains(tc.err, " is released: ") {
 					wterr = nil
 				}
 				if terr != nil || wterr != nil || len(branch) == 0 || killed || len(f.stopped("t1")) != 0 || gone != nil {
@@ -477,7 +513,7 @@ func TestStopRefusals(t *testing.T) {
 				t.Fatalf("TMPDIR %s kept", w.Tmp)
 			}
 			kills := []string{"t1/soldier-1"}
-			if tc.name == "uncommitted changes in a reader's tree" {
+			if strings.Contains(tc.name, "reader") {
 				kills = []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1", "t1/soldier-1"}
 			}
 			if ran != slices.Equal(f.host.killed, kills) {
@@ -769,8 +805,8 @@ func (f *fixture) treePlugin(path string) {
 }
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
-// worktree release's notices are printed to whoever stopped it, not posted there; a child's go
-// to the parent seat, which stays.
+// worktree release's notices are returned for whoever stopped it to deliver, neither printed nor
+// posted; a child's go to the parent seat, which stays.
 func TestReleaseNotices(t *testing.T) {
 	for _, tc := range []struct {
 		row, id, inbox string // inbox is the live one a delivered notice lands in
@@ -795,10 +831,12 @@ func TestReleaseNotices(t *testing.T) {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			if _, err := Stop(f.e, tc.id, StopOpts{Discard: true}); err != nil {
+			r, err := Stop(f.e, tc.id, StopOpts{Discard: true})
+			if err != nil {
 				t.Fatal(err)
 			}
-			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.HasSuffix(s, "\nMARK-release") })
+			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "MARK-release") })
+			held := slices.ContainsFunc(r.Notices, func(n plugin.Notice) bool { return strings.HasSuffix(n.Text, "\nMARK-release") })
 			var posted []string
 			for _, glob := range []string{"tasks/.done/*/seats/lead/inbox/*", "tasks/*/seats/*/inbox/*"} {
 				files, _ := filepath.Glob(f.e.Home.Path(glob))
@@ -813,8 +851,8 @@ func TestReleaseNotices(t *testing.T) {
 				id, s, _ := strings.Cut(tc.inbox, "/")
 				want = []string{f.e.Home.Path("tasks", id, "seats", s, "inbox")}
 			}
-			if printed != (tc.inbox == "") || len(posted) != len(want) || len(want) == 1 && filepath.Dir(posted[0]) != want[0] {
-				t.Fatalf("printed %v, posted %v, warnings %q", printed, posted, f.warns)
+			if printed || held != (tc.inbox == "") || len(posted) != len(want) || len(want) == 1 && filepath.Dir(posted[0]) != want[0] {
+				t.Fatalf("printed %v, held %v, posted %v, warnings %q", printed, held, posted, f.warns)
 			}
 		})
 	}

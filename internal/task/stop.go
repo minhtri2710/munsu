@@ -118,14 +118,17 @@ type Deleted struct {
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
 // task it Stopped, each it Reparented, with the root task's lead it went to, and the mail each
 // seat a whole-task stop ended never read, Unread, all also when a later step fails; Already,
-// when the task or seat was stopped before; and Record, the task as its tasks/.done record holds it.
+// when the task or seat was stopped before; Moved, the task as its tasks/.done record holds it;
+// and Notices, the release notices of a root task's whole stop, which its moved lead inbox
+// cannot take, for the caller to deliver.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
 	Stopped    []string
 	Reparented map[string]string
 	Unread     []Unread
-	Record     *Task
+	Moved      *Task
+	Notices    []plugin.Notice
 }
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
@@ -436,8 +439,9 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err := p.childless(e); err != nil {
 		return err
 	}
-	// A whole stop of a root task moves its lead inbox into the record, where nobody reads it,
-	// so release's notices are printed once the task is gone; until then they are delivered.
+	// A whole stop of a root task moves its lead inbox into the record, so release's notices are
+	// held until the task is gone, then returned in Notices: the watcher posts them into the
+	// record's lead inbox, and a CLI stop prints them. Until then they are delivered.
 	notices, held, gone := t.deliver(e), []plugin.Notice(nil), false
 	if o.Seat == "" && t.Parent == "" {
 		notices = func(ns []plugin.Notice) { held = append(held, ns...) }
@@ -451,33 +455,34 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if r.Deleted = append(r.Deleted, tg...); err != nil {
 		return err
 	}
+	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return err
+			return t.after(o, ss, n, n, err)
 		}
-		ss[o.Seat].Retired, ss[o.Seat].Tree, ss[o.Seat].Branch = true, worktree.Tree{}, ""
-		return store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), ss[o.Seat])
+		s := *ss[o.Seat]
+		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
+		return t.after(o, ss, n, n, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
 	}
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
-		return err
+		return t.after(o, ss, n, n, err)
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
-		return err
+		return t.after(o, ss, n, n, err)
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
-		return err
+		return t.after(o, ss, n, n, err)
 	}
 	done, err := t.toDone(e)
 	if err != nil {
-		return err
+		return t.after(o, ss, n, n, err)
 	}
 	rec := *t
 	rec.dir = done
-	r.Unread, r.Record = append(r.Unread, rec.neverRead(ss)...), &rec
+	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(ss)...), &rec, append(r.Notices, held...)
 	gone = true
-	e.PrintNotices(held)
 	lk.Unlock()
 	err = apply(e, t, done, pa)
 	if direct {
@@ -617,45 +622,40 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 		}
 		return gone, nil
 	}
-	var trees []string
-	for _, name := range slices.Sorted(maps.Keys(ss)) {
+	names, trees := slices.Sorted(maps.Keys(ss)), []string(nil)
+	for i, name := range names {
 		if err := t.Kill(e, host, name); err != nil {
-			return nil, err
+			return nil, t.after(o, ss, i, 0, err)
 		}
 		// The Human's shell lives in the primary, which a direct seat works in.
 		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && ss[name].Provider != "direct" && err == nil {
 			trees = append(trees, p)
 		}
 	}
-	// A refusal after the kills leads with what they did, which a seat's request result, cut
-	// at its first "; ", keeps.
-	kept := "the seats of " + t.ID + " are stopped and every tree is kept"
-	if o.Seat != "" {
-		kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
-	}
+	n := len(names)
 	if err := cwdFree(trees, again); err != nil {
-		return nil, fmt.Errorf("%s: %w", kept, err)
+		return nil, t.after(o, ss, n, 0, err)
 	}
 	if !o.Discard {
 		if err := t.clean(e, ss, o, again); err != nil {
-			return nil, fmt.Errorf("%s: %w", kept, err)
+			return nil, t.after(o, ss, n, 0, err)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(ss)) {
+	for i, name := range names {
 		s := ss[name]
 		if err := t.release(e, name, s, notices); err != nil {
-			return gone, err
+			return gone, t.after(o, ss, n, i, err)
 		}
 		if tip, ok := doomed(ctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
 				if _, err := g.Run(ctx, "worktree", "remove", "--force", "--", wt); err != nil {
-					return gone, err
+					return gone, t.after(o, ss, n, i+1, err)
 				}
 			}
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
-				return gone, err
+				return gone, t.after(o, ss, n, i+1, err)
 			}
 			gone = append(gone, Deleted{Branch: s.Branch, Sha: tip, Repo: primary})
 		}
@@ -667,6 +667,69 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 	os.Remove(e.Home.Path("cache", t.ID))
 	os.Remove(t.treesDir(e))
 	return gone, nil
+}
+
+// after leads err, a failure once the kills began, with what the stop did by then, which a
+// seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
+// stopped were stopped and, when that is fewer than all, the next one's kill failed; the first
+// released had their trees released.
+func (t *Task) after(o StopOpts, ss map[string]*Seat, stopped, released int, err error) error {
+	if err == nil {
+		return nil
+	}
+	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
+	if o.Seat != "" {
+		tree = "its tree"
+	}
+	if stopped < len(names) {
+		var did []string
+		if stopped > 0 {
+			did = append(did, t.are(names[:stopped])+" stopped")
+		}
+		did = append(did, "the stop of "+t.tag(names[stopped])+" failed")
+		if rest := names[stopped+1:]; len(rest) > 0 {
+			did = append(did, t.are(rest)+" not stopped")
+		}
+		return fmt.Errorf("%s and %s is kept: %w", strings.Join(did, ", "), tree, err)
+	}
+	var freed, kept []string
+	for i, name := range names {
+		if ss[name].Tree.Path == "" || ss[name].Provider == "direct" {
+			continue
+		}
+		if i < released {
+			freed = append(freed, name)
+		} else {
+			kept = append(kept, name)
+		}
+	}
+	did := "the seats of " + t.ID + " are stopped"
+	if o.Seat != "" {
+		did = "seat " + t.tag(o.Seat) + " is stopped"
+	}
+	switch {
+	case len(freed) == 0:
+		did += " and " + tree + " is kept"
+	case len(kept) == 0:
+		did += " and " + tree + " is released"
+	case len(freed) == 1:
+		did += ", the tree of " + t.are(freed) + " released and every other tree is kept"
+	default:
+		did += ", the trees of " + t.are(freed) + " released and every other tree is kept"
+	}
+	return fmt.Errorf("%s: %w", did, err)
+}
+
+// are names seats ns of t, then is or are.
+func (t *Task) are(ns []string) string {
+	tags := make([]string, len(ns))
+	for i, n := range ns {
+		tags[i] = t.tag(n)
+	}
+	if len(tags) == 1 {
+		return tags[0] + " is"
+	}
+	return strings.Join(tags[:len(tags)-1], ", ") + " and " + tags[len(tags)-1] + " are"
 }
 
 // doomed returns the tip of seat s's branch in the primary g when teardown deletes that branch.
@@ -853,7 +916,8 @@ func cwdFree(trees []string, again string) error {
 }
 
 // apply runs the stop apply hooks of p.Plugins, then keeps only the calls that did not
-// finish in the pending-apply record.
+// finish in the pending-apply record. Its failure leads with the stopped task and that record,
+// which a seat's request result, cut at its first "; ", keeps.
 func apply(e Env, t *Task, done string, p pendingApply) error {
 	var failed []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
@@ -864,14 +928,19 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 		}
 	}
 	rec := filepath.Join(done, "pending-apply.yaml")
+	var err error
 	if len(failed) == 0 {
-		return os.Remove(rec)
+		err = os.Remove(rec)
+	} else {
+		p.Plugins = failed
+		if err = store.WriteYAML(rec, p); err == nil {
+			err = &refusal{fmt.Sprintf("stop apply failed for %s", strings.Join(failed, ", ")), "retry it with munsu stop " + t.ID}
+		}
 	}
-	p.Plugins = failed
-	if err := store.WriteYAML(rec, p); err != nil {
-		return err
+	if err != nil {
+		return fmt.Errorf("task %[1]s is stopped and its stop apply is pending in %[2]s, which munsu stop %[1]s retries: %[3]w", t.ID, rec, err)
 	}
-	return &refusal{fmt.Sprintf("stop apply failed for %s", strings.Join(failed, ", ")), "retry it with munsu stop " + t.ID}
+	return nil
 }
 
 // retryApply stops a task that is no longer live: it retries a pending apply, and refuses

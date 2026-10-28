@@ -1046,7 +1046,7 @@ func TestRequestRefusals(t *testing.T) {
 				f.t.Fatal(err)
 			}
 		}, ""},
-		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "pane server down; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
+		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the stop of gk/soldier-1 failed and every tree is kept: pane server down; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down; ask the lead with munsu send lead TEXT", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
 		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat; ask the lead with munsu send lead TEXT", false, nil, ""},
@@ -4130,25 +4130,36 @@ council: true
 // TestStopUnread: a stop the watcher relays or runs tells the stopped task's lead the mail each
 // seat it ended never read: a managed stop's tells the stopped task's lead seat, not the
 // requester; a root council's goes into the record's lead inbox, and the ring names that inbox,
-// where a live task's ring names munsu inbox. Mail that was read, and a reader's of an ended
-// round, named when its round ended, is not named. A start by request retires a read child
-// council once: a first stop that refuses refuses the start, and the stop that then succeeds
-// still tells its lead.
+// where a live task's ring names munsu inbox. A root task's release notices go there too, under
+// the same one ring. Mail that was read, and a reader's of an ended round, named when its round
+// ended, is not named. A start by request retires a read child council once: a first stop that
+// refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
+// stop whose apply fails tells the requester the task is stopped and its apply pending. A start
+// dry run of a read council names the mail its stop would leave unread.
 func TestStopUnread(t *testing.T) {
 	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 	for _, tc := range []struct {
 		name  string
-		kind  string // managed, council or request
+		kind  string // managed, council, notices (a root stop with release notices), request or dry (a start dry run)
 		acked bool
+		apply bool // the stop apply fails
 	}{
-		{"managed stop", "managed", false},
-		{"managed stop, all mail read", "managed", true},
-		{"root council", "council", false},
-		{"root council, all mail read", "council", true},
-		{"start by request whose first council stop refuses", "request", false},
+		{"managed stop", "managed", false, false},
+		{"managed stop, all mail read", "managed", true, false},
+		{"managed stop whose stop apply fails", "managed", false, true},
+		{"root council", "council", false, false},
+		{"root council, all mail read", "council", true, false},
+		{"root stop with release notices", "notices", false, false},
+		{"root stop with release notices, all mail read", "notices", true, false},
+		{"start by request whose first council stop refuses", "request", false, false},
+		{"start dry run of a read council", "dry", false, false},
+		{"start dry run of a read council, all mail read", "dry", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			if tc.apply {
+				f.plugin("forge", "stop", map[string]string{"stop": `{"refuse":"remote down"}`})
+			}
 			id, seat, seats := "gk", "soldier-1", []string{"soldier-1"}
 			if tc.kind != "managed" {
 				id, seat, seats = "t1", "scribe-1", []string{"scribe-1", "advisor-1.r1"}
@@ -4176,7 +4187,7 @@ func TestStopUnread(t *testing.T) {
 			req := f.path("boss", "seats", "captain-1", "rw", "req", m+".yaml")
 			notified := 0
 			switch tc.kind {
-			case "council":
+			case "council", "notices", "dry":
 				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
 					f.vote("t1", s, "PASS")
 				}
@@ -4185,9 +4196,38 @@ func TestStopUnread(t *testing.T) {
 				if !slices.ContainsFunc(f.host.notes, func(n string) bool { return strings.HasSuffix(n, "; run munsu inbox") }) {
 					t.Fatalf("a live task's ring does not name munsu inbox: %q", f.host.notes)
 				}
+				notified = len(f.host.notes)
+				if tc.kind == "notices" {
+					k, _ := task.Load(f.e, "t1")
+					r, err := task.Stop(f.e, "t1", task.StopOpts{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					r.Notices = append(r.Notices, plugin.Notice{Plugin: "tree", Kind: "wt", Text: "MARK-release"})
+					f.w.afterStop(k, r)
+					break
+				}
 				os.MkdirAll(f.path("t1", "seats", "lead", "ack"), 0o700)
 				os.WriteFile(f.path("t1", "seats", "lead", "ack", f.key("council", "t1", "1")), nil, 0o600)
-				notified = len(f.host.notes)
+				if tc.kind == "dry" {
+					var warns []string
+					e := f.e
+					e.Warn = func(s string) { warns = append(warns, s) }
+					if _, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "pollx", DryRun: true}); err != nil {
+						t.Fatal(err)
+					}
+					var would []string
+					if !tc.acked {
+						would = []string{fmt.Sprintf("t1/scribe-1 would never read, in %s/: %s", f.path("t1", "seats", "scribe-1", "inbox"), m)}
+					}
+					if got := slices.DeleteFunc(warns, func(w string) bool { return !strings.Contains(w, "never read") }); !slices.Equal(got, would) {
+						t.Fatalf("dry run warnings %q, want %q", got, would)
+					}
+					if k, err := task.Load(f.e, "t1"); err != nil || k.Parent != "" || len(f.host.notes) != notified {
+						t.Fatalf("the dry run changed t1: %+v, %v, rang %q", k, err, f.host.notes[notified:])
+					}
+					return
+				}
 			case "request":
 				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
 					f.vote("t1", s, "PASS")
@@ -4210,7 +4250,7 @@ func TestStopUnread(t *testing.T) {
 			rec := recs[0]
 			inbox := f.path("kid", "seats", "soldier-1", "inbox")
 			switch tc.kind {
-			case "council":
+			case "council", "notices":
 				inbox = filepath.Join(rec.Dir, "seats", "lead", "inbox")
 			case "request":
 				inbox = f.path("boss", "seats", "captain-1", "inbox")
@@ -4224,20 +4264,36 @@ func TestStopUnread(t *testing.T) {
 				t.Fatalf("the ended reader's mail was named again: %s", ended)
 			}
 			switch tc.kind {
-			case "council":
+			case "council", "notices":
 				if _, err := os.Lstat(f.path("t1")); err == nil {
 					t.Fatal("the notice recreated tasks/t1")
 				}
 				ring := []string{"munsu: unread messages for stopped task t1; read them in " + inbox + "/"}
-				if tc.acked {
+				if tc.acked && tc.kind == "council" {
 					ring = nil
 				}
 				if got := f.host.notes[notified:]; !slices.Equal(got, ring) {
 					t.Fatalf("the stop rang the lead pane with %q, want %q", got, ring)
 				}
+				ents, _ := os.ReadDir(inbox)
+				released := slices.ContainsFunc(ents, func(d os.DirEntry) bool {
+					data, _ := os.ReadFile(filepath.Join(inbox, d.Name()))
+					return strings.Contains(string(data), "MARK-release")
+				})
+				if released != (tc.kind == "notices") {
+					t.Fatalf("release notice in %s: %v", inbox, released)
+				}
 			case "managed":
 				if slices.ContainsFunc(f.inbox("boss", "captain-1"), func(n string) bool { return strings.HasPrefix(n, "undelivered_gk_") }) {
 					t.Fatalf("the requester got the unread notice: %v", f.inbox("boss", "captain-1"))
+				}
+				result := "managed stop of gk"
+				if tc.apply {
+					result = "refused: task gk is stopped and its stop apply is pending in " + filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT"
+				}
+				var c consumed
+				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c); c.Result != result {
+					t.Fatalf("result %q, want %q", c.Result, result)
 				}
 			case "request":
 				var c consumed
