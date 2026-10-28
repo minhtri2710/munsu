@@ -487,7 +487,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes (§7 Verification)
 ~/.munsu/edits/                refused whole-file edits, kept until removed (§10 `config`)
-~/.munsu/watch.*               lock, pid, log, beat (identity, service, readiness), needs (§6 Watcher, §8)
+~/.munsu/watch.*               lock, pid, log, beat (identity, service, readiness, executable), needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/tmux.sock             the tmux seat server's socket (§8)
