@@ -217,25 +217,25 @@ type Routed struct {
 	Seat, Key, Text, Refused string
 }
 
-// Route sends plugin notices, framed and capped by the plugin host, to t's seats or its lead,
-// never to a reader (§9 Plugin rules) or a name that is no seat of t; a lead that does not load
-// gets none. They are not core notices, so they run no notice hook.
+// Route sends plugin notices, framed and capped by the plugin host, to t's lead or its live
+// seats: its layout's seats and the dynamic seats not retired, never a reader (§9 Plugin rules).
+// A lead that does not load gets none. They are not core notices, so they run no notice hook.
 func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	var out []Routed
 	for _, n := range ns {
 		to := cmp.Or(n.To, "lead")
-		role, err := t.Layout.SeatRole(to)
-		if err != nil {
-			s := plugin.Strip(to)
-			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is not a seat of task %s, whose layout is %s; notices reach only the task's seats or its lead", n.Plugin, s, t.ID, t.Layout.Name)})
-			continue
-		}
+		role, _ := t.Layout.SeatRole(to)
 		if t.Layout.Roles[role].Access == "read" {
 			out = append(out, Routed{Refused: readerRefusal(n.Plugin, to)})
 			continue
 		}
+		if to != "lead" && !t.live(to) {
+			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is neither a seat of layout %s nor a live spawned seat of task %s; notices reach only the task's live seats or its lead", n.Plugin, plugin.Strip(to), t.Layout.Name, t.ID)})
+			continue
+		}
 		box, seat := t, to
 		if to == "lead" {
+			var err error
 			if box, seat, err = t.LeadBox(e); err != nil {
 				continue
 			}
@@ -243,6 +243,16 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 		out = append(out, Routed{To: box, Seat: seat, Key: t.noticeKey(n), Text: Defang(n.Text)})
 	}
 	return out
+}
+
+// live reports whether seat is one of t's layout seats, open round readers or dynamic seats, and
+// not retired.
+func (t *Task) live(seat string) bool {
+	if !slices.Contains(t.seats(), seat) {
+		return false
+	}
+	s, _ := t.seat(seat)
+	return !s.Retired
 }
 
 // noticeKey is the key plugin notice n is posted under: its kind and a hash of the plugin, kind,

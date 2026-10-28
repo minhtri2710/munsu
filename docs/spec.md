@@ -1037,7 +1037,9 @@ through a shell.
 - secrets live only under `~/.munsu/secrets/<plugin>/`;
 - notices are untrusted data. The core frames them, strips control bytes, caps each at 2 KiB,
   and delivers them only to the event's task seats or its lead, never to a reader (R-53). A
-  command's notices are printed to the lead who ran it, never delivered to an inbox.
+  notice whose `to` names no live seat of the task, one never spawned or one retired, is
+  refused, never moved to the lead (R-93). A command's notices are printed to the lead who ran
+  it, never delivered to an inbox.
 
 **Hooks:**
 
@@ -1444,6 +1446,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 | R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
 | R-92 | an unknown subcommand of a command group | §10 CLI and testing | Human | internal/cli.TestRefusals | W-116 |
+| R-93 | a plugin notice whose to names no live seat of the task | §9 Plugin rules | Human | TestPluginNotices | W-117 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1566,3 +1569,4 @@ they approve.
 | W-114 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Áp dụng cùng luật (Recommended)" | §3 Stop |
 | W-115 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Đổi command thì phải verify lại (Recommended)" | §7 Verification |
 | W-116 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Báo lỗi, thoát mã 1 (Recommended)" | §10 CLI and testing |
+| W-117 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Từ chối thông báo gửi tới seat không tồn tại (Recommended)" | §9 Plugin rules |

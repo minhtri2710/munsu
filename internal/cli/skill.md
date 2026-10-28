@@ -286,14 +286,15 @@ munsu prints `to <seat>` above a notice only when `to` names a seat of the task'
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
 you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
 Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
-the notice in the inbox: munsu puts each in the inbox of the task's seat its `to` names, or,
-when `to` is empty, of the task's lead (yours for a root task, the parent seat for a child). A
-`to` naming a reader or no seat of the task is refused: the notice is dropped, never moved to
-the lead, and the refusal is printed to whoever ran the command, or logged once per plugin, task
-and `to` in `watch.log`. When no live task holds the hook, as for `doctor`, `stop` or a refused
-`start`, munsu prints them to whoever ran the command; a seat's refused `start` request puts
-them in that seat's inbox, and a seat's `stop` request is run by the watcher, so its notices go
-to `watch.log`, not to the seat that asked.
+the notice in the inbox. When a live task holds the hook, munsu puts each in the inbox of the
+task's seat its `to` names, or, when `to` is empty, of the task's lead (yours for a root task,
+the parent seat for a child). A `to` naming a reader, or no live seat of the task (a seat never
+spawned, or one retired), is refused: the notice is dropped, never moved to the lead, and the
+refusal is printed to whoever ran the command, or logged once per plugin, task and `to` in
+`watch.log`. A hook with no live task, as for `doctor`, `stop`, a refused `start` or a seat's
+refused `start` request, gives every notice to whoever ran or asked for it, whatever its `to`:
+printed to you, or put in the inbox of the seat that asked. A seat's `stop` request is run by
+the watcher, so its notices go to `watch.log`, not to the seat that asked.
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
