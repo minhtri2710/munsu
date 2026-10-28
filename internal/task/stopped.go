@@ -71,12 +71,28 @@ func Stopped(e Env, id string) (*Record, error) {
 	if err != nil || len(recs) == 0 {
 		return nil, err
 	}
-	dir := recs[0].Dir
+	return record(id, recs, 0)
+}
+
+// stoppedAs returns the tasks/.done record of id that holds the task with uuid, or nil.
+func stoppedAs(e Env, id, uuid string) (*Record, error) {
+	recs, err := Records(e, id)
+	for i := range recs {
+		if r, err := record(id, recs, i); err == nil && r.UUID == uuid {
+			return r, nil
+		}
+	}
+	return nil, err
+}
+
+// record loads recs[i], a record of id, with the records older than it.
+func record(id string, recs []DoneRecord, i int) (*Record, error) {
+	dir := recs[i].Dir
 	t, err := loadAt(dir, id)
 	if err != nil {
 		return nil, err
 	}
-	r := &Record{Task: t, Dir: dir, At: recs[0].At, Older: recs[1:]}
+	r := &Record{Task: t, Dir: dir, At: recs[i].At, Older: recs[i+1:]}
 	var reason string
 	if f, err := store.OpenNoFollow(filepath.Join(dir, whyFile)); err == nil {
 		why, _ := io.ReadAll(io.LimitReader(f, 4<<10))

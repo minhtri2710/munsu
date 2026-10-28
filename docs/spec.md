@@ -662,8 +662,9 @@ body.
   keeps waiting. A crash between the claim and the print loses that print: the message stays
   acked (W-98).
 - `munsu inbox --wait` polls the inbox dirs once a second and the records that say whether the task
-  still runs; it types into no pane and rings nothing. It returns at once if an unacked message
-  waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once, after it
+  still runs; a lead's wait on an id reads only the task it found there first, by uuid, never a
+  later task at the id. It types into no pane and rings nothing. It returns at once if an unacked
+  message waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once, after it
   has found a live box and before it reads or acks; a seat's wait never does, a wait with no live
   task starts nothing and keeps its error, an error from the start ends the wait with exit 1 before
   any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1 if the
