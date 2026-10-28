@@ -91,6 +91,8 @@ nothing reaches the remote or your session unless you act.
    `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
    screen because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
+   After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows why it exited, as
+   `exit` in the JSON and beside its state, and in place of that note when it has no screen.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With

@@ -245,6 +245,24 @@ func (t *Task) seatDir(seat string, elem ...string) string {
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
 
+// PaneGone and ExitedOwn are why a seat stopped: its pane is gone, or the host kept it after
+// the seat exited.
+const (
+	PaneGone  = "its pane is gone"
+	ExitedOwn = "it exited on its own"
+)
+
+// ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
+// seats/<seat>/exit, "" before one.
+func (t *Task) ExitWhy(seat string, gen int) string {
+	data, _ := store.ReadNoFollow(t.seatDir(seat, "exit"), 256)
+	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
+	if g != strconv.Itoa(gen) || why != PaneGone && why != ExitedOwn {
+		return ""
+	}
+	return why
+}
+
 func (t *Task) role(seat string) (string, layout.Role, error) {
 	name, err := t.Layout.SeatRole(seat)
 	return name, t.Layout.Roles[name], err
