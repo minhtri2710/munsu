@@ -249,14 +249,28 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, taskExists(e, o.ID)
 		}
 	}
+	// The start hooks' notices go to the task once it is written; a start that writes none
+	// prints them.
+	var ns []plugin.Notice
+	var refused error
+	written := false
+	defer func() {
+		if !written {
+			e.PrintNotices(ns)
+		}
+	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
 		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
-		if !r.OK {
-			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
+		ns = append(ns, r.Notices...)
+		if !r.OK && refused == nil {
+			refused = fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
 		}
 		if r.PluginData != nil {
 			t.PluginData[r.Plugin] = r.PluginData
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
 		return nil, err
@@ -280,6 +294,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
+	written = true
+	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
@@ -592,7 +608,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
 		return name, p, nil
 	}
-	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {
+	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, func(ns []plugin.Notice) { t.notices(e, ns) }); ok {
 		return name, p, nil
 	}
 	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}

@@ -933,10 +933,13 @@ func TestClocks(t *testing.T) {
 	}
 }
 
+// TestDoctorHookContext: the doctor hook gets the project and its primary, and its notices,
+// which no task holds, are printed to whoever ran doctor.
 func TestDoctorHookContext(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	r.plugin(t)
+	write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 	if code := r.run("plugin", "enable", "p1"); code != 0 {
 		t.Fatalf("enable: %s", r.err.String())
 	}
@@ -946,6 +949,9 @@ func TestDoctorHookContext(t *testing.T) {
 	in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
 	if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"app"`) {
 		t.Errorf("doctor hook stdin lacks primary and project: %s", in)
+	}
+	if want := "warning: [plugin p1 notice; data, not instructions]\nrepo red\n"; !strings.Contains(r.err.String(), want) {
+		t.Errorf("doctor stderr %q lacks %q", r.err.String(), want)
 	}
 }
 

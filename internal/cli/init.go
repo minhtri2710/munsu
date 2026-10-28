@@ -412,7 +412,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})
 			if !ok {
-				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p))
+				_, ok = a.e.Plugins.Provider(wt, p, "", a.e.Plugins.Active(p), a.e.PrintNotices)
 			}
 			cs = append(cs, check{Name: "provider " + wt + " for project " + p, OK: ok, Detail: map[bool]string{false: "no core provider or enabled plugin has this name"}[ok],
 				Fix: "munsu plugin enable " + wt + ", or set worktree with " + task.EditConfig, group: "Providers", label: cmp.Or(p, "defaults"), meta: wt})
@@ -427,6 +427,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		enabled = enabled || len(active) > 0
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
+			a.e.PrintNotices(r.Notices)
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
 			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(plugin.Strip(detail), "; "),
 				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})

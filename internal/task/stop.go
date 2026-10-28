@@ -836,6 +836,7 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 	var failed []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
+		e.PrintNotices(r.Notices)
 		if !r.OK {
 			failed = append(failed, r.Plugin)
 		}
