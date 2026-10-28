@@ -770,9 +770,9 @@ terminal (W-58).
 - It exits at once if it cannot create `watch.probe`; it holds `watch.lock` and writes a beat.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
 - Done, tick and notice hooks, git fetch and gc, and seat requests' actions run off the pass,
-  at most four at once, each task's in the order they were queued. The hooks and git hold no
-  flock, so a slow one stalls no other task; a request's action holds its task's flock. A
-  task's `tick` hooks are skipped while its last call runs.
+  at most four at once, each task's in the order they were queued, its notice hooks apart. The
+  hooks and git hold no flock, so a slow one stalls no other task; a request's action holds
+  task flocks. A task's `tick` hooks are skipped while its last call runs.
 - A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
   replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view

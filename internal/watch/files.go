@@ -1175,8 +1175,8 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 // replay acts again on request name, whose action began before a crash and may have run, so
 // it is answered with what it did. A spawn or stop finds what it already did: the seat spawned
 // for the request, or the stopped task. A start finds its child only while it is live and
-// descends from the seat, and resumes it; a start whose child is gone, a review or a restart
-// would act twice, so it is refused as perhaps run.
+// descends from the seat, checked as the job begins, and resumes it; a start whose child is
+// gone, a review or a restart would act twice, so it is refused as perhaps run.
 func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 	var k struct{ Kind, Verb, ID string }
 	yaml.Unmarshal(data, &k)
@@ -1184,12 +1184,16 @@ func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 	switch {
 	case why != "":
 		w.answer(t, s, name, "refused", why)
-	case k.Kind == "manage" && k.Verb != "stop", k.Kind == "start" && !task.Descends(w.e, k.ID, t.ID+"/"+s):
+	case k.Kind == "manage" && k.Verb != "stop":
 		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran")
 	default:
 		w.job(t.UUID, "", func() {
-			w.act(t, s, name, leadCommand(data, t.Project), data, func() (string, string, error) {
-				result, detail, err := act()
+			w.act(t, s, name, leadCommand(data, t.Project), data, func() (result, detail string, err error) {
+				if k.Kind == "start" && !task.Descends(w.e, k.ID, t.ID+"/"+s) {
+					err = errors.New("interrupted, perhaps after it ran")
+				} else {
+					result, detail, err = act()
+				}
 				if err != nil {
 					err = began{err}
 				}

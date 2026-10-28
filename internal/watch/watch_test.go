@@ -1653,7 +1653,8 @@ func TestManageVerb(t *testing.T) {
 // what it did, and one whose action never began gets refused ("interrupted"); a review or
 // restart that began, or a start whose child is gone, is refused as perhaps run. A replay
 // checks the request as the consumer does. One a crash left beside its answer is answered, and
-// only leaves req/. A crash ends the job in the host's spawn or kill.
+// only leaves req/. A crash ends the job in the host's spawn or kill; between lands after
+// recovery queues the replay and before it runs.
 func TestRequestInterrupted(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	const spawn, start, stop = "kind: spawn\nid: boss\nrole: captain\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: manage\nverb: stop\ntarget: gk\n"
@@ -1709,13 +1710,19 @@ func TestRequestInterrupted(t *testing.T) {
 				f.w = newWatcher(f.e)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
-			if tc.between != nil {
-				tc.between(f)
-			}
 			os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
 			os.WriteFile(f.path("boss", "seats", "captain-1", "req", "done.yaml"), []byte(validReq), 0o600)
 			os.WriteFile(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), []byte("result: managed\n"), 0o600)
+			for range workers {
+				f.w.jobs.slots <- struct{}{}
+			}
 			f.w.recover()
+			if tc.between != nil {
+				tc.between(f)
+			}
+			for range workers {
+				<-f.w.jobs.slots
+			}
 			f.w.jobs.Wait()
 			var c, done, in consumed
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", tc.file), 1<<20, &c)
