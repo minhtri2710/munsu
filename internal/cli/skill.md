@@ -89,6 +89,8 @@ nothing reaches the remote or your session unless you act.
    `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
    screen because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
+   After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows why it exited, as
+   `exit` in the JSON and beside its state, and in place of that note when it has no screen.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
@@ -165,9 +167,11 @@ nothing reaches the remote or your session unless you act.
    would stop, delete and hand off, or its refusal, stopping and deleting nothing. The cwd
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
-   A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
-   was already stopped. `--seat`, `--discard` and `--children` on a stopped task refuse, since
-   nothing is left to change.
+   A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
+   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`.
+   Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
+   and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
+   refuse, since nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
@@ -283,13 +287,16 @@ keeps its refusal. A refusal exits 1. Notices are printed to you only and never 
 munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
 you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
-Every plugin hook but `notice` may return notices too: munsu puts each in the inbox of the
-task's seat its `to` names, or else of the task's lead (yours for a root task, the parent seat
-for a child), never a reader's. When no live task holds the hook, as for `doctor`, `stop` or a
-refused `start`, munsu prints them to whoever ran the command. A stop the watcher runs, a
-seat's `stop` request or a council's end, puts them in the stopped task's lead's inbox, a root
-task's in its record (the ring names that path); a seat's `start` request is run by the
-watcher, so its notices go to `watch.log`, not to the seat that asked.
+Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
+the notice in the inbox: munsu puts each in the inbox of the task's seat its `to` names, or,
+when `to` is empty, of the task's lead (yours for a root task, the parent seat for a child). A
+`to` naming a reader or no seat of the task is refused: the notice is dropped, never moved to
+the lead, and the refusal is printed to whoever ran the command, or logged once per plugin, task
+and `to` in `watch.log`. When no live task holds the hook, as for `doctor`, `stop` or a refused
+`start`, munsu prints them to whoever ran the command; a seat's refused `start` request puts
+them in that seat's inbox. A stop the watcher runs, a seat's `stop` request or a council's end,
+puts them in the stopped task's lead's inbox, a root task's in its record (the ring names that
+path).
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run

@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -178,6 +179,28 @@ func TestShowJSON(t *testing.T) {
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%v %v: got %#v, want %#v", c.args, c.path, got, c.want)
 		}
+	}
+}
+
+// TestHarnessShowStale: harness show marks a pass stale, saying why, once the adapter's command
+// changes its fingerprint; with the command it passed with, the pass is live.
+func TestHarnessShowStale(t *testing.T) {
+	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [%s]\n"
+	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
+	for _, c := range []struct{ command, stale string }{
+		{"fakeagent", ""},
+		{"ghostbin", "no layout role's args under fake's command and version_cmd give its fingerprint " + fp + ", so start refuses it"},
+	} {
+		t.Run(c.command, func(t *testing.T) {
+			r := newRig(t, false)
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
+			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: "+fp+"}\n"))
+			var got struct{ Verified []map[string]any }
+			if code := r.run("harness", "show", "fake"); code != 0 || json.Unmarshal(r.out.Bytes(), &got) != nil || len(got.Verified) != 1 || cmp.Or(got.Verified[0]["stale"], any("")) != c.stale {
+				t.Fatalf("exit %d, want stale %q: %s%s", code, c.stale, r.out.String(), r.err.String())
+			}
+		})
 	}
 }
 

@@ -295,11 +295,7 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			bad(hdir, err)
 		} else if err != nil {
 			named(filepath.Join(hdir, n+".yaml"), err)
-		} else if !slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }) {
-			w := "harness " + n + " has no live pass"
-			if cerr == nil {
-				w += verifyStep(e, loaded, broken, a)
-			}
+		} else if w := noPass(e, v, loaded, broken, a, cerr != nil); w != "" {
 			warns = append(warns, w)
 		}
 	}
@@ -431,16 +427,24 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 	return out
 }
 
-// verifyStep ends check's no-live-pass warning for harness a with a munsu harness verify that
-// runs as given: in the first project whose own layout runs a, else with the first layout whose
-// role lists a in a project, after the opt-ins its seats need while no isolation plugin is
-// active. Another layout's role with no harness runs a only as a lead's harness, so it is not
-// named. When only user layouts with errors, in broken, would use a, it names them instead.
-func verifyStep(e Env, loaded, broken map[string]*layout.Layout, a *harness.Adapter) string {
-	h := a.Name
+// noPass is check's warning for harness a with no live pass that start would want, ended with
+// a munsu harness verify that runs as given: in the first project whose own layout runs a, else
+// with the first layout whose role lists a in a project, after the opt-ins its seats need while
+// no isolation plugin is active. A harness with a pass is named only for a key start wants that
+// no pass covers. Another layout's role with no harness runs a only as a lead's harness, so it is
+// not named. When only user layouts with errors, in broken, would use a harness with no pass, it
+// names them instead. With cfgBad, config.yaml does not load, so it names no step.
+func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout, a *harness.Adapter, cfgBad bool) string {
+	h, none := a.Name, "harness "+a.Name+" has no live pass"
+	passed := slices.ContainsFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == h })
 	ps := slices.Sorted(maps.Keys(e.Config.Projects))
-	if len(ps) == 0 {
-		return "; record a project with munsu init, then run munsu check"
+	switch {
+	case passed && (cfgBad || len(ps) == 0):
+		return ""
+	case cfgBad:
+		return none
+	case len(ps) == 0:
+		return none + "; record a project with munsu init, then run munsu check"
 	}
 	applied := func(p string, l *layout.Layout) *Task {
 		if l == nil {
@@ -480,17 +484,39 @@ func verifyStep(e Env, loaded, broken map[string]*layout.Layout, a *harness.Adap
 		slices.Sort(flags)
 		return fmt.Sprintf("; its seats run unfenced, so first opt in with munsu init --project %s %s, then run %s", p, strings.Join(flags, " "), verify)
 	}
+	// uncovered is the first key, by role, that layout ln wants in project p and no pass covers.
+	uncovered := func(p, ln string) (harness.Key, bool) {
+		if !uses(loaded, p, ln) {
+			return harness.Key{}, false
+		}
+		keys := applied(p, loaded[ln]).verifyRoles(e, a)
+		for _, rn := range slices.Sorted(maps.Keys(keys)) {
+			if !v.Covers(h, keys[rn]) {
+				return keys[rn], true
+			}
+		}
+		return harness.Key{}, false
+	}
+	warn := func(k harness.Key, step string) string {
+		if passed {
+			return none + " for " + k.Describe() + step
+		}
+		return none + step
+	}
 	for _, p := range ps {
-		if ln := own(p); uses(loaded, p, ln) {
-			return step(p, ln, "munsu harness verify "+h+" --project "+p)
+		if k, ok := uncovered(p, own(p)); ok {
+			return warn(k, step(p, own(p), "munsu harness verify "+h+" --project "+p))
 		}
 	}
 	for _, ln := range slices.Sorted(maps.Keys(loaded)) {
 		for _, p := range ps {
-			if uses(loaded, p, ln) {
-				return step(p, ln, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p))
+			if k, ok := uncovered(p, ln); ok {
+				return warn(k, step(p, ln, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, ln, p)))
 			}
 		}
+	}
+	if passed {
+		return ""
 	}
 	var bad []string
 	for _, ln := range slices.Sorted(maps.Keys(broken)) {
@@ -500,24 +526,26 @@ func verifyStep(e Env, loaded, broken map[string]*layout.Layout, a *harness.Adap
 	}
 	switch len(bad) {
 	case 0:
-		return "; it is unused: no layout's role lists it, and no project's own layout runs it"
+		return none + "; it is unused: no layout's role lists it, and no project's own layout runs it"
 	case 1:
-		return "; layout " + bad[0] + " uses it and has errors; fix it, then run munsu check"
+		return none + "; layout " + bad[0] + " uses it and has errors; fix it, then run munsu check"
 	}
-	return "; layouts " + strings.Join(bad, ", ") + " use it and have errors; fix them, then run munsu check"
+	return none + "; layouts " + strings.Join(bad, ", ") + " use it and have errors; fix them, then run munsu check"
 }
 
 // LayoutVerifies are the munsu harness verify commands layout name needs: for each project that
 // can start it, each harness its roles get from the layout or config.yaml, unless a pass covers
-// every key that verify would record for it. A role with neither runs the lead's harness, which
-// only start knows, so it adds none, and neither does an adapter that does not load, which
-// check names. With no verified.yaml that loads, it names none: verify could not record a pass.
+// every key that verify would record for it, or a verify listed for an earlier project records
+// them. A role with neither runs the lead's harness, which only start knows, so it adds none, and
+// neither does an adapter that does not load, which check names. With no verified.yaml that
+// loads, it names none: verify could not record a pass.
 func LayoutVerifies(e Env, name string) []string {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
 		return nil
 	}
 	var steps []string
+	listed := map[string][]harness.Key{}
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
 		l, err := layout.Load(name, e.Home.Path("layouts"))
 		if err != nil {
@@ -538,8 +566,10 @@ func LayoutVerifies(e Env, name string) []string {
 			if err != nil {
 				continue
 			}
-			if slices.ContainsFunc(slices.Collect(maps.Values(t.verifyRoles(e, a))), func(k harness.Key) bool { return !v.Covers(h, k) }) {
+			keys := slices.Collect(maps.Values(t.verifyRoles(e, a)))
+			if slices.ContainsFunc(keys, func(k harness.Key) bool { return !v.Covers(h, k) && !slices.Contains(listed[h], k) }) {
 				steps = append(steps, "munsu harness verify "+h+" --layout "+name+" --project "+p)
+				listed[h] = append(listed[h], keys...)
 			}
 		}
 	}

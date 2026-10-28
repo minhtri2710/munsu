@@ -597,7 +597,7 @@ func (a *app) stopCmd() *cobra.Command {
 			}
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
-			res := map[string]any{"stopped": what, "already_stopped": r.Already, "stopped_children": append([]string{}, kids...),
+			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "stopped_children": append([]string{}, kids...),
 				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
@@ -620,6 +620,9 @@ func (a *app) stopCmd() *cobra.Command {
 				// A stop that finds its task moved by another still lists what it did before.
 				if r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
+					if len(r.Applied) > 0 {
+						fmt.Fprintln(w, ui.Dim("the pending stop apply of "+strings.Join(r.Applied, ", ")+" ran"))
+					}
 				} else {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				}

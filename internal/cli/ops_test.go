@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
@@ -184,6 +185,17 @@ func TestCheck(t *testing.T) {
 	const layout = "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"
 	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n"
+	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
+	// probe is mine with a role on plugin provider probe, and passes of fake for providers.
+	probe := func(providers ...string) map[string]string {
+		rows := "rows:\n"
+		for _, p := range providers {
+			rows += "- {harness: fake, version: \"1.0\", provider: " + p + ", level: \"off\", args: " + fp + "}\n"
+		}
+		return map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1), "verified.yaml": rows,
+			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: probe}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
+			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\", fence_roles: {advisor: \"off\", reviewer: \"off\", scout: \"off\"}}}\n"}
+	}
 	for _, tc := range []struct {
 		name   string
 		files  map[string]string
@@ -215,6 +227,9 @@ func TestCheck(t *testing.T) {
 		{"harness without a live pass, another layout lists it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
 			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
+		{"harness with a pass, a plugin-provider role with none", probe("git-worktree"), 0,
+			`"harness fake has no live pass for probe at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
+		{"harness with a pass, a plugin-provider role with one", probe("git-worktree", "probe"), 0, `"warnings": []`},
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},
 		{"prompts file missing", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n"}, 1,
 			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},
