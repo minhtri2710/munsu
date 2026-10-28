@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -103,7 +104,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, rd.Sha, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
 		if out == task.RoundPass && hs != "" {
 			if root, err := w.rootLead(t); err != nil {
-				w.once("notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
+				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
 			} else {
 				w.notice(root, k, capNotice(t, head+" Its lead "+t.Parent+" got this result too."+body, ""))
 			}
@@ -138,13 +139,14 @@ func seatOutcome(lb box, t *task.Task, out task.Outcome, sha, head string, reaso
 	return msg + "\n\n" + strings.Join(reasons, "\n\n")
 }
 
-// opened is the hand-in seat's request whose hand-in opened a round on sha, or "" when none
-// did, as for a round munsu review opened.
+// opened is the hand-in seat's request whose answered hand-in opened a round on sha, or "" when
+// none did, as for a round munsu review opened.
 func (w *watcher) opened(t *task.Task, s, sha string) string {
-	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
+	dir := w.seatPath(t, s, "answered", "handin")
+	ents, _ := os.ReadDir(dir)
 	for _, d := range ents {
 		var h handin
-		if store.ReadYAML(w.seatPath(t, s, "handin", d.Name()), 1<<20, &h) == nil && h.Sha == sha && h.Result == "ok" {
+		if store.ReadYAML(filepath.Join(dir, d.Name()), 1<<20, &h) == nil && h.Sha == sha && h.Result == "ok" {
 			return d.Name()
 		}
 	}
@@ -160,7 +162,7 @@ func concluded(t *task.Task) string {
 func (w *watcher) retire(t *task.Task) {
 	r, err := t.Retire(w.e)
 	if err != nil {
-		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
+		w.once(t.ID, "retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
 	w.afterStop(t, r)
 }

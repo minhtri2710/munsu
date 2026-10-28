@@ -216,7 +216,7 @@ write the file by hand, so every reader keeps only its first line within the cap
 bytes and drops a bad percent.
 
 **Hand-in.** `munsu done -m summary` writes `rw/done`, which the watcher consumes into
-`handin/<request id>`. A body of at most 256 KiB is copied whole to
+`handin/<request id>` and, once it is answered, keeps in `answered/handin/`. A body of at most 256 KiB is copied whole to
 `seats/<s>/files/<request id>.md`, and a notice carries a 2 KiB preview plus that path; verdict
 bodies take the same path and cap. A larger body refuses `done` (R-18).
 - A body's `## Next` lines are actions the lead may send back to that seat.
@@ -412,10 +412,11 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   requester's grant checked against `layout.yaml` (R-31).
 - The requester is the seat whose `rw/` holds the request. That identifies it only under an
   isolation plugin (§2, §9).
-- The request is consumed by a move under the flock. The result is written into the consumed
-  file last, and the requester gets `spawned`, `started`, `managed` or `refused`. A seat's
-  requests are taken, and answered, in the order it wrote them.
-- After a crash, a consumed request with no result gets `refused` ("interrupted").
+- The request is consumed by a move under the flock. The result is written last, into its copy in
+  `answered/req/`, and only then does the consumed file leave `req/`; the requester gets
+  `spawned`, `started`, `managed` or `refused`. A seat's requests are taken, and answered, in the
+  order it wrote them.
+- After a crash, a consumed request not answered gets `refused` ("interrupted").
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in
   `rw/req/` or was consumed before the retire: its result is `undelivered`, and the lead of the
   seat's task gets an `undelivered` notice (§6). A `manage` action holds the flocks of every task
@@ -534,7 +535,8 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
   seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
-                               brief.md, verdict, handin/, req/, inbox/, files/, held/, released/
+                               brief.md, verdict, handin/, req/, answered/, inbox/, files/, held/,
+                               released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
@@ -755,6 +757,11 @@ terminal (W-58).
   included (R-42).
 - It exits at once if it cannot create `watch.probe`; it holds `watch.lock` and writes a beat.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
+- Hooks, git fetch and gc, and seat requests' actions run off the pass, at most four at once,
+  each task's in the order they were queued, so a slow one stalls no other task. A task's
+  `tick` hooks are skipped while its last call runs.
+- A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
+  replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view
   came from, the watcher parses them and replaces its config and plugin host; unchanged bytes
   keep the host and its exec-hash cache. A hook goroutine keeps the host it started with. A

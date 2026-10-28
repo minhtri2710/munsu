@@ -705,8 +705,7 @@ func Diagnose(e Env) ([]Finding, error) {
 			}
 			reqs, _ := filepath.Glob(t.seatDir("*", "req", "*"))
 			for _, p := range reqs {
-				var c struct{ Request, Result string }
-				if store.ReadYAML(p, 1<<20, &c) != nil || c.Result == "" {
+				if _, err := os.Lstat(Answered(p)); errors.Is(err, os.ErrNotExist) {
 					add("unanswered_request", start, "request %s was consumed and has no result", p)
 				}
 			}
