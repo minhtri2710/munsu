@@ -764,6 +764,26 @@ func TestSeatHerdrSocket(t *testing.T) {
 	}
 }
 
+// TestStartBriefProtocol: a brief that starts with the protocol, as a council's recorded
+// brief.md does, gets it once; any other brief is kept whole after it.
+func TestStartBriefProtocol(t *testing.T) {
+	for _, tc := range []struct{ name, brief, want string }{
+		{"starts with the protocol", protocol + "do it", protocol + "do it\n"},
+		{"does not start with it", " " + protocol + "do it", protocol + " " + protocol + "do it\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: tc.brief, Project: f.project})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if b, _ := os.ReadFile(filepath.Join(tk.dir, "brief.md")); string(b) != tc.want {
+				t.Fatalf("brief.md %q, want %q", b, tc.want)
+			}
+		})
+	}
+}
+
 func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	f := newFixture(t)
 	dir := f.fakePlugin("data", "hooks: [start, spawn_wrap, seat_probe]", map[string]string{

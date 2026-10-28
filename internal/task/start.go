@@ -373,7 +373,7 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		return err
 	}
 	return errors.Join(store.WriteFile(filepath.Join(t.dir, "layout.yaml"), ly, 0o600),
-		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
+		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
 // resume is §5 Recovery 1-5 under the task flock, or lockFor's for by, the seat of a start

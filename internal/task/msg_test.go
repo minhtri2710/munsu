@@ -376,7 +376,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.timesOut {
 				timeout = 60 * time.Millisecond
 			}
-			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond, nil)
+			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond, nil, false, nil)
 			if tc.timesOut != errors.Is(err, ErrNoMessage) {
 				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
 			}
@@ -390,6 +390,53 @@ func TestWaitInbox(t *testing.T) {
 				if _, err := os.Lstat(filepath.Join(ack, filepath.Base(msgs[len(msgs)-1].Path))); err != nil {
 					t.Fatalf("last message not acked: %v", err)
 				}
+			}
+		})
+	}
+}
+
+// TestWaitInboxHeldRival: a wait that holds plugin notices claims one with the message that
+// would end it, which a rival reader claims first; the claimed notice is returned whether the
+// task then stops or the time runs out.
+func TestWaitInboxHeldRival(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		stop bool
+		err  string
+	}{
+		{"then the task stops", true, "stopped waiting: %h/tasks/t1 is not a task"},
+		{"then the deadline", false, ErrNoMessage.Error()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tk := f.mustStart("t1")
+			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
+			os.MkdirAll(in, 0o700)
+			p, q := filepath.Join(in, "probe_t1_x_0123456789ab"), filepath.Join(in, "silent_t1_x")
+			os.WriteFile(p, []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
+			os.WriteFile(q, []byte("from: munsu\n\nsilent\n"), 0o600)
+			old := time.Now().Add(-time.Minute)
+			os.Chtimes(p, old, old)
+			claims := 0
+			beforeClaim = func() {
+				if claims++; claims != 2 {
+					return
+				}
+				if tc.stop {
+					// The ack dir comes back, so this read's claim of Q still meets the rival's ack,
+					// and the next poll finds a dir with no task in it.
+					done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
+					os.MkdirAll(filepath.Dir(done), 0o700)
+					os.Rename(tk.dir, done)
+				}
+				os.MkdirAll(ack, 0o700)
+				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
+			}
+			t.Cleanup(func() { beforeClaim = func() {} })
+			msgs, err := WaitInbox(f.e, "t1", false, 300*time.Millisecond, 100*time.Millisecond, nil, true, nil)
+			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
+			if len(msgs) != 1 || msgs[0].Path != p {
+				t.Fatalf("messages %+v, want only %s", msgs, p)
 			}
 		})
 	}
@@ -435,7 +482,7 @@ func TestInboxClaim(t *testing.T) {
 			var msgs []Message
 			var err error
 			if tc.wait {
-				msgs, err = WaitInbox(e, "t1", tc.all, 0, time.Millisecond, nil)
+				msgs, err = WaitInbox(e, "t1", tc.all, 0, time.Millisecond, nil, false, nil)
 			} else {
 				msgs, err = Inbox(e, "t1", tc.all)
 			}
@@ -490,7 +537,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			}
 			var err error
 			if tc.wait {
-				_, err = WaitInbox(f.e, "t1", false, time.Second, time.Millisecond, nil)
+				_, err = WaitInbox(f.e, "t1", false, time.Second, time.Millisecond, nil, false, nil)
 			} else {
 				_, err = Inbox(f.e, "t1", false)
 			}
@@ -502,7 +549,7 @@ func TestInboxStoppedTask(t *testing.T) {
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)
-	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond, nil)
+	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond, nil, false, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
 }
 
@@ -539,7 +586,7 @@ func TestWaitInboxEnsure(t *testing.T) {
 				}
 				return nil
 			}
-			_, err := WaitInbox(f.e, "t1", false, 40*time.Millisecond, 5*time.Millisecond, ensure)
+			_, err := WaitInbox(f.e, "t1", false, 40*time.Millisecond, 5*time.Millisecond, ensure, false, nil)
 			want(t, err, tc.err)
 			if calls != tc.calls {
 				t.Fatalf("ensure ran %d times, want %d", calls, tc.calls)
