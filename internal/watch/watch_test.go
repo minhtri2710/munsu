@@ -793,7 +793,8 @@ func TestRoundUnopenedCauses(t *testing.T) {
 // TestDoneHooks: a refusal stops the round and is recorded; a retry backs off from 30s,
 // doubling to 10m, is not recorded, tells the lead after an hour, and is re-asked with the
 // same event id, also by a new watcher after a restart. A hook still running stalls no other
-// task: the pass routes its mail.
+// task: the pass routes its mail, and the same sha handed in meanwhile is a duplicate that runs
+// no hook. A pending hand-in a crash left beside its answer is not run again.
 func TestDoneHooks(t *testing.T) {
 	for _, slow := range []bool{true, false} {
 		t.Run(fmt.Sprint("slow ", slow), func(t *testing.T) {
@@ -815,10 +816,28 @@ func TestDoneHooks(t *testing.T) {
 			if len(f.inbox("t2", "soldier-1")) != 1 || slow && err == nil {
 				t.Fatalf("t2 inbox %v; the hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
+			if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
+				t.Fatal(err)
+			}
+			f.w.files()
 			os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
 			f.w.jobs.Wait()
-			if rs := f.handins("t1", "soldier-1"); !slices.Equal(rs, []string{"ok"}) {
-				t.Fatalf("results %v", rs)
+			all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
+			if rs := f.handins("t1", "soldier-1"); !slices.Equal(slices.Sorted(slices.Values(rs)), []string{"duplicate", "ok"}) || strings.Count(string(all), `"event":`) != 1 {
+				t.Fatalf("results %v, hook calls %d", rs, strings.Count(string(all), `"event":`))
+			}
+			ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "answered", "handin"))
+			for _, d := range ents {
+				var h handin
+				store.ReadYAML(f.path("t1", "seats", "soldier-1", "answered", "handin", d.Name()), 1<<20, &h)
+				if h.Result == "ok" {
+					store.WriteYAML(f.path("t1", "seats", "soldier-1", "handin", d.Name()), h.Handin)
+				}
+			}
+			f.files()
+			all, _ = os.ReadFile(filepath.Join(dir, "done.all"))
+			if rs := f.handins("t1", "soldier-1"); !slices.Equal(slices.Sorted(slices.Values(rs)), []string{"duplicate", "ok"}) || strings.Count(string(all), `"event":`) != 1 {
+				t.Fatalf("after a crash left the ok answer's twin: results %v, hook calls %d", rs, strings.Count(string(all), `"event":`))
 			}
 		})
 	}
@@ -1632,37 +1651,57 @@ func TestManageVerb(t *testing.T) {
 
 // TestRequestInterrupted: after a crash, a consumed request whose action ran is answered with
 // what it did, and one whose action never began gets refused ("interrupted"); a review or
-// restart that began is refused as perhaps run. One a crash left beside its answer is answered,
-// and only leaves req/. A crash ends the job in the host's spawn or kill.
+// restart that began, or a start whose child is gone, is refused as perhaps run. A replay
+// checks the request as the consumer does. One a crash left beside its answer is answered, and
+// only leaves req/. A crash ends the job in the host's spawn or kill.
 func TestRequestInterrupted(t *testing.T) {
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
 	const spawn, start, stop = "kind: spawn\nid: boss\nrole: captain\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: manage\nverb: stop\ntarget: gk\n"
+	// acting is a consumed file that began acting on req, as a seat could also write it.
+	acting := func(req string) string {
+		return "acting: true\nrequest: |\n  " + strings.ReplaceAll(strings.TrimSuffix(req, "\n"), "\n", "\n  ") + "\n"
+	}
+	padded := func(n int) string { return stop + "#" + strings.Repeat("x", n-len(stop)-2) + "\n" }
 	for _, tc := range []struct {
-		row, req, crash, want string
-		done                  func(f *fixture) bool
+		row, file, req, crash, want string
+		between                     func(f *fixture)
+		done                        func(f *fixture) bool
 	}{
-		{"spawn ran", spawn, "boss/captain-2", "spawned|boss/captain-2", func(f *fixture) bool {
+		{"spawn ran", name, spawn, "boss/captain-2", "spawned|boss/captain-2", nil, func(f *fixture) bool {
 			return exists(f.path("boss", "seats", "captain-2")) && !exists(f.path("boss", "seats", "captain-3"))
 		}},
-		{"spawn never began", spawn, "", "refused|interrupted;", func(f *fixture) bool { return !exists(f.path("boss", "seats", "captain-2")) }},
-		{"start ran", start, "c2/soldier-1", "started|c2", func(f *fixture) bool {
+		{"spawn never began", name, spawn, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(f.path("boss", "seats", "captain-2")) }},
+		{"start ran", name, start, "c2/soldier-1", "started|c2", nil, func(f *fixture) bool {
 			c2, err := task.Load(f.e, "c2")
 			return err == nil && c2.Parent == "boss/captain-1"
 		}},
-		{"start never began", start, "", "refused|interrupted;", func(f *fixture) bool { return !exists(f.path("c2")) }},
-		{"stop ran", stop, "gk/soldier-1", "managed|stop of gk|its record is", func(f *fixture) bool { return !exists(f.path("gk")) }},
-		{"stop never began", stop, "", "refused|interrupted;", func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"restart began", validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", func(f *fixture) bool { return true }},
-		{"restart never began", validReq, "", "refused|interrupted;", func(f *fixture) bool { return true }},
+		{"start ran, its child stopped since", name, start, "c2/soldier-1", "refused|interrupted, perhaps after it ran", func(f *fixture) {
+			if _, err := task.Stop(f.e, "c2", task.StopOpts{}); err != nil {
+				f.t.Fatal(err)
+			}
+		}, func(f *fixture) bool { return !exists(f.path("c2")) }},
+		{"start never began", name, start, "", "refused|interrupted;", nil, func(f *fixture) bool { return !exists(f.path("c2")) }},
+		{"stop ran", name, stop, "gk/soldier-1", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"stop ran, its seat retired since", name, stop, "gk/soldier-1", "undelivered|began before a crash and may have run", func(f *fixture) {
+			st := f.seat("boss", "captain-1")
+			st.Retired = true
+			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
+		}, func(f *fixture) bool { return true }},
+		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"restart began", name, validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", nil, func(f *fixture) bool { return true }},
+		{"restart never began", name, validReq, "", "refused|interrupted;", nil, func(f *fixture) bool { return true }},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.child()
 			if tc.crash == "" {
 				os.MkdirAll(f.path("boss", "seats", "captain-1", "req"), 0o700)
-				os.WriteFile(f.path("boss", "seats", "captain-1", "req", name), []byte(tc.req), 0o600)
+				os.WriteFile(f.path("boss", "seats", "captain-1", "req", tc.file), []byte(tc.req), 0o600)
 			} else {
-				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte(tc.req), 0o600)
+				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", tc.file), []byte(tc.req), 0o600)
 				f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
 				f.w.files()
 				<-f.host.crashed
@@ -1670,23 +1709,33 @@ func TestRequestInterrupted(t *testing.T) {
 				f.w = newWatcher(f.e)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
+			if tc.between != nil {
+				tc.between(f)
+			}
 			os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
 			os.WriteFile(f.path("boss", "seats", "captain-1", "req", "done.yaml"), []byte(validReq), 0o600)
 			os.WriteFile(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), []byte("result: managed\n"), 0o600)
 			f.w.recover()
 			f.w.jobs.Wait()
-			var c, done consumed
-			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c)
+			var c, done, in consumed
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", tc.file), 1<<20, &c)
 			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), 1<<20, &done)
+			req := tc.req
+			if store.DecodeYAML([]byte(req), &in) == nil {
+				req = in.Request
+			}
 			tokens := strings.Split(tc.want, "|")
-			if !strings.HasPrefix(c.Result, tokens[0]) || slices.ContainsFunc(tokens, func(k string) bool { return !strings.Contains(c.Result, k) }) || c.Request != tc.req || done.Result != "managed" || exists(f.path("boss", "seats", "captain-1", "req", "done.yaml")) {
+			if !strings.HasPrefix(c.Result, tokens[0]) || slices.ContainsFunc(tokens, func(k string) bool { return !strings.Contains(c.Result, k) }) || c.Request != req || done.Result != "managed" || exists(f.path("boss", "seats", "captain-1", "req", "done.yaml")) {
 				t.Fatalf("consumed %+v, done %+v", c, done)
 			}
 			if !tc.done(f) {
 				t.Fatalf("%s: the action's state is wrong", tc.row)
 			}
-			key := f.key(tokens[0], "boss", "captain-1", strings.TrimSuffix(name, ".yaml"))
-			if n := f.inbox("boss", "captain-1"); !slices.ContainsFunc(n, func(n string) bool { return strings.HasPrefix(n, key) }) {
+			box, key := "captain-1", f.key(tokens[0], "boss", "captain-1", strings.TrimSuffix(tc.file, ".yaml"))
+			if tokens[0] == "undelivered" {
+				box, key = "lead", f.key(tokens[0], "boss", "captain-1")
+			}
+			if n := f.inbox("boss", box); !slices.ContainsFunc(n, func(n string) bool { return strings.HasPrefix(n, key) }) {
 				t.Fatalf("no answer %s in inbox %v", key, n)
 			}
 		})

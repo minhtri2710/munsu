@@ -43,8 +43,8 @@ var (
 
 // Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
-// seat's request: a request a seat was already spawned for gets that seat again. The seat is
-// recorded before it spawns, so a failed spawn is retried by resuming.
+// seat's request: a request a seat of role was already spawned for gets that seat again. The
+// seat is recorded before it spawns, so a failed spawn is retried by resuming.
 func Spawn(e Env, id, role, text, by, req string) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
@@ -62,7 +62,7 @@ func Spawn(e Env, id, role, text, by, req string) (string, error) {
 		return "", err
 	}
 	for s := range t.Dynamic {
-		if st, err := t.seat(s); req != "" && err == nil && st.Request == req {
+		if st, err := t.seat(s); req != "" && err == nil && st.Request == req && st.Role == role {
 			return s, nil
 		}
 	}
@@ -337,12 +337,14 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
-	lf, err := lockSpawn(e)
-	if err != nil {
-		return err
-	}
-	err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
-	lf.Close()
+	err = func() error {
+		lf, err := lockSpawn(e)
+		if err != nil {
+			return err
+		}
+		defer lf.Close()
+		return host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
+	}()
 	if err != nil {
 		return err
 	}

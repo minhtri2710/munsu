@@ -299,8 +299,9 @@ hand-in seat (R-24); seat indices are never reused.
   hand-made squash or rebase merge still needs it. A `--seat` stop keeps the hand-in seat's
   branch, so there a seat's work is also merged when its tips have no commit outside that branch
   and the base branch; other seats' branches do not count, and a git error refuses. A tree on a
-  branch the seat made counts as that branch's work, which the refusal names; stop deletes only
-  the branches munsu made, so it keeps that one, `--discard` included, and says so. Both stops
+  branch the seat made counts as that branch's work, which the refusal names. Stop deletes only
+  the branches munsu made, so one the primary holds stays, `--discard` included, and the stop
+  says so; one only the seat's tree holds, as a clone's, goes with the tree. Both stops
   also count uncommitted changes in a writer's tree, untracked files included, as work; a
   reader's tree never counts. Council and standing tasks never need it, nor does a direct writer,
   whose work is on the base branch. Uncommitted changes are checked before the kills and again
@@ -419,9 +420,11 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   and only then does the consumed file leave `req/`; the requester gets `spawned`, `started`,
   `managed` or `refused`. A seat's requests are taken, and answered, in the order it wrote them.
 - After a crash, a consumed request not answered whose action never began gets `refused`
-  ("interrupted"). One whose action began is replayed: a `spawn`, `start` or `stop` finds what it
-  already did and is answered with that, and a `review` or `restart`, which would act twice, gets
-  `refused` ("interrupted, perhaps after it ran").
+  ("interrupted"). One whose action began is validated again, as the consumer validates it, and
+  replayed: a `spawn` or `stop` finds what it already did and is answered with that, and so is a
+  `start` whose child is live and descends from the seat, which resumes it. A `start` whose child
+  is gone, a `review` and a `restart` would act twice, so each gets `refused` ("interrupted,
+  perhaps after it ran").
 - A request belongs to the task, by uuid, that queued it: once a later task holds the id, it is
   neither acted on nor answered, and the watcher log names it.
 - A request named by its UUID is not acted on once its seat is retired, whether it was still in
@@ -766,9 +769,10 @@ terminal (W-58).
   included (R-42).
 - It exits at once if it cannot create `watch.probe`; it holds `watch.lock` and writes a beat.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
-- Hooks, git fetch and gc, and seat requests' actions run off the pass, at most four at once,
-  each task's in the order they were queued, so a slow one stalls no other task. A task's
-  `tick` hooks are skipped while its last call runs.
+- Done, tick and notice hooks, git fetch and gc, and seat requests' actions run off the pass,
+  at most four at once, each task's in the order they were queued. The hooks and git hold no
+  flock, so a slow one stalls no other task; a request's action holds its task's flock. A
+  task's `tick` hooks are skipped while its last call runs.
 - A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
   replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view

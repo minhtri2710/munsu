@@ -523,15 +523,12 @@ func TestLsStopped(t *testing.T) {
 			if strings.Contains(r.out.String(), `"screen_note"`) != (tc.note != "") || !strings.HasPrefix(s.ScreenNote, tc.note) {
 				t.Errorf("screen note %q, want %q: %s", s.ScreenNote, tc.note, r.out.String())
 			}
-			r.a.tty = true
-			if code := r.run(tc.args...); code != 0 || strings.Contains(r.out.String(), "stop apply of probe; run it with munsu stop "+id) != (tc.pending != nil) {
-				t.Errorf("TTY: exit %d, pending apply %v named? %s", code, tc.pending, r.out.String())
-			}
-			r.a.tty = false
-			if tc.note != "" {
+			if tc.note != "" || tc.pending != nil {
 				r.a.tty = true
-				if code := r.run(tc.args...); code != 0 || !strings.Contains(r.out.String(), "Notes") || !strings.Contains(r.out.String(), "! "+tc.note) {
-					t.Errorf("TTY: exit %d, want note %q: %s", code, tc.note, r.out.String())
+				code := r.run(tc.args...)
+				if out := r.out.String(); code != 0 || tc.note != "" && (!strings.Contains(out, "Notes") || !strings.Contains(out, "! "+tc.note)) ||
+					strings.Contains(out, "stop apply of probe; run it with munsu stop "+id) != (tc.pending != nil) {
+					t.Errorf("TTY: exit %d, want note %q, pending apply %v: %s", code, tc.note, tc.pending, out)
 				}
 			}
 		})
