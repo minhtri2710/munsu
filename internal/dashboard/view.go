@@ -167,14 +167,18 @@ func doneLine(t Task) string {
 	return ui.Dim("✓ done, " + ends + " · latest round " + t.Rounds[len(t.Rounds)-1].Outcome)
 }
 
-// stoppedLines is what ls <id> says of a task that is no longer live: when it stopped, then why
-// if the record shows it, and the record's path.
-func stoppedLines(s *Stopped) []string {
+// stoppedLines is what ls <id> says of task id when it is no longer live: when it stopped, then
+// why if the record shows it, the record's path, and its pending stop apply.
+func stoppedLines(id string, s *Stopped) []string {
 	out := []string{ui.Bad("stopped") + "  " + ui.Dim(s.At)}
 	if s.Why != "" {
 		out = append(out, ui.Bold("why")+"  "+s.Why)
 	}
-	return append(out, ui.Bold("record")+"  "+ui.Tilde(s.Path))
+	out = append(out, ui.Bold("record")+"  "+ui.Tilde(s.Path))
+	if len(s.PendingApply) > 0 {
+		out = append(out, ui.Bold("pending")+"  "+ui.Warn("stop apply of "+strings.Join(s.PendingApply, ", ")+"; run it with munsu stop "+id))
+	}
+	return out
 }
 
 func roundLine(r Round) string {
@@ -275,7 +279,7 @@ func grow(label func(string) string, m *model, snap Snapshot, w int, dash bool) 
 			return tn, warn
 		}
 		if t.Stopped != nil {
-			lines := stoppedLines(t.Stopped)
+			lines := stoppedLines(t.ID, t.Stopped)
 			sn := node(lines[0], d+1)
 			for _, l := range lines[1:] {
 				sn.Child(node(l, d+2))

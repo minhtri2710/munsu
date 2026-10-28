@@ -552,7 +552,7 @@ func TestStopChildrenFlag(t *testing.T) {
 
 // TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and
 // writes no stopped receipt, and names the plugins whose pending stop apply ran, gate having no
-// stop hook; a flag refuses.
+// stop hook; its dry run names the pending apply the real stop runs; a flag refuses.
 func TestStopStopped(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
@@ -582,12 +582,18 @@ func TestStopStopped(t *testing.T) {
 		code          int
 		out, err, not string
 	}{
+		{"stop pend --dry-run", 0, "tidy, gate is pending, and the real stop runs it; run it with munsu stop pend", "", "ran"},
 		{"stop pend", 0, "pend already stopped\nthe pending stop apply of tidy ran\n", "", ""},
 		{"stop pend", 0, "pend already stopped\n", "", "pending stop apply"},
 		{"stop old", 0, "old already stopped\n", "", "pending stop apply"},
+		{"stop pendj --dry-run --json", 0, `"pending_apply": [
+    "tidy",
+    "gate"
+  ]`, "", ""},
 		{"stop pendj --json", 0, `"applied": [
     "tidy"
   ]`, "", ""},
+		{"stop old --dry-run --json", 0, `"pending_apply": []`, "", `"tidy"`},
 		{"stop old --json", 0, `"already_stopped": true`, "", `"tidy"`},
 		{"stop old --seat soldier-2", 1, "", "task old is already stopped (stopped with munsu stop), so --seat has nothing left to change; see its record with munsu ls old", ""},
 	} {

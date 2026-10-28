@@ -548,9 +548,9 @@ func TestInboxStoppedTask(t *testing.T) {
 
 // TestWaitInboxReplaced: a wait reads only the task it started on. Once that task stops and a
 // later task takes its id, between polls or while ensure runs, the wait ends as a stopped task's
-// does and leaves the later task's mail unclaimed; while it runs, its mail ends the wait.
+// does, names the later task, and leaves its mail unclaimed; while it runs, its mail ends the wait.
 func TestWaitInboxReplaced(t *testing.T) {
-	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"
+	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/; a later task t1, uuid later-uuid, now holds the id: read its lead mail with munsu inbox t1"
 	for _, tc := range []struct {
 		name, in string
 		replaced bool

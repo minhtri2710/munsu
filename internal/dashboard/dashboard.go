@@ -89,6 +89,8 @@ type Stopped struct {
 	Why     string `json:"why,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 	Path    string `json:"path"`
+	// PendingApply are the plugins whose stop apply the record holds pending.
+	PendingApply []string `json:"pending_apply,omitempty"`
 }
 
 // Older is an earlier tasks/.done record of a task id.

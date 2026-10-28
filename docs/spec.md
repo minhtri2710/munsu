@@ -298,7 +298,9 @@ hand-in seat (R-24); seat indices are never reused.
   `merge-base --is-ancestor <sha> <base branch>` holds in the primary at stop time, so a
   hand-made squash or rebase merge still needs it. A `--seat` stop keeps the hand-in seat's
   branch, so there a seat's work is also merged when its tips have no commit outside that branch
-  and the base branch; other seats' branches do not count, and a git error refuses. Both stops
+  and the base branch; other seats' branches do not count, and a git error refuses. A tree on a
+  branch the seat made counts as that branch's work, which the refusal names; stop deletes only
+  the branches munsu made, so it keeps that one, `--discard` included, and says so. Both stops
   also count uncommitted changes in a writer's tree, untracked files included, as work; a
   reader's tree never counts. Council and standing tasks never need it, nor does a direct writer,
   whose work is on the base branch. Uncommitted changes are checked before the kills and again
@@ -344,8 +346,8 @@ hand-in seat (R-24); seat indices are never reused.
   gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
   names that inbox. The lead's own stop of a root task prints those notices, and `--children
   stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
-- A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
-  the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
+- A failed apply leaves a pending-apply record in the `.done` dir, which `ls <id>` and a dry run
+  name, and `stop <id>` retries only the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
   a seat already retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
   `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - A stop acts only on the task it checked: under the flock, the task dir must still hold that
@@ -432,6 +434,8 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error
   text; the cause and the step go to the lead of the requester's task as a `spawn` notice (§6).
+  A managed stop whose task is stopped and whose apply then fails answers `managed`, naming what
+  the stop deleted and the pending apply, which the seat's own `stop` retries.
 
 **Dynamic spawning.** `munsu spawn <id> <role>` is run by the lead, or by a seat whose role
 lists `<role>` in `can_spawn`.
@@ -663,7 +667,7 @@ body.
   acked (W-98).
 - `munsu inbox --wait` polls the inbox dirs once a second and the records that say whether the task
   still runs; a lead's wait on an id reads only the task it found there first, by uuid, never a
-  later task at the id. It types into no pane and rings nothing. It returns at once if an unacked
+  later task at the id, which the wait names when it ends. It types into no pane and rings nothing. It returns at once if an unacked
   message waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once,
   after it has found a live box and before it reads or acks; a seat's wait never does, a wait with
   no live task starts nothing and keeps its error, an error from the start ends the wait with exit
@@ -729,7 +733,7 @@ the task's seats (R-41).
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
-| `stopped` | a whole stop of a child task, other than one its parent seat requested, its parent's own stop or a council's end; it names who stopped it and its record | the parent seat |
+| `stopped` | a whole stop of a child task, other than one its parent seat requested, its parent's own stop or a council's end; it names who stopped it, the branches the stop deleted and its record | the parent seat |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
 A `spawn` notice names the seat, the cause stripped of control bytes, and the seat's `dead_step`,
