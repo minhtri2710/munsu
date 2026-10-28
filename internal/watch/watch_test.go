@@ -1107,6 +1107,15 @@ func TestRequestRefusals(t *testing.T) {
 				os.WriteFile(p, []byte(tc.body), 0o600)
 			}
 			spawned := len(f.host.spawned)
+			// A managed stop names each branch it deleted, as the lead's stop prints it.
+			var deleted []string
+			if tc.gone != "" && tc.row != "stop of a stopped descendant" {
+				for _, l := range strings.Split(git(t, f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/"+tc.gone+"-*"), "\n") {
+					if b, sha, ok := strings.Cut(l, " "); ok {
+						deleted = append(deleted, fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %[1]s %[2]s", b, sha, f.primary))
+					}
+				}
+			}
 			f.w.files()
 			f.w.files()
 			var c consumed
@@ -1127,6 +1136,12 @@ func TestRequestRefusals(t *testing.T) {
 				result += ": round 1 opened"
 			case tc.row == "stop of a stopped descendant":
 				result += ": already stopped"
+			case tc.gone != "":
+				rec, _ := task.Stopped(f.e, tc.gone)
+				if rec == nil || len(deleted) == 0 {
+					t.Fatalf("record %+v, deleted %v", rec, deleted)
+				}
+				result = strings.Join(append(append([]string{result}, deleted...), "its record is "+rec.Dir), "; ")
 			}
 			switch {
 			case strings.HasPrefix(tc.body, "kind: spawn"):
@@ -1171,7 +1186,7 @@ func TestRequestRefusals(t *testing.T) {
 				t.Fatal("request not consumed")
 			}
 			if tc.gone != "" {
-				why := "stopped at a lead's request"
+				why := "stopped at the request of seat boss/captain-1"
 				if tc.row == "stop of a stopped descendant" {
 					why = "stopped with munsu stop"
 				}
@@ -4326,13 +4341,13 @@ func TestStopUnread(t *testing.T) {
 				if slices.ContainsFunc(f.inbox("boss", "captain-1"), func(n string) bool { return strings.HasPrefix(n, "undelivered_gk_") }) {
 					t.Fatalf("the requester got the unread notice: %v", f.inbox("boss", "captain-1"))
 				}
-				result := "managed stop of gk"
+				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
 				if tc.apply {
-					result = "refused: task gk is stopped and its stop apply is pending in " + filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT"
+					result, record = "refused: task gk is stopped and its stop apply is pending in "+filepath.Join(rec.Dir, "pending-apply.yaml")+", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT", ""
 				}
 				var c consumed
-				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c); c.Result != result {
-					t.Fatalf("result %q, want %q", c.Result, result)
+				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {
+					t.Fatalf("result %q, want %q...%q", c.Result, result, record)
 				}
 			case "request":
 				var c consumed

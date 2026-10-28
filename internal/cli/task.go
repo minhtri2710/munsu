@@ -584,7 +584,7 @@ func (a *app) stopCmd() *cobra.Command {
 					a.warn(k + " stopped with its parent")
 				}
 				for _, d := range r.Deleted {
-					a.warn(deletedLine(d))
+					a.warn(d.String())
 				}
 				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 					a.warn(k + " handed to " + r.Reparented[k])
@@ -630,7 +630,7 @@ func (a *app) stopCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
 				}
 				for _, d := range r.Deleted {
-					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
+					fmt.Fprintln(w, ui.Dim(d.String()))
 				}
 				for _, k := range slices.Sorted(maps.Keys(reparented)) {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
@@ -646,11 +646,6 @@ func (a *app) stopCmd() *cobra.Command {
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run the checks before the kills and print what would be stopped and deleted, stopping and deleting nothing; the cwd check runs only on the real stop, and a --seat dry run in a clone task fetches the hand-in branch into the primary")
 	return c
-}
-
-// deletedLine names a branch a stop deleted and the command that restores it.
-func deletedLine(d task.Deleted) string {
-	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
 }
 
 func (a *app) attachCmd() *cobra.Command {

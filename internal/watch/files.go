@@ -1017,7 +1017,14 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" && err == nil {
 			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
 		}
-		return "stop of " + what, err
+		did := []string{"stop of " + what}
+		for _, d := range r.Deleted {
+			did = append(did, d.String())
+		}
+		if r.Moved != nil {
+			did = append(did, "its record is "+r.Moved.Dir())
+		}
+		return strings.Join(did, "; "), err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
 }

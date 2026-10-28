@@ -305,6 +305,10 @@ hand-in seat (R-24); seat indices are never reused.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
+- A refusal before the kills names, in one refusal, every blocker those checks find, each with
+  its step: unknown seat identities, live children or each child's refusal, uncommitted changes
+  and unmerged work. Only a tree munsu cannot prove, or whose changes git cannot read, ends the
+  checks there, since the merged check needs that tree.
 - A dry run runs the stop's checks before the kills, its children's included, refuses as the
   stop would there, and reports what the stop would stop, delete and hand off; the cwd check
   follows the kills, so it does not run. It kills nothing, runs no hook, takes no flock, and
@@ -345,7 +349,7 @@ hand-in seat (R-24); seat indices are never reused.
   task's uuid. When that task has moved, or its id now holds another task, one still being
   created included, the stop is a no-op and says the task was already stopped.
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
-  (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
+  and the requesting seat (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
 - `munsu gc` removes each `tasks/.done/<id>.<UTC seconds>` dir stamped longer ago than
   `--older` whose `task.yaml` names that id. It never removes one holding a pending-apply
@@ -720,6 +724,7 @@ the task's seats (R-41).
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
+| `stopped` | a whole stop of a child task, other than one its parent seat requested, its parent's own stop or a council's end; it names who stopped it and its record | the parent seat |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
 A `spawn` notice names the seat, the cause stripped of control bytes, and the seat's `dead_step`,
