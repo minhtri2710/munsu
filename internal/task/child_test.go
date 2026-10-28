@@ -225,7 +225,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
+		}, "child task kid is stopped: seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -376,8 +376,13 @@ func TestStopChildren(t *testing.T) {
 			if wantErr := strings.NewReplacer(recs...).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
 				t.Fatalf("err %v, want %q", err, wantErr)
 			}
-			// The cwd check and the stop apply follow the kills, which a dry run never reaches.
-			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
+			// The cwd check and the stop apply follow the kills, which a dry run never reaches, and a
+			// dry run stops no child, so its refusal is not led by the children stopped.
+			stop := fmt.Sprint(err)
+			if err != nil && len(r.Stopped) > 0 {
+				_, stop, _ = strings.Cut(stop, " stopped: ")
+			}
+			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != stop {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
 			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {

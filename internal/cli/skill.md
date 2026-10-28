@@ -294,8 +294,9 @@ when `to` is empty, of the task's lead (yours for a root task, the parent seat f
 the lead, and the refusal is printed to whoever ran the command, or logged once per plugin, task
 and `to` in `watch.log`. When no live task holds the hook, as for `doctor`, `stop` or a refused
 `start`, munsu prints them to whoever ran the command; a seat's refused `start` request puts
-them in that seat's inbox, and a seat's `stop` request is run by the watcher, so its notices go
-to `watch.log`, not to the seat that asked.
+them in that seat's inbox. A stop the watcher runs, a seat's `stop` request or a council's end,
+puts them in the stopped task's lead's inbox, a root task's in its record (the ring names that
+path).
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
