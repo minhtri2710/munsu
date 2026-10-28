@@ -372,12 +372,12 @@ func waitDirs(e Env, id string) ([]inboxDir, error) {
 var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
-// does. It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has found
-// a live box and before it reads or acks; an ensure error ends the wait. With skip set, a plugin
-// notice does not end the wait: with pass set, a read that claimed only plugin notices goes to
-// pass; else each plugin notice is read once and left unclaimed until the wait ends, then claimed
-// and returned with the rest, a stop included. The wait ends with an error if the task is gone or stopped, and with
-// ErrNoMessage after timeout.
+// does. It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has
+// found a live box and before it reads or acks; an ensure error ends the wait. With skip set, a
+// plugin notice does not end the wait: with pass set, a read that claimed only plugin notices goes
+// to pass; else each plugin notice is read once and left unclaimed until the wait ends, then
+// claimed and returned with the rest, a stop included. The wait ends with an error if the task is
+// gone or stopped, and with ErrNoMessage after timeout.
 func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	held := map[string]bool{}

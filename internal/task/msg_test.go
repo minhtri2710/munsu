@@ -404,7 +404,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 		stop bool
 		err  string
 	}{
-		{"then the task stops", true, "stopped waiting: task t1 stopped"},
+		{"then the task stops", true, "stopped waiting: %h/tasks/t1 is not a task"},
 		{"then the deadline", false, ErrNoMessage.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -422,18 +422,19 @@ func TestWaitInboxHeldRival(t *testing.T) {
 				if claims++; claims != 2 {
 					return
 				}
-				os.MkdirAll(ack, 0o700)
-				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 				if tc.stop {
-					// After this read's claims and before the next poll.
+					// The ack dir comes back, so this read's claim of Q still meets the rival's ack,
+					// and the next poll finds a dir with no task in it.
 					done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
 					os.MkdirAll(filepath.Dir(done), 0o700)
-					time.AfterFunc(5*time.Millisecond, func() { os.Rename(tk.dir, done) })
+					os.Rename(tk.dir, done)
 				}
+				os.MkdirAll(ack, 0o700)
+				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 			}
 			t.Cleanup(func() { beforeClaim = func() {} })
 			msgs, err := WaitInbox(f.e, "t1", false, 300*time.Millisecond, 100*time.Millisecond, nil, true, nil)
-			want(t, err, tc.err)
+			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			if len(msgs) != 1 || msgs[0].Path != p {
 				t.Fatalf("messages %+v, want only %s", msgs, p)
 			}
