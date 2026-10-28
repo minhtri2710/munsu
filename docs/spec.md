@@ -1231,9 +1231,12 @@ task is live, and its latest round has an outcome. Every dead or retired seat ca
 next step; a reader of an ended round is `ended`, with none, and a seat that never ran is
 `starting`, with none, only while a start of its task holds the task's `start.lock`: that start
 holds it from before it writes the task until it has spawned the last seat, and a killed start
-holds none. When every asked seat reads dead at once it never claims the pane server is gone, since
-the host cannot tell. Its machine output carries the watcher's binary version; while a task is
-live, it says when that is not its own. A stopped id reports its newest `.done` record, exit 0.
+holds none. A seat whose process is gone carries the reason the watcher kept for its generation
+(§6 Re-ring ladder), so it outlives the read `exit` notice. When every asked seat reads dead at
+once it never claims the pane server is gone, since the host cannot tell. Its machine output
+carries the watcher's binary version; while a task is live, it says when that is not its own. A
+stopped id reports its newest `.done` record, exit 0, each seat's unacked mail counted from the
+record as for a live task.
 R-36.
 
 ### `attach`
