@@ -197,16 +197,18 @@ type childRefusal struct{ error }
 func (c childRefusal) Unwrap() error { return c.error }
 
 // stopping is one checked stop; root is the root task whose lead --children reparent hands
-// kids to, and again the command its rerun steps name.
+// kids to, again the command its rerun steps name, and boxMoves set on a child of a whole stop,
+// which moves the parent seat that is the child's lead box.
 type stopping struct {
-	t     *Task
-	o     StopOpts
-	host  pane.Host
-	ss    map[string]*Seat
-	kids  []*Task
-	stops []*stopping
-	root  *Task
-	again string
+	t        *Task
+	o        StopOpts
+	host     pane.Host
+	ss       map[string]*Seat
+	kids     []*Task
+	stops    []*stopping
+	root     *Task
+	again    string
+	boxMoves bool
 }
 
 // planStop returns a nil plan for a --seat of a seat already retired: nothing is left to stop.
@@ -269,6 +271,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 			if err != nil {
 				return nil, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)}
 			}
+			kp.boxMoves = o.Seat == ""
 			p.stops = append(p.stops, kp)
 		}
 	case "reparent":
@@ -437,9 +440,10 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		return err
 	}
 	// A whole stop of a root task moves its lead inbox into the record, where nobody reads it,
-	// so release's notices are printed once the task is gone; until then they are delivered.
+	// and so does its parent's whole stop for a child's, so release's notices are printed once
+	// the task is gone; until then they are delivered.
 	notices, held, gone := t.deliver(e), []plugin.Notice(nil), false
-	if o.Seat == "" && t.Parent == "" {
+	if o.Seat == "" && (t.Parent == "" || p.boxMoves) {
 		notices = func(ns []plugin.Notice) { held = append(held, ns...) }
 		defer func() {
 			if !gone {
