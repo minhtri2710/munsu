@@ -209,7 +209,12 @@ func TestVerify(t *testing.T) {
 			primary := filepath.Join(t.TempDir(), "no-primary")
 			f.e.Config.Projects["p"] = store.Project{Path: primary, Layout: tc.layout, Worktree: tc.worktree}
 			f.host.screen, f.host.exits = tc.screen, tc.exits
-			verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
+			// A row that waits a step out needs only the time the sim takes for the steps before it.
+			wait := 1500 * time.Millisecond
+			if strings.Contains(tc.why, "not within") {
+				wait = 500 * time.Millisecond
+			}
+			verifyWait, verifyTick = wait, 5*time.Millisecond
 			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
@@ -245,7 +250,7 @@ func TestVerify(t *testing.T) {
 				}
 				var wantWarns []string
 				if tc.screen != nil && strings.Contains(tc.screen[0], "trust") {
-					wantWarns = []string{"seat TAG waits at fake's trust prompt; answer it there within 1.5s: fake-attach TAG"}
+					wantWarns = []string{"seat TAG waits at fake's trust prompt; answer it there within " + wait.String() + ": fake-attach TAG"}
 				}
 				if !slices.Equal(warns, wantWarns) {
 					t.Fatalf("%s trust warns %q, want %q", p.Seat, warns, wantWarns)
