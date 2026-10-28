@@ -373,11 +373,15 @@ var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
 // does. It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has found
-// a live box and before it reads or acks; an ensure error ends the wait. With pass set, a read
-// that claimed only plugin notices goes to pass and the wait goes on. The wait ends with an
-// error if the task is gone or stopped, and with ErrNoMessage after timeout.
-func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error, pass func([]Message)) ([]Message, error) {
+// a live box and before it reads or acks; an ensure error ends the wait. With skip set, a plugin
+// notice does not end the wait: with pass set, a read that claimed only plugin notices goes to
+// pass; else each plugin notice is read once and left unclaimed until the wait ends, then claimed
+// and returned with the rest. The wait ends with an error if the task is gone or stopped, and with
+// ErrNoMessage after timeout.
+func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
+	held := map[string]bool{}
+	var kept []Message
 	for {
 		boxes, err := waitDirs(e, id)
 		if err != nil {
@@ -389,19 +393,54 @@ func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure f
 			}
 			ensure = nil
 		}
-		msgs, err := readInbox(boxes, all)
-		if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked && (pass == nil || !m.plugin) }) {
-			return msgs, err
+		last := !time.Now().Before(deadline)
+		claim := !skip || pass != nil || last
+		if !claim {
+			claim, err = ends(boxes, held)
+			claim = claim || err != nil
 		}
-		if pass != nil && len(msgs) > 0 {
-			pass(msgs)
+		if claim {
+			msgs, err := readInbox(boxes, all)
+			msgs = append(kept, msgs...)
+			if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked && (!skip || !m.plugin) }) {
+				return msgs, err
+			}
+			if pass != nil && len(msgs) > 0 {
+				pass(msgs)
+			} else if skip && pass == nil {
+				kept = msgs
+			}
 		}
-		left := time.Until(deadline)
-		if left <= 0 {
-			return nil, ErrNoMessage
+		if last {
+			return kept, ErrNoMessage
 		}
-		time.Sleep(min(poll, left))
+		time.Sleep(min(poll, time.Until(deadline)))
 	}
+}
+
+// ends reports whether boxes hold an unacked message that is not a plugin notice. It reads each
+// unacked plugin notice once and keeps its path in held.
+func ends(boxes []inboxDir, held map[string]bool) (bool, error) {
+	for _, b := range boxes {
+		ents, err := SendOrder(b.in)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return false, err
+		}
+		for _, d := range ents {
+			m := Message{Path: filepath.Join(b.in, d.Name())}
+			if _, err := os.Lstat(filepath.Join(b.ack, d.Name())); err == nil || held[m.Path] {
+				continue
+			}
+			if err := m.read(b.id, b.rel); err != nil {
+				return false, err
+			}
+			if !m.plugin {
+				return true, nil
+			}
+			held[m.Path] = true
+		}
+	}
+	return false, nil
 }
 
 // beforeClaim lets tests ack a message between its read and its claim.

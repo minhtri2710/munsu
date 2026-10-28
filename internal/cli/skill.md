@@ -70,10 +70,11 @@ nothing reaches the remote or your session unless you act.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
-   wait by default: it blocks until the task's first message lands, then prints and acks it,
-   and exits 3 when `--timeout` (default 5m) passes first. A plugin notice is printed and acked
-   as it lands but does not end that wait, though it does end `munsu inbox --wait`. Run it in the foreground and set
-   `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
+   wait by default: it blocks until the task's first message lands, then prints and acks it, and
+   exits 3 when `--timeout` (default 5m) passes first. A plugin notice does not end that wait,
+   though it does end `munsu inbox --wait`: on a terminal it is printed and acked as it lands,
+   otherwise acked when the wait ends and printed in its result. Run it in the foreground and
+   set `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
    `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
    whose `--timeout` defaults to 10m.
    A task with a parent never waits: its results land in the inbox of the parent seat, and

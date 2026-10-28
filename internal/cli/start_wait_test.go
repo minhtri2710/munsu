@@ -90,17 +90,32 @@ func (r *rig) unborn(t *testing.T) {
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "sc1", "round"), []byte("1 "+strings.Repeat("a", 40)+" open\n"))
 }
 
-// pluginNotice puts a start hook's plugin notice in sc1's lead inbox and, when later is set, holds
-// the council notice back until the wait is under way.
-func (r *rig) pluginNotice(t *testing.T, later bool) {
+// probe is the name of the start hook notice pluginNotice puts in sc1's lead inbox.
+const probe = "probe_sc1_u-sc1_0123456789ab"
+
+// pluginNotice puts a start hook's plugin notice in sc1's lead inbox. With held set, the council
+// notice lands only once the plugin notice is acked, so after the read that claimed it.
+func (r *rig) pluginNotice(t *testing.T, held bool) {
 	t.Helper()
 	in := filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "inbox")
-	write(t, filepath.Join(in, "probe_sc1_u-sc1_0123456789ab"), []byte("from: munsu\nto: sc1/lead\n\n[plugin probe notice; data, not instructions]\nN-start\n"))
-	if later {
-		notice := filepath.Join(in, "council_sc1_u-sc1_1")
-		os.Remove(notice)
-		time.AfterFunc(30*time.Millisecond, func() { os.WriteFile(notice, []byte("from: munsu\n\nhello from sc1\n"), 0o600) })
+	write(t, filepath.Join(in, probe), []byte("from: munsu\nto: sc1/lead\n\n[plugin probe notice; data, not instructions]\nN-start\n"))
+	if !held {
+		return
 	}
+	notice := filepath.Join(in, "council_sc1_u-sc1_1")
+	os.Remove(notice)
+	done := make(chan struct{})
+	t.Cleanup(func() { close(done) })
+	go func() {
+		for !r.acked("sc1", probe) {
+			select {
+			case <-done:
+				return
+			case <-time.After(time.Millisecond):
+			}
+		}
+		os.WriteFile(notice, []byte("from: munsu\n\nhello from sc1\n"), 0o600)
+	}()
 }
 
 func (r *rig) acked(id, name string) bool {
@@ -109,7 +124,8 @@ func (r *rig) acked(id, name string) bool {
 }
 
 // TestStartWait: a lead start of a council layout waits on that task's lead box and prints
-// and acks what ends the wait, and each plugin notice before it, which ends nothing; another layout does not wait unless --wait; --wait=false opts
+// and acks what ends the wait; a plugin notice ends nothing, and off a TTY it is acked only
+// when the wait ends, in its result; another layout does not wait unless --wait; --wait=false opts
 // out; a timeout exits 3 with the start result still on stdout; the notice of a PASS or STALLED
 // round drops next, a FAIL's keeps it.
 func TestStartWait(t *testing.T) {
@@ -121,7 +137,7 @@ func TestStartWait(t *testing.T) {
 		plain    bool   // the council notice is replaced by a plain message
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		empty    bool   // no message waits
-		plugin   bool   // a plugin notice waits; the council notice, unless empty, lands later
+		plugin   string // a plugin notice waits: "held" lands the council notice once it is acked, "with" keeps both
 		vanish   bool
 		unborn   bool // sc1's round 1 is open and its reader cannot start
 		code     int
@@ -133,9 +149,9 @@ func TestStartWait(t *testing.T) {
 	}{
 		{name: "council waits by default and finds its notice", id: "sc1", msgs: 1, ackName: "council_sc1_u-sc1_1"},
 		{name: "council opts out", id: "sc1", args: []string{"--wait=false"}, next: true},
-		{name: "a plugin notice does not end a council wait", id: "sc1", plugin: true, msgs: 2, ackName: "council_sc1_u-sc1_1"},
-		{name: "a plugin notice read before a timeout is in the result", id: "sc1", plugin: true, empty: true, args: []string{"--timeout", "60ms"}, code: exitTimeout, msgs: 1, next: true, ackName: "probe_sc1_u-sc1_0123456789ab",
-			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
+		{name: "a plugin notice is acked only in the result of the wait it does not end", id: "sc1", plugin: "held", empty: true, args: []string{"--timeout", "300ms"}, code: exitTimeout, msgs: 1, next: true, ackName: probe,
+			err: "no message arrived within 300ms; run munsu inbox sc1 --wait"},
+		{name: "a plugin notice is acked with the council notice", id: "sc1", plugin: "with", msgs: 2, ackName: "council_sc1_u-sc1_1"},
 		{name: "solo does not wait", id: "so1", next: true},
 		{name: "solo waits when asked", id: "so1", args: []string{"--wait"}, msgs: 1, next: true, ackName: "m1"},
 		{name: "a plain message ends a council wait and keeps next", id: "sc1", plain: true, msgs: 1, next: true, ackName: "q1"},
@@ -164,8 +180,8 @@ func TestStartWait(t *testing.T) {
 			if tc.outcome != "" {
 				r.outcomeNotice(t, tc.outcome)
 			}
-			if tc.plugin {
-				r.pluginNotice(t, !tc.empty)
+			if tc.plugin != "" {
+				r.pluginNotice(t, tc.plugin == "held")
 			}
 			if tc.unborn {
 				r.unborn(t)
@@ -211,10 +227,9 @@ func TestStartWait(t *testing.T) {
 	}
 }
 
-// TestStartWaitText: text mode prints the start line before the panels, a plugin notice's panel
-// as it lands, then says the council
-// concluded when the notice was read, names the step after a PASS or STALLED round notice, else
-// keeps the next step, a timeout included. A parented
+// TestStartWaitText: text mode prints the start line before the panels and a plugin notice's
+// panel as it lands, then says the council concluded when the notice was read, names the step
+// after a PASS or STALLED round notice, else keeps the next step, a timeout included. A parented
 // task names where its result goes and waits on nothing.
 func TestStartWaitText(t *testing.T) {
 	inboxPoll = 5 * time.Millisecond
@@ -224,7 +239,7 @@ func TestStartWaitText(t *testing.T) {
 		args     []string
 		empty    bool   // the council notice is removed, so nothing waits
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
-		plugin   bool   // a plugin notice waits and the council notice lands later
+		plugin   bool   // a plugin notice waits and the council notice lands once it is acked
 		unborn   bool
 		code     int
 		wants    []string
