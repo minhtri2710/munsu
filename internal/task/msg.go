@@ -211,24 +211,27 @@ func (t *Task) LeadBox(e Env) (*Task, string, error) {
 }
 
 // Routed is a plugin notice on its way into seat Seat's inbox of To under Key, or, when Refused
-// is set, refused, with Key naming the notice.
+// is set, refused.
 type Routed struct {
 	To                       *Task
 	Seat, Key, Text, Refused string
 }
 
 // Route sends plugin notices, framed and capped by the plugin host, to t's seats or its lead,
-// never to a reader (§9 Plugin rules); a lead that does not load gets none. They are not core
-// notices, so they run no notice hook.
+// never to a reader (§9 Plugin rules) or a name that is no seat of t; a lead that does not load
+// gets none. They are not core notices, so they run no notice hook.
 func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	var out []Routed
 	for _, n := range ns {
 		to := cmp.Or(n.To, "lead")
-		sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + to + "\x00" + n.Text))
-		id := hex.EncodeToString(sum[:6])
 		role, err := t.Layout.SeatRole(to)
-		if err != nil || t.Layout.Roles[role].Access == "read" {
-			out = append(out, Routed{Key: id, Refused: readerRefusal(n.Plugin, to)})
+		if err != nil {
+			s := plugin.Strip(to)
+			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is not a seat of task %s, whose layout is %s; notices reach only the task's seats or its lead", n.Plugin, s, t.ID, t.Layout.Name)})
+			continue
+		}
+		if t.Layout.Roles[role].Access == "read" {
+			out = append(out, Routed{Refused: readerRefusal(n.Plugin, to)})
 			continue
 		}
 		box, seat := t, to
@@ -237,15 +240,22 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 				continue
 			}
 		}
-		kind := strings.Map(func(c rune) rune {
-			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
-				return c
-			}
-			return -1
-		}, n.Kind)
-		out = append(out, Routed{To: box, Seat: seat, Key: t.NoticeKey(cmp.Or(kind, "notice"), id), Text: Defang(n.Text)})
+		out = append(out, Routed{To: box, Seat: seat, Key: t.noticeKey(n), Text: Defang(n.Text)})
 	}
 	return out
+}
+
+// noticeKey is the key plugin notice n is posted under: its kind and a hash of the plugin, kind,
+// to and text.
+func (t *Task) noticeKey(n plugin.Notice) string {
+	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text))
+	kind := strings.Map(func(c rune) rune {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
+			return c
+		}
+		return -1
+	}, n.Kind)
+	return t.NoticeKey(cmp.Or(kind, "notice"), hex.EncodeToString(sum[:6]))
 }
 
 func readerRefusal(name, to string) string {
@@ -270,15 +280,44 @@ func (t *Task) notices(e Env, ns []plugin.Notice) {
 	}
 }
 
+// unwritten gives the notices of a start that wrote no task to whoever asked for it: a child's
+// go into the inbox of the seat that requested it, which would have led it and is never a reader
+// (can_start is only in standing layouts), and a root task's are printed (§9 Plugin rules).
+func (t *Task) unwritten(e Env, ns []plugin.Notice) {
+	if t.Parent == "" || len(ns) == 0 {
+		e.PrintNotices(ns)
+		return
+	}
+	p, seat, err := t.LeadBox(e)
+	if err != nil {
+		e.warn(fmt.Sprintf("notices of the refused start of %s: %v", t.ID, err))
+		return
+	}
+	var last time.Time
+	for _, n := range ns {
+		k := t.noticeKey(n)
+		if _, err := p.Post(seat, k, Defang(n.Text), time.Now(), &last); err != nil {
+			e.warn(fmt.Sprintf("notice %s to %s/%s: %v", k, p.ID, seat, err))
+		}
+	}
+}
+
 // deliver is notices for t as a func.
 func (t *Task) deliver(e Env) func([]plugin.Notice) {
 	return func(ns []plugin.Notice) { t.notices(e, ns) }
 }
 
 // PrintNotices prints plugin notices, framed and stripped by the plugin host, to whoever ran the
-// command, for a hook with no task to deliver them to (§9 Plugin rules). A reader that ran it,
-// or a seat whose task does not load, gets none.
+// command, for a hook with no task to deliver them to (§9 Plugin rules).
 func (e Env) PrintNotices(ns []plugin.Notice) {
+	for _, n := range e.CallerNotices(ns) {
+		e.warn(n.Text)
+	}
+}
+
+// CallerNotices are the notices of ns whoever ran the command may read: all of them, or none for
+// a reader or a seat whose task does not load, which gets the refusal of each instead.
+func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 	reader := e.Seat != ""
 	if reader {
 		if t, err := Load(e, e.Task); err == nil {
@@ -286,13 +325,13 @@ func (e Env) PrintNotices(ns []plugin.Notice) {
 			reader = err != nil || t.Layout.Roles[role].Access == "read"
 		}
 	}
-	for _, n := range ns {
-		if reader {
-			e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
-		} else {
-			e.warn(n.Text)
-		}
+	if !reader {
+		return ns
 	}
+	for _, n := range ns {
+		e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
+	}
+	return nil
 }
 
 // Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the

@@ -191,9 +191,8 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
-		r := t.Layout.Roles[name]
-		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(r.Args)}
-		if runs(e, r, a.Name) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+		k := t.passKey(e, a, name)
+		if runs(e, t.Layout.Roles[name], a.Name) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
 			keys[name] = k
 		}
 	}
@@ -496,7 +495,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]
-			if n := (Need{p, harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(r.Args)}}); runs(e, r, a.Name) && !slices.Contains(out, n) {
+			if n := (Need{p, t.passKey(e, a, name)}); runs(e, r, a.Name) && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}

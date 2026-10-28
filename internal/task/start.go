@@ -261,13 +261,13 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	// The start hooks' notices go to the task once it is written; a start that writes none
-	// prints them.
+	// gives them to whoever asked for it.
 	var ns []plugin.Notice
 	var refused error
 	written := false
 	defer func() {
 		if !written {
-			e.PrintNotices(ns)
+			t.unwritten(e, ns)
 		}
 	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
@@ -625,6 +625,11 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}
 }
 
+// passKey is the key of the live pass the §7 start gate wants for a seat of role running a.
+func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
+	return harness.Key{Provider: t.defaultProvider(e, role), Level: t.level(e, role), Args: a.ArgsKey(t.Layout.Roles[role].Args)}
+}
+
 func (t *Task) defaultProvider(e Env, role string) string {
 	r := t.Layout.Roles[role]
 	if r.Access == "read" {
@@ -735,8 +740,7 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}
-			k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(t.Layout.Roles[name].Args)}
-			warn, err := a.Check(v, ver, k, fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
+			warn, err := a.Check(v, ver, t.passKey(e, a, name), fmt.Sprintf("munsu harness verify %s --layout %s --project %s", h, t.Layout.Name, t.Project))
 			if err != nil {
 				return fmt.Errorf("role %s: %w", name, err)
 			}
