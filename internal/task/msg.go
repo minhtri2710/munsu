@@ -410,7 +410,8 @@ func CheckInbox(e Env, id, uuid string) error {
 }
 
 // waitDirs are the boxes WaitInbox polls; no box is an error, since nothing could arrive. A lead's
-// box of id whose task is not uuid's is the stopped task's error: a later task holds the id.
+// box of id whose task is not uuid's is the stopped task's error, which names the later task that
+// holds the id.
 func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 	boxes, err := inboxDirs(e, id)
 	if err == nil && len(boxes) == 0 {
@@ -419,7 +420,7 @@ func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 	if err == nil && uuid != "" && id != "" && e.Seat == "" && boxes[0].uuid != uuid {
 		err = &store.NoTask{ID: id}
 		if r, _ := stoppedAs(e, id, uuid); r != nil {
-			err = r.mailNotice()
+			err = fmt.Errorf("%w; a later task %s, uuid %s, now holds the id: read its lead mail with munsu inbox %[2]s", r.mailNotice(), id, boxes[0].uuid)
 		}
 	}
 	return boxes, err

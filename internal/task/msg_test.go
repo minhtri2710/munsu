@@ -548,7 +548,7 @@ func TestInboxStoppedTask(t *testing.T) {
 
 // TestWaitInboxReplaced: a wait reads only the task it started on. Once that task stops and a
 // later task takes its id, between polls or while ensure runs, the wait ends as a stopped task's
-// does and leaves the later task's mail unclaimed; while it runs, its mail ends the wait.
+// does, names the later task, and leaves its mail unclaimed; while it runs, its mail ends the wait.
 func TestWaitInboxReplaced(t *testing.T) {
 	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"
 	for _, tc := range []struct {
@@ -603,6 +603,9 @@ func TestWaitInboxReplaced(t *testing.T) {
 				msgs, err = WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, nil, true, func([]Message) { replace() })
 			}
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
+			if tc.replaced && (!strings.Contains(err.Error(), "later-uuid") || !strings.Contains(err.Error(), "munsu inbox t1")) {
+				t.Fatalf("err %v names no later task and its inbox step", err)
+			}
 			_, ackErr := os.Lstat(filepath.Join(later.seatDir("lead", "ack"), "m2"))
 			if tc.replaced && (len(msgs) != 0 || ackErr == nil) {
 				t.Fatalf("messages %+v, m2 acked %v; want none and the later task's m2 unclaimed", msgs, ackErr == nil)

@@ -120,6 +120,12 @@ func whyText(reason, parent string) string {
 	return strings.ReplaceAll(whys[reason], "<parent>", pid)
 }
 
+// PendingApply is the plugins whose stop apply r's record holds pending, which munsu stop runs.
+func (r *Record) PendingApply() []string {
+	p, _ := readPending(r.Dir)
+	return p.Plugins
+}
+
 // oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
 func oneLine(s string) string { return strings.Join(strings.Fields(plugin.Strip(s)), " ") }
 

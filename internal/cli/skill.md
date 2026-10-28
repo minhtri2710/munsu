@@ -172,7 +172,8 @@ nothing reaches the remote or your session unless you act.
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
    A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
-   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`.
+   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`;
+   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`.
    Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
    and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
    refuse, since nothing is left to change.
