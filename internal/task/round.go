@@ -237,7 +237,7 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 			err = t.Kill(e, host, name)
 		}
 		if err == nil && s.Tree.Path != "" {
-			err = t.release(e, name, s)
+			err = t.release(e, name, s, t.deliver(e))
 		}
 		if err != nil {
 			return n, superseded, err

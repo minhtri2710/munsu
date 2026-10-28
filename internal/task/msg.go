@@ -1,6 +1,9 @@
 package task
 
 import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -159,6 +162,134 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 		s = append(s, fmt.Sprint(p))
 	}
 	return strings.Join(s, "_")
+}
+
+// Post delivers a message from munsu into seat's inbox of t; linking it under its key makes it
+// once-only (§6 Messages). It reports whether this call linked it. The message's mtime is now,
+// kept past *last, which it advances, so an inbox, read in mtime order, keeps the order notices
+// were posted in where the kernel stamps files coarser than the posts, as Linux does by the tick.
+func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
+	in := t.seatDir(seat, "inbox")
+	err = os.MkdirAll(in, 0o700)
+	var f *os.File
+	if err == nil {
+		f, err = os.CreateTemp(filepath.Dir(in), ".tmp-*")
+	}
+	if err == nil {
+		_, err = fmt.Fprintf(f, "from: munsu\nto: %s/%s\n\n%s\n", t.ID, seat, text)
+		at := now.Round(0)
+		if !at.After(*last) {
+			at = last.Add(time.Microsecond)
+		}
+		*last = at
+		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
+			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
+				linked = true
+			} else if errors.Is(err, fs.ErrExist) {
+				err = nil
+			}
+		}
+		os.Remove(f.Name())
+	}
+	return linked, err
+}
+
+// LeadBox is t's lead's inbox: seat lead of a root task, or the parent seat of a child.
+func (t *Task) LeadBox(e Env) (*Task, string, error) {
+	if t.Parent == "" {
+		return t, "lead", nil
+	}
+	id, s, ok := t.ParentSeat()
+	if !ok {
+		return nil, "", fmt.Errorf("task %s: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop %[1]s", t.ID, t.Parent)
+	}
+	p, err := Load(e, id)
+	return p, s, err
+}
+
+// Routed is a plugin notice on its way into seat Seat's inbox of To under Key, or, when Refused
+// is set, refused, with Key naming the notice.
+type Routed struct {
+	To                       *Task
+	Seat, Key, Text, Refused string
+}
+
+// Route sends plugin notices, framed and capped by the plugin host, to t's seats or its lead,
+// never to a reader (§9 Plugin rules); a lead that does not load gets none. They are not core
+// notices, so they run no notice hook.
+func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
+	var out []Routed
+	for _, n := range ns {
+		to := cmp.Or(n.To, "lead")
+		sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + to + "\x00" + n.Text))
+		id := hex.EncodeToString(sum[:6])
+		role, err := t.Layout.SeatRole(to)
+		if err != nil || t.Layout.Roles[role].Access == "read" {
+			out = append(out, Routed{Key: id, Refused: readerRefusal(n.Plugin, to)})
+			continue
+		}
+		box, seat := t, to
+		if to == "lead" {
+			if box, seat, err = t.LeadBox(e); err != nil {
+				continue
+			}
+		}
+		kind := strings.Map(func(c rune) rune {
+			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
+				return c
+			}
+			return -1
+		}, n.Kind)
+		out = append(out, Routed{To: box, Seat: seat, Key: t.NoticeKey(cmp.Or(kind, "notice"), id), Text: Defang(n.Text)})
+	}
+	return out
+}
+
+func readerRefusal(name, to string) string {
+	return fmt.Sprintf("plugin %s notice to %s refused: notices reach only the task's seats or its lead, never a reader", name, plugin.Strip(to))
+}
+
+// notices delivers plugin notices of a hook that ran for t, as Route sends them, and warns of
+// each it refuses or cannot post. A harness verify task has no lead inbox, so whoever ran the
+// command gets its notices.
+func (t *Task) notices(e Env, ns []plugin.Notice) {
+	if verifyRE.MatchString(t.ID) {
+		e.PrintNotices(ns)
+		return
+	}
+	var last time.Time
+	for _, n := range t.Route(e, ns) {
+		if n.Refused != "" {
+			e.warn(n.Refused)
+		} else if _, err := n.To.Post(n.Seat, n.Key, n.Text, time.Now(), &last); err != nil {
+			e.warn(fmt.Sprintf("notice %s to %s/%s: %v", n.Key, n.To.ID, n.Seat, err))
+		}
+	}
+}
+
+// deliver is notices for t as a func.
+func (t *Task) deliver(e Env) func([]plugin.Notice) {
+	return func(ns []plugin.Notice) { t.notices(e, ns) }
+}
+
+// PrintNotices prints plugin notices, framed and stripped by the plugin host, to whoever ran the
+// command, for a hook with no task to deliver them to (§9 Plugin rules). A reader that ran it,
+// or a seat whose task does not load, gets none.
+func (e Env) PrintNotices(ns []plugin.Notice) {
+	reader := e.Seat != ""
+	if reader {
+		if t, err := Load(e, e.Task); err == nil {
+			role, err := t.Layout.SeatRole(e.Seat)
+			reader = err != nil || t.Layout.Roles[role].Access == "read"
+		}
+	}
+	for _, n := range ns {
+		if reader {
+			e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
+		} else {
+			e.warn(n.Text)
+		}
+	}
 }
 
 // Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the

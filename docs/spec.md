@@ -1030,15 +1030,15 @@ through a shell.
 
 | Hook | Called | Output | On error | Several plugins |
 |---|---|---|---|---|
-| `start` | on task creation only, never on resume | ok or refuse, `plugin_data` | fail closed | all run; any refusal refuses |
-| `spawn_wrap` | before each spawn | others: `env`, `gitconfig`; isolation: wrapper argv prefix, `fenced`, `level` | fail closed: no spawn | others in order, the isolation plugin last |
-| `seat_probe` | before each seat is trusted, and in `harness verify` | pass or fail with evidence | fail closed | all must pass |
-| `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry | fail closed; `retry` backs off | all run in order; first refusal stops |
+| `start` | on task creation only, never on resume | ok or refuse, `plugin_data`, notices | fail closed | all run; any refusal refuses |
+| `spawn_wrap` | before each spawn | others: `env`, `gitconfig`; isolation: wrapper argv prefix, `fenced`, `level`; notices | fail closed: no spawn | others in order, the isolation plugin last |
+| `seat_probe` | before each seat is trusted, and in `harness verify` | pass or fail with evidence, notices | fail closed | all must pass |
+| `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry, notices | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
 | `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: the task the notice is about, its project, the seat for `exit`, `attention`, `silent`, `undelivered`, `held` and `spawn` (else empty; a `spawn` notice for a managed or start request is about another task's seat), kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
-| `stop` | after local cleanup, with `discard` | ok or refuse | pending-apply record | all run |
-| `doctor` | `munsu doctor` and `plugin doctor` | checks | reported | all run |
-| `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir | fail closed | exactly one plugin per provider name |
+| `stop` | after local cleanup, with `discard` | ok or refuse, notices | pending-apply record | all run |
+| `doctor` | `munsu doctor` and `plugin doctor` | checks, notices | reported | all run |
+| `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir, notices | fail closed | exactly one plugin per provider name |
 
 **`spawn_wrap` composition.** Non-isolation plugins return only `env` and `gitconfig`
 entries. The core merges them and refuses a collision or any plugin that sets `GIT_CONFIG_*`,
@@ -1389,7 +1389,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusesMissingHost, TestRefusals | W-1 |
 | R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
-| R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices | W-1 |
+| R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices, TestDoctorNoticeReader | W-1 |
 | R-54 | a `spawn_wrap` env collision, a core key, `GIT_CONFIG_*`, `PATH` or `HOME` | §9 `spawn_wrap` composition | Human | TestWrapRefusals | W-1 |
 | R-55 | a second isolation plugin for a project, or one without `seat_probe` | §9 Isolation contract | Human | TestEnableRefusals | W-1 |
 | R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |

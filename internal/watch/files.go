@@ -273,12 +273,8 @@ func (w *watcher) rootLead(t *task.Task) (box, error) {
 		if t.Parent == "" {
 			return box{t, "lead"}, nil
 		}
-		id, _, ok := t.ParentSeat()
-		if !ok {
-			return box{}, badParent(t)
-		}
 		var err error
-		if t, err = task.Load(w.e, id); err != nil {
+		if t, _, err = t.LeadBox(w.e); err != nil {
 			return box{}, err
 		}
 	}
@@ -547,7 +543,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
 			Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
-			w.pluginNotices(t, r)
+			w.pluginNotices(t, r.Notices)
 			if r.Refuse != "" {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
