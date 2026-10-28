@@ -52,8 +52,7 @@
       ]
     }
   ],
-  "watcher": "running",
-  "watcher_version": "$VERSION",
+  "watcher": "ready",
   "transcript": [
     "started",
     "typed bold"

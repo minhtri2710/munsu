@@ -4,6 +4,7 @@ package e2e
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -524,7 +525,51 @@ projects:
 		r.write("h/.munsu/"+f, string(data))
 	}
 	r.must("harness", "verify", "fake", "--project", "app")
+	r.watch()
 	return r
+}
+
+// watch runs the built munsu watch in the foreground, as the home's service manager does: again
+// 100ms after each exit, stopped by SIGTERM and killed 95s later. Its cleanup, registered after
+// hostRig's end, runs first, so end sweeps a home no watcher comes back to. It returns once the
+// watcher is ready.
+func (r *rig) watch() {
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		for ctx.Err() == nil {
+			log, err := os.OpenFile(r.path("h", ".munsu", "watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+			if err != nil {
+				r.t.Error(err)
+				return
+			}
+			c := exec.CommandContext(ctx, r.path("bin", "munsu"), "watch")
+			c.Env, c.Dir, c.Stdout, c.Stderr = r.env, r.path("h", ".munsu"), log, log
+			c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(syscall.SIGTERM) }, 95*time.Second
+			c.Run()
+			log.Close()
+			select {
+			case <-ctx.Done():
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+	}()
+	r.t.Cleanup(func() { cancel(); <-stopped })
+	r.ready(0)
+}
+
+// ready waits for a ready watcher whose pid is not old.
+func (r *rig) ready(old int) {
+	r.t.Helper()
+	r.waitFor("a ready watcher", 30*time.Second, func() bool {
+		var b struct {
+			Ident pane.Ident
+			Ready time.Time
+		}
+		data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
+		return err == nil && yaml.Unmarshal(data, &b) == nil && !b.Ready.IsZero() && b.Ident.PID != old && state(b.Ident) == pane.Alive
+	})
 }
 
 // hostRig makes a root holding the binaries and a private server of host with a lead pane.

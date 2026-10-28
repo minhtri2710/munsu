@@ -108,6 +108,14 @@ munsu gc --older 168h`},
 mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md`},
 	"munsu watch": {"admin", `munsu watch
 munsu watch --once`},
+	"munsu service": {"admin", `munsu service install
+munsu service status`},
+	"munsu service install": {"", `munsu service install`},
+	"munsu service restart": {"", `# after installing a new munsu binary
+munsu service restart`},
+	"munsu service uninstall": {"", `munsu service uninstall`},
+	"munsu service status": {"", `munsu service status
+munsu service status --json`},
 	"munsu layout": {"admin", `munsu layout list
 munsu layout show squad
 munsu layout new mine --from squad`},

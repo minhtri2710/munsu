@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"syscall"
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -166,20 +165,14 @@ func reviewer(t *testing.T, r *rig) {
 	}
 }
 
+// lockWatch names pid 4242 as the holder of the watch.lock the fixture's watcher holds.
 func lockWatch(t *testing.T, r *rig) {
-	lk, err := os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-	if err == nil {
-		err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { lk.Close() })
 	write(t, filepath.Join(r.home, ".munsu", "watch.pid"), []byte("4242\n"))
 }
 
-// noTasks leaves the watcher no task to ring through the fake host.
+// noTasks frees watch.lock and leaves the watcher no task to ring through the fake host.
 func noTasks(t *testing.T, r *rig) {
+	store.Unflock(r.lock)
 	if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks")); err != nil {
 		t.Fatal(err)
 	}

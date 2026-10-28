@@ -14,6 +14,9 @@ nothing reaches the remote or your session unless you act.
 ## Workflow
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
+   Then `munsu service install` registers the home's watcher with the OS user manager (launchd
+   or systemd `--user`) and waits until it is ready; no task starts, spawns or restarts a seat
+   until it is. After installing a new munsu binary, run `munsu service restart`.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
    any other before it writes.
@@ -21,15 +24,16 @@ nothing reaches the remote or your session unless you act.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
    fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
-   and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
-   munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
-   restarts it.
+   and deletes nothing, so move it out. Its `no_watcher` means the home's watcher is not ready;
+   `munsu service status` says why, and the step it names fixes it.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
    run.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
-   there is no add command, and `munsu harness show claude --yaml` shows the shape. No task
+   there is no add command, and `munsu harness show claude --yaml` shows the shape. Its
+   `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
+   service started first has only the service's env, so its seats get none of them. No task
    starts it until `munsu harness verify <name> --project P` passes. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and

@@ -1,10 +1,7 @@
 package task
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
-	"io"
 	"io/fs"
 	"os"
 	"strings"
@@ -65,32 +62,41 @@ func Strays(h store.Home) ([]string, error) {
 	return s, err
 }
 
-// BinaryVersion is a hash of the running executable, so any rebuild reads as a new version.
-func BinaryVersion() string {
-	bin, err := os.Executable()
-	if err != nil {
-		return ""
-	}
-	f, err := os.Open(bin)
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sum := sha256.New()
-	io.Copy(sum, f)
-	return hex.EncodeToString(sum.Sum(nil)[:8])
-}
-
-// Beat is watch.beat: the watcher's identity, the binary version it started with and its last
-// heartbeat.
+// Beat is watch.beat: the watcher's identity, the service that runs it ("" when none does), the
+// end of its first pass on a loaded config.yaml (zero before it), its last heartbeat and the
+// executable it started from.
 type Beat struct {
 	Ident   pane.Ident
-	Version string
+	Service string
+	Ready   time.Time
 	Time    time.Time
+	Exe     Exe
 }
 
+// Exe is an executable file's identity: a file moved over it has another inode, and one
+// rewritten in place another size or mtime.
+type Exe struct {
+	Dev, Ino uint64
+	Size     int64
+	MTime    int64
+}
+
+// ExeOf is the identity of the file at path.
+func ExeOf(path string) (Exe, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return Exe{}, err
+	}
+	st := fi.Sys().(*syscall.Stat_t)
+	return Exe{Dev: uint64(st.Dev), Ino: st.Ino, Size: fi.Size(), MTime: fi.ModTime().UnixNano()}, nil
+}
+
+// ReadBeat reads watch.beat; one without its executable reads as unreadable.
 func ReadBeat(h store.Home) (Beat, error) {
 	var b Beat
 	err := store.ReadYAML(h.Path("watch.beat"), 4<<10, &b)
+	if err == nil && b.Exe == (Exe{}) {
+		err = errors.New("watch.beat names no executable")
+	}
 	return b, err
 }

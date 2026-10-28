@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -166,6 +168,17 @@ func (a *app) initCmd() *cobra.Command {
 			}
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
+			}
+			s, err := a.svc()
+			var reg string
+			if err == nil {
+				reg, err = s.Registration(a.e)
+			}
+			if err != nil {
+				return err
+			}
+			if _, err := os.Lstat(reg); errors.Is(err, fs.ErrNotExist) {
+				notes = append(notes, "no watcher service runs this home, so no task can start; install it with munsu service install")
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
 			a.emit(map[string]any{"config": a.e.Home.Path("config.yaml"), "project": name, "host": hv, "worktree": wv, "layout": lv,

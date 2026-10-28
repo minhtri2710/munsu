@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -9,11 +10,13 @@ import (
 	"log"
 	"maps"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -103,16 +106,17 @@ func (a *app) startCmd() *cobra.Command {
 			if a.prompt {
 				o.Pick = a.pick
 			}
+			if !o.DryRun {
+				if err := a.ready(); err != nil {
+					return err
+				}
+			}
 			var t *task.Task
 			err := a.spin(map[bool]string{true: "validating ", false: "starting "}[o.DryRun]+o.ID, func() (err error) {
 				t, err = task.Start(a.e, o)
 				return err
 			})
-			live := t != nil && !o.DryRun
-			if live {
-				err = cmp.Or(err, a.ensureLead())
-			}
-			if err != nil && !live {
+			if err != nil && (t == nil || o.DryRun) {
 				return err
 			}
 			verb := map[bool]string{true: "started", false: "resumed"}[strings.TrimSpace(o.Brief) != ""]
@@ -170,7 +174,7 @@ func (a *app) startCmd() *cobra.Command {
 					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
 				}
 			}
-			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, false, timeout, a.inboxPoll, nil, true, pass)
+			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, false, timeout, a.inboxPoll, true, pass)
 			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(fresh) == 0 {
@@ -264,14 +268,6 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// ensureLead starts the watcher after a lead command succeeded; seats never start it (§6).
-func (a *app) ensureLead() error {
-	if a.e.Seat != "" {
-		return nil
-	}
-	return a.ensure(a.e)
-}
-
 // request writes a seat request for the watcher to validate and act on (§4 Seat requests).
 func (a *app) request(req map[string]any) error {
 	data, err := yaml.Marshal(req)
@@ -294,6 +290,15 @@ func (a *app) request(req map[string]any) error {
 	return nil
 }
 
+// ready refuses a lead call that would open a seat's pane while the home's watcher is not
+// ready (R-97).
+func (a *app) ready() error {
+	if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; install its service with munsu service install", w)
+	}
+	return nil
+}
+
 func (a *app) spawnCmd() *cobra.Command {
 	var msg string
 	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
@@ -301,14 +306,14 @@ func (a *app) spawnCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "spawn", "id": as[0], "role": as[1], "text": msg})
 			}
+			if err := a.ready(); err != nil {
+				return err
+			}
 			var seat string
 			err := a.spin("spawning "+as[1]+" in "+as[0], func() (err error) {
 				seat, err = task.Spawn(a.e, as[0], as[1], msg, "lead", "")
 				return err
 			})
-			if seat != "" {
-				err = cmp.Or(err, a.ensureLead())
-			}
 			if err != nil {
 				return err
 			}
@@ -361,9 +366,6 @@ func (a *app) sendCmd() *cobra.Command {
 				return err
 			}
 			why, err := task.Send(a.e, as[0], body, dry)
-			if err == nil && !dry {
-				err = a.ensureLead()
-			}
 			if err != nil {
 				return err
 			}
@@ -414,7 +416,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, a.ensureLead, false, nil)
+				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
@@ -520,9 +522,6 @@ func (a *app) reviewCmd() *cobra.Command {
 				n, sup, err = task.Review(a.e, as[0], "")
 				return err
 			})
-			if n > 0 {
-				err = cmp.Or(err, a.ensureLead())
-			}
 			if err != nil && n == 0 {
 				return err
 			}
@@ -556,10 +555,10 @@ func (a *app) restartCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err = a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn, "") }); err == nil {
-				err = a.ensureLead()
+			if err := a.ready(); err != nil {
+				return err
 			}
-			if err != nil {
+			if err := a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn, "") }); err != nil {
 				return err
 			}
 			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good("restarted")) })
@@ -706,6 +705,9 @@ func (a *app) attachCmd() *cobra.Command {
 				if noIdent && task.Spawning(a.e.Home, id) {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
 				}
+				if err := a.ready(); err != nil {
+					return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %w", tag, err)
+				}
 				step, _ := t.DeadStep(seat)
 				ls := "munsu ls " + tag
 				if !strings.Contains(step, ls) && shown(screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil)) {
@@ -747,9 +749,16 @@ func (a *app) watchCmd() *cobra.Command {
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
 		RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
-				return errors.New("munsu watch runs outside a seat; a lead call starts the watcher; " + task.Step(a.e.Up(), "ask %s"))
+				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
 			}
-			end, err := watch.Run(a.e, once)
+			if a.getenv("MUNSU_SERVICE") != "" {
+				if err := watch.LogTo(a.e.Home, log.Default()); err != nil {
+					return err
+				}
+			}
+			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+			defer stop()
+			end, err := watch.Run(ctx, a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)
@@ -758,15 +767,6 @@ func (a *app) watchCmd() *cobra.Command {
 				}
 				note := holder + " holds " + a.e.Home.Path("watch.lock") + ", so no pass ran"
 				res["note"] = note
-				// A detached duplicate's output is watch.log, whose lines are stamped log lines.
-				if f, ok := a.out.(*os.File); ok {
-					fi, ferr := f.Stat()
-					li, lerr := os.Lstat(a.e.Home.Path("watch.log"))
-					if ferr == nil && lerr == nil && os.SameFile(fi, li) {
-						watch.Stamp(log.New(f, "", 0)).Print(note)
-						return nil
-					}
-				}
 				a.emit(res, func(w io.Writer) { lipgloss.Fprintln(w, ui.Dim(note)) })
 				return nil
 			}
@@ -782,13 +782,10 @@ func (a *app) watchCmd() *cobra.Command {
 
 // watchEnd is the TTY line for why a foreground munsu watch returned.
 func watchEnd(end watch.End) string {
-	switch end {
-	case watch.Ran:
+	if end == watch.Ran {
 		return ui.Good("watcher ran one pass")
-	case watch.Handover:
-		return ui.Dim("the munsu binary changed, so the watcher handed over to a new watcher that runs it")
 	}
-	return ui.Dim("the watcher exited once no task was live; a lead call starts it again")
+	return ui.Dim("the watcher stopped on a signal")
 }
 
 func (a *app) execSeatCmd() *cobra.Command {

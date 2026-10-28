@@ -125,7 +125,7 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 // stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
 func (r *rig) failWait(t *testing.T, how string) {
 	t.Helper()
-	r.a.waitInbox = func(e task.Env, id, uuid string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
+	r.a.waitInbox = func(e task.Env, id, uuid string, _ bool, _, _ time.Duration, _ bool, _ func([]task.Message)) ([]task.Message, error) {
 		msgs, err := task.Inbox(e, id, false)
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
@@ -211,8 +211,13 @@ func TestStartWait(t *testing.T) {
 			if tc.vanish {
 				done := filepath.Join(r.home, ".munsu", "tasks", ".done", tc.id+".1700000000")
 				os.MkdirAll(filepath.Dir(done), 0o700)
-				// start ensures the watcher after its last write and just before it waits.
-				r.a.ensure = func(task.Env) error { return os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done) }
+				// The task stops after start's last write and just before its wait reads.
+				r.a.waitInbox = func(e task.Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]task.Message)) ([]task.Message, error) {
+					if err := os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done); err != nil {
+						t.Fatal(err)
+					}
+					return task.WaitInbox(e, id, uuid, all, timeout, poll, skip, pass)
+				}
 			}
 			if tc.failed != "" {
 				r.failWait(t, tc.failed)
@@ -247,9 +252,6 @@ func TestStartWait(t *testing.T) {
 			}
 			if tc.ackName == "" && (tc.id == "so1" && r.acked("so1", "m1") || tc.id == "sc1" && r.acked("sc1", "council_sc1_u-sc1_1") || tc.id == "pc1" && r.acked("pc1", "council_pc1_u-pc1_1")) {
 				t.Fatal("start acked a message it was not meant to read")
-			}
-			if tc.id != "pc1" && r.ensured != 1 {
-				t.Fatalf("start ensured the watcher %d times, want once", r.ensured)
 			}
 		})
 	}
@@ -454,8 +456,8 @@ func TestStartWaitRefusals(t *testing.T) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}
-			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.ensured != 0 || r.acked("sc1", "council_sc1_u-sc1_1") || r.acked("pc1", "council_pc1_u-pc1_1") {
-				t.Errorf("refusal left %d requests, %d watcher starts, notices acked %v %v", len(ents), r.ensured, r.acked("sc1", "council_sc1_u-sc1_1"), r.acked("pc1", "council_pc1_u-pc1_1"))
+			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.acked("sc1", "council_sc1_u-sc1_1") || r.acked("pc1", "council_pc1_u-pc1_1") {
+				t.Errorf("refusal left %d requests, notices acked %v %v", len(ents), r.acked("sc1", "council_sc1_u-sc1_1"), r.acked("pc1", "council_pc1_u-pc1_1"))
 			}
 		})
 	}

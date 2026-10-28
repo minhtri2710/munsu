@@ -51,6 +51,7 @@
                                         layout and plugins; idempotent
     layout [command] [--flags]          Layouts
     plugin [command] [--flags]          Plugins
+    service [command] [--flags]         The home's watcher service
     skill [--flags]                     Print a SKILL.md that teaches an agent
                                         to lead munsu tasks
     watch [--flags]                     Run the watcher

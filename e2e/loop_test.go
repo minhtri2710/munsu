@@ -7,16 +7,27 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/pane"
+	"go.yaml.in/yaml/v3"
 )
 
-// killWatcher kills the rig's watcher by its proven identity, once one runs.
+// killWatcher kills the rig's watcher by its proven identity, once one runs, and waits until
+// the controller's next one is ready.
 func (r *rig) killWatcher() {
 	r.t.Helper()
-	r.waitFor("a watcher to kill", 10*time.Second, func() bool { return killWatcher(r.home) == nil })
+	var id pane.Ident
+	r.waitFor("a watcher to kill", 10*time.Second, func() bool {
+		var err error
+		if id, err = watcher(r.home); err == nil {
+			err = killWatcher(r.home)
+		}
+		return err == nil
+	})
+	r.ready(id.PID)
 }
 
 func read(p string) string {
@@ -25,10 +36,12 @@ func read(p string) string {
 }
 
 // TestLocalLoop is the local loop with no plugins: a hand-in opens a round, the PASS
-// reaches the lead, and stop holds unmerged work until its branch is merged into main.
+// reaches the lead, and stop holds unmerged work until its branch is merged into main. A
+// watcher stopped mid-task leaves the seat running, and the watcher outlives the last task.
 func TestLocalLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		out := r.must("start", "loop1", "-m", strings.Join([]string{
+			`soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`,
 			"soldier: printf 'hello\\n' > hello.txt && git add hello.txt && git commit -qm hello && munsu done -m hello",
 			`reviewer: [ "$(cat hello.txt)" = hello ] && munsu done PASS -m "hello.txt says hello" || munsu done FAIL -m "hello.txt is wrong"`,
 		}, "\n"))
@@ -42,6 +55,38 @@ func TestLocalLoop(t *testing.T) {
 		}
 		if started.Messages != nil {
 			t.Fatalf("a solo start waited: %s", out)
+		}
+		// A watcher that stops mid-task, as on a service stop, leaves the seats running: soldier-1
+		// waits in step 1 for release, so it is alive on both sides of the stop.
+		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("loop1", "soldier-1", "log")), " step 1 begin") })
+		seatIdent := func() pane.Ident {
+			var id pane.Ident
+			data, err := os.ReadFile(r.path("h", ".munsu", "tasks", "loop1", "seats", "soldier-1", "ident"))
+			if err == nil {
+				err = yaml.Unmarshal(data, &id)
+			}
+			if err != nil || id.PID <= 0 || id.Start.IsZero() {
+				t.Fatalf("soldier-1's ident %q: %v", data, err)
+			}
+			return id
+		}
+		seat := seatIdent()
+		if state(seat) != pane.Alive {
+			t.Fatalf("soldier-1 pid %d is not alive before the stop\n%s", seat.PID, r.evidence())
+		}
+		first, err := watcher(r.home)
+		if err == nil {
+			err = syscall.Kill(first.PID, syscall.SIGTERM)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ready(first.PID)
+		if now := seatIdent(); now != seat || state(seat) != pane.Alive {
+			t.Fatalf("stopping watcher pid %d ended soldier-1 pid %d (ident now %+v)\n%s", first.PID, seat.PID, now, r.evidence())
+		}
+		if err := os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600); err != nil {
+			t.Fatal(err)
 		}
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
 		const branch = "munsu/loop1-soldier-1"
@@ -91,7 +136,15 @@ func TestLocalLoop(t *testing.T) {
 		if out := r.git(r.repo, "branch", "--list", branch); out != "" {
 			t.Fatalf("branch %s survived stop", branch)
 		}
-		r.waitFor("the watcher to exit once no task is live", 30*time.Second, func() bool { return state(wid) == pane.Dead })
+		after := time.Now()
+		r.waitFor("a beat after the last stop from the same watcher", 45*time.Second, func() bool {
+			var b struct {
+				Ident pane.Ident
+				Time  time.Time
+			}
+			data, err := os.ReadFile(r.path("h", ".munsu", "watch.beat"))
+			return err == nil && yaml.Unmarshal(data, &b) == nil && b.Ident.PID == wid.PID && b.Time.After(after) && state(wid) == pane.Alive
+		})
 	})
 }
 
@@ -109,7 +162,7 @@ func TestResumeMidWork(t *testing.T) {
 		log := r.fake("resume1", "soldier-1", "log")
 		r.waitFor("step 2 under way", time.Minute, func() bool { return strings.Contains(read(log), " step 2 begin") })
 
-		// No munsu call runs until start, since a lead call would restart the watcher.
+		// The controller restarts the watcher, as a service manager does after a crash.
 		r.killWatcher()
 		r.closePane("resume1/soldier-1")
 

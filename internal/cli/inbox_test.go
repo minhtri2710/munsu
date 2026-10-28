@@ -2,7 +2,6 @@ package cli
 
 import (
 	"encoding/json"
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -86,55 +85,25 @@ func TestInboxWait(t *testing.T) {
 	}
 }
 
-// TestInboxWaitEnsure: a lead's inbox --wait starts the watcher once, after it found a live box
-// and before it reads or acks; a seat's wait, plain inbox and a wait with no live task start
-// none, and a failed start ends the wait with nothing acked. With no live task, --timeout
-// without --wait names no --wait step, since that wait refuses.
-func TestInboxWaitEnsure(t *testing.T) {
+// TestInboxWaitNoTask: with no live task, a lead's wait refuses, and --timeout without --wait
+// names no --wait step, since that wait refuses.
+func TestInboxWaitNoTask(t *testing.T) {
 	for _, tc := range []struct {
-		name        string
-		args        []string
-		seat, fail  bool
-		noTask      bool
-		code        int
-		ensured     int
-		stillUnread bool
-		err         string
+		name string
+		args []string
+		err  string
 	}{
-		{name: "lead wait", args: []string{"--wait", "--timeout", "0"}, ensured: 1},
-		{name: "lead wait of one task", args: []string{"fix.login", "--wait", "--timeout", "0"}, ensured: 1},
-		{name: "lead wait, ensure fails", args: []string{"--wait", "--timeout", "0"}, fail: true, code: 1, ensured: 1, stillUnread: true},
-		{name: "seat wait", args: []string{"--wait", "--timeout", "0"}, seat: true},
-		{name: "plain inbox", args: nil},
-		{name: "lead wait with no live task", args: []string{"--wait", "--timeout", "0"}, noTask: true, code: 1, err: "stopped waiting: no live task to wait on"},
-		{name: "lead timeout without wait, no live task", args: []string{"--timeout", "1m"}, noTask: true, code: 1, err: "--timeout only applies with --wait; no live task to wait on"},
+		{"lead wait with no live task", []string{"--wait", "--timeout", "0"}, "stopped waiting: no live task to wait on"},
+		{"lead timeout without wait, no live task", []string{"--timeout", "1m"}, "--timeout only applies with --wait; no live task to wait on"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
-			if tc.noTask {
-				os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
-			}
-			if tc.fail {
-				r.a.ensure = func(task.Env) error { r.ensured++; return errors.New("watcher did not start") }
-			}
-			if tc.seat {
-				write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "inbox", "m1"), []byte("from: fix.login/lead\n\nhi\n"))
-				t.Setenv("MUNSU_TASK", "fix.login")
-				t.Setenv("MUNSU_SEAT", "soldier-1")
-			}
+			os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login"))
 			code := r.run(append([]string{"inbox", "--json"}, tc.args...)...)
-			if code != tc.code || r.ensured != tc.ensured {
-				t.Fatalf("exit %d, ensured %d; want %d and %d: %s%s", code, r.ensured, tc.code, tc.ensured, r.out.String(), r.err.String())
-			}
 			var e map[string]string
-			if tc.err != "" && (json.Unmarshal(r.err.Bytes(), &e) != nil || e["error"] != tc.err) {
-				t.Fatalf("error %q, want %q", r.err.String(), tc.err)
-			}
-			if tc.stillUnread {
-				if _, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "ack", "m1")); err == nil || r.out.Len() != 0 {
-					t.Fatalf("an ensure error left m1 acked (%v) or printed %q", err, r.out.String())
-				}
+			if code != 1 || json.Unmarshal(r.err.Bytes(), &e) != nil || e["error"] != tc.err {
+				t.Fatalf("exit %d, error %q, want %q", code, r.err.String(), tc.err)
 			}
 		})
 	}

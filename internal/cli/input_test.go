@@ -6,11 +6,9 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"regexp"
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/watch"
@@ -61,7 +59,7 @@ func TestSendStdin(t *testing.T) {
 // TestWatchInSeat holds one blocking row and its nearest valid row for munsu watch in a seat:
 // the seat's call writes nothing, not even the watcher's probe, lock or pid file.
 func TestWatchInSeat(t *testing.T) {
-	const refusal = "munsu watch runs outside a seat; a lead call starts the watcher; ask the lead with munsu send lead TEXT"
+	const refusal = "munsu watch runs outside a seat; the home's watcher service runs it; ask the lead"
 	for _, tc := range []struct {
 		name, seat, refusal string
 	}{
@@ -89,20 +87,12 @@ func TestWatchInSeat(t *testing.T) {
 	}
 }
 
-// TestWatchHeld: a lead's watch, with or without --once, beside a watcher that holds
-// watch.lock runs no pass, says so, names the holder's pid when watch.pid has one, and leaves
-// watch.pid as it was. A detached duplicate, whose output is watch.log, says so in a log line
-// stamped in UTC, whatever the local zone.
+// TestWatchHeld: a lead's watch --once beside a watcher that holds watch.lock runs no pass,
+// says so, names the holder's pid when watch.pid has one, and leaves watch.pid as it was.
 func TestWatchHeld(t *testing.T) {
-	for _, tc := range []struct {
-		name, pid string
-		args      []string
-		toLog     bool
-	}{
-		{"no watch.pid", "", []string{"watch", "--once"}, false},
-		{"watch.pid names the holder", "4242\n", []string{"watch", "--once"}, false},
-		{"watch without --once names the holder", "4242\n", []string{"watch"}, false},
-		{"a detached duplicate logs a stamped line", "4242\n", []string{"watch"}, true},
+	for _, tc := range []struct{ name, pid string }{
+		{"no watch.pid", ""},
+		{"watch.pid names the holder", "4242\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -111,39 +101,16 @@ func TestWatchHeld(t *testing.T) {
 			if tc.pid != "" {
 				write(t, filepath.Join(root, "watch.pid"), []byte(tc.pid))
 			}
-			logPath := filepath.Join(root, "watch.log")
-			if tc.toLog {
-				f, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				local := time.Local
-				time.Local = time.FixedZone("UTC+5", 5*3600)
-				t.Cleanup(func() { f.Close(); time.Local = local })
-				r.a.out = f
-			}
-			if code := r.run(tc.args...); code != 0 {
+			if code := r.run("watch", "--once"); code != 0 {
 				t.Fatalf("exit %d: %s", code, r.err.String())
 			}
 			want := map[string]any{"ran": false, "note": "another watcher holds " + filepath.Join(root, "watch.lock") + ", so no pass ran"}
 			if tc.pid != "" {
 				want["pid"], want["note"] = 4242.0, "watcher pid 4242 holds "+filepath.Join(root, "watch.lock")+", so no pass ran"
 			}
-			if tc.toLog {
-				stamped := regexp.MustCompile(`^(\d{4}/\d\d/\d\d \d\d:\d\d:\d\d) ` + regexp.QuoteMeta(want["note"].(string)) + "\n$")
-				b, _ := os.ReadFile(logPath)
-				m := stamped.FindSubmatch(b)
-				if m == nil {
-					t.Fatalf("watch.log %q, want one stamped line %q", b, want["note"])
-				}
-				if at, err := time.ParseInLocation("2006/01/02 15:04:05", string(m[1]), time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
-					t.Errorf("stamp %q is not UTC now: %v", m[1], err)
-				}
-			} else {
-				var got map[string]any
-				if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
-					t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
-				}
+			var got map[string]any
+			if err := json.Unmarshal(r.out.Bytes(), &got); err != nil || !reflect.DeepEqual(got, want) {
+				t.Errorf("out %q (%v), want %v", r.out.String(), err, want)
 			}
 			if b, _ := os.ReadFile(filepath.Join(root, "watch.pid")); string(b) != tc.pid {
 				t.Errorf("left watch.pid %q, want %q", b, tc.pid)
@@ -152,15 +119,15 @@ func TestWatchHeld(t *testing.T) {
 	}
 }
 
-// TestWatchEnd: a foreground munsu watch on a TTY says why the watcher returned: no task was
-// live, or the binary changed and a new watcher took over.
+// TestWatchEnd: a foreground munsu watch on a TTY says why the watcher returned: it ran its one
+// pass, or a signal stopped it.
 func TestWatchEnd(t *testing.T) {
 	for _, tc := range []struct {
 		end       watch.End
 		want, not string
 	}{
-		{watch.Idle, "the watcher exited once no task was live; a lead call starts it again", "handed over"},
-		{watch.Handover, "the munsu binary changed, so the watcher handed over to a new watcher that runs it", "no task was live"},
+		{watch.Ran, "watcher ran one pass", "signal"},
+		{watch.Stopped, "the watcher stopped on a signal", "one pass"},
 	} {
 		if got := watchEnd(tc.end); !strings.Contains(got, tc.want) || strings.Contains(got, tc.not) {
 			t.Errorf("end %v: %q, want %q", tc.end, got, tc.want)

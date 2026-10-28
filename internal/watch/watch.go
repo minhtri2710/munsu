@@ -4,6 +4,7 @@ package watch
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"os/exec"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -37,25 +37,16 @@ const (
 	workers = 4
 )
 
-// binaryVersion is this process's binary version, hashed once.
-var binaryVersion = sync.OnceValue(task.BinaryVersion)
-
-// sys is what the watcher reaches past its home: its clocks, the process table, the version of
-// its binary, cached and as it is now on disk, a detached start of a successor, and its log.
-// released runs after Run frees watch.lock (tests).
+// sys is what the watcher reaches past its home: its clocks, the process table and its log.
 type sys struct {
-	now, stamp     func() time.Time
-	sleep          func(time.Duration)
-	probe          func(pid int) (pane.Ident, error)
-	version, fresh func() string
-	detach         func(store.Home) error
-	released       func()
-	log            *log.Logger
+	now, stamp func() time.Time
+	sleep      func(time.Duration)
+	probe      func(pid int) (pane.Ident, error)
+	log        *log.Logger
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, version: binaryVersion, fresh: task.BinaryVersion,
-		detach: startDetached, released: func() {}, log: log.Default()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, log: log.Default()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -192,21 +183,20 @@ const (
 	Held End = iota
 	// Ran: the one pass of once ran, or a pass failed.
 	Ran
-	// Idle: no task was live, so it exited.
-	Idle
-	// Handover: its executable changed, so it exited and a successor of the new binary started.
-	Handover
+	// Stopped: ctx ended, so it stopped after its jobs.
+	Stopped
 )
 
-// Run is munsu watch: it holds watch.lock and polls files every 1s and panes and tick hooks every 30s. once runs one pass. Otherwise it
-// returns after the first pass that began with tasks/ idle, once its notice hooks are done and
-// tasks/ is still idle, or after the pass whose beat found its executable at one new version for
-// the second beat in a row, once its notice hooks are done; then a successor starts when a task
-// is live. Every return after it writes watch.pid removes it before it frees watch.lock, so a
-// successor's pid is never removed.
-func Run(e task.Env, once bool) (End, error) { return run(e, realSys(), once) }
+// Run is munsu watch, which never exits on its own (§6 Watcher): it holds watch.lock and polls
+// files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
+// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and its
+// jobs and returns. Every return after it writes watch.pid removes it before it frees
+// watch.lock, so a successor's pid is never removed.
+func Run(ctx context.Context, e task.Env, once bool) (End, error) {
+	return run(ctx, e, realSys(), once)
+}
 
-func run(e task.Env, s *sys, once bool) (End, error) {
+func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	h := e.Home
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return Held, err
@@ -216,10 +206,23 @@ func run(e task.Env, s *sys, once bool) (End, error) {
 		return Held, err
 	}
 	defer store.Unflock(lk)
-	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
-		return Held, nil
-	} else if err != nil {
-		return Held, err
+	Stamp(s.log)
+	for waited := false; ; s.sleep(filePoll) {
+		err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return Held, err
+		}
+		if once || ctx.Err() != nil {
+			return Held, nil
+		}
+		if !waited {
+			waited = true
+			b, _ := store.ReadNoFollow(h.Path("watch.pid"), 64)
+			s.log.Printf("another watcher (pid %s) holds %s; this one waits for it", cmp.Or(strings.TrimSpace(string(b)), "unknown"), h.Path("watch.lock"))
+		}
 	}
 	id, err := s.probe(os.Getpid())
 	if err != nil {
@@ -228,86 +231,67 @@ func run(e task.Env, s *sys, once bool) (End, error) {
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
-	Stamp(s.log)
 	w := newWatcher(e, s)
 	w.e.Warn = func(s string) { w.log("warning: " + s) }
-	ours := true
-	unpid := func() {
-		if ours {
-			ours = false
-			if err := os.Remove(h.Path("watch.pid")); err != nil {
-				w.log(err.Error())
-			}
+	defer func() {
+		if err := os.Remove(h.Path("watch.pid")); err != nil {
+			w.log(err.Error())
 		}
+	}()
+	// The first beat follows only the self probe and watch.pid, before the config and plugin load
+	// and the first pass, so ls and doctor, which judge the watcher by its beat and take no lock,
+	// read a starting watcher as starting.
+	b := task.Beat{Ident: id, Time: s.now()}
+	b.Service, _ = store.LookupEnv(e.Environ, "MUNSU_SERVICE")
+	exe, err := os.Executable()
+	if err == nil {
+		b.Exe, err = task.ExeOf(exe)
 	}
-	defer unpid()
-	// The first beat follows only the self probe, watch.pid and the hash of the executable,
-	// before the config and plugin load and the first pass, so ls and doctor, which judge the
-	// watcher by its beat and take no lock, read a starting watcher as running.
-	start := s.version()
-	if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: s.now()}); err != nil {
+	if err != nil {
 		return Ran, err
 	}
-	exe, _ := os.Executable()
-	w.log(fmt.Sprintf("watcher pid %d version %s started (%s)", id.PID, start, exe))
+	if err := store.WriteYAML(h.Path("watch.beat"), b); err != nil {
+		return Ran, err
+	}
+	w.log(fmt.Sprintf("watcher pid %d started (%s)%s", id.PID, exe, map[bool]string{true: " for service " + b.Service}[b.Service != ""]))
 	var next time.Time
-	var moved, over string
-	for first := true; ; s.sleep(filePoll) {
-		quiet := idle(h)
+	for {
 		loaded := w.reload()
 		t := s.now()
 		beating := !t.Before(next)
 		if beating {
-			if err := store.WriteYAML(h.Path("watch.beat"), task.Beat{Ident: id, Version: start, Time: t}); err != nil {
-				return Ran, err
-			}
 			next = t.Add(panePoll)
 			rotate(h, s.log)
-			v := s.fresh()
-			if v != "" && v != start && v == moved {
-				over = v
-			}
-			moved = v
 		}
 		if loaded {
-			if first {
+			if b.Ready.IsZero() {
 				w.recover()
-				first = false
 			}
 			w.files()
 			if beating {
 				w.panes()
 			}
 		}
+		// The beat after the first pass on a loaded config.yaml marks the watcher ready.
+		if ready := loaded && b.Ready.IsZero(); beating || ready {
+			b.Time = s.now()
+			if ready {
+				b.Ready = b.Time
+			}
+			if err := store.WriteYAML(h.Path("watch.beat"), b); err != nil {
+				return Ran, err
+			}
+		}
 		if once {
 			w.jobs.Wait()
 			return Ran, nil
 		}
-		switch {
-		case over != "":
-			w.log(fmt.Sprintf("%s changed: version %s -> %s; watcher pid %d hands over", exe, start, over, id.PID))
+		if ctx.Err() != nil {
+			w.log(fmt.Sprintf("watcher pid %d stops: %v", id.PID, context.Cause(ctx)))
 			w.jobs.Wait()
-		case quiet:
-			w.jobs.Wait()
-			if !idle(h) {
-				continue
-			}
-			w.log(fmt.Sprintf("watcher pid %d exits: no task is live", id.PID))
-		default:
-			continue
+			return Stopped, nil
 		}
-		unpid()
-		if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_UN); err != nil {
-			return Ran, err
-		}
-		s.released()
-		if idle(h) {
-			return Idle, nil
-		}
-		if over != "" {
-			return Handover, s.detach(h)
-		}
-		return Idle, s.detach(h)
+		s.sleep(filePoll)
 	}
 }
 
@@ -351,110 +335,23 @@ func (w *watcher) unloaded(err error) bool {
 	return false
 }
 
-// idle reports that tasks/ holds no task and no dir a start holds while it writes its task.
-// A task that fails to load keeps the watcher up, a stray does not, and any read error but a
-// missing dir counts as live.
-func idle(h store.Home) bool {
-	ents, err := os.ReadDir(h.Path("tasks"))
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	return !slices.ContainsFunc(ents, func(d fs.DirEntry) bool {
-		return task.IsTask(h, d.Name()) || !strings.HasPrefix(d.Name(), ".") && task.Starting(h, d.Name())
-	})
-}
-
-// Ensure starts the watcher detached when none runs, and restarts one running another binary
-// version (§6 Watcher). Only a caller without MUNSU_SEAT starts it.
-func Ensure(e task.Env) error { return ensure(e, realSys()) }
-
-func ensure(e task.Env, s *sys) error {
-	h := e.Home
-	if e.Seat != "" {
-		return nil
-	}
-	if err := os.MkdirAll(h.Root, 0o700); err != nil {
-		return err
-	}
-	if running(h) {
-		b, err := task.ReadBeat(h)
-		if err != nil || b.Version == s.version() {
-			return nil
-		}
-		got, err := s.probe(b.Ident.PID)
-		if errors.Is(err, pane.ErrNoProcess) {
-			return s.detach(h)
-		}
-		if err != nil || !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program {
-			return fmt.Errorf("a watcher of another version holds %s, but pid %d does not match its identity; not signalled", h.Path("watch.lock"), b.Ident.PID)
-		}
-		if err := logTo(h, fmt.Sprintf("watcher pid %d replaced: version %s -> %s", b.Ident.PID, b.Version, s.version())); err != nil {
-			return err
-		}
-		if err := syscall.Kill(b.Ident.PID, syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-		for end := s.now().Add(5 * time.Second); ; s.sleep(100 * time.Millisecond) {
-			got, err := s.probe(b.Ident.PID)
-			if errors.Is(err, pane.ErrNoProcess) || err == nil && (!got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program) {
-				break
-			}
-			if s.now().After(end) {
-				return fmt.Errorf("watcher pid %d did not exit after SIGTERM", b.Ident.PID)
-			}
-		}
-		warn := func(s string) {
-			if e.Warn != nil {
-				e.Warn(s)
-			}
-		}
-		// A watcher it handed over to may hold the lock already.
-		if running(h) {
-			warn(fmt.Sprintf("the watcher (pid %d) of munsu version %s has exited, and the watcher it handed over to runs", b.Ident.PID, b.Version))
-			return nil
-		}
-		if err := s.detach(h); err != nil {
-			return err
-		}
-		warn(fmt.Sprintf("the watcher (pid %d) ran munsu version %s, so munsu replaced it with version %s", b.Ident.PID, b.Version, s.version()))
-		return nil
-	}
-	return s.detach(h)
-}
-
-func running(h store.Home) bool {
-	f, err := os.OpenFile(h.Path("watch.lock"), os.O_RDONLY|syscall.O_NOFOLLOW, 0)
-	if err != nil {
-		return false
-	}
-	defer store.Unflock(f)
-	return syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil
-}
-
-func startDetached(h store.Home) error {
-	bin, err := os.Executable()
-	if err != nil {
-		return err
-	}
-	out, err := openLog(h)
-	if err != nil {
-		return err
-	}
-	defer out.Close()
-	c := exec.Command(bin, "watch")
-	c.Stdout, c.Stderr, c.SysProcAttr = out, out, &syscall.SysProcAttr{Setsid: true}
-	if err := c.Start(); err != nil {
-		return err
-	}
-	return c.Process.Release()
-}
-
 func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
+// LogTo points l, and a crash, at watch.log, where the watcher a service runs logs (§6 Watcher).
+func LogTo(h store.Home, l *log.Logger) error {
+	out, err := openLog(h)
+	if err != nil {
+		return err
+	}
+	l.SetOutput(out)
+	debug.SetCrashOutput(out, debug.CrashOptions{})
+	return nil
+}
+
 // rotate moves watch.log to watch.log.1 once it holds logCap bytes, replacing the one before,
-// when the watcher logs to it through l, as a detached watcher does; then l logs, and a crash
+// when the watcher logs to it through l, as a service's watcher does; then l logs, and a crash
 // writes, to a new watch.log.
 func rotate(h store.Home, l *log.Logger) {
 	p := h.Path("watch.log")
@@ -485,16 +382,6 @@ func rotate(h store.Home, l *log.Logger) {
 func Stamp(l *log.Logger) *log.Logger {
 	l.SetFlags(log.LstdFlags | log.LUTC)
 	return l
-}
-
-// logTo appends a line to watch.log in the watcher's own log format.
-func logTo(h store.Home, line string) error {
-	out, err := openLog(h)
-	if err != nil {
-		return err
-	}
-	Stamp(log.New(out, "", 0)).Print(line)
-	return out.Close()
 }
 
 // once logs a refusal the first time it is seen, not on every poll; id is the task it is about,

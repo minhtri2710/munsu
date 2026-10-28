@@ -16,7 +16,8 @@ is `~/.munsu`.
 
 The core starts agent seats from adapter files in tmux or herdr panes. Writers work in the
 project's own checkout by default, or each in its own tree when config says so. The core
-relays messages, runs review rounds, and recovers after a crash.
+relays messages, runs review rounds, and recovers after a crash. Each home's watcher runs as a
+user service of the OS user manager (§6 Watcher, W-120).
 
 Without plugins, munsu is purely local:
 - writers commit;
@@ -32,7 +33,7 @@ Non-goals:
 - a task authority, since state is derived from git and the panes;
 - backlog awareness;
 - Windows;
-- MCP, a web UI or a daemon;
+- MCP or a web UI;
 - headless seats over a harness's own protocol, and ACP: seats stay TUIs in panes (W-50, W-51).
 
 ## 2. Threat model
@@ -486,7 +487,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes (§7 Verification)
 ~/.munsu/edits/                refused whole-file edits, kept until removed (§10 `config`)
-~/.munsu/watch.*               lock, pid, log, beat, needs (§6 Watcher, §8)
+~/.munsu/watch.*               lock, pid, log, beat (identity, service, readiness), needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/tmux.sock             the tmux seat server's socket (§8)
@@ -565,7 +566,8 @@ on the seat is ever typed. The hidden `exec-seat`:
    - munsu's variables, and a per-seat dir for each `cache_env` name. With `GOMODCACHE`, the
      seat also gets `GOPROXY=file://<Human's GOMODCACHE>/cache/download,<Human's GOPROXY>`
      and `-modcacherw`; a missing private module fails closed;
-   - the adapter's `env`, `env_pass` and isolate env;
+   - the adapter's `env`, `env_pass` and isolate env. `env_pass` reads the pane server's env, so a
+     tmux seat server the service's watcher started first passes its seats none;
    - after those, so munsu's value wins, `TMUX_TMPDIR` set to the seat's TMPDIR and
      `HERDR_SOCKET_PATH` to `<TMPDIR>/herdr.sock`, where no server runs: a seat's own tmux or
      herdr call finds none instead of the Human's;
@@ -622,10 +624,8 @@ body.
 - `munsu inbox --wait` polls the inbox dirs once a second and the records that say whether the task
   still runs; a lead's wait on an id reads only the task it found there first, by uuid, never a
   later task at the id, which the wait names when it ends. It types into no pane and rings nothing. It returns at once if an unacked
-  message waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once,
-  after it has found a live box and before it reads or acks; a seat's wait never does, a wait with
-  no live task starts nothing and keeps its error, an error from the start ends the wait with exit
-  1 before any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1
+  message waits, else when one lands. A watcher that dies during a wait costs that wait its
+  timeout. It exits 1
   if the task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75).
   `--timeout` without `--wait` is refused before any message is read or acked (R-40).
 
@@ -708,10 +708,18 @@ watcher also runs the `notice` hook (§9), so a plugin can reach the Human away 
 terminal (W-58).
 
 **Watcher.**
-- Only callers without `MUNSU_SEAT` start it, detached with `setsid`. `munsu watch`, with or
-  without `--once`, refuses in a seat before it runs, so it writes nothing, `watch.pid`
-  included (R-42).
-- It holds `watch.lock` and writes a beat.
+- Each home has one watcher, run as a user service of the OS user manager: launchd in the user's
+  `gui` domain on macOS, systemd `--user` on Linux. The service is the uid and the home's
+  canonical root; its registration lives under the user's home from the user database, never
+  `$HOME`, and only `munsu service` writes, loads or removes it, never from a seat (R-95). The
+  registration names munsu's absolute path and `watch`, and carries only `HOME`, the §8
+  filtered `PATH`, the locale, `HERDR_SOCKET_PATH` when set and the service's name (W-120).
+- `munsu watch` is its one entry point and runs in the foreground; munsu never starts or detaches
+  it. With or without `--once`, it refuses in a seat before it runs, so it writes nothing,
+  `watch.pid` included (R-42).
+- It holds `watch.lock` and writes a beat. Without `--once`, one that finds the lock held waits
+  for it and logs that once, so a standby takes over when the holder exits; with `--once` it runs
+  no pass.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
 - Done, tick and notice hooks, git fetch and gc, seat requests' actions and a council's retire
   run off the pass, at most four at once, each task's in the order they were queued, its notice
@@ -720,32 +728,29 @@ terminal (W-58).
   logging a task held through a pane poll once. So a request's action, a council's retire, a
   hook or git stalls no other task's routing; opening and ending a round, which spawn and kill
   its readers, still do. A task's `tick` hooks are skipped while its last call runs.
-- A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
-  replacing the one before.
+- A service's watcher logs to `watch.log`, and moves it to `watch.log.1` once it holds 1 MiB at a
+  beat, replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view
   came from, the watcher parses them and replaces its config and plugin host; unchanged bytes
   keep the host and its exec-hash cache. A hook goroutine keeps the host it started with. A
-  file that does not load makes the pass write only the beat and run the idle exit, and is
-  logged once per distinct error. It never falls back to the old view (W-98), and it starts on
-  such a file (§10 *A config.yaml that does not load*).
-- It exits after a pass that began with no task (§5 Task entries) and no dir without
-  `task.yaml` whose flock a start holds, once its `notice` hooks finish and `tasks/` is still
-  idle. So a task still being written or one that fails to load keeps it up, and so does a
-  `tasks/` it cannot read; a stray never does. It frees `watch.lock` and never deletes it.
-- On each pane poll it hashes its own executable. A hash that differs from the version it
-  started with on two polls in a row makes it hand over: it waits for its `notice` hooks,
-  frees `watch.lock`, starts a successor as the idle exit does, and exits. So an install moves
-  it without a lead call, and so does a downgrade. `watch.log` records each start with its
-  version, and each handover or lead restart with the old and new versions.
-- After it frees `watch.lock` it reads `tasks/` once more and, if a task appeared, starts a
-  successor the way a lead call does. A task dir is made before its lead call probes the lock:
-  the probe either saw the lock held, so the re-read sees the dir, or saw it free, so the call
-  starts the watcher itself. A duplicate finds `watch.lock` held and exits.
-- A lead call that finds `watch.beat` naming a process that no longer exists starts a watcher,
-  and one that finds a different binary version restarts it.
-- `start`, `spawn`, `send`, `review` and `restart` start it, and `inbox --wait` does once per call,
-  after it has found a live box and before it reads or acks. A seat's call, plain `inbox`, `ls`,
-  the dashboard and `doctor` never do (W-97).
+  file that does not load makes the pass write only the beat, and is logged once per distinct
+  error. It never falls back to the old view (W-98), and it starts on such a file (§10 *A
+  config.yaml that does not load*).
+- It never exits on an idle home and never checks its own binary: an upgrade is a new binary
+  and `munsu service restart`. SIGTERM or SIGINT stops it after its pass and its jobs. A watcher
+  still running 90s after it was told to stop is killed: by systemd on every stop, by launchd on
+  a removal, and by `munsu service restart` through launchd when it has not exited within 95s.
+  Stopping, restarting or removing the service never signals a seat, its pane server or its
+  process group, so the seats outlive it.
+- It is ready once it holds `watch.lock`, its beat's identity proves it under §5 Process
+  identity, its first pass on a loaded `config.yaml` has ended, and its last beat is at most 90s
+  old. `ls` and `doctor` judge it so and run no manager.
+- `munsu service install` writes and loads the registration, and `restart` stops the running
+  watcher and starts the next. Each fails, naming `munsu service status`, when a manager call
+  fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
+- `start`, `spawn`, `restart` and a dead seat's `attach` refuse while the home's watcher is not
+  ready, before any pane opens, naming `munsu service install`. Help, status, config edits and
+  mail still run, and mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 
@@ -900,7 +905,8 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   and at the tmux socket path's length and reaches no pane server, still runs (R-49).
 - **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
   `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml`, and puts seats only there. Anyone can label a
-  workspace, so a workspace labelled `munsu` without the record is never used or touched. A
+  workspace, so a workspace labelled `munsu` without the record is never used or touched. The
+  watcher reaches only the herdr server its service was installed with. A
   record that does not parse refuses every seat call (R-51), since it cannot say which
   workspace is munsu's. Only a spawn writes the record, under `~/.munsu/spawn.lock`, so the
   record is safe only while spawns stay serialized under that lock.
@@ -1132,13 +1138,15 @@ skips the host, provider and plugin checks; `watch` starts (§6 Watcher).
 - **`stop`** retires a task or a seat, and **`gc`** removes old stopped tasks (§3 Stop).
 - **`hold`** and **`release`** pause a seat's rings and deliver its held mail (§6 Hold).
 - **`watch`** runs the watcher (§6 Watcher).
+- **`service`** installs, restarts, removes and reports the home's watcher service (§6 Watcher).
 
 ### `init`
 
 Records the config and a project: host, provider, layout and plugins; it is idempotent. It
 refuses, before it writes anything: a `--project` not recorded outside a git repository; a
 `--project` not recorded when the cwd repository is recorded under another name; a new project
-whose name records another path; a `--layout` that names no built-in or user layout (R-65).
+whose name records another path; a `--layout` that names no built-in or user layout (R-65). It
+registers no service; when the home has none registered it names `munsu service install`.
 
 ### `restart`
 
@@ -1150,17 +1158,15 @@ an absent one (R-61).
 
 The lead's and the Human's view of every task: its seats, review rounds and their reasons, plugins
 and child tasks, and what waits on the Human; or one seat's screen or transcript (§5 Transcript).
-It reads only and starts nothing, the watcher included, which it judges by `doctor`'s `watch.beat`
-rule; `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
+It reads only and starts nothing, the watcher included, whose readiness it judges as `doctor` does;
+`unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
 next step; a reader of an ended round is `ended`, with none, and a seat that never ran is
 `starting`, with none, only while a start of its task holds the task's `start.lock`: that start
 holds it from before it writes the task until it has spawned the last seat, and a killed start
 holds none. A seat whose process is gone carries the reason the watcher kept for its generation
 (§6 Re-ring ladder), so it outlives the read `exit` notice. When every asked seat reads dead at
-once it never claims the pane server is gone, since the host cannot tell. Its machine output
-carries the watcher's binary version; while a task is live, it says when that is not its own. A
-stopped id reports its newest `.done` record, exit 0, the lead's and each seat's unacked mail
+once it never claims the pane server is gone, since the host cannot tell. A stopped id reports its newest `.done` record, exit 0, the lead's and each seat's unacked mail
 counted from the record as for a live task; its step for the lead's mail names the record's lead
 inbox, since `inbox` reads live tasks only.
 R-36.
@@ -1208,11 +1214,10 @@ plugin is quarantined (W-88). R-58.
 
 Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`) and every plugin's
 `doctor`, then stuck state; it changes nothing and only reads the pane hosts. Stuck state is an
-unreported exit, a pane of a stopped task or retired seat, a pending-apply record, a watcher whose
-binary version is not its own while a task is live, each stray in `tasks/` (§5 Task entries), and,
-with no watcher, each live task, request with no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
-identity and takes no lock. A failed check or finding exits non-zero; a seat's skipped pane
-checks do not change the exit (W-81, W-98). R-50.
+unreported exit, a pane of a stopped task or retired seat, a pending-apply record, each stray in `tasks/` (§5 Task entries), and,
+with no ready watcher, each live task, request with no result and round past `review_timeout`. It
+judges the watcher's readiness (§6 Watcher) and waits on no lock. A failed check or finding
+exits non-zero; a seat's skipped pane checks do not change the exit (W-81, W-98). R-50.
 
 ### `check`
 
@@ -1243,6 +1248,9 @@ it does not report now; a file that changed since the edit began; a form `edit` 
 
 Prints a SKILL.md that teaches an agent to lead munsu tasks. It reads no config and writes no
 file.
+
+**Service tests.** No test registers a job with a real user manager: the adapters run against a
+recorded executor, and e2e runs `munsu watch` under its own controller (W-120).
 
 **Line counts.** munsu sets no line-count limit on its packages or plugins, and no test or PR
 rule counts lines (W-67).
@@ -1346,6 +1354,9 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-92 | an unknown subcommand of a command group | §10 CLI and testing | Human | internal/cli.TestRefusals | W-116 |
 | R-93 | a plugin notice whose to names no seat of the task's layout and no seat `munsu spawn` added, or a spawned seat since retired | §9 Plugin rules | Human | TestPluginNotices | W-117 |
 | R-94 | a tmux host for a home whose seat socket path is over the OS's Unix socket path limit | §8 Pane hosts and worktree providers | Human | TestNewRefusals | W-119 |
+| R-95 | `service install`, `restart` or `uninstall` in a seat | §6 Watcher | Human | internal/cli.TestRefusals | W-121 |
+| R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
+| R-97 | `start`, `spawn`, `restart` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1448,7 +1459,7 @@ they approve.
 | W-94 | Human, typed to Lead 530286a (paseo), 2026-10-24 | "Oki tìm hiểu rồi upgrade đi" | §3 Start, §10 `start` |
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
-| W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §6 Watcher, §10 CLI and testing |
+| W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §10 CLI and testing |
 | W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
@@ -1471,3 +1482,7 @@ they approve.
 | W-117 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Từ chối thông báo gửi tới seat không tồn tại (Recommended)" | §9 Plugin rules |
 | W-118 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Duyệt, bỏ fence (Recommended)" | §2 Threat model |
 | W-119 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "4: Home có đường dẫn quá dài" | §8 Pane hosts and worktree providers |
+| W-120 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Duyệt chạy dịch vụ (Recommended)" | §1 Goal and non-goals, §6 Watcher, §10 CLI and testing |
+| W-121 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "1: Seat không được quản lý dịch vụ" | §6 Watcher |
+| W-122 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "2: Cài/khởi động lại thất bại thì báo lỗi" | §6 Watcher |
+| W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |

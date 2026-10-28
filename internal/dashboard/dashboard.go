@@ -32,13 +32,11 @@ import (
 // Snapshot is the ls --json contract.
 type Snapshot struct {
 	Tasks []Task `json:"tasks"`
-	// Watcher is running, stopped or unknown, by the beat-identity rule of doctor.
+	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule (§6 Watcher).
 	Watcher string `json:"watcher"`
-	// WatcherVersion is the binary version a running watcher's beat names.
-	WatcherVersion string `json:"watcher_version,omitempty"`
-	// WatcherNote and WatcherStep are set, with a live task and a watcher that is stopped or runs
-	// another binary version, by the caller that builds the snapshot; ls and the dashboard print
-	// them, and ls --json carries the step.
+	// WatcherNote and WatcherStep are set, with a live task and a watcher that is stopped or
+	// stale, by the caller that builds the snapshot; ls and the dashboard print them, and ls
+	// --json carries the step.
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
 	Screen      []string `json:"screen,omitempty"`
