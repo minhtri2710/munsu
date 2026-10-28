@@ -334,9 +334,10 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice; a root task's lead gets it, and its trees' release notices, in
-  the record's lead inbox, and one ring of its pane names that inbox. The lead's own stop of a
-  root task prints those release notices.
+  lead in an `undelivered` notice, and passes it the `stop` hooks' notices; a root task's lead
+  gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
+  names that inbox. The lead's own stop of a root task prints those notices, and `--children
+  stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and

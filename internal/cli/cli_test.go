@@ -489,7 +489,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	}
 	for _, c := range []struct{ args, want string }{
 		{"stop lone --children reparent", "kid2 handed to the lead of root task lone (general, pane lead:%1)"},
-		{"stop lone --children stop", "kid2 stopped with its parent"},
+		{"stop lone --children stop", "child task kid2 is stopped: task lone is stopped and its stop apply is pending"},
 	} {
 		r := lone(false, "acme")
 		if code := r.run(strings.Fields(c.args)...); code != 1 || !strings.Contains(r.err.String(), c.want) ||
@@ -512,6 +512,20 @@ func TestStopChildrenFlag(t *testing.T) {
 	write(t, filepath.Join(m.home, ".munsu", "tasks", "kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || m.out.String() != "lone already stopped\nkid2 stopped with its parent\n" {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
+	}
+	// The Human's stop prints its stop apply hook's notices.
+	n := lone(false, "noter")
+	noter := filepath.Join(n.home, ".munsu", "plugins", "noter")
+	write(t, filepath.Join(noter, "plugin.yaml"), []byte("name: noter\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
+	write(t, filepath.Join(noter, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"x\", \"text\": \"MARK-apply\"}]}'\n"))
+	if err := os.Chmod(filepath.Join(noter, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := n.run("plugin", "enable", "noter"); code != 0 {
+		t.Fatalf("enable noter: %s", n.err.String())
+	}
+	if code := n.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(n.err.String(), "MARK-apply") {
+		t.Errorf("stop lone --children stop with a stop hook notice: exit %d, err %q", code, n.err.String())
 	}
 	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
 	for _, c := range []struct{ args, seat, role string }{

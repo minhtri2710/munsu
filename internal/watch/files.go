@@ -1004,7 +1004,10 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 	case "stop":
 		k, kerr := task.Load(w.e, id)
 		r, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
-		if kerr == nil {
+		if kerr != nil {
+			k = r.Moved
+		}
+		if k != nil {
 			w.afterStop(k, r)
 		}
 		what := id
@@ -1024,15 +1027,16 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 
 // afterStop tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
 // each seat the stop ended never read, as an ended seat's undelivered notice does, and posts the
-// release notices a root task's stop held. A root task's lead inbox moved with it into its
-// record, so both go there, and one ring names it: munsu inbox reads live tasks only.
+// stop's notices: its stop apply hooks', and the release notices a root task's stop held. A root
+// task's lead inbox moved with it into its record, so all go there, and one ring names it: munsu
+// inbox reads live tasks only.
 func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	if len(r.Unread) == 0 && len(r.Notices) == 0 {
 		return
 	}
 	lb, err := w.leadBox(t)
 	if err != nil {
-		w.log(fmt.Sprintf("task %s stopped with unread mail, and no lead is told: %v", t.ID, err))
+		w.log(fmt.Sprintf("task %s stopped with unread mail or notices, and no lead is told: %v", t.ID, err))
 		return
 	}
 	if t.Parent == "" {
@@ -1105,7 +1109,11 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			if _, err := task.Stop(w.e, id, task.StopOpts{}); err != nil {
+			r, err := task.Stop(w.e, id, task.StopOpts{})
+			if r.Moved != nil {
+				w.afterStop(r.Moved, r)
+			}
+			if err != nil {
 				w.log(err.Error())
 			}
 		}

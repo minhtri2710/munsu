@@ -580,9 +580,6 @@ func (a *app) stopCmd() *cobra.Command {
 			a.e.PrintNotices(r.Notices)
 			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
-				for _, k := range kids {
-					a.warn(k + " stopped with its parent")
-				}
 				for _, d := range r.Deleted {
 					a.warn(deletedLine(d))
 				}
