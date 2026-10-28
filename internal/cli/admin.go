@@ -28,7 +28,7 @@ import (
 )
 
 func group(use, short string, cmds ...*cobra.Command) *cobra.Command {
-	c := &cobra.Command{Use: use, Short: short, Args: args(0, 0)}
+	c := &cobra.Command{Use: use, Short: short}
 	c.AddCommand(cmds...)
 	return c
 }
@@ -385,7 +385,10 @@ func (a *app) harnessCmd() *cobra.Command {
 			names := harness.List(dir())
 			needs, needErr := map[string][]task.Need{}, error(nil)
 			for _, n := range names {
-				if ad, err := harness.Load(n, dir()); err == nil && a.tty && needErr == nil {
+				if !a.tty || needErr != nil {
+					break
+				}
+				if ad, err := harness.Load(n, dir()); err == nil {
 					needs[n], needErr = task.Needs(a.e, ad)
 				}
 			}

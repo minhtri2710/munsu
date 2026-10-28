@@ -446,10 +446,10 @@ func verifyStep(e Env, loaded, broken map[string]*layout.Layout, a *harness.Adap
 		if l == nil {
 			return nil
 		}
-		a := *l
-		a.Roles = maps.Clone(l.Roles)
-		a.Apply(e.Config, p)
-		return &Task{Project: p, Layout: &a}
+		c := *l
+		c.Roles = maps.Clone(l.Roles)
+		c.Apply(e.Config, p)
+		return &Task{Project: p, Layout: &c}
 	}
 	own := func(p string) string { return cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout) }
 	// uses reports whether layout ln of ls, in project p, has a role that runs h, when it is p's
