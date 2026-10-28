@@ -167,9 +167,11 @@ nothing reaches the remote or your session unless you act.
    would stop, delete and hand off, or its refusal, stopping and deleting nothing. The cwd
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
-   A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
-   was already stopped. `--seat`, `--discard` and `--children` on a stopped task refuse, since
-   nothing is left to change.
+   A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
+   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`.
+   Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
+   and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
+   refuse, since nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
