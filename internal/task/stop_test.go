@@ -175,15 +175,37 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work past a sha a round passed", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
+			f.commit(w.Tree.Path, "c.txt")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, and munsu/t1-soldier-1 has commits past it that no round passed: merge that sha in the primary <primary>, then drop the rest with munsu stop t1 --discard, or have a round pass them first"},
+		{"unmerged work past a sha a round passed that the base holds", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			pass := f.commit(w.Tree.Path, "b.txt")
+			f.round(tk, pass, "PASS")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", pass)
+			f.commit(w.Tree.Path, "c.txt")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which main already holds, and munsu/t1-soldier-1 has commits past it that no round passed: drop them with munsu stop t1 --discard, or have a round pass them first"},
 		{"a worker's unpassed work beside passed work that holds another worker's", func(f *fixture, w *Seat) StopOpts {
+			w2 := spawned(f)
 			tk, _ := Load(f.e, "t1")
 			w1, _ := tk.seat("worker-1")
 			f.commit(w1.Tree.Path, "c.txt")
 			git(f.t, w.Tree.Path, "merge", "-q", "--no-ff", "-m", "merge", w1.Branch)
 			f.round(tk, git(f.t, w.Tree.Path, "rev-parse", "HEAD"), "PASS")
-			f.commit(spawned(f).Tree.Path, "d.txt")
+			f.commit(w2.Tree.Path, "d.txt")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1, munsu/t1-worker-1, munsu/t1-worker-2 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1 and munsu/t1-worker-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branches with munsu stop t1 --discard; no round passed munsu/t1-worker-2: after the merge, drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"uncommitted changes beside a worker's tree git cannot read", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			tk, _ := Load(f.e, "t1")
+			w1, _ := tk.seat("worker-1")
+			os.WriteFile(filepath.Join(w1.Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
+			return StopOpts{}
+		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\ngit cannot read t1/worker-1's tree <trees>/worker-1 ("},
 		{"uncommitted changes beside unmerged work", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
@@ -1108,6 +1130,7 @@ func TestStopped(t *testing.T) {
 	}{
 		{"plain stop", StopOpts{}, false, "stopped with munsu stop", "task t1 was stopped by the lead with munsu stop t1; its record is REC"},
 		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard", "task t1 was stopped by the lead with munsu stop t1 --discard; its record is REC"},
+		{"stop --children stop of a child with no children", StopOpts{Children: "stop"}, false, "stopped with munsu stop", "task t1 was stopped by the lead with munsu stop t1 --children stop; its record is REC"},
 		{"the watcher's council stop", StopOpts{By: "council"}, false, "council concluded; its notice was read", ""},
 		{"a lead's managed stop", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", ""},
 		{"a managed stop by the parent's parent seat", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", "task t1 was stopped at the request of seat boss/captain-1; its record is REC"},

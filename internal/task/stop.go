@@ -282,11 +282,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 		for _, k := range p.kids {
 			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent", DryRun: o.DryRun}, again)
 			if err != nil {
-				errs := []error{err}
-				if j, ok := err.(interface{ Unwrap() []error }); ok {
-					errs = j.Unwrap()
-				}
-				for _, err := range errs {
+				for _, err := range joined(err) {
 					kids = append(kids, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)})
 				}
 				continue
@@ -302,7 +298,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 	if !o.Discard {
 		err := t.clean(e, p.ss, o, again)
 		if err != nil {
-			blocks = append(blocks, err)
+			blocks = append(blocks, joined(err)...)
 		}
 		if err == nil || !errors.As(err, new(stepped)) {
 			if err := t.merged(e, p.ss, o, again); err != nil {
@@ -318,11 +314,13 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 }
 
 // clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
-// untracked files included; a git error refuses too. A direct writer's tree is the primary,
+// untracked files included; a tree it cannot prove or a git error refuses too, and it names
+// every such tree. A direct writer's tree is the primary,
 // which the stop keeps, and a reader's is a fresh checkout every spawn, so neither counts.
 func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	var dirty []string
+	var bad []error
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		role, r, _ := t.role(name)
@@ -331,7 +329,8 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		}
 		tree, err := t.owned(e, name, s)
 		if err != nil {
-			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+			bad = append(bad, stepped{fmt.Errorf("%w, then run %s again", err, again)})
+			continue
 		}
 		if _, err := os.Lstat(tree.Path); tree.Path == "" || err != nil {
 			continue
@@ -341,17 +340,26 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		if err != nil {
 			// A clone's release removes its dir without git; a git-worktree's runs git there.
 			clone := cmp.Or(s.Provider, t.defaultProvider(e, role)) == "clone"
-			return t.unread(at, "changes are not proven committed", err, o, again, clone)
+			bad = append(bad, t.unread(at, "changes are not proven committed", err, o, again, clone))
+			continue
 		}
 		if out != "" {
 			dirty = append(dirty, at)
 		}
 	}
-	if len(dirty) == 0 {
-		return nil
+	if len(dirty) > 0 {
+		o.Discard = true
+		bad = append([]error{&refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}}, bad...)
 	}
-	o.Discard = true
-	return &refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}
+	return errors.Join(bad...)
+}
+
+// joined is the errors an errors.Join holds, or err alone.
+func joined(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	return []error{err}
 }
 
 // unread refuses when git cannot read a seat's tree. Its step names o with --discard only when
@@ -539,7 +547,7 @@ func (t *Task) toParent(e Env, o StopOpts, done string) {
 	if err != nil {
 		return
 	}
-	how := "by the lead with " + o.cmd(t.ID)
+	how := "by the lead with " + o.Typed(t.ID)
 	if o.By != "" || o.Requester != "" {
 		how = strings.TrimPrefix(whyText(o.why(), t.Parent), "stopped ")
 	}
@@ -657,44 +665,77 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 	}
 	o.Discard = true
 	rs, _ := t.Rounds()
-	var passed []Round
-	byPass := map[int][]string{}
+	ancestor := func(a, b string) bool {
+		_, err := g.Run(ctx, "merge-base", "--is-ancestor", a, b)
+		return err == nil
+	}
+	// held are the rounds whose sha holds every tip of a branch, and past those whose sha a branch
+	// holds with commits beyond it: each with its branches, newest round first per branch.
+	var held, past []Round
+	heldBy, pastBy := map[int][]string{}, map[int][]string{}
 	var unpassed []string
 	for _, b := range open {
-		r, ok := Round{}, false
+		var in, under *Round
 		for _, c := range slices.Backward(rs) {
-			outside := func(tip string) bool {
-				_, err := g.Run(ctx, "merge-base", "--is-ancestor", tip, c.Sha)
-				return err != nil
+			if Outcome(c.Outcome) != RoundPass {
+				continue
 			}
-			if Outcome(c.Outcome) == RoundPass && !slices.ContainsFunc(tipsOf[b], outside) {
-				r, ok = c, true
+			if !slices.ContainsFunc(tipsOf[b], func(tip string) bool { return !ancestor(tip, c.Sha) }) {
+				in = &c
 				break
 			}
+			if under == nil && slices.ContainsFunc(tipsOf[b], func(tip string) bool { return ancestor(c.Sha, tip) }) {
+				under = &c
+			}
 		}
-		if !ok {
+		switch {
+		case in != nil:
+			if heldBy[in.N] == nil {
+				held = append(held, *in)
+			}
+			heldBy[in.N] = append(heldBy[in.N], b)
+		case under != nil:
+			if pastBy[under.N] == nil {
+				past = append(past, *under)
+			}
+			pastBy[under.N] = append(pastBy[under.N], b)
+		default:
 			unpassed = append(unpassed, b)
-			continue
 		}
-		if byPass[r.N] == nil {
-			passed = append(passed, r)
-		}
-		byPass[r.N] = append(byPass[r.N], b)
 	}
+	round := ""
+	if t.HandinSeat() != "" {
+		round = ", or have a round pass them first"
+	}
+	merges := 0
 	var steps []string
-	for _, r := range passed {
-		bs := byPass[r.N]
+	for _, r := range held {
+		bs := heldBy[r.N]
+		merges++
 		steps = append(steps, fmt.Sprintf("round %d passed %s, which holds %s: merge that sha in the primary %s, or, if it was squash-merged (a squash reads as unmerged), drop %s with %s",
 			r.N, r.Sha, and(bs), proj.Path, plural(bs, "the branch", "the branches"), o.cmd(t.ID)))
 	}
+	for _, r := range past {
+		bs := pastBy[r.N]
+		has := plural(bs, "has", "have")
+		if ancestor(r.Sha, "refs/heads/"+t.BaseBranch) {
+			steps = append(steps, fmt.Sprintf("round %d passed %s, which %s already holds, and %s %s commits past it that no round passed: drop them with %s%s",
+				r.N, r.Sha, t.BaseBranch, and(bs), has, o.cmd(t.ID), round))
+			continue
+		}
+		merges++
+		steps = append(steps, fmt.Sprintf("round %d passed %s, and %s %s commits past it that no round passed: merge that sha in the primary %s, then drop the rest with %s%s",
+			r.N, r.Sha, and(bs), has, proj.Path, o.cmd(t.ID), round))
+	}
 	if len(unpassed) > 0 {
 		it := plural(unpassed, "it", "them")
-		step := fmt.Sprintf("no round passed %s: drop %s with %s", and(unpassed), it, o.cmd(t.ID))
-		if len(passed) > 0 {
-			step = fmt.Sprintf("no round passed %s: after the merge, drop %s with %s", and(unpassed), it, o.cmd(t.ID))
+		after := map[bool]string{false: "", true: "after the merge, "}[merges == 1]
+		if merges > 1 {
+			after = "after the merges, "
 		}
-		if t.HandinSeat() != "" {
-			step += fmt.Sprintf(", or have a round pass %s first", it)
+		step := fmt.Sprintf("no round passed %s: %sdrop %s with %s", and(unpassed), after, it, o.cmd(t.ID))
+		if round != "" {
+			step += ", or have a round pass " + it + " first"
 		}
 		steps = append(steps, step)
 	}

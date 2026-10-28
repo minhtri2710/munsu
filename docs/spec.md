@@ -307,8 +307,8 @@ hand-in seat (R-24); seat indices are never reused.
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
 - A refusal before the kills names, in one refusal, every blocker those checks find, each with
   its step: unknown seat identities, live children or each child's refusal, uncommitted changes
-  and unmerged work. Only a tree munsu cannot prove, or whose changes git cannot read, ends the
-  checks there, since the merged check needs that tree.
+  and unmerged work. A tree munsu cannot prove, or whose changes git cannot read, is named too,
+  and keeps the merged check from running, since that check needs the tree.
 - A dry run runs the stop's checks before the kills, its children's included, refuses as the
   stop would there, and reports what the stop would stop, delete and hand off; the cwd check
   follows the kills, so it does not run. It kills nothing, runs no hook, takes no flock, and

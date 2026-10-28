@@ -296,7 +296,7 @@ func (a *app) fail(c *cobra.Command, err error) {
 		c = u.c
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), err.Error())
+	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", "\n  "), "\n  \n", "\n\n"))
 	if usage {
 		b.WriteString(examples(c))
 	}
