@@ -1174,8 +1174,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	for _, n := range r.Moved.Route(w.e, r.Notices) {
 		switch {
 		case n.Refused != "":
-			// Kept past t's memory, so a retried apply of the stopped task logs it once.
-			w.once("", "refused notice "+t.UUID+" "+n.Class, n.Refused)
+			w.refuse(t, n, true)
 		case n.To == r.Moved && n.Seat != "lead":
 			posted = w.post(lb, n.Key, plugin.Readdress(n.Text, n.Seat)) || posted
 		default:

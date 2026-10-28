@@ -327,7 +327,7 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 	for _, n := range t.Route(w.e, ns) {
 		if n.Refused != "" {
-			w.once(t.ID, "refused notice "+t.UUID+" "+n.Class, n.Refused)
+			w.refuse(t, n, false)
 		} else {
 			w.post(box{n.To, n.Seat}, n.Key, n.Text)
 		}

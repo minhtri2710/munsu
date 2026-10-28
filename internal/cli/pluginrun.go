@@ -85,13 +85,15 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if r.OK && r.Then == "stop" {
 		stopErr = a.spin("stopping "+id, func() (err error) {
 			sr, err = task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
-			a.e.PrintNotices(sr.Notices)
+			if a.tty {
+				a.e.PrintNotices(sr.Notices)
+			}
 			return err
 		})
 	}
 	stopped := r.OK && r.Then == "stop" && stopErr == nil
 	notices := jsonNotices(r.Notices)
-	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...)}
+	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...), "stop_notices": jsonNotices(sr.Notices)}
 	if r.OK {
 		res["ok"] = true
 	} else {
