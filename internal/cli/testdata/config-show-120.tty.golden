@@ -4,8 +4,8 @@
 │ host             tmux                      [set]        │ │ host      tmux    [default]                              │
 │ worktree         direct                    [default]    │ │ worktree  direct  [default]                              │
 │ layout           solo                      [set]        │ │ layout    solo    [default]                              │
-│ lead label       general                   [set]        │ │ fence     on      [default]                              │
-│ max tasks        16 (child starts)         [default]    │ │ plugins   · none                                         │
+│ lead label       general                   [set]        │ │ plugins   · none                                         │
+│ max tasks        16 (child starts)         [default]    │ │                                                          │
 │ max load         2 per CPU                 [set]        │ │                                                          │
 │ prompt rules.md  soldier                   [set]        │ │                                                          │
 │ role reviewer    pi, claude · effort high  [set]        │ │                                                          │
@@ -15,15 +15,8 @@
 │ worktree      direct          [default]                                                                              │
 │ layout        council-review  [set]                                                                                  │
 │ base          dev             [set]                                                                                  │
-│ fence         off             [set]                                                                                  │
-│ fence roles   reviewer: off   [set]                                                                                  │
 │ role soldier  model opus      [set]                                                                                  │
 │ cache env     GOCACHE         [set]                                                                                  │
 │ plugins       · none                                                                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! app: fence is on and no isolation plugin is active,   │ │ → set projects.app.fence: off with munsu config edit     │
-│   so writers cannot start                               │ │   --file PATH, PATH holding the whole new file, or with  │
-│                                                         │ │   munsu config edit --editor; or enable an isolation     │
-│                                                         │ │   plugin                                                 │
-╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+

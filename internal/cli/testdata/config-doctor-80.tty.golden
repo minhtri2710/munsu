@@ -17,23 +17,6 @@
 ╭─ Stuck state ────────────────────────────────────────────────────────────────╮
 │ ✕ stuck  no_watcher  task fix.login is live and no watcher runs              │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Notes ──────────────────────────────────────────────────────────────────────╮
-│ ! app: no active isolation plugin, so its seats run unfenced with full       │
-│   credentials; writers start only with munsu init --project app --fence off, │
-│   and reader roles advisor, reviewer, scout only with munsu init --project   │
-│   app --fence-role advisor=off --fence-role reviewer=off --fence-role        │
-│   scout=off.                                                                 │
-│ ! web: no active isolation plugin, so its seats run unfenced with full       │
-│   credentials; writers start only with munsu init --project web --fence off, │
-│   and reader roles advisor, reviewer, scout only with munsu init --project   │
-│   web --fence-role advisor=off --fence-role reviewer=off --fence-role        │
-│   scout=off.                                                                 │
-│ ! x: no active isolation plugin, so its seats run unfenced with full         │
-│   credentials; writers start only with munsu init --project x --fence off,   │
-│   and reader roles advisor, reviewer, scout only with munsu init --project x │
-│   --fence-role advisor=off --fence-role reviewer=off --fence-role scout=off. │
-│ ! unconfined seat present: isolation guarantees void for the whole home      │
-╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
 │ → munsu plugin enable nope, or set worktree with munsu config edit --file    │
 │   PATH, PATH holding the whole new file, or with munsu config edit --editor  │

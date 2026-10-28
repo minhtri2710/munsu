@@ -43,7 +43,6 @@ type Role struct {
 	Model, Effort string      `yaml:",omitempty"`
 	Worktree      string      `yaml:",omitempty"`
 	ProjectConfig bool        `yaml:"project_config,omitempty"`
-	Fence         string      `yaml:",omitempty"`
 	// HarnessFrom, ModelFrom and EffortFrom name the config.yaml key Apply took Harness, Model or
 	// Effort from; empty when the layout set it.
 	HarnessFrom, ModelFrom, EffortFrom string `yaml:"-" json:"-"`

@@ -15,16 +15,16 @@ import (
 
 // VerifiedRow is one live pass (§5 verified.yaml).
 type VerifiedRow struct {
-	Harness, Version, Provider, Level, Args, Date string
+	Harness, Version, Provider, Args, Date string
 }
 
 // Key is what a live pass covers besides harness and version: the role's worktree provider,
-// its isolation level and its args fingerprint.
-type Key struct{ Provider, Level, Args string }
+// and its args fingerprint.
+type Key struct{ Provider, Args string }
 
 // Describe names k as the §7 start gate does.
 func (k Key) Describe() string {
-	return fmt.Sprintf("%s at level %s with args, command and version_cmd fingerprint %s", k.Provider, k.Level, k.Args)
+	return fmt.Sprintf("%s with args, command and version_cmd fingerprint %s", k.Provider, k.Args)
 }
 
 // ArgsKey is a role's args fingerprint under a: the first 12 hex digits of the sha256 of a's
@@ -34,7 +34,7 @@ func (a *Adapter) ArgsKey(args []string) string {
 	return hex.EncodeToString(sum[:])[:12]
 }
 
-func (r VerifiedRow) key() Key { return Key{r.Provider, r.Level, r.Args} }
+func (r VerifiedRow) key() Key { return Key{r.Provider, r.Args} }
 
 type Verified struct{ Rows []VerifiedRow }
 

@@ -15,8 +15,6 @@
           "harness": "claude",
           "state": "stopped",
           "unacked": 0,
-          "level": "off",
-          "fenced": false,
           "dynamic": false,
           "hold": false,
           "held": 0
@@ -45,7 +43,6 @@
       ]
     }
   ],
-  "unconfined": true,
   "watcher": "running",
   "watcher_version": "$VERSION"
 }

@@ -189,7 +189,7 @@ func TestRepoMunsuIgnored(t *testing.T) {
 			"config.yaml":              "defaults: {host: herdr, worktree: git-worktree, layout: evil}\nplugins: {enabled: [fake]}\n",
 			"layouts/solo.yaml":        "name: solo\nroles:\n  soldier: {harness: evil, count: 1, access: write, hand_in: true, prompt: soldier.md}\n",
 			"harnesses/fake.yaml":      "name: fake\nversion_cmd: [.munsu/plugins/fake/run]\ncommand: [.munsu/plugins/fake/run]\n",
-			"plugins/fake/plugin.yaml": "name: fake\nversion: 1\nexec: run\nhooks: [start, spawn_wrap, done]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
+			"plugins/fake/plugin.yaml": "name: fake\nversion: 1\nexec: run\nhooks: [start, done]\nconfig: {remote: string}\nplatforms: [darwin, linux]\n",
 			"plugins/fake/run":         "#!/bin/sh\ntouch " + planted + "\n",
 		} {
 			r.write("repo/.munsu/"+f, body)

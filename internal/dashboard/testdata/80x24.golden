@@ -1,14 +1,14 @@
- munsu  dashboard   2 tasks · 3 unacked                                         
- ! NEEDS YOU 1   ! UNCONFINED   ✓ 2 ALIVE   ✕ 1 DEAD                            
+ munsu  dashboard   2 tasks · 3 unacked   ! NEEDS YOU 1   ✓ 2 ALIVE   ✕ 1 DEAD  
 ╭─ Seats 2/3 ──────────────────────────────────────────────────────────────────╮
 │   fix.login  solo · munsu · general lead:%1 · 1 unacked                      │
 │   ├── seats                                                                  │
-│   │   ├── ⠋ soldier-1  alive  soldier · claude · fence strict  silent in 17… │
+│   │   ├── ⠋ soldier-1  alive  soldier · claude  silent in 17m40s             │
 │   │   │   ███████░░░░░░░░░░  40%  writing tests                              │
-│ ▌ │   ╰── ● reviewer-1.r1  alive  reviewer · pi · fence off  silent          │
-│ ▌ │        ! NEEDS YOU  permission prompt   ! UNFENCED                       │
+│ ▌ │   ╰── ● reviewer-1.r1  alive  reviewer · pi  silent                      │
+│ ▌ │        ! NEEDS YOU  permission prompt                                    │
 │ ▌ │       2 unacked                                                          │
 │   │       ├── 1 Add the missing tests                                        │
+│   │       ╰── 2 Fix lint                                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Screen fix.login/reviewer-1.r1 ─────────────────────────────────────────────╮
 │ $ go test ./...                                                              │

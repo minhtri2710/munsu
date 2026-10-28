@@ -16,7 +16,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -53,7 +52,7 @@ func (r *rig) tasks(elem ...string) string {
 
 func seatYAML(t *testing.T, dir, name string, s task.Seat, ident bool) {
 	t.Helper()
-	s.Role, s.Harness, s.Wrap = cmp.Or(s.Role, "soldier"), "claude", plugin.Wrap{Level: "off"}
+	s.Role, s.Harness = cmp.Or(s.Role, "soldier"), "claude"
 	write(t, filepath.Join(dir, "seats", name, "seat.yaml"), s)
 	if ident {
 		write(t, filepath.Join(dir, "seats", name, "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
@@ -184,7 +183,7 @@ func TestLsDeadStep(t *testing.T) {
 			if got := s.Tasks[0].Seats[0]; got.State != tc.state || got.DeadStep != tc.step || got.EndStep != tc.end || got.Revives != tc.revives {
 				t.Errorf("state %q step %q end %q revives %v, want %q %q %q %v", got.State, got.DeadStep, got.EndStep, got.Revives, tc.state, tc.step, tc.end, tc.revives)
 			}
-			if pills := strings.Join(dashboard.Pills(s, false), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
+			if pills := strings.Join(dashboard.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
 			if s, err = r.a.snapshot("t1", tc.seat); err != nil || !strings.HasPrefix(s.ScreenNote, tc.note) || tc.note == "" && s.ScreenNote != "" {
@@ -371,7 +370,7 @@ func TestLsStopped(t *testing.T) {
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
 	ran := rec{name: "gone.100", lay: "solo", rounds: passed, seats: map[string]task.Seat{"soldier-1": {}, "soldier-2": {Retired: true}}}
-	soldier := dashboard.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Status: "tests red", Percent: new(40)}
+	soldier := dashboard.Seat{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40)}
 	for _, tc := range []struct {
 		name       string
 		live       bool
@@ -412,19 +411,19 @@ func TestLsStopped(t *testing.T) {
 			why: "stopped by plugin forge", outcome: "PASS"},
 		{name: "a record with no reason", records: []rec{because("gone.100", "")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record keeps the seats that ran", records: []rec{ran}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
 		{name: "a seat the record keeps with no saved screen", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen: its pane never opened"},
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen: its pane never opened"},
 		{name: "a record whose seat never read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "unread"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose lead read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, leadRead: true}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose seat read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "read"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
+			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a seat the record keeps that exited with no saved screen", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off", Exit: "its pane is gone"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen; it ran and stopped: its pane is gone"},
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen; it ran and stopped: its pane is gone"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS", unacked: 1,

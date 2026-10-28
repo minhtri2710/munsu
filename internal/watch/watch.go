@@ -158,8 +158,7 @@ const (
 	Handover
 )
 
-// Run is munsu watch: it exits at once when it cannot create watch.probe, holds watch.lock,
-// and polls files every 1s and panes and tick hooks every 30s. once runs one pass. Otherwise it
+// Run is munsu watch: it holds watch.lock and polls files every 1s and panes and tick hooks every 30s. once runs one pass. Otherwise it
 // returns after the first pass that began with tasks/ idle, once its notice hooks are done and
 // tasks/ is still idle, or after the pass whose beat found its executable at one new version for
 // the second beat in a row, once its notice hooks are done; then a successor starts when a task
@@ -170,11 +169,6 @@ func Run(e task.Env, once bool) (End, error) {
 	if err := os.MkdirAll(h.Root, 0o700); err != nil {
 		return Held, err
 	}
-	f, err := os.OpenFile(h.Path("watch.probe"), os.O_CREATE|os.O_WRONLY|syscall.O_NOFOLLOW, 0o600)
-	if err != nil {
-		return Held, fmt.Errorf("the watcher cannot create %s, so it runs inside a fence: %w", h.Path("watch.probe"), err)
-	}
-	f.Close()
 	lk, err := os.OpenFile(h.Path("watch.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if err != nil {
 		return Held, err

@@ -80,7 +80,7 @@ func TestRefusalHelpHint(t *testing.T) {
 		args      []string
 		err, hint string
 	}{
-		{[]string{"exec-seat", "nosuch", "soldier-1"}, "exec-seat refuses to run inside a fence", ""},
+		{[]string{"exec-seat", "nosuch", "soldier-1"}, "no task nosuch", ""},
 		{[]string{"stop", "nosuch"}, "no task nosuch", "run munsu stop --help for usage and examples"},
 	} {
 		r := newRig(t, true)

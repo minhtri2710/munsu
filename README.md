@@ -5,9 +5,9 @@
 munsu is a CLI that drives coding-agent harnesses in tmux or herdr panes. It starts agent
 seats from adapter files, runs writers in the project's checkout or, when configured, in their
 own trees, relays messages, runs review rounds, and recovers after a crash. Without plugins it
-is purely local: writers commit, a round of readers decides on the sha, and the Human, or a
-lead outside the fence, integrates the branch with git, gh or gh-axi. Outside integrations,
-such as a forge, an OS fence or a worktree provider, are plugins.
+is purely local: writers commit, a round of readers decides on the sha, and the Human, or the
+lead, integrates the branch with git, gh or gh-axi. Outside integrations, such as a forge or a
+worktree provider, are plugins.
 
 ## Status
 

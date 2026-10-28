@@ -127,8 +127,8 @@ func (w *watcher) show(k, v string, send func() error) bool {
 }
 
 // route links each outbox message into its recipient's inbox once its route checks (§6
-// Messages). The outbox's location names the sender. A seat's outbox is capped; the lead's,
-// and the messages the Human released, are not.
+// Messages). The outbox's location names the sender, which deliver stamps as its from line. A
+// seat's outbox is capped; the lead's, and the messages the Human released, are not.
 func (w *watcher) route(t *task.Task) {
 	type out struct {
 		from   string
@@ -181,20 +181,19 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	head := make([]byte, 4<<10)
 	n, _ := io.ReadFull(f, head)
 	hdr, _, _ := strings.Cut(string(head[:n]), "\n\n")
-	sender, claimed, to := "lead", "", ""
+	sender, to := "lead", ""
 	if from != "lead" {
 		sender = t.ID + "/" + from
 	}
+	stamped := []string{"from: " + sender}
 	for _, l := range strings.Split(hdr, "\n") {
-		if v, ok := strings.CutPrefix(l, "from: "); ok {
-			claimed = v
-		} else if v, ok := strings.CutPrefix(l, "to: "); ok {
+		if strings.HasPrefix(l, "from: ") {
+			continue
+		}
+		if v, ok := strings.CutPrefix(l, "to: "); ok {
 			to = v
 		}
-	}
-	if claimed != sender {
-		refuse(fmt.Sprintf("its from line %q does not name the outbox's owner %s", claimed, sender))
-		return
+		stamped = append(stamped, l)
 	}
 	b, why := w.check(t, from, to)
 	if why != "" {
@@ -205,7 +204,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		k := t.ID + "/" + from
 		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return now().Sub(at) >= time.Minute })
 		if len(w.sent[k]) >= mailCap {
-			w.hold(t, from, own, p, fi)
+			w.hold(t, from, own, p)
 			return
 		}
 		w.sent[k] = append(w.sent[k], now())
@@ -215,34 +214,44 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
-	err = os.Link(p, dst)
-	linked := err == nil
-	if err != nil && !errors.Is(err, fs.ErrExist) {
-		w.once(t.ID, "deliver "+p, err.Error())
-		return
-	}
-	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
-		if linked {
-			os.Remove(dst)
+	if h := strings.Join(stamped, "\n"); h != hdr {
+		if err := stampFrom(own, p, f, fi.ModTime(), h+string(head[len(hdr):n])); err != nil {
+			w.once(t.ID, "deliver "+p, err.Error())
+			return
 		}
-		refuse(dst + " holds another file")
+	}
+	// EEXIST is a pass that linked p and died before it removed p.
+	if err := os.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
 	store.RemoveAll(own, p)
 }
 
+// stampFrom replaces outbox message p, read through f up to its first bytes, with head and the rest
+// of f, keeping p's mtime, which SendOrder reads as its send time.
+func stampFrom(own, p string, f *os.File, at time.Time, head string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	_, err = io.WriteString(tmp, head)
+	if err == nil {
+		_, err = io.Copy(tmp, f)
+	}
+	if err = cmp.Or(err, tmp.Sync(), tmp.Close(), os.Chtimes(tmp.Name(), at, at)); err != nil {
+		return err
+	}
+	return store.Rename(own, tmp.Name(), p)
+}
+
 // hold moves a seat's message over the cap into seats/<s>/held/, where it waits, undelivered,
 // for munsu release; heldNotice tells the root lead.
-func (w *watcher) hold(t *task.Task, s, own, p string, fi os.FileInfo) {
+func (w *watcher) hold(t *task.Task, s, own, p string) {
 	dir := w.seatPath(t, s, "held")
-	dst := filepath.Join(dir, filepath.Base(p))
-	if err := cmp.Or(os.MkdirAll(dir, 0o700), store.Rename(own, p, dst)); err != nil {
+	if err := cmp.Or(os.MkdirAll(dir, 0o700), store.Rename(own, p, filepath.Join(dir, filepath.Base(p)))); err != nil {
 		w.once(t.ID, "hold "+p, err.Error())
-		return
-	}
-	if li, err := os.Lstat(dst); err != nil || !os.SameFile(fi, li) {
-		store.RemoveAll(own, dst)
-		w.log(fmt.Sprintf("message %s refused: it changed while it was held", p))
 	}
 }
 
@@ -622,22 +631,16 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	})
 }
 
-// unopened logs a round that did not open, and tells the lead, once per task, round, sha and
-// cause. A refusal's text is its cause, so a second read role that lost its opt-in is told too;
-// any other error is one cause, since its text can differ per pass, as a temp file's name does.
-// The hand-in stays pending, so the first pass after the cause is fixed opens the round.
+// unopened logs a round that did not open, and tells the lead, once per task, round and sha:
+// its error is one cause, since its text can differ per pass, as a temp file's name does. The
+// hand-in stays pending, so the first pass after the cause is fixed opens the round.
 func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
-	cause := sha
-	if task.IsRefusal(err) {
-		sum := sha256.Sum256([]byte(err.Error()))
-		cause += "_" + hex.EncodeToString(sum[:6])
-	}
-	k := fmt.Sprintf("round %s %d %s", t.ID, n, cause)
+	k := fmt.Sprintf("round %s %d %s", t.ID, n, sha)
 	if _, ok := w.logged[k]; ok {
 		return
 	}
 	w.once(t.ID, k, fmt.Sprintf("task %s round %d: %v", t.ID, n, err))
-	w.toLead(t, t.NoticeKey("close", fmt.Sprintf("r%d", n), cause),
+	w.toLead(t, t.NoticeKey("close", fmt.Sprintf("r%d", n), sha),
 		fmt.Sprintf("task %s did not open round %d on %s: %s\nThe hand-in stays pending; the round opens on the first pass after that is fixed.", t.ID, n, sha, plugin.Strip(err.Error())))
 }
 

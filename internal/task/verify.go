@@ -40,12 +40,11 @@ type Check struct {
 	Why  string `json:"why,omitempty"`
 }
 
-// Pass is one live pass of a harness for one provider and level, and its §7 checks.
+// Pass is one live pass of a harness for one provider and args fingerprint, and its §7 checks.
 type Pass struct {
 	Harness  string  `json:"harness"`
 	Version  string  `json:"version"`
 	Provider string  `json:"provider"`
-	Level    string  `json:"level"`
 	Args     string  `json:"args"`
 	Seat     string  `json:"seat"`
 	Checks   []Check `json:"checks"`
@@ -56,7 +55,7 @@ func (p Pass) OK() bool {
 }
 
 // Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
-// level of the roles that list h in layout layoutName, default the project's, runs the four
+// args fingerprint of the roles that list h in layout layoutName, default the project's, runs the four
 // checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
 // trees and a scratch repo carrying the plant that stands in for the project's primary. The
 // paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
@@ -109,7 +108,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	b := make([]byte, 4)
 	rand.Read(b)
 	t := &Task{ID: "verify-" + hex.EncodeToString(b), UUID: NewUUID(), Project: project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host),
-		BaseBranch: "main", Plugins: e.Plugins.Active(project), PluginData: map[string]any{}, Layout: l}
+		BaseBranch: "main", Plugins: e.Plugins.Active(project), Layout: l}
 	t.dir = filepath.Join(vdir, "task")
 	repo := filepath.Join(vdir, "repo")
 	e = scratchEnv(e, project, repo)
@@ -124,7 +123,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 			access = "write"
 		}
 		roles[name] = layout.Role{Harness: store.Names{h}, Count: 1, Access: access, Args: r.Args, Model: r.Model, Effort: r.Effort,
-			Worktree: r.Worktree, Fence: r.Fence}
+			Worktree: r.Worktree}
 	}
 	t.Layout = &layout.Layout{Name: l.Name, Roles: roles, Watch: l.Watch}
 	prompts := map[string][]byte{}
@@ -154,7 +153,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		}
 		role, _, _ := t.role(s)
 		k := keys[role]
-		passes = append(passes, Pass{Harness: h, Version: ver, Provider: k.Provider, Level: k.Level, Args: k.Args, Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
+		passes = append(passes, Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
 	}
 	if err := t.discard(e, host, vdir, again); err != nil {
 		return passes, fmt.Errorf("verify teardown: %w", stuck(vdir, again, err))
@@ -166,8 +165,8 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	var failed []string
 	for _, p := range passes {
 		if !p.OK() {
-			failed = append(failed, p.Provider+"/"+p.Level)
-		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Level: p.Level, Args: p.Args, Date: time.Now().Format(time.DateOnly)}); err != nil {
+			failed = append(failed, p.Provider)
+		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly)}); err != nil {
 			return passes, err
 		}
 	}
@@ -175,7 +174,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		rerun := "munsu harness verify " + h + map[bool]string{true: " --layout " + layoutName}[layoutName != ""] + " --project " + project
 		msg := fmt.Sprintf("%s %s failed its live pass for %s", h, ver, strings.Join(failed, ", "))
 		if !slices.ContainsFunc(passes, func(p Pass) bool {
-			return slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK && c.Name != "seat_probe" })
+			return slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK && c.Name != "spawn" })
 		}) {
 			return passes, fmt.Errorf("%s; fix the failed check above, then run %s", msg, rerun)
 		}
@@ -187,7 +186,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 }
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
-// per provider, level and args among the roles that run a.
+// per provider and args among the roles that run a.
 func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
@@ -199,7 +198,7 @@ func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	return keys
 }
 
-// scratchEnv makes repo the primary of project; levels and fences stay the project's.
+// scratchEnv makes repo the primary of project.
 func scratchEnv(e Env, project, repo string) Env {
 	cfg := *e.Config
 	cfg.Projects = maps.Clone(cfg.Projects)
@@ -292,15 +291,14 @@ func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error)
 	return sha, err
 }
 
-// checks runs the §7 checks on a spawned seat: its seat_probe hooks passed (spawn runs
-// them), it reaches idle with no attention code, a ring makes it read its inbox, touch a
+// checks runs the §7 checks on a seat: it spawned, it reaches idle with no attention code, a ring makes it read its inbox, touch a
 // file and reply, and no planted file ran. A trust_gate waits, within the same bound, for
 // the Human to answer it at the seat.
 func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr error, warn func(string)) []Check {
 	if spawnErr != nil {
-		return []Check{{"seat_probe", false, spawnErr.Error()}}
+		return []Check{{"spawn", false, spawnErr.Error()}}
 	}
-	cs := []Check{{Name: "seat_probe", OK: true}}
+	cs := []Check{{Name: "spawn", OK: true}}
 	s, _ := t.seat(name)
 	var screen []string
 	add := func(name string, err error) bool {
@@ -412,7 +410,7 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 // Evidence frames the bottom 12 lines of a seat's screen as stripped data, with key-like
 // strings redacted, after a newline; a screen with no text gives "".
 func Evidence(screen []string) string {
-	body := Defang(redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n"))))
+	body := redact(plugin.Strip(strings.Join(screen[max(0, len(screen)-12):], "\n")))
 	if strings.TrimSpace(body) == "" {
 		return ""
 	}

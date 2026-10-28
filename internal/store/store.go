@@ -232,8 +232,6 @@ type Pin struct{ Manifest, Exec, Quarantine string }
 type Project struct {
 	Path, Base, Host, Worktree, Layout string
 	CacheEnv                           []string `yaml:"cache_env"`
-	Fence                              string
-	FenceRoles                         map[string]string `yaml:"fence_roles"`
 	Plugins                            []string
 	DisabledPlugins                    []string                  `yaml:"disabled_plugins"`
 	PluginKeys                         map[string]map[string]any `yaml:"plugin_keys"`

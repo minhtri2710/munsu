@@ -20,7 +20,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -110,7 +109,7 @@ func write(t *testing.T, path string, v any) {
 	}
 }
 
-// fixture writes task fix.login on solo: a live unfenced soldier with a transcript and a held
+// fixture writes task fix.login on solo: a live soldier with a transcript and a held
 // message, a spawned soldier on hold, a passed round with one reason holding control bytes
 // after a Remember section and a heading, one unacked lead message and a plugin dropped since
 // start. A watcher runs.
@@ -129,10 +128,10 @@ func (r *rig) fixture(t *testing.T) {
 	write(t, filepath.Join(d, "layout.yaml"), l)
 	sha := strings.Repeat("a", 40)
 	write(t, filepath.Join(d, "round"), []byte("1 "+sha+" open\n1 "+sha+" PASS\n"))
-	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Wrap: plugin.Wrap{Level: "off"}})
+	write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1"})
 	write(t, filepath.Join(d, "seats", "soldier-1", "ident"), pane.Ident{PID: 42, Start: time.Unix(0, 0).UTC(), Program: "claude"})
-	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
-	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{Level: "off"}})
+	write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
+	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi"})
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "verdict"), []byte("PASS req1\n"))
 	write(t, filepath.Join(d, "seats", "reviewer-1.r1", "files", "req1.md"), []byte("## Remember\n- keep\n\n# Review\n\nlooks \x1b[1mgood\x1b[0m\nsecond line\n"))
 	write(t, filepath.Join(d, "seats", "lead", "inbox", "m1"), []byte("from: fix.login/soldier-1\n\nhi\n"))
@@ -257,9 +256,6 @@ func TestInitPrompting(t *testing.T) {
 			}
 			if c.in != nil && cfg.Projects["demo"].Path == "" {
 				t.Errorf("prompted project name not recorded: %v", cfg.Projects)
-			}
-			if !strings.Contains(r.out.String(), "reader opt-in") {
-				t.Errorf("no reader opt-in line: %s", r.out.String())
 			}
 			before, _ := os.ReadFile(filepath.Join(r.home, ".munsu", "config.yaml"))
 			r.a.in, r.a.prompt = failReader{t}, false
@@ -534,7 +530,7 @@ func TestStopChildrenFlag(t *testing.T) {
 		{"stop lone --children reparent --dry-run", "reviewer-1.r1", "reviewer"},
 	} {
 		r := lone(false)
-		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), task.Seat{Role: c.role, Harness: "claude", Wrap: plugin.Wrap{Level: "off"}})
+		write(t, filepath.Join(r.home, ".munsu", "tasks", "lone", "seats", c.seat, "seat.yaml"), task.Seat{Role: c.role, Harness: "claude"})
 		cache := filepath.Join(r.home, ".munsu", "cache", "lone", c.seat)
 		os.MkdirAll(filepath.Dir(cache), 0o700)
 		if err := os.Symlink(r.home, cache); err != nil {
@@ -630,7 +626,7 @@ func TestStopUnread(t *testing.T) {
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
 			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}},
-				task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired, Wrap: plugin.Wrap{Level: "off"}}
+				task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired}
 			if c.name == "release notice" {
 				tree, dir := filepath.Join(r.home, ".munsu", "trees", "lone", "soldier-2"), filepath.Join(r.home, ".munsu", "plugins", "tree")
 				write(t, filepath.Join(dir, "plugin.yaml"), []byte("name: tree\nversion: 1\nexec: run\nhooks: [worktree]\nplatforms: [darwin, linux]\n"))
@@ -683,7 +679,7 @@ func (h spawnHost) Spawn(tag, _, _ string, _ []string) error {
 func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
-// passes the managed check and reaches the round's reader opt-in.
+// passes the managed check, opens round 2 and reaches its reader's spawn.
 func TestLeadReviewRerolls(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
@@ -697,7 +693,7 @@ func TestLeadReviewRerolls(t *testing.T) {
 	sha := strings.TrimSpace(string(out))
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
 	write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "round"), []byte("1 "+sha+" open\n1 "+sha+" FAIL\n"))
-	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "reader role reviewer would run unfenced") {
+	if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), "seat fix.login/reviewer-1.r2: role reviewer has no harness") {
 		t.Fatalf("exit %d: %s", code, r.err.String())
 	}
 }
@@ -716,7 +712,7 @@ func TestSpawnLead(t *testing.T) {
 		}
 	}
 	m := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo, Fence: "off"}}})
+	write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
 	write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 	l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n" +
 		"  worker: {harness: fake, count: 1, access: write}\n  reviewer: {harness: fake, count: 1, access: read}\nlimits: {max_seats: 4, max_depth: 1}\n"))
@@ -771,7 +767,7 @@ func TestReviewSupersedes(t *testing.T) {
 			out, _ := exec.Command("git", "-C", repo, "rev-parse", "HEAD").Output()
 			sha := strings.TrimSpace(string(out))
 			m := filepath.Join(r.home, ".munsu")
-			write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
+			write(t, filepath.Join(m, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: repo}}})
 			write(t, filepath.Join(m, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
 			l, err := layout.Parse([]byte("name: crew\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true}\n  reviewer: {harness: fake, count: 1, access: read}\n"))
 			if err != nil {
@@ -922,8 +918,8 @@ func TestStartEmptyBrief(t *testing.T) {
 func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n"+
-		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: 4938677602d0}\n"))
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: 4938677602d0}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, args: 4938677602d0}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
 	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
@@ -952,22 +948,10 @@ func startable(t *testing.T, r *rig) {
 	}
 	root := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: 4938677602d0}\n"))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, args: 4938677602d0}\n"))
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
-		Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
-}
-
-func TestUnconfinedIsHomeWide(t *testing.T) {
-	for _, args := range [][]string{{"ls", "fix.login/reviewer-1.r1"}, {"ls", "other"}} {
-		r := newRig(t, false)
-		r.fixture(t)
-		write(t, filepath.Join(r.home, ".munsu", "tasks", "other", "task.yaml"), task.Task{ID: "other", UUID: "u2", Project: "app", Host: "tmux"})
-		write(t, filepath.Join(r.home, ".munsu", "tasks", "other", "layout.yaml"), []byte("name: solo\n"))
-		if code := r.run(args...); code != 0 || !strings.Contains(r.out.String(), `"unconfined": true`) {
-			t.Errorf("%v: exit %d, home-wide unconfined missing: %s%s", args, code, r.out.String(), r.err.String())
-		}
-	}
+		Projects: map[string]store.Project{"app": {Path: repo}}})
 }
 
 // TestTrimRows: trailing spaces go, also those before or between the escapes that end a line,
@@ -1001,7 +985,7 @@ func TestClocks(t *testing.T) {
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
 			if tc.attention != "" {
-				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention, Wrap: plugin.Wrap{Level: "off"}})
+				write(t, filepath.Join(d, "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Attention: tc.attention})
 			}
 			if strings.Contains(tc.seat, ".r") {
 				write(t, filepath.Join(d, "seats", tc.seat, "ident"), pane.Ident{PID: 43, Start: time.Unix(0, 0).UTC(), Program: "pi"})

@@ -2,8 +2,8 @@
 
 munsu is a CLI that drives coding-agent harnesses in terminal panes. The core runs tasks,
 seats, layouts, messaging, review rounds and recovery entirely on the local machine.
-Everything that talks to an outside system is a plugin, for example a forge, an OS fence or a
-worktree provider. This spec covers only the core and the plugin protocol (§9); first-party
+Everything that talks to an outside system is a plugin, for example a forge or a worktree
+provider. This spec covers only the core and the plugin protocol (§9); first-party
 plugins have their own specs in `plugins/`. There is no MVP: all of it is in scope, and
 milestones (§11) set build order only.
 
@@ -22,7 +22,7 @@ Without plugins, munsu is purely local:
 - writers commit;
 - `munsu done` records the sha;
 - a round of readers decides on it;
-- the Human, or a lead outside the fence, integrates the branch with git, gh and gh-axi.
+- the Human, or the lead, integrates the branch with git, gh and gh-axi.
 
 Plugins add outside integrations through the protocol in §9.
 
@@ -37,82 +37,30 @@ Non-goals:
 
 ## 2. Threat model
 
-Seats run agents on untrusted input, so the core treats every seat as untrusted. Plugins are
-trusted code that runs unfenced as the Human when the watcher or the lead runs them (§9).
+munsu is not a sandbox. Seats run as the Human, with the Human's credentials and harness
+config. Its checks catch honest mistakes and crashes, not a hostile seat. Plugins are trusted
+code that runs as the Human when the watcher or the lead runs them (§9).
 
-**The core guarantees these on its own:**
+**The core guarantees:**
 - munsu reads seat files with `O_NOFOLLOW`, refuses any that is not a regular file (R-3), and
   writes into seat dirs only by CreateTemp plus rename.
 - Every request is validated against `layout.yaml`. Nothing is spawned or started from a
   seat's own process.
-- The seat env is an allowlist (§6), so the Human's credentials and harness markers never
-  reach a seat by inheritance.
+- The seat env is an allowlist (§6), so harness markers never reach a seat by inheritance.
 - munsu makes no pane host call from a seat (§8).
 - Process identity is checked before any signal.
 - Seat text and plugin notices are framed as data for every agent that reads them, and are
   stripped of control bytes wherever munsu prints them: inbox, `ls` screens, notices. That
-  includes the unfenced lead agent, and captains, which hold start and manage power. A seat
-  acting as a child's lead never reaches that child's readers. A managed `review` cannot
-  re-roll a FAIL.
-- **A seat never plants what runs unfenced.** munsu runs git with hooks and fsmonitor off
-  (§8), never execs from a seat-writable path, never runs a seat-written file, and passes
-  seat text only as data. Every plugin must uphold the same rule (§9).
-- The opt-in rules below, `off`, and the reader opt-in (R-2) are enforced by the core from
-  config, never by trusting a plugin.
-
-**The core does not guarantee confinement.** Unless an isolation plugin (§9) reports
-`fenced: true` for it, a seat runs as the Human: it can read every credential, act on every
-remote, and write `~/.munsu`, plugins included. An unconfined seat therefore starts only on
-an explicit opt-in (R-1):
-- writers: the project's `fence: off`, or the Human's recorded `munsu plugin disable` of the
-  isolation plugin (W-1). A quarantined plugin is not disabled (§9).
-- readers: always the per-role opt-in, a role's `fence: off` or the project's
-  `fence_roles: {<role>: off}`, on every platform (R-2). `start`, a dry run included, checks
-  every read role of the layout before it writes anything. A round whose reader lost its
-  opt-in after start does not open until the opt-in is back (§6 `close`).
-
-The refusal names the command that records the opt-in: `munsu init --project <p> --fence off`
-for a writer, `munsu init --project <p> --fence-role <role>=off` for a reader.
-
-`fence`, `fence_roles` and the role `fence:` key are core keys. `off` is the core's value;
-the isolation plugin declares every other level (§9 Isolation contract). Whenever no
-isolation plugin is active for a project, because none exists for the platform or the Human
-disabled it, `doctor` always says so and `init` says so while an opt-in is still missing; both
-name only the opt-ins still missing under the rules above, the writers' and those of the read
-roles of any layout, and `doctor`'s line never changes its exit; `fence` and each `fence_roles`
-value are `off` or a level of the project's active isolation plugin (§10 `init`, `doctor`,
-`check`).
-
-**What the core guarantees only while every seat reports `fenced: true`.** These rest on the
-isolation contract (§9), which a conforming plugin enforces:
-- a request's location identifies its requester, and seats act only through their own `rw/`,
-  so readers' verdicts cannot be forged and requests cannot be spoofed across seats;
-- seats cannot write `~/.munsu`, plugins, pins or other tasks' state;
-- seats cannot read the deny-read set: other seats' `cfg/`, mail, `work/` and `files/`, and
-  plugin secrets.
-
-What else holds under a given plugin is stated in that plugin's spec.
-
-**One unfenced seat taints the whole home.** A seat on an `off` project, on a platform with
-no isolation plugin, or under a reader opt-in anywhere can write `~/.munsu`: every project's
-config, layouts, adapter files, `verified.yaml`, plugins and pins, and every task's state,
-including other seats' `rw/` (forged verdicts and requests). `ls` and `doctor` print
-"unconfined seat present: isolation guarantees void for the whole home" whenever any seat
-runs unfenced.
+  includes the lead agent, and captains, which hold start and manage power. A seat acting as a
+  child's lead never reaches that child's readers. A managed `review` cannot re-roll a FAIL.
+- **A seat never plants what munsu runs.** munsu runs git with hooks and fsmonitor off (§8),
+  never execs from a seat-writable path, never runs a seat-written file, and passes seat text
+  only as data. Every plugin must uphold the same rule (§9).
 
 Accepted exposures:
-- **Process environments.** Seats may read other processes' env through `ps`.
-- **Pane servers.** An unfenced seat can reach any tmux or herdr server the Human runs. The
-  seat env points `TMUX_TMPDIR` and `HERDR_SOCKET_PATH` at the seat's own TMPDIR (§6), which
-  stops only accidental calls; only an isolation plugin closes it (§9 `socket_dirs`).
-- **Review.** It guards against honest error, not a hostile writer. A reader runs the
-  writer's code, and isolation (§7) closes only the cheapest route.
-- **Harness config.** Every seat runs its harness on the Human's own config (§7), and writes
-  it as the harness does: sessions, settings, login state. Seats share it with each other and
+- **Harness config.** Every seat runs its harness on the Human's own config (§7) and writes it
+  as the harness does: sessions, settings, login state. Seats share it with each other and
   with the Human's own sessions, and a seat can change what the Human's harness later runs.
-  The isolation contract (§9) gives no write root there, so an isolation plugin either leaves
-  that config writable, and "a seat never plants what runs unfenced" does not hold for it, or
-  blocks it and breaks the harness; M5 decides (W-36).
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -124,7 +72,7 @@ Accepted exposures:
   (§7), so no pass shows the harness on the repo's own config.
 - **Direct writers.** In a direct task (§8) the writers share one checkout and its branch.
   munsu cannot tell which seat wrote a file; it checks only the committer identity at hand-in
-  (§3), which any seat can forge. Real write enforcement waits for `fence-darwin` (M5) (W-66).
+  (§3), which any seat can forge (W-66).
 
 ## 3. Core loop
 
@@ -184,7 +132,7 @@ refused in every command that takes a bare seat (R-5, W-97).
   spawn only when a round opens. The first prompt tells the seat to read `$MUNSU_BRIEF`.
 - Task ids are global. `start` on an existing task resumes it (§5 Recovery) from any project
   with what creation wrote, so `--project`, `--layout` and `--harness` only warn. `start` hooks
-  run only on creation, as pure checks plus `plugin_data`, before the new task's dir is made, so
+  run only on creation, as pure checks, before the new task's dir is made, so
   a start interrupted in its hooks leaves none. A child's hooks run under its parent's flock,
   once the parent and its requesting seat are re-checked live and the id is still free, so a
   racing stop or retire of the parent either sees the child or wins before any hook runs. A
@@ -387,8 +335,7 @@ Role keys:
   as flags; munsu writes no harness config for them (W-58);
 - `worktree`: overrides the project's provider;
 - `project_config: true`: writers only, and turns isolation off;
-- `hand_in: true`: the seat whose hand-ins open rounds;
-- `fence`: a core key (§2); only `off` has core meaning.
+- `hand_in: true`: the seat whose hand-ins open rounds.
 
 **Config roles.** `config.yaml` sets a role's `harness`, `model` and `effort` where layouts
 leave them out, by role name across every layout, under `defaults.roles.<role>` or
@@ -413,8 +360,7 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
 - One consumer validates every request: a UUID filename, opened with `O_NOFOLLOW` and only as
   a regular file, at most 64 KiB, parsed with `KnownFields` into the kind's struct, and the
   requester's grant checked against `layout.yaml` (R-31).
-- The requester is the seat whose `rw/` holds the request. That identifies it only under an
-  isolation plugin (§2, §9).
+- The requester is the seat whose `rw/` holds the request.
 - The request is consumed by a move under the flock. Before its action runs, the consumed file
   records that the action began. The result is written last, into its copy in `answered/req/`,
   and only then does the consumed file leave `req/`; the requester gets `spawned`, `started`,
@@ -507,8 +453,6 @@ code path knows the words general, captain, sergeant or soldier.
   existing id that descends from the requester is resumed, not refused. Children on one primary
   with `direct` writers refuse from the second (§3 Start), so children that run in parallel need a
   `worktree:` setting.
-- **Child data.** A child records `parent:`, plus any `plugin_data` the hooks return. That
-  data is written once and survives resume, restart and reparent.
 - **Descent** is by seat. A target qualifies only if its `parent:` links reach exactly the
   requesting seat. The same rule governs `<child>/<seat>` addressing.
 - **The child's lead** is the parent seat. Its notices go to the captain's inbox, and the
@@ -527,7 +471,7 @@ code path knows the words general, captain, sergeant or soldier.
   - Every child is prechecked, and any refusal refuses the whole command.
   - `stop` recurses. `--discard` never propagates, so a child with unmerged work refuses the
     whole command (W-97).
-  - `reparent` makes the root pane the child's lead and keeps its `plugin_data`.
+  - `reparent` makes the root pane the child's lead.
 - **Labels.** `labels:` in config renames roles for display; `init` names the pane lead
   `general`.
 
@@ -541,7 +485,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/prompts/              user prompt files that config prompts adds to roles (§3)
 ~/.munsu/verified.yaml         live passes (§7 Verification)
 ~/.munsu/edits/                refused whole-file edits, kept until removed (§10 `config`)
-~/.munsu/watch.*               probe, lock, pid, log, beat, needs (§6 Watcher, §8)
+~/.munsu/watch.*               lock, pid, log, beat, needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
@@ -612,8 +556,7 @@ seats first, then its live descendants depth-first.
 **One spawn path.** Every host runs the constant `munsu exec-seat <task> <seat>`: tmux with
 `new-window`, herdr by typing `exec munsu exec-seat …` into a new pane. Nothing that depends
 on the seat is ever typed. The hidden `exec-seat`:
-1. refuses to run inside a fence, using the `watch.probe` check (R-37);
-2. builds the env from an allowlist:
+1. builds the env from an allowlist:
    - `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*` and `TZ`;
    - munsu's variables, and a per-seat dir for each `cache_env` name. With `GOMODCACHE`, the
      seat also gets `GOPROXY=file://<Human's GOMODCACHE>/cache/download,<Human's GOPROXY>`
@@ -621,8 +564,7 @@ on the seat is ever typed. The hidden `exec-seat`:
    - the adapter's `env`, `env_pass` and isolate env;
    - after those, so munsu's value wins, `TMUX_TMPDIR` set to the seat's TMPDIR and
      `HERDR_SOCKET_PATH` to `<TMPDIR>/herdr.sock`, where no server runs: a seat's own tmux or
-     herdr call finds none instead of the Human's. Both are core keys, so a plugin's `env`
-     naming either is refused (§9);
+     herdr call finds none instead of the Human's;
    - `GIT_CONFIG_NOSYSTEM=1`, with `GIT_CONFIG_GLOBAL` pointing at a munsu-made gitconfig
      that carries the Human's identity and aliases, with `credential.helper` reset;
    - for a writer, the git author and committer set to its own identity,
@@ -630,10 +572,8 @@ on the seat is ever typed. The hidden `exec-seat`:
      repo's own included, so the hand-in check (§3) can tell the seats' commits apart.
 
    Everything else is dropped, including harness markers such as `CLAUDECODE`.
-3. applies the composed `spawn_wrap` result from watcher-owned `seat.yaml`, read with
-   `O_NOFOLLOW` (§9);
-4. writes `ident`;
-5. execs.
+2. writes `ident`;
+3. execs.
 
 The spawner checks `ident` against the host's pane pid. A seat whose process has already
 exited by then is not a spawn failure: the watcher reports it as an exit.
@@ -741,7 +681,7 @@ the task's seats (R-41).
 | `undelivered` | a retired seat's request is not acted on (§4 Seat requests); keyed by the request's uuid | the seat's task lead only |
 | `undelivered` | a whole-task stop the watcher runs or relays, a council's end or a managed stop, ends a seat with mail it never read (§3 Stop) | the stopped task's lead; a root task's in its record's lead inbox |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
-| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
+| `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
 | `stopped` | a whole stop of a child task, other than one its parent seat requested, its parent's own stop or a council's end; it names who stopped it, the branches the stop deleted and its record | the parent seat |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
@@ -767,7 +707,7 @@ terminal (W-58).
 - Only callers without `MUNSU_SEAT` start it, detached with `setsid`. `munsu watch`, with or
   without `--once`, refuses in a seat before it runs, so it writes nothing, `watch.pid`
   included (R-42).
-- It exits at once if it cannot create `watch.probe`; it holds `watch.lock` and writes a beat.
+- It holds `watch.lock` and writes a beat.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
 - Done, tick and notice hooks, git fetch and gc, and seat requests' actions run off the pass,
   at most four at once, each task's in the order they were queued, its notice hooks apart. The
@@ -852,13 +792,13 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 **Verification.**
 - `start` refuses a version below `min_version`, or a harness with no live pass (R-43). A pass at
   another version only warns.
-- A pass covers a role's provider, isolation level and args fingerprint: the first 12 hex
+- A pass covers a role's provider and args fingerprint: the first 12 hex
   digits of a sha256 over the adapter's `command` and `version_cmd` and the role's `args`.
   `start` accepts only a pass whose fingerprint matches, so changing a role's `args`, or the
   adapter's `command` or `version_cmd`, needs a new pass; `model` and `effort` are not part of
   it. The fingerprint covers the argv, not the content of a file the args name (R-44).
-- `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider,
-  isolation level and args fingerprint of the roles that run it in the layout `--layout` names,
+- `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider and
+  args fingerprint of the roles that run it in the layout `--layout` names,
   default the project's layout, after §4 Config roles, with that role's `args`, `model` and
   `effort`, and refuses when no role runs it (R-47). A role with no harness runs every adapter,
   since any lead's harness may run it.
@@ -889,7 +829,7 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 - `start` accepts that isolated pass for a `project_config: true` writer, which runs without
   `isolate`: an accepted exposure (§2; W-48).
 - A pass needs four things:
-  1. the `seat_probe` hooks pass;
+  1. the seat spawns;
   2. the seat reaches idle without an attention code; a `trust_gate` waits, within the same
      bound, for the Human to answer it at the seat (W-39);
   3. after a ring, it runs `munsu inbox`, touches a file and replies;
@@ -1014,11 +954,9 @@ plugins.
 name: acme-forge
 version: 1
 exec: acme-forge                  # inside the plugin dir
-hooks: [start, spawn_wrap, done, tick, stop, doctor]
+hooks: [start, done, tick, stop, doctor]
 config: {repo: string}
 platforms: [darwin, linux]
-isolation: false                  # true only for an isolation plugin (below)
-levels: []                        # an isolation plugin's levels, loosest first
 timeouts: {done: 60s}             # per hook, capped by the core
 ```
 
@@ -1038,29 +976,26 @@ through a shell.
     sha, outcome; an unended round reads open).
 - It reads one JSON object from stdout: `ok` or `refuse` with a reason, plus hook-specific
   fields.
-- Optional output fields: `notices`, `plugin_data` (`start` only, written once into the
-  task), `status` (`tick` only, one line of at most 200 bytes shown by `ls`), and
-  `then: stop` (commands only). With `ok` it stops the task as a plain lead `stop`, never
+- Optional output fields: `notices`, `status` (`tick` only, one line of at most 200 bytes
+  shown by `ls`), and `then: stop` (commands only). With `ok` it stops the task as a plain lead `stop`, never
   discarding; a refused stop keeps its own refusal.
 - Each plugin runs in its own process group. Timeouts are declared per hook in the manifest
-  and capped by the core: 30s by default, at most 60s for a hook (`seat_probe` included,
-  whose hang-counts-as-refused steps must fit inside it) and 10m for a command. A timeout
-  kills the group, and so does a SIGINT, SIGTERM or SIGHUP to munsu before munsu ends.
-- `spawn_wrap`, `seat_probe` and `worktree` run under the task's flock (`verify.lock` in
-  `harness verify`), a child's `start` under its parent's flock (§3 Start), and a seat
+  and capped by the core: 30s by default, at most 60s for a hook and 10m for a command. A
+  timeout kills the group, and so does a SIGINT, SIGTERM or SIGHUP to munsu before munsu ends.
+- `worktree` runs under the task's flock (`verify.lock` in `harness verify`), a child's `start` under its parent's flock (§3 Start), and a seat
   request's retry of a pending `stop` apply under the requester's flocks (§4).
 - A root task's `start`, `done`, `tick`, `notice`, a `stop` apply otherwise, and `doctor` run
   outside every task flock. munsu records a `done`, `tick` or `notice` result under the flock
   after the re-check of §5 Writes, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
-  fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
-  `done` retries, and `tick` and `notice` fail open. It never quarantines.
-- Malformed output, or output that violates the contract (for example forbidden env keys), is
-  an integrity failure, which quarantines the plugin.
+  fail-closed hook refuses that one call (R-88), `done` retries, and `tick` and `notice` fail
+  open. It never quarantines.
+- Malformed output, or output that violates the contract, is an integrity failure, which
+  quarantines the plugin.
 - Only the lead runs a plugin command. In a seat it is refused before munsu reads config or
   any plugin (R-89).
 
-**Plugin rules.** Every plugin must uphold "a seat never plants what runs unfenced" (§2):
+**Plugin rules.** Every plugin must uphold "a seat never plants what munsu runs" (§2):
 - every git call uses `git_argv` (`core.hooksPath=/dev/null`, `core.fsmonitor=false`,
   `credential.helper=`);
 - only rev-parsed shas go into git commands;
@@ -1075,9 +1010,7 @@ through a shell.
 
 | Hook | Called | Output | On error | Several plugins |
 |---|---|---|---|---|
-| `start` | on task creation only, never on resume | ok or refuse, `plugin_data`, notices | fail closed | all run; any refusal refuses |
-| `spawn_wrap` | before each spawn | others: `env`, `gitconfig`; isolation: wrapper argv prefix, `fenced`, `level`; notices | fail closed: no spawn | others in order, the isolation plugin last |
-| `seat_probe` | before each seat is trusted, and in `harness verify` | pass or fail with evidence, notices | fail closed | all must pass |
+| `start` | on task creation only, never on resume | ok or refuse, notices | fail closed | all run; any refusal refuses |
 | `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry, notices | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
 | `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: the task the notice is about, its project, the seat for `exit`, `attention`, `silent`, `undelivered`, `held` and `spawn` (else empty; a `spawn` notice for a managed or start request is about another task's seat), kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
@@ -1085,51 +1018,9 @@ through a shell.
 | `doctor` | `munsu doctor` and `plugin doctor` | checks, notices | reported | all run |
 | `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir, notices | fail closed | exactly one plugin per provider name |
 
-**`spawn_wrap` composition.** Non-isolation plugins return only `env` and `gitconfig`
-entries. The core merges them and refuses a collision or any plugin that sets `GIT_CONFIG_*`,
-`PATH` or `HOME` (R-54). `gitconfig` entries are
-appended to the munsu-made gitconfig after its `credential.helper` reset. The isolation
-plugin then gets the composed context and returns a wrapper prefix, and the core execs
-exactly that prefix plus the argv. The composed result and the `seat_probe` result are stored
-in watcher-owned `seats/<s>/seat.yaml`, never in `rw/` or `cfg/`.
-
-**Isolation contract.** An isolation plugin declares `isolation: true` and its `levels`,
-loosest first. At most one is enabled per project, and it must implement `seat_probe`; enable
-refuses otherwise (R-55). Only it may return `fenced`
-and `level`. The core enforces the §2 opt-in from the final `fenced` value plus config.
-
-**Levels.** The core resolves each seat's level and passes it in the context. The level is
-the strictest of:
-- the project's `fence:`;
-- the role's `fence:`;
-- the child's `fence_floor`, which the core records once in `task.yaml` at a child's `start`
-  from the requesting seat's reported level;
-- for readers, the plugin's strictest level, unless the reader opt-in applies.
-
-A floor wins over the opt-in, raising the seat, and `ls` reports it. A reader is never looser
-than the hand-in role unless its explicit per-role opt-in applies; a floor still wins over
-that. A `spawn_wrap` result whose `level` differs from the resolved level blocks the spawn
-(R-56).
-
-The core gives `spawn_wrap` and `seat_probe` one closed, typed context, with canonical
-(symlink-resolved) paths:
-- write roots: `rw/`, `cfg/`, TMPDIR, each cache dir, and the tree or `work/`;
-- the deny-read set: other seats' `cfg/`, `inbox/`, `work/` and `files/`, the lead's `inbox/`, and `~/.munsu/secrets/` (`cfg/` and the lead's `inbox/`: R-83; `inbox/` and `work/`: R-82; `files/`: R-57; secrets: R-73);
-- each tree's git dir and common dir, and the seat's branch ref;
-- the ancestors of the tree, the primary, the common dir and the home;
-- the socket dirs: the seat TMPDIR, the tmux dirs, and the dir of the spawner's
-  `HERDR_SOCKET_PATH` when it is set;
-- the `watch.probe` path;
-- the composed env;
-- the resolved level.
-
-An isolation plugin must deny writes to the home outside the write roots (R-84), deny reads of the
-deny-read set, and try to create `watch.probe` in `seat_probe`.
-
 **Events.** Each call carries the event id `<task uuid>/<hook>/<key>`. The key is:
 - `done`: the hand-in request id;
 - `stop`: `apply`, since a task stops once;
-- `spawn_wrap` and `seat_probe`: `<seat>.<MUNSU_GEN>`;
 - `tick`: the tick time; `start`: `create`; `worktree`: `<seat>.<op>`; `notice`: the
   notice's key; commands: a fresh UUID.
 
@@ -1146,8 +1037,7 @@ event id.
 **Snapshot.** `task.yaml` records the enabled plugin set at creation, and `seat.yaml` records
 each tree's provider. `done`, `tick`, `stop` and `worktree` go to the snapshot even if a
 plugin was disabled later, so disabling a worktree provider plugin never bricks `stop`.
-`spawn_wrap`, `seat_probe` and `notice` read live config, so a fence change applies at the
-next spawn; the watcher re-reads `config.yaml` each pass for that (§6 Watcher).
+`notice` reads live config, which the watcher re-reads each pass (§6 Watcher).
 `ls` shows drift.
 
 **Ordering.** Hooks run in the order of the global `plugins:` list, then the project's
@@ -1166,13 +1056,12 @@ enabled list. A plugin on both lists runs once, at its global position.
   plus the protocol args, with the munsu home as its cwd. `plugin enable` records it and
   clears its quarantine; for a plugin quarantined for a cause the new pin does not clear, such as a
   hook's malformed output, the command also prints the cause and says the next call quarantines
-  it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `fence-darwin` and
-  `treehouse` stay reserved until they are (W-58).
+  it again unless the plugin is fixed first; a pin or manifest mismatch is cleared with no warning. `notify` is built in (`plugins/notify.md`); `treehouse` stays
+  reserved until it is (W-58).
 - Before each call munsu checks the pin, caching the hash by dev, inode, size, mtime and
   ctime. Only integrity failures **quarantine** the plugin: a pin or manifest mismatch, a
   missing exec, a platform mismatch, malformed output, or a violated contract. Every
-  fail-closed hook and every command of a quarantined plugin refuses, so a quarantined
-  isolation plugin blocks spawns (R-59). `ls` and `doctor` name the cause, and
+  fail-closed hook and every command of a quarantined plugin refuses (R-59). `ls` and `doctor` name the cause, and
   the Human clears it with `plugin enable`.
 - A view whose pin carries a quarantine reads `config.yaml` once before it refuses, and judges
   the pin there: a `plugin enable` that cleared it after the view was read lets the call run.
@@ -1182,11 +1071,9 @@ enabled list. A plugin on both lists runs once, at its global position.
   enabled. A lost compare writes nothing and fails that call alone: `done` retries, a
   fail-closed hook refuses the call, and `tick` and `notice` fail open, each saying the plugin
   changed in `config.yaml` during the call and munsu asks again (W-98).
-- Only a Human-recorded `munsu plugin disable` disables a plugin. Quarantine never counts as
-  the opt-in.
+- Only a Human-recorded `munsu plugin disable` disables a plugin.
 - The pin is drift detection, for example after a Homebrew upgrade, not a security boundary.
-  Under an isolation plugin the boundary is its write deny over `~/.munsu`, and an unfenced
-  seat can re-pin anything (§2). A script plugin's interpreter and imports are not covered,
+  A script plugin's interpreter and imports are not covered,
   so prefer single-file executables.
 
 ## 10. CLI and testing
@@ -1216,7 +1103,7 @@ whole-file `config edit` need no config. Every other command refuses before it w
 seat's request is not written; the set is closed, so a new command refuses by default (R-72).
 `send`, `status`, `done` and `inbox` warn once on stderr and otherwise behave the same; `ls`
 exits 0 and reads each plugin's state as `unknown`; `doctor` fails its `config` check and
-skips the host, provider, plugin and fence checks; `watch` starts (§6 Watcher).
+skips the host, provider and plugin checks; `watch` starts (§6 Watcher).
 
 ### Commands owned by §3-§9
 
@@ -1235,16 +1122,10 @@ skips the host, provider, plugin and fence checks; `watch` starts (§6 Watcher).
 
 ### `init`
 
-Records the config and a project: host, provider, layout, fence and plugins; it is idempotent. Its
-fence flags write the target project's fence, never the defaults, and only after the call's plugins
-are enabled, so a plugin that fails to enable leaves no fence. When no isolation plugin is active
-for its project it prints the reader opt-in line, with the opt-ins still missing after the call,
-only while one is (§2); when one is active and the project records `off` in `fence` or
-`fence_roles`, it prints the unfenced opt-in line. It refuses, before it writes anything: a
-`--project` not recorded outside a git repository; a `--project` not recorded when the cwd
-repository is recorded under another name; a new project whose name records another path; `--fence`
-or `--fence-role` with no project, with a level the project does not take, or with an empty role or
-level; a `--layout` that names no built-in or user layout (R-65).
+Records the config and a project: host, provider, layout and plugins; it is idempotent. It
+refuses, before it writes anything: a `--project` not recorded outside a git repository; a
+`--project` not recorded when the cwd repository is recorded under another name; a new project
+whose name records another path; a `--layout` that names no built-in or user layout (R-65).
 
 ### `restart`
 
@@ -1297,7 +1178,7 @@ name (R-64).
 ### `harness`
 
 Lists and shows adapter files and their passes, and runs `verify` (§7 Verification). **`harness
-list`** says, for each provider, level and fingerprint a configured project needs, what the §7
+list`** says, for each provider and fingerprint a configured project needs, what the §7
 start gate would refuse or warn. **`harness show`** holds only the keys the file sets, and marks
 stale a pass whose fingerprint no layout role's args give under the adapter's current `command`
 and `version_cmd`, since that gate refuses it. An
@@ -1308,7 +1189,7 @@ R-47, R-49.
 
 Lists, enables, disables and checks plugins (§9). **`plugin doctor`** runs the `doctor` hooks,
 says why when it runs none, and exits non-zero when a plugin's doctor fails or times out or a
-plugin is quarantined (W-88). R-55, R-58.
+plugin is quarantined (W-88). R-58.
 
 ### `doctor`
 
@@ -1317,26 +1198,18 @@ Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`)
 unreported exit, a pane of a stopped task or retired seat, a pending-apply record, a watcher whose
 binary version is not its own while a task is live, each stray in `tasks/` (§5 Task entries), and,
 with no watcher, each live task, request with no result and round past `review_timeout`. It judges the watcher by `watch.beat` under §5 Process
-identity and takes no lock. A failed check or finding exits non-zero. It prints a reader opt-in
-line for each project with no active isolation plugin, naming the opt-ins that project still
-lacks (§2), and the unconfined-seat line; neither, nor a seat's skipped pane checks, changes
-the exit (W-81, W-98). R-50.
+identity and takes no lock. A failed check or finding exits non-zero; a seat's skipped pane
+checks do not change the exit (W-81, W-98). R-50.
 
 ### `check`
 
 Validates every user file in `~/.munsu` offline, running no harness, host or plugin, and exits 1 on
 any error. Errors: a file that does not parse or validate, a harness that is no adapter, a `roles`
-model or effort that is not a token, a `defaults.layout` or `projects.<p>.layout` that names no
-built-in or user layout (W-107), and a fence value that is not `off` or a level of the
-project's active isolation plugin (R-4), except two warnings: a level of an isolation plugin the
-global or project lists name but that is not active for the project, since a seat does not get that
-level until the plugin is active; and any other fence value while a plugin those lists name has a
-manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass
-for a key the §7 start gate would want of it in the project's own layout or a layout that lists
-it, a model or effort its resolved harness has no key
-for, a role no layout has, a plugins dir with a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
-role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
-with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
+model or effort that is not a token, and a `defaults.layout` or `projects.<p>.layout` that names
+no built-in or user layout (W-107). Warnings: a harness with no live pass for a key the §7 start
+gate would want of it in the project's own layout or a layout that lists it, a model or effort its
+resolved harness has no key for, a role no layout has, a plugins dir with a built-in plugin's name
+(W-84), and a role with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
 
 ### `config`
 
@@ -1378,7 +1251,7 @@ rule counts lines (W-67).
 - **M3.** omp with a live pass, and pi's `git` link. gemini, opencode, grok, cursor-agent and
   linux are deferred and stay open, and codex ships an adapter file without a live pass.
 - **M4.** munsu ships its own changes in local mode, and the repo goes public.
-- **M5.** First-party plugins, built from `plugins/fence-darwin.md` and `plugins/treehouse.md`.
+- **M5.** First-party plugins, built from `plugins/treehouse.md`.
 
 Each milestone is accepted on a real scratch repo.
 
@@ -1389,10 +1262,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 
 | R-id | refusal | § | decided by | test table | W-id |
 |---|---|---|---|---|---|
-| R-1 | a seat that would run unfenced without its explicit opt-in | §2 Threat model | Human | TestStartRefusals, TestReaderOptIn | W-9 |
-| R-2 | a reader with no active isolation plugin and no per-role opt-in | §2 Threat model | council archive/council3-{g,h,i}.md 3/3, council studies/council-trial9-2026-10-26.md 3/3 | TestReaderOptIn | W-6, W-98 |
 | R-3 | a seat file that is not a regular file, and a task dir that is not a directory | §2 Threat model | council archive/council-fifo-{a,b,c}.md 3/3 | TestInboxRefusesNonRegular, TestLockTasksRefusesNonDirectory | W-6 |
-| R-4 | a `fence` or `fence_roles` value that is not `off` or a level of the active isolation plugin | §2 Threat model | Human | TestCheckConfigFence | W-74 |
 | R-5 | a seat address that names no seat, and a bare name that is ambiguous or names a task | §3 Core loop | Human | TestResolve, TestRefusals | W-1 |
 | R-6 | `start` of a bad id, an existing task or branch, a missing host or provider, or a `start` hook's refusal | §3 Start | Human | TestStartRefusals, TestCheckID | W-1 |
 | R-7 | `start` of an id of the form `verify-<8 hex>` | §3 Start | Human | TestCheckID | W-69 |
@@ -1425,7 +1295,6 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-34 | a stop with live children and no `--children`, and any child's refusal | §4 Standing tasks and child tasks | Human | TestStopChildren, TestStopChildrenFlag | W-1 |
 | R-35 | a resume over an unknown seat or a tree that fails its checks | §5 Recovery | Human | TestResumeRefusals | W-1 |
 | R-36 | `ls --transcript` without a seat or a transcript, or of one that is not a regular file | §5 Transcript | Human | TestRefusals | W-58 |
-| R-37 | `exec-seat` inside a fence | §6 One spawn path | Human | TestExecSeatRefusals | W-1 |
 | R-38 | a `send` text empty after trimming, or over 256 KiB | §6 Messages | council studies/council-trial5-2026-10-25.md 3/3 and 2/3 | TestSendText, TestSendStdin | W-98 |
 | R-39 | a message to a seat other than `lead` that its task has not recorded, and `send` or `--dry-run` to a retired seat | §6 Messages | council studies/council-send-review-2026-10-25.md 3/3, council studies/council-trial11-2026-10-27.md 2/3, council studies/council-trial12-2026-10-27.md 2/3, Human | TestSendRoutes, TestEndedReaderRefusal, TestRetiredQueue | W-98, W-110 |
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
@@ -1442,40 +1311,22 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
 | R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices, TestDoctorNoticeReader | W-1 |
-| R-54 | a `spawn_wrap` env collision, a core key, `GIT_CONFIG_*`, `PATH` or `HOME` | §9 `spawn_wrap` composition | Human | TestWrapRefusals | W-1 |
-| R-55 | a second isolation plugin for a project, or one without `seat_probe` | §9 Isolation contract | Human | TestEnableRefusals | W-1 |
-| R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |
-| R-57 | reads of other seats' `files/` (the deny-read set) | §9 Isolation contract | Human | TestReviewRounds | W-1 |
 | R-58 | a plugin `exec` outside its dir, a reserved name, or a command collision | §9 Trust | Human | TestEnableRefusals | W-1 |
-| R-59 | every fail-closed hook and every command of a quarantined plugin | §9 Trust | Human, council studies/council-pcmd-wire-2026-10-26.md 2/3 | TestQuarantinePair | W-1, W-105 |
+| R-59 | every fail-closed hook and every command of a quarantined plugin | §9 Trust | Human, council studies/council-pcmd-wire-2026-10-26.md 2/3 | TestQuarantinePair, TestPinQuarantine | W-1, W-105 |
 | R-60 | `start` that creates a task with no project for the cwd | §3 Start | Human | TestStartRefusals | W-55 |
 | R-61 | `restart` off the role's harness list or isolate rule, or of an ended or absent reader | §10 `restart` | Human | TestRestartRefusals | W-1 |
 | R-62 | `attach` on tmux when stdin is not a terminal, for an alive or unknown seat or the lead pane | §10 `attach` | council studies/council-r62-treehouse-2026-10-26.md 2/3 | TestAttachTerminal, e2e.TestAttachStdin | W-98 |
 | R-63 | `config edit` that adds a `check` error, races a change, lacks a TTY or editor for its form or editor, takes the whole file from both the editor and an input, or names an unknown project | §10 `config` | Human | TestConfigRefusals, TestConfigEditKeepsRefusedEdit, TestConfigWritersWaitForLock | W-53, W-84, W-107, W-109 |
 | R-64 | `layout new`, `edit` and `rm` refusals, `edit` with both the editor and an input among them | §10 `layout` | Human | TestLayoutRefusals | W-83, W-109 |
-| R-65 | `init` of an unrecorded or conflicting project, a fence flag with no project or a bad level, or a `--layout` that names no layout | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73, W-107 |
+| R-65 | `init` of an unrecorded or conflicting project, or a `--layout` that names no layout | §10 `init` | Human | TestInitProjectRefusals | W-70, W-71, W-72, W-73, W-107 |
 | R-66 | a missing target with nothing to pick, or off a TTY | §10 Pickers and spinners | Human | TestPickerRefusals | W-53 |
 | R-67 | `notify` channels it cannot use safely, and token files others can read | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-58 |
 | R-68 | a `notify` token file that is a link or not a regular file | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals, TestTokenRefusalUnwraps | W-84 |
 | R-69 | a `notify` token file over 4096 bytes | docs/plugins/notify.md | Human | TestNoticeRefusals, TestDoctorRefusals | W-87 |
-| R-70 | a `fence-darwin` `seat_probe` whose `git credential fill` returns anything | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-86 |
 | R-71 | `done` from an `access: none` seat | §4 Standing tasks and child tasks | Human | internal/task.TestDone | W-1 |
 | R-72 | every command outside the no-config set, and a seat's request, while `config.yaml` does not load | §10 A config.yaml that does not load | council studies/council-trial6-2026-10-25.md 3/3 | TestBrokenConfig, TestConfigOptionalSet | W-97 |
-| R-73 | a fenced seat's read of `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-74 | a fenced seat whose env holds `GH_TOKEN` or `GITHUB_TOKEN` (`seat_probe`) | docs/plugins/fence-darwin.md `seat_probe` | Human | none | W-1 |
 | R-75 | a `treehouse` slot whose `git status --porcelain` prints anything after the switch | docs/plugins/treehouse.md | council studies/council-r62-treehouse-2026-10-26.md 2/3 | none | W-98 |
-| R-77 | a fenced seat's unlink of pack files or loose objects, and any write to `objects/info/` | docs/plugins/fence-darwin.md Invariants | council archive/council3-{g,h,i}.md 3/3 | none | W-6 |
-| R-78 | a fenced seat's socket unlink outside its TMPDIR, and its writes to the tmux dirs | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
-| R-79 | a fenced seat's signal to a process outside its sandbox | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
-| R-80 | at `strict`, `lsopen`, `appleevent-send` and the LaunchServices mach-lookup prefixes | docs/plugins/fence-darwin.md Invariants | council archive/words-{j,k,l}.md 3/3 | none | W-6 |
-| R-81 | a fenced seat's read of `~/.config/gh` or the Human's `$GH_CONFIG_DIR` | docs/plugins/fence-darwin.md Invariants | council archive/council2-{d,e,f}.md 2/3 | none | W-6 |
-| R-82 | a fenced seat's read of other seats' `inbox/` or `work/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-104 |
-| R-83 | a fenced seat's read of other seats' `cfg/` or the lead's `inbox/` | §9 Isolation contract | Human | TestReviewRounds | W-1 |
-| R-84 | a fenced seat's write outside its write roots, `~/.munsu` and its plugins included | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-85 | a fenced seat's write to a git dir's `config`, `hooks/`, `info/`, `packed-refs`, another branch's ref or worktree admin files; an unlink or rename of a tree or its ancestors; a reflog write other than an append | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-86 | a fenced seat's read of the credential files in invariant 3 other than gh's and `~/.munsu/secrets/` | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-87 | a fenced seat's Unix-socket connect other than DNS and its own TMPDIR | docs/plugins/fence-darwin.md Invariants | Human | none | W-1 |
-| R-88 | the one call of a fail-closed hook (`start`, `spawn_wrap`, `seat_probe`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
+| R-88 | the one call of a fail-closed hook (`start`, `worktree`) that times out or exits non-zero | §9 Hooks | Human | TestErrorRules, TestSpawnContainment | W-1 |
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
 | R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 | R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
@@ -1604,3 +1455,4 @@ they approve.
 | W-115 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Đổi command thì phải verify lại (Recommended)" | §7 Verification |
 | W-116 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Báo lỗi, thoát mã 1 (Recommended)" | §10 CLI and testing |
 | W-117 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Từ chối thông báo gửi tới seat không tồn tại (Recommended)" | §9 Plugin rules |
+| W-118 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Duyệt, bỏ fence (Recommended)" | §2 Threat model |

@@ -31,8 +31,7 @@ import (
 
 // Snapshot is the ls --json contract.
 type Snapshot struct {
-	Tasks      []Task `json:"tasks"`
-	Unconfined bool   `json:"unconfined"`
+	Tasks []Task `json:"tasks"`
 	// Watcher is running, stopped or unknown, by the beat-identity rule of doctor.
 	Watcher string `json:"watcher"`
 	// WatcherVersion is the binary version a running watcher's beat names.
@@ -55,13 +54,12 @@ type Snapshot struct {
 }
 
 type Task struct {
-	ID         string `json:"id"`
-	Project    string `json:"project"`
-	Layout     string `json:"layout"`
-	Lead       string `json:"lead"`
-	Parent     string `json:"parent,omitempty"`
-	FenceFloor string `json:"fence_floor,omitempty"`
-	State      string `json:"state"` // live, or stopped for a tasks/.done record
+	ID      string `json:"id"`
+	Project string `json:"project"`
+	Layout  string `json:"layout"`
+	Lead    string `json:"lead"`
+	Parent  string `json:"parent,omitempty"`
+	State   string `json:"state"` // live, or stopped for a tasks/.done record
 	// Done: the task has a seat, none alive or unknown, no live child task, and its latest round
 	// has an outcome.
 	Done    bool     `json:"done"`
@@ -106,8 +104,6 @@ type Seat struct {
 	State     string `json:"state"`
 	Attention string `json:"attention,omitempty"`
 	Unacked   int    `json:"unacked"`
-	Level     string `json:"level"`
-	Fenced    bool   `json:"fenced"`
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
 	// Tree and Branch are a writer's checkout and branch; direct has no branch.

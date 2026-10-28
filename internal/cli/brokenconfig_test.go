@@ -10,7 +10,6 @@ import (
 	"testing"
 
 	"github.com/minhtri2710/munsu/internal/layout"
-	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/spf13/cobra"
@@ -39,7 +38,7 @@ func TestBrokenConfig(t *testing.T) {
 		{"ls", "", true, []string{"ls", "--json"}, 0, "", `"config_error"`, ""},
 		{"ls on a bad value", "", true, []string{"ls", "--json"}, 0, "", `"config_error"`, "max_load: -1\n"},
 		{"ls loads", "", false, []string{"ls", "--json"}, 0, "", `"id": "fix.login"`, ""},
-		{"doctor", "", true, []string{"doctor", "--json"}, 1, "", "host, provider, plugin and fence checks skipped: " + doesNotLoad, ""},
+		{"doctor", "", true, []string{"doctor", "--json"}, 1, "", "host, provider and plugin checks skipped: " + doesNotLoad, ""},
 		{"doctor loads", "", false, []string{"doctor", "--json"}, 0, "", `"name": "host tmux"`, ""},
 		{"inbox", "", true, []string{"inbox", "--json"}, 0, leadWarn, `"from": "fix.login/soldier-1"`, ""},
 		{"send", "", true, []string{"send", "fix.login/soldier-2", "hi", "--json"}, 0, leadWarn, `"sent": true`, ""},
@@ -74,7 +73,7 @@ func TestBrokenConfig(t *testing.T) {
 				r.forge(t)
 			}
 			d := filepath.Join(r.home, ".munsu", "tasks", "fix.login")
-			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi", Wrap: plugin.Wrap{}})
+			write(t, filepath.Join(d, "seats", "reviewer-1.r2", "seat.yaml"), task.Seat{Role: "reviewer", Harness: "pi"})
 			if err := os.MkdirAll(filepath.Join(d, "seats", "reviewer-1.r2", "rw"), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -168,7 +167,7 @@ func TestBrokenConfigViews(t *testing.T) {
 	out := r.out.String()
 	// The step wraps inside its panel, so count in the text with the borders and breaks removed.
 	flat := strings.Join(strings.Fields(strings.NewReplacer("│", " ").Replace(out)), " ")
-	for _, want := range []string{"fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "host, provider, plugin and fence checks skipped"} {
+	for _, want := range []string{"fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", "host, provider and plugin checks skipped"} {
 		if n := strings.Count(flat, want); n != 1 {
 			t.Errorf("doctor shows %q %d times:\n%s", want, n, out)
 		}

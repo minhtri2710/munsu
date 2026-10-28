@@ -146,7 +146,8 @@ func TestDoctorExit(t *testing.T) {
 		{"plugin quarantined", []string{"doctor"}, "", []func(*testing.T, *rig){tamper}, true, 1,
 			"→ fix it, then run munsu plugin enable p1", 1, "doctor found 1 failed check; fix it, then run munsu doctor"},
 		{"plugin enabled again after quarantine", []string{"doctor"}, "", []func(*testing.T, *rig){tamper, reenable}, true, 0, "✓ ok  p1  project app", 0, ""},
-		{"notes only", []string{"doctor"}, "", nil, true, 0, "! app: no active isolation plugin, so its seats run unfenced", 0, ""},
+		{"notes only", []string{"doctor"}, "", []func(*testing.T, *rig){func(t *testing.T, _ *rig) { t.Setenv("MUNSU_TASK", "fix.login"); t.Setenv("MUNSU_SEAT", "soldier-1") }},
+			true, 0, "! pane checks skipped", 0, ""},
 		{"project layout names no layout", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: nosuch}")}, true, 1,
 			"→ pick one from munsu layout list and set it with munsu config edit --file", 1, "doctor found 1 failed check;"},
 		{"project layout a built-in", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, layout: squad}")}, true, 0, "✓ ok  app  direct", 0, ""},
@@ -184,17 +185,17 @@ func TestDoctorExit(t *testing.T) {
 func TestCheck(t *testing.T) {
 	const layout = "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"
-	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\"}\n"
+	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone}\n"
 	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
 	// probe is mine with a role on plugin provider probe, and passes of fake for providers.
 	probe := func(providers ...string) map[string]string {
 		rows := "rows:\n"
 		for _, p := range providers {
-			rows += "- {harness: fake, version: \"1.0\", provider: " + p + ", level: \"off\", args: " + fp + "}\n"
+			rows += "- {harness: fake, version: \"1.0\", provider: " + p + ", args: " + fp + "}\n"
 		}
 		return map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1), "verified.yaml": rows,
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, worktree: probe}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
-			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\", fence_roles: {advisor: \"off\", reviewer: \"off\", scout: \"off\"}}}\n"}
+			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor}}\n"}
 	}
 	// worker is probe with passes for git-worktree and providers, its soldier on git-worktree and a
 	// direct writer worker that lists harness, if any.
@@ -226,23 +227,21 @@ func TestCheck(t *testing.T) {
 		{"harness file does not parse", map[string]string{"harnesses/fake.yaml": fake + "colour: red\n"}, 1, `$HOME/.munsu/harnesses/fake.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/harnesses/fake.yaml:   line 5: field colour not found`},
 		{"harness without a live pass, no project", map[string]string{"harnesses/fake.yaml": fake}, 0, "harness fake has no live pass; record a project with munsu init, then run munsu check"},
 		{"harness without a live pass, its project's layout runs it", map[string]string{"harnesses/fake.yaml": fake,
-			"config.yaml": "projects: {app: {path: /src/app, layout: solo, fence: \"off\", fence_roles: {reviewer: \"off\"}}}\n"}, 0,
+			"config.yaml": "projects: {app: {path: /src/app, layout: solo}}\n"}, 0,
 			`"harness fake has no live pass; run munsu harness verify fake --project app"`},
-		{"harness without a live pass, its seats lack their opt-ins", map[string]string{"harnesses/fake.yaml": fake, "config.yaml": "projects: {app: {path: /src/app, layout: solo}}\n"}, 0,
-			`"harness fake has no live pass; its seats run unfenced, so first opt in with munsu init --project app --fence off --fence-role reviewer=off, then run munsu harness verify fake --project app"`},
 		{"harness without a live pass, only another layout's role with no harness runs it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
-			"config.yaml": "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout's role lists it, and no project's own layout runs it"`},
+			"config.yaml": "projects: {app: {path: /src/app, layout: advisor}}\n"}, 0, `"harness fake has no live pass; it is unused: no layout's role lists it, and no project's own layout runs it"`},
 		{"harness without a live pass, another layout lists it", map[string]string{"harnesses/fake.yaml": strings.Replace(fake, "isolate: {argv: [--isolate]}\n", "", 1),
 			"layouts/mine.yaml": "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {count: 1, access: read, prompt: reviewer.md}\n",
-			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor, fence: \"off\"}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
+			"config.yaml":       "projects: {app: {path: /src/app, layout: advisor}}\n"}, 0, `"harness fake has no live pass; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a plugin-provider role with none", probe("git-worktree"), 0,
-			`"harness fake has no live pass for probe at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
+			`"harness fake has no live pass for probe with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a plugin-provider role with one", probe("git-worktree", "probe"), 0, `"warnings": []`},
 		{"harness with a pass, a role with no harness in another layout that lists it lacks one, since it takes the lead's", worker(""), 0,
-			`"harness fake has no live pass for direct at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
+			`"harness fake has no live pass for direct with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"harness with a pass, a role with no harness in another layout that lists it has one", worker("", "direct"), 0, `"warnings": []`},
 		{"harness with a pass, another layout's role that lists it lacks one", worker("harness: fake, "), 0,
-			`"harness fake has no live pass for direct at level off with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
+			`"harness fake has no live pass for direct with args, command and version_cmd fingerprint ` + fp + `; run munsu harness verify fake --layout mine --project app"`},
 		{"prompts file not a plain name", map[string]string{"config.yaml": "prompts: [{file: ../rules.md, roles: [soldier]}]\n"}, 1, `prompts[0] (../rules.md): \"../rules.md\" is not a plain file name`},
 		{"prompts file missing", map[string]string{"config.yaml": "prompts: [{file: rules.md, roles: [soldier]}]\n"}, 1,
 			`/.munsu/prompts/; add it there, or drop it from prompts with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"`},

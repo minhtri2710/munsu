@@ -37,9 +37,9 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 		t.Fatal(err)
 	}
 	write(t, filepath.Join(munsu, "verified.yaml"), []byte("rows:\n"+
-		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
-		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
-		"- {harness: claude, version: \"0\", provider: direct, level: \"off\", args: "+claude.ArgsKey(nil)+", date: \"2026-10-23\"}\n"))
+		"- {harness: claude, version: \"1\", provider: direct, args: x, date: \"2026-10-23\"}\n"+
+		"- {harness: pi, version: \"1\", provider: clone, args: x, date: \"2026-10-23\"}\n"+
+		"- {harness: claude, version: \"0\", provider: direct, args: "+claude.ArgsKey(nil)+", date: \"2026-10-23\"}\n"))
 	write(t, filepath.Join(munsu, "layouts", "mine.yaml"), []byte(mineYAML))
 	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
 	t.Setenv("VISUAL", "")
@@ -200,13 +200,13 @@ func verifySteps(name string, hp ...string) []string {
 // TestLayoutWrites: new copies a layout with its comments under the new name into a 0700 dir
 // as 0600, the form edits roles in place with the comments kept and copies a prompt to
 // customize, --editor over a built-in writes the override, and rm removes the user file. Each
-// write lists harness verify per project that can start the layout, web but not app, which has
-// no fence opt-in, and per harness its roles get from it or config.yaml, unless a pass at any
+// write lists harness verify per project that can start the layout, app and web, and per
+// harness its roles get from it or config.yaml, unless a pass at any
 // version covers every key verify would record, as claude's does for web's writer; a role with
 // neither adds none.
 func TestLayoutWrites(t *testing.T) {
 	r := newRig(t, false)
-	dir := layoutHome(t, r, "projects: {app: {path: /src/app}, web: {path: /src/web, fence: \"off\", fence_roles: {r: \"off\", reviewer: \"off\"}, roles: {r: {harness: omp}}}}\n")
+	dir := layoutHome(t, r, "projects: {app: {path: /src/app}, web: {path: /src/web, roles: {r: {harness: omp}}}}\n")
 	os.RemoveAll(dir)
 
 	out := runLayout(t, r, "new", "team")
@@ -249,7 +249,7 @@ roles:
 	if data, err := os.ReadFile(filepath.Join(dir, "mine-w.md")); err != nil || string(data) != string(builtin) {
 		t.Errorf("mine-w.md is not soldier.md: %v\n%s", err, data)
 	}
-	if want := verifySteps("mine", "web", "omp", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+	if want := verifySteps("mine", "app", "claude", "app", "pi", "web", "omp"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit: next %q, want %q", out.Next, want)
 	}
 
@@ -273,7 +273,7 @@ roles:
 	if data, _ := os.ReadFile(filepath.Join(dir, "solo.yaml")); string(data) != solo {
 		t.Errorf("solo.yaml override:\n%s", data)
 	}
-	if want := verifySteps("solo", "web", "pi"); !reflect.DeepEqual(out.Next, want) {
+	if want := verifySteps("solo", "app", "pi"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit --editor: next %q, want %q", out.Next, want)
 	}
 

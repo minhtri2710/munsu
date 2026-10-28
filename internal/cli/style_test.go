@@ -32,7 +32,7 @@ func TestNoTask(t *testing.T) {
 		{"spawn no task", []string{"spawn", "nosuch", "soldier"}, "no task nosuch; start it first with munsu start nosuch -m TEXT, then spawn into it"},
 		{"spawn a task", []string{"spawn", "fix.login", "nope"}, "layout solo has no role nope, and none of its roles can be spawned: a spawned role is a write role that does not hand in"},
 		{"review no task", []string{"review", "nosuch"}, noTask},
-		{"review a task", []string{"review", "fix.login"}, "reader role reviewer would run unfenced"},
+		{"review a task", []string{"review", "fix.login"}, "seat fix.login/reviewer-1.r2: role reviewer has no harness"},
 		{"stop no task", []string{"stop", "nosuch"}, "no task nosuch, so there is nothing to stop; list the tasks with munsu ls"},
 		{"stop --seat no task", []string{"stop", "nosuch", "--seat", "soldier-2"}, "no task nosuch, so there is nothing to stop; list the tasks with munsu ls"},
 		{"stop a task", []string{"stop", "fix.login", "--seat", "nosuch"}, "nosuch is not a seat of layout solo"},
@@ -96,7 +96,7 @@ func TestPluginDoctorEmpty(t *testing.T) {
 }
 
 // reviewRepo points project app at a repo holding soldier-1's branch at a FAIL round's head,
-// so munsu review fix.login reaches the round's reader opt-in.
+// so munsu review fix.login opens round 2 and reaches its reader's spawn.
 func reviewRepo(t *testing.T, r *rig) {
 	repo := t.TempDir()
 	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=x", "-c", "user.email=x@x", "commit", "-q", "--allow-empty", "-m", "a"}, {"branch", "munsu/fix.login-soldier-1"}} {
@@ -185,11 +185,11 @@ func noTasks(t *testing.T, r *rig) {
 	}
 }
 
-// pinned gives solo's roles harnesses in config.yaml and opts project app in to run them unfenced.
+// pinned gives solo's roles harnesses in config.yaml.
 func pinned(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Labels: map[string]string{"lead": "general"},
 		Defaults: store.Defaults{Host: "tmux", Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
-		Projects: map[string]store.Project{"app": {Path: "/src/app", Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})
+		Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 }
 
 func initOnce(t *testing.T, r *rig) {

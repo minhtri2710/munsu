@@ -1,10 +1,10 @@
- munsu  dashboard   4 tasks · 4 unacked                                         
- ! NEEDS YOU 1   ! UNCONFINED   ✓ 2 ALIVE   ✕ 3 DEAD                            
+ munsu  dashboard   4 tasks · 4 unacked   ! NEEDS YOU 1   ✓ 2 ALIVE   ✕ 3 DEAD  
 ╭─ Seats 5/5 ──────────────────────────────────────────────────────────────────╮
-│   │   ╰── fence  ✓ enabled  fenced 1/2                                       │
+│   ├── plugins                                                                │
+│   │   ╰── notify  ✓ enabled  sent 1/2                                        │
 │   ╰── fix.child  solo · munsu · general fix.login/soldier-1                  │
 │       ╰── seats                                                              │
-│           ╰── ✕ soldier-1  dead  soldier · claude · fence strict             │
+│           ╰── ✕ soldier-1  dead  soldier · claude                            │
 │   scout.q  scout · munsu · general lead:%2 · 1 unacked                       │
 │   ╰── ✓ done, reading its inbox stops it; x stops it now · latest round PASS │
 │   fix.done  solo · munsu · general lead:%3                                   │

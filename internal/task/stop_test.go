@@ -902,7 +902,7 @@ func (f *fixture) treePlugin(path string) {
 	p.Worktree = "tree"
 	f.e.Config.Projects["p"] = p
 	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, level: \"off\", args: 4938677602d0}\n"...), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: 4938677602d0}\n"...), 0o600)
 }
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
@@ -1245,7 +1245,7 @@ func TestRestartRefusals(t *testing.T) {
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
 			Stop(f.e, "t1", StopOpts{Discard: true})
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
-			f.e.Config.Projects["p"] = store.Project{Path: f.primary, Fence: "off", FenceRoles: map[string]string{"advisor": "off"}}
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
 			c, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				f.t.Fatal(err)

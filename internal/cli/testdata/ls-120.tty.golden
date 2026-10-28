@@ -1,12 +1,11 @@
  munsu  ls   1 task                                                                    ‖ HELD 2   ✓ 1 ALIVE   ✕ 1 DEAD  
 ╭─ fix.login  solo · app · general lead:%1 · 1 unacked ────────────────────────────────────────────────────────────────╮
 │ ├── seats                                                                                                            │
-│ │   ├── ◌ reviewer-1.r1  ended  reviewer · pi · fence off                                                            │
-│ │   ├── ● soldier-1  alive  soldier · claude · fence off  ██████████░░░░░░░░░░░░░░░  40%  tests red                  │
-│ │   │    ! UNFENCED                                                                                                  │
+│ │   ├── ◌ reviewer-1.r1  ended  reviewer · pi                                                                        │
+│ │   ├── ● soldier-1  alive  soldier · claude  ██████████░░░░░░░░░░░░░░░  40%  tests red                              │
 │ │   │    ‖ HELD 1                                                                                                    │
 │ │   │   ╰── branch munsu/fix.login-soldier-1                                                                         │
-│ │   ╰── ✕ soldier-2  dead  soldier · claude · fence off  waiting                                                     │
+│ │   ╰── ✕ soldier-2  dead  soldier · claude  waiting                                                                 │
 │ │        ‖ ON HOLD                                                                                                   │
 │ ├── review                                                                                                           │
 │ │   ╰── round 1  aaaaaaaaaaaa   ✓ PASS                                                                               │
@@ -14,10 +13,8 @@
 │ ╰── plugins                                                                                                          │
 │     ╰── acme  ! not in config  not active now; the snapshot still runs it                                            │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
-╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! unconfined seat present: isolation guarantees void    │ │ → fix.login/soldier-1 has 1 message held: munsu release  │
-│   for the whole home                                    │ │   fix.login/soldier-1                                    │
-│                                                         │ │ → fix.login/soldier-2 is on hold: munsu hold --off       │
-│                                                         │ │   fix.login/soldier-2                                    │
-│                                                         │ │ → fix.login has 1 message unacked: munsu inbox fix.login │
-╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
+╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ → fix.login/soldier-1 has 1 message held: munsu release fix.login/soldier-1                                          │
+│ → fix.login/soldier-2 is on hold: munsu hold --off fix.login/soldier-2                                               │
+│ → fix.login has 1 message unacked: munsu inbox fix.login                                                             │
+╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

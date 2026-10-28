@@ -1,9 +1,9 @@
- munsu  dashboard   2 tasks · 3 unacked                                         
- ! NEEDS YOU 1   ! UNCONFINED   ✓ 2 ALIVE   ✕ 1 DEAD                            
+ munsu  dashboard   2 tasks · 3 unacked   ! NEEDS YOU 1   ✓ 2 ALIVE   ✕ 1 DEAD  
 ╭─ Seats 1/1 /ch ──────────────────────────────────────────────────────────────╮
 │   fix.child  solo · munsu · general fix.login/soldier-1                      │
 │   ╰── seats                                                                  │
-│ ▌     ╰── ✕ soldier-1  dead  soldier · claude · fence strict                 │
+│ ▌     ╰── ✕ soldier-1  dead  soldier · claude                                │
+│                                                                              │
 │                                                                              │
 │                                                                              │
 │                                                                              │

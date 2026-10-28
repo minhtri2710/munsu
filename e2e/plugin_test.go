@@ -19,19 +19,19 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-var fakeHooks = []string{"start", "spawn_wrap", "seat_probe", "done", "tick", "stop", "doctor"}
+var fakeHooks = []string{"start", "done", "tick", "stop", "doctor", "worktree"}
 
 // fakePlugin is the e2e plugin, run by TestMain when munsu calls this binary as
 // "<exec> hook <name>" or "<exec> command <name>". Its name is its dir's. It logs each call
 // to the shared plugins/calls.log as "<name> <event> <plugin>", a command's followed by its
 // context as JSON, and answers ok. Its done pushes the hand-in to the remote in its config.
+// Its worktree is the core git-worktree provider's acquire, inspect and release.
 // Its land command fast-forwards the base branch in the primary to the last PASS round's
 // sha and answers then: stop. Files in its dir change one call:
 //   - fail.<name> exits 1, and fail.<name>.once does so once;
 //   - hang.<name> writes the plugin's pid to pid and then sleeps a minute;
 //   - nomerge makes land answer without merging;
 //   - retry.done.once answers retry once;
-//   - env.<KEY> adds KEY to the spawn_wrap env;
 //   - kill-watcher-at-done kills the watcher once, before done answers.
 func fakePlugin() int {
 	var in struct {
@@ -78,16 +78,46 @@ func fakePlugin() int {
 	}
 	out := map[string]any{"ok": true}
 	switch call {
-	case "start":
-		out["plugin_data"] = map[string]any{name: in.Context["task"]}
-	case "spawn_wrap":
-		env := map[string]string{strings.ToUpper(name) + "_PLUGIN": "1"}
-		extra, _ := filepath.Glob("env.*")
-		for _, e := range extra {
-			env[strings.TrimPrefix(e, "env.")] = "1"
+	case "worktree":
+		data, _ := json.Marshal(in.Context)
+		var c struct {
+			Op, Path string
+			Spec     struct {
+				Primary, Dest, Branch, Base, Sha string
+				Reader                           bool
+			}
+			Tree struct {
+				Path      string
+				CommonDir string `json:"common_dir"`
+			}
 		}
-		out["env"] = env
-		out["gitconfig"] = []map[string]string{{"key": name + ".plugin", "value": "1"}}
+		if err := json.Unmarshal(data, &c); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
+		var err error
+		switch c.Op {
+		case "acquire":
+			args := []string{"-C", c.Spec.Primary, "worktree", "add", "-b", c.Spec.Branch, "--", c.Spec.Dest, c.Spec.Base}
+			if c.Spec.Reader {
+				args = []string{"-C", c.Spec.Primary, "worktree", "add", "--force", "--detach", "--", c.Spec.Dest, c.Spec.Sha}
+			}
+			err, c.Path = git(args...), c.Spec.Dest
+		case "release":
+			err = git("-C", c.Tree.CommonDir, "worktree", "remove", "--force", "--", c.Tree.Path)
+		}
+		if err == nil && c.Op != "release" {
+			var dirs []byte
+			dirs, err = exec.Command("git", append(slices.Clone(in.GitArgv), "-C", c.Path, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")...).Output()
+			d := strings.Split(strings.TrimSpace(string(dirs)), "\n")
+			if err == nil && len(d) == 2 {
+				out["path"], out["git_dir"], out["common_dir"] = c.Path, d[0], d[1]
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			return 1
+		}
 	case "done":
 		if os.Remove("retry.done.once") == nil {
 			out = map[string]any{"retry": true}
@@ -203,15 +233,13 @@ func (r *rig) plugin() {
 	r.must("plugin", "enable", "fake")
 }
 
-// TestFullLoop is the full loop with a fake plugin on every hook. The spawn_wrap env and
-// gitconfig reach the seat, start's plugin_data is kept, done is keyed by the hand-in
+// TestFullLoop is the full loop with a fake plugin on every hook. done is keyed by the hand-in
 // request and pushes the hand-in to the bare remote and its notice
 // reaches the lead, tick sets the status ls shows, and stop runs the apply.
 func TestFullLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
 		r.must("start", "full1", "-m", strings.Join([]string{
-			`soldier: printf '%s %s\n' "$FAKE_PLUGIN" "$(git config --get fake.plugin)" > "$FAKE_DIR/wrap"`,
 			"soldier: printf 'full\\n' > full.txt && git add full.txt && git commit -qm full && munsu done -m full",
 			`reviewer: [ "$(cat full.txt)" = full ] && munsu done PASS -m "full.txt says full" || munsu done FAIL -m "full.txt is wrong"`,
 		}, "\n"))
@@ -220,9 +248,6 @@ func TestFullLoop(t *testing.T) {
 		o, sha := r.outcome("full1", 1)
 		if pushed := r.git(r.root, "--git-dir", "remote.git", "rev-parse", "refs/heads/"+branch); o != "PASS" || pushed != sha {
 			t.Fatalf("round 1 %s at %s, remote branch at %s\n%s", o, sha, pushed, r.evidence())
-		}
-		if got := read(r.fake("full1", "soldier-1", "wrap")); got != "1 1\n" {
-			t.Fatalf("the soldier saw FAKE_PLUGIN and fake.plugin as %q", got)
 		}
 		var inbox string
 		r.waitFor("the plugin's notice to the lead", 30*time.Second, func() bool {
@@ -234,12 +259,6 @@ func TestFullLoop(t *testing.T) {
 			return slices.ContainsFunc(tk.Plugins, func(p plugin) bool { return p.Name == "fake" && p.Status == "fake ok" })
 		})
 		uuid := r.uuid("full1")
-		var tk struct {
-			PluginData map[string]map[string]string `yaml:"plugin_data"`
-		}
-		if err := yaml.Unmarshal([]byte(read(r.path("h", ".munsu", "tasks", "full1", "task.yaml"))), &tk); err != nil || tk.PluginData["fake"]["fake"] != "full1" {
-			t.Fatalf("task.yaml plugin_data %v: %v", tk.PluginData, err)
-		}
 		reqs, _ := filepath.Glob(r.path("h", ".munsu", "tasks", "full1", "seats", "soldier-1", "files", "*.md"))
 		if len(reqs) != 1 {
 			t.Fatalf("hand-in requests %v", reqs)
@@ -248,8 +267,7 @@ func TestFullLoop(t *testing.T) {
 		r.git(r.repo, "merge", "-q", "--no-edit", sha)
 		r.must("stop", "full1")
 		calls := read(r.path("h", ".munsu", "plugins", "calls.log"))
-		for _, want := range []string{"start " + uuid + "/start/create fake", "spawn_wrap " + uuid + "/spawn_wrap/soldier-1.1 fake",
-			"seat_probe " + uuid + "/seat_probe/soldier-1.1 fake", "done " + uuid + "/done/" + req + " fake", "tick " + uuid + "/tick/",
+		for _, want := range []string{"start " + uuid + "/start/create fake", "done " + uuid + "/done/" + req + " fake", "tick " + uuid + "/tick/",
 			"stop " + uuid + "/stop/apply fake"} {
 			if !strings.Contains(calls, want) {
 				t.Errorf("no plugin call %q in:\n%s", want, calls)

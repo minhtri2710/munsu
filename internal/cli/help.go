@@ -80,7 +80,6 @@ munsu done PASS -m "diff matches the brief"
 munsu done FAIL -m "redirect loops on expired sessions"`},
 	"munsu init": {"admin", `munsu init
 munsu init --project app --host tmux --worktree git-worktree --layout council-review
-munsu init --project app --fence off --fence-role scout=off
 munsu init --plugin notify`},
 	"munsu help": {"admin", `munsu help
 munsu help start`},
@@ -139,7 +138,7 @@ munsu plugin enable notify
 #   name: forge
 #   version: 1
 #   exec: forge                    # in its dir, run as forge hook <hook> or forge command <cmd> <args>
-#   hooks: [start, spawn_wrap, seat_probe, done, tick, notice, stop, doctor, worktree]
+#   hooks: [start, done, tick, notice, stop, doctor, worktree]
 #   commands: [pr]                 # run as munsu pr <id> [args]
 #   platforms: [darwin, linux]
 #   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command
@@ -153,11 +152,7 @@ munsu plugin enable notify
 # worktree release notices so, but a child task's own stop or a --seat stop judges their tos as
 # a live task's; a stop the watcher runs refuses the same tos and puts the rest in the stopped
 # task's lead's inbox); and the hook's own fields:
-#   start       plugin_data, written once into the task
-#   spawn_wrap  env {KEY: VALUE}, never PATH, HOME, GIT_CONFIG_* or a key the seat env or an
-#               earlier plugin sets, and gitconfig [{key, value}]; an isolation plugin returns
-#               prefix (its wrapper argv), fenced and level instead
-#   seat_probe  ok, or refuse with the evidence
+#   start       ok or refuse
 #   done        ok, refuse, or retry: true in their place to be asked again
 #   tick        status, one line of at most 200 bytes that munsu ls shows
 #   notice      ok, and no notices

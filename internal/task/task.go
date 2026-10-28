@@ -103,17 +103,15 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
 type Task struct {
-	ID         string         `yaml:"id"`
-	UUID       string         `yaml:"uuid"`
-	Project    string         `yaml:"project"`
-	Host       string         `yaml:"host"`
-	BaseBranch string         `yaml:"base_branch"`
-	BaseSha    string         `yaml:"base_sha"`
-	Lead       string         `yaml:"lead,omitempty"`
-	Parent     string         `yaml:"parent,omitempty"`
-	Plugins    []string       `yaml:"plugins"`
-	PluginData map[string]any `yaml:"plugin_data,omitempty"`
-	FenceFloor string         `yaml:"fence_floor,omitempty"`
+	ID         string   `yaml:"id"`
+	UUID       string   `yaml:"uuid"`
+	Project    string   `yaml:"project"`
+	Host       string   `yaml:"host"`
+	BaseBranch string   `yaml:"base_branch"`
+	BaseSha    string   `yaml:"base_sha"`
+	Lead       string   `yaml:"lead,omitempty"`
+	Parent     string   `yaml:"parent,omitempty"`
+	Plugins    []string `yaml:"plugins"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 
@@ -133,8 +131,6 @@ type Seat struct {
 	Prompt    string        `yaml:"prompt"`
 	Gen       int           `yaml:"gen"`
 	Tmp       string        `yaml:"tmp"`
-	Wrap      plugin.Wrap   `yaml:"wrap"`
-	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
 	Retired   bool          `yaml:"retired,omitempty"`
 	// Request is the uuid of the seat request that spawned it.

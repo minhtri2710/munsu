@@ -108,8 +108,8 @@ func TestAdminGolden(t *testing.T) {
 				return a.ArgsKey(nil)
 			}
 			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
-				"- {harness: claude, version: \"2.1.400\", provider: clone, level: \"off\", args: "+key("claude")+", date: \"2026-10-20\"}\n"+
-				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, level: \"off\", args: "+key("pi")+", date: \"2026-10-01\"}\n"))
+				"- {harness: claude, version: \"2.1.400\", provider: clone, args: "+key("claude")+", date: \"2026-10-20\"}\n"+
+				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, args: "+key("pi")+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))
@@ -195,7 +195,7 @@ func TestHarnessShowStale(t *testing.T) {
 			r := newRig(t, false)
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
 			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
-			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: "+fp+"}\n"))
+			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp+"}\n"))
 			var got struct{ Verified []map[string]any }
 			if code := r.run("harness", "show", "fake"); code != 0 || json.Unmarshal(r.out.Bytes(), &got) != nil || len(got.Verified) != 1 || cmp.Or(got.Verified[0]["stale"], any("")) != c.stale {
 				t.Fatalf("exit %d, want stale %q: %s%s", code, c.stale, r.out.String(), r.err.String())
@@ -283,7 +283,7 @@ standing: true
 council: true
 roles:
   soldier: {harness: [pi], count: 1, access: write, hand_in: true, prompt: soldier.md, args: [--a], model: m, effort: high,
-    worktree: clone, fence: "off", project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
+    worktree: clone, project_config: true, can_start: true, can_spawn: [helper], can_manage: [helper], reports_to: lead}
   helper: {count: 2, access: read}
 limits: {max_seats: 3, max_depth: 2}
 watch: {silent_after: 10m, review_timeout: 1h}
@@ -443,7 +443,7 @@ func TestLayoutShowErrors(t *testing.T) {
 }
 
 // TestAdminErrors: each refusal of layout show, harness show and plugin enable names what
-// failed and the next step, beside its nearest valid row. b1 to b6 are broken plugins.
+// failed and the next step, beside its nearest valid row. b1 to b5 are broken plugins.
 func TestAdminErrors(t *testing.T) {
 	const fix = "; fix it, then run munsu plugin enable "
 	for _, c := range []struct {
@@ -464,7 +464,6 @@ func TestAdminErrors(t *testing.T) {
 		{"enable with an exec outside", []string{"plugin", "enable", "b3"}, `plugin b3: exec "/bin/sh" is outside the plugin dir` + fix + "b3"},
 		{"enable with a dir as exec", []string{"plugin", "enable", "b4"}, "plugin b4: exec $HOME/.munsu/plugins/b4 is not a regular file" + fix + "b4"},
 		{"enable with a core command", []string{"plugin", "enable", "b5"}, `plugin b5 command "stop" collides with a core command` + fix + "b5"},
-		{"enable isolation without seat_probe", []string{"plugin", "enable", "b6"}, "isolation plugin b6 does not implement seat_probe" + fix + "b6"},
 		{"enable for an unknown project", []string{"plugin", "enable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
 		{"disable for an unknown project", []string{"plugin", "disable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
 		{"enable a reserved name", []string{"plugin", "enable", "treehouse"}, `plugin name "treehouse" is reserved for a built-in plugin; rename the plugin's dir, then run munsu plugin enable <new name>`},
@@ -479,7 +478,7 @@ func TestAdminErrors(t *testing.T) {
 			write(t, filepath.Join(munsu, "layouts", "broken.yaml"), []byte("roles: [\n"))
 			write(t, filepath.Join(munsu, "harnesses", "broken.yaml"), []byte("colour: red\n"))
 			for name, m := range map[string]string{"b1": "exec: run\n", "b2": "hook: [doctor]\n", "b3": "exec: /bin/sh\n", "b4": "exec: .\n",
-				"b5": "exec: run\ncommands: [stop]\n", "b6": "exec: run\nisolation: true\nhooks: [spawn_wrap]\n"} {
+				"b5": "exec: run\ncommands: [stop]\n"} {
 				if name != "b1" {
 					write(t, filepath.Join(munsu, "plugins", name, "run"), []byte("#!/bin/sh\n"))
 				}
