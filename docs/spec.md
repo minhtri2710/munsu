@@ -488,6 +488,7 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/watch.*               lock, pid, log, beat, needs (§6 Watcher, §8)
 ~/.munsu/verify/, verify.lock  harness verify's task, trees and scratch repo (§7); its lock
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
+~/.munsu/tmux.sock             the tmux seat server's socket (§8)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
   seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
@@ -880,7 +881,7 @@ a pane id first and, but `Attach`'s terminal hand-over, has 10 seconds to answer
 
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
-| tmux | private socket `tmux -L munsu`, one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
+| tmux | private socket `~/.munsu/tmux.sock` (`tmux -S`), one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
 | herdr | the recorded munsu workspace (`pane split`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `workspace focus`, `pane zoom` |
 
 tmux must be 3.3 or later, for `remain-on-exit-format` (§5); munsu does not check the version,
@@ -888,6 +889,10 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
 
 - **Choosing a host.** `init` picks herdr when it is present. `doctor` and `start` refuse a
   missing host binary (R-50).
+- **tmux socket.** Each home's seat server listens only on the socket in that home, so two homes
+  share no seat server, tag or cleanup; a home whose socket path is over the OS's Unix socket
+  path limit has no tmux host, refused before any pane is created and never replaced by a
+  shared socket (R-94).
 - **From a seat.** With `MUNSU_SEAT` set, munsu builds no pane host: a call that needs one refuses,
   `attach` and `harness verify` before any write; `ls` and `doctor`'s stuck-state checks read their
   panes as unknown or skip them, and `doctor`'s install check, which only looks for the binary,
@@ -1312,7 +1317,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-47 | `harness verify` of a harness no role of the layout runs | §7 Verification | Human | TestVerify, TestRefusals | W-46 |
 | R-48 | an omp resume with no session file in its session dir | §7 Harness adapter files | Human | TestResumeRefusal, TestResumeRefusals, TestRestartRefusals | W-24 |
 | R-49 | a pane host call from a seat, `attach` and `harness verify` included | §8 Pane hosts and worktree providers | council studies/council-backlog-2026-10-25.md 3/3 | TestSeatPaneRefusals | W-98 |
-| R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusesMissingHost, TestRefusals | W-1 |
+| R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusals, TestRefusals | W-1 |
 | R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
 | R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices, TestDoctorNoticeReader | W-1 |
@@ -1337,6 +1342,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
 | R-92 | an unknown subcommand of a command group | §10 CLI and testing | Human | internal/cli.TestRefusals | W-116 |
 | R-93 | a plugin notice whose to names no seat of the task's layout and no seat `munsu spawn` added, or a spawned seat since retired | §9 Plugin rules | Human | TestPluginNotices | W-117 |
+| R-94 | a tmux host for a home whose seat socket path is over the OS's Unix socket path limit | §8 Pane hosts and worktree providers | Human | TestNewRefusals | W-119 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1461,3 +1467,4 @@ they approve.
 | W-116 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Báo lỗi, thoát mã 1 (Recommended)" | §10 CLI and testing |
 | W-117 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Từ chối thông báo gửi tới seat không tồn tại (Recommended)" | §9 Plugin rules |
 | W-118 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Duyệt, bỏ fence (Recommended)" | §2 Threat model |
+| W-119 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "4: Home có đường dẫn quá dài" | §8 Pane hosts and worktree providers |

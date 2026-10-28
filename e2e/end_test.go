@@ -133,7 +133,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		kill := !tc.kept && tc.recycle == nil
 		if tmuxErr == nil && tc.recycle == nil {
 			tmuxSrvs = []pane.Ident{tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root)),
-				tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")}
+				tmuxSession(t, tmuxBin, root, seatRel, "munsu")}
 		}
 		srv, srvExited := sleep(nil)
 		watcher, watcherExited := sleep(nil)
@@ -233,7 +233,7 @@ func TestEndKeepsUnendedTmux(t *testing.T) {
 		}
 		t.Cleanup(func() { os.RemoveAll(root) })
 		lead := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", "lead"), leadSession(root))
-		seats := tmuxSession(t, tmuxBin, root, filepath.Join("tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"), "munsu")
+		seats := tmuxSession(t, tmuxBin, root, seatRel, "munsu")
 		if tc.stale {
 			for _, id := range []pane.Ident{lead, seats} {
 				syscall.Kill(id.PID, syscall.SIGKILL)
