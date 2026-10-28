@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strconv"
 	"strings"
 	"time"
 
@@ -24,10 +23,6 @@ const (
 	quick  = 30 * time.Second
 	reRing = 90 * time.Second
 	rings  = 4 // the first ring and three re-rings
-	// paneGone and exitedOwn are why a seat stopped: its pane is gone, or the host kept it after
-	// the seat exited.
-	paneGone  = "its pane is gone"
-	exitedOwn = "it exited on its own"
 	// mailCap is the messages a seat may send a minute; the rest are held until released.
 	mailCap = 10
 )
@@ -174,7 +169,7 @@ func silentAfter(t *task.Task) time.Duration {
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
 	last, err := host.Read(t.ID+"/"+s, 200)
-	why, kept := w.exitWhy(t, s, st.Gen), true
+	why, kept := t.ExitWhy(s, st.Gen), true
 	if why == "" {
 		why = whyFrom(err)
 		kept = w.keep(t, s, st.Gen, why)
@@ -188,7 +183,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		}
 	}()
 	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
-	if why == paneGone {
+	if why == task.PaneGone {
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	}
 	if err == nil && len(last) > 0 {
@@ -223,7 +218,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
 	case "":
-	case paneGone:
+	case task.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s is gone; %s last showed %s.", tag, st.Harness, code)
 	default:
 		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
@@ -416,7 +411,7 @@ func ended(b box, st *task.Seat) string {
 // handled, as its pane reads; that first read decides for the generation, so the exit notice
 // gives the same reason.
 func (w *watcher) gone(b box, gen int) string {
-	if why := w.exitWhy(b.t, b.seat, gen); why != "" {
+	if why := b.t.ExitWhy(b.seat, gen); why != "" {
 		return why
 	}
 	host, err := w.e.Host(b.t.Host)
@@ -438,23 +433,13 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	return true
 }
 
-// exitWhy is the reason kept for seat s's generation gen by its first read, "" before one.
-func (w *watcher) exitWhy(t *task.Task, s string, gen int) string {
-	data, _ := store.ReadNoFollow(w.seatPath(t, s, "exit"), 256)
-	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
-	if g != strconv.Itoa(gen) || why != paneGone && why != exitedOwn {
-		return ""
-	}
-	return why
-}
-
 // whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
 // gone; one it kept means the seat exited on its own.
 func whyFrom(err error) string {
 	if errors.Is(err, pane.ErrGone) {
-		return paneGone
+		return task.PaneGone
 	}
-	return exitedOwn
+	return task.ExitedOwn
 }
 
 // waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
