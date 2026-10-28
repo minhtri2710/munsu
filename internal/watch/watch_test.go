@@ -4302,7 +4302,8 @@ council: true
 // ended, is not named. A start by request retires a read child council once: a first stop that
 // refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
 // stop whose apply fails tells the requester the task is stopped and its apply pending; a stop
-// hook's notices go where the unread notice goes, never to the log. A start dry run of a read
+// hook's notices go where the unread notice goes, never to the log, and one whose to is refused
+// is logged once, a retried apply's included. A start dry run of a read
 // council names the mail its stop would leave unread, and gives the refusal its stop gives the start.
 func TestStopUnread(t *testing.T) {
 	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
@@ -4310,12 +4311,13 @@ func TestStopUnread(t *testing.T) {
 		name  string
 		kind  string // managed, council, notices (a root stop with release notices), request, dry (a start dry run) or dry refused (whose stop refuses)
 		acked bool
-		hook  string // the stop apply hook fails, or returns a notice
+		hook  string // the stop apply hook fails, returns a notice, or fails with a notice to no seat
 	}{
 		{"managed stop", "managed", false, ""},
 		{"managed stop, all mail read", "managed", true, ""},
 		{"managed stop whose stop apply fails", "managed", false, "fail"},
 		{"managed stop whose stop hook returns a notice", "managed", false, "notice"},
+		{"managed stop whose stop apply fails with a notice to no seat", "managed", false, "refused to"},
 		{"root council", "council", false, ""},
 		{"root council, all mail read", "council", true, ""},
 		{"root council whose stop hook returns a notice", "council", false, "notice"},
@@ -4328,11 +4330,15 @@ func TestStopUnread(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
+			// As Run wires it, so a stop hook notice the watcher's stop printed would reach the log.
+			f.w.e.Warn = func(s string) { f.w.log("warning: " + s) }
 			switch tc.hook {
 			case "fail":
 				f.plugin("forge", "stop", map[string]string{"stop": `{"refuse":"remote down"}`})
 			case "notice":
 				f.plugin("forge", "stop", map[string]string{"stop": `{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`})
+			case "refused to":
+				f.plugin("forge", "stop", map[string]string{"stop": `{"refuse":"remote down","notices":[{"kind":"x","to":"nosuch","text":"MARK-to"}]}`})
 			}
 			id, seat, seats := "gk", "soldier-1", []string{"soldier-1"}
 			if tc.kind != "managed" {
@@ -4452,7 +4458,7 @@ func TestStopUnread(t *testing.T) {
 					return strings.Contains(string(data), mark)
 				})
 			}
-			if has("MARK-apply") != (tc.hook == "notice") || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "MARK-apply") }) {
+			if has("MARK-apply") != (tc.hook == "notice") || has("MARK-to") || slices.ContainsFunc(f.logs, func(l string) bool { return strings.Contains(l, "MARK-") }) {
 				t.Fatalf("stop hook notice in %s: %v; logs %q", inbox, has("MARK-apply"), f.logs)
 			}
 			switch tc.kind {
@@ -4475,22 +4481,31 @@ func TestStopUnread(t *testing.T) {
 					t.Fatalf("the requester got the unread notice: %v", f.inbox("boss", "captain-1"))
 				}
 				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
-				if tc.hook == "fail" {
+				if tc.hook == "fail" || tc.hook == "refused to" {
 					result, record = "refused: task gk is stopped and its stop apply is pending in "+filepath.Join(rec.Dir, "pending-apply.yaml")+", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT", ""
 				}
 				var c consumed
 				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {
 					t.Fatalf("result %q, want %q...%q", c.Result, result, record)
 				}
-				if tc.hook == "fail" {
-					// A second managed stop retries the apply, whose notice goes to gk's lead too.
-					os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
+				if tc.hook == "fail" || tc.hook == "refused to" {
+					// A second managed stop retries the apply, whose notice goes to gk's lead too,
+					// or, to no seat, is refused again and not logged again.
+					out, mark := `{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`, "MARK-apply"
+					if tc.hook == "refused to" {
+						out, mark = `{"ok":true,"notices":[{"kind":"x","to":"nosuch","text":"MARK-to"}]}`, ""
+					}
+					os.WriteFile(f.e.Home.Path("plugins", "forge", "stop.out"), []byte(out), 0o600)
 					again := "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", again+".yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
 					f.w.files()
-					if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", again+".yaml"), 1<<20, &c); c.Result != "managed stop of gk: already stopped; the pending stop apply of forge ran" || !has("MARK-apply") {
-						t.Fatalf("retry result %q, stop hook notice in %s: %v; logs %q", c.Result, inbox, has("MARK-apply"), f.logs)
+					if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", again+".yaml"), 1<<20, &c); c.Result != "managed stop of gk: already stopped; the pending stop apply of forge ran" || mark != "" && !has(mark) || has("MARK-to") {
+						t.Fatalf("retry result %q, stop hook notice in %s: %v; logs %q", c.Result, inbox, has(mark), f.logs)
 					}
+				}
+				refused := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "plugin forge notice to nosuch refused") })
+				if (tc.hook == "refused to") != (len(refused) == 1) || len(refused) > 1 {
+					t.Fatalf("the refused notice is logged %d times, want once: %q", len(refused), f.logs)
 				}
 			case "request":
 				var c consumed

@@ -1245,8 +1245,9 @@ holds none. A seat whose process is gone carries the reason the watcher kept for
 (§6 Re-ring ladder), so it outlives the read `exit` notice. When every asked seat reads dead at
 once it never claims the pane server is gone, since the host cannot tell. Its machine output
 carries the watcher's binary version; while a task is live, it says when that is not its own. A
-stopped id reports its newest `.done` record, exit 0, each seat's unacked mail counted from the
-record as for a live task.
+stopped id reports its newest `.done` record, exit 0, the lead's and each seat's unacked mail
+counted from the record as for a live task; its step for the lead's mail names the record's lead
+inbox, since `inbox` reads live tasks only.
 R-36.
 
 ### `attach`

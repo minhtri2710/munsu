@@ -195,11 +195,12 @@ func olderList(rs []task.DoneRecord) []dashboard.Older {
 	return out
 }
 
-// stoppedView is a task that is no longer live, from its newest tasks/.done record: each seat
-// that ran, stopped, with its last status, its unacked mail and why it exited.
+// stoppedView is a task that is no longer live, from its newest tasks/.done record: the lead's
+// unacked mail, and each seat that ran, stopped, with its last status, its unacked mail and why
+// it exited.
 func stoppedView(r *task.Record) dashboard.Task {
 	v := dashboard.Task{ID: r.ID, Project: r.Project, Layout: r.Layout.Name, Lead: r.Lead, Parent: r.Parent, FenceFloor: r.FenceFloor, State: "stopped",
-		Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
+		Unacked: len(r.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
 		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir},
 		Older:   olderList(r.Older)}
 	ents, _ := os.ReadDir(filepath.Join(r.Dir, "seats"))
