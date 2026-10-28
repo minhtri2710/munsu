@@ -29,7 +29,7 @@ const (
 	readyWait = 30 * time.Second
 	// exitWait bounds the wait for a stopped watcher to exit: the manager's 90s stop and a beat.
 	exitWait = 95 * time.Second
-	// killWait bounds the wait for a watcher to exit after SIGKILL.
+	// killWait bounds the wait for a watcher to exit after a killer's SIGKILL.
 	killWait = 10 * time.Second
 	poll     = 200 * time.Millisecond
 )
@@ -91,13 +91,16 @@ type manager interface {
 	unload(label string) error
 	// reload tells the manager a registration file is gone.
 	reload() error
-	// bound is whether uninstall must unload the job: loaded, or for systemd, registered.
-	bound(label string, registered bool) bool
-	// stop sends the watcher SIGTERM, kill SIGKILL.
+	// bound is whether uninstall must unload the job: loaded, or for systemd, enabled or active.
+	bound(label string) bool
 	stop(label string) error
-	kill(label string) error
 	start(label string) error
 	loaded(label string) bool
+}
+
+// killer is a manager whose stop does not bound itself, so restart escalates to kill (launchd).
+type killer interface {
+	kill(label string) error
 }
 
 // failed is a manager call that did not exit 0.
@@ -209,7 +212,7 @@ type Restarted struct {
 	PreviousPID int    `json:"previous_pid"`
 }
 
-// Restart stops the service's watcher, kills it through the manager when it has not exited within
+// Restart stops the service's watcher, kills it through a killer when it has not exited within
 // 95s, and starts the next, which must be ready within 30s (R-96).
 func (s *Service) Restart(e task.Env) (Restarted, error) {
 	u, err := s.unit(e)
@@ -225,13 +228,15 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 		return r, err
 	}
 	gone := func() bool { return s.gone(e, u.Label, r.PreviousPID) }
-	if s.wait(exitWait, gone) != nil {
-		if err := s.m.kill(u.Label); err != nil {
+	err = s.wait(exitWait, gone)
+	if k, ok := s.m.(killer); ok && err != nil {
+		if err := k.kill(u.Label); err != nil {
 			return r, err
 		}
+		err = s.wait(killWait, gone)
 	}
-	if err := s.wait(killWait, gone); err != nil {
-		return r, fmt.Errorf("watcher pid %d of service %s did not exit within %s of SIGKILL; see munsu service status", r.PreviousPID, u.Label, killWait)
+	if err != nil {
+		return r, fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", r.PreviousPID, u.Label)
 	}
 	if err := s.m.start(u.Label); err != nil {
 		return r, err
@@ -256,8 +261,7 @@ func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
 		return Uninstalled{}, err
 	}
 	out := Uninstalled{Service: u.Label, Registration: s.m.path(u.Label)}
-	_, err = os.Lstat(out.Registration)
-	if s.m.bound(u.Label, err == nil) {
+	if s.m.bound(u.Label) {
 		if err := s.m.unload(u.Label); err != nil {
 			return out, err
 		}

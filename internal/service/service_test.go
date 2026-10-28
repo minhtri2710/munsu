@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -42,15 +43,16 @@ func home(t *testing.T) task.Env {
 		Host: func(string) (pane.Host, error) { return nil, os.ErrNotExist }}
 }
 
-// fake records each call and keeps the one state a manager reports: whether the job is
-// loaded. up and down run where the manager would start or stop the watcher; a stuck watcher
-// ignores launchd's SIGTERM, and systemd's stop kills it as TimeoutStopSec does.
+// fake records each call and keeps the states a manager reports: whether the job is loaded and,
+// for systemd, enabled. up and down run where the manager would start or stop the watcher; a
+// call with a prefix in ignore leaves the watcher running, and otherwise systemd's stop kills it
+// as TimeoutStopSec does.
 type fake struct {
-	calls    []string
-	loaded   bool
-	stuck    bool
-	fail     string
-	up, down func()
+	calls           []string
+	loaded, enabled bool
+	ignore          []string
+	fail            string
+	up, down        func()
 }
 
 func (m *fake) run(_ time.Duration, argv ...string) error {
@@ -68,13 +70,17 @@ func (m *fake) run(_ time.Duration, argv ...string) error {
 		if !m.loaded {
 			return errors.New("exit status 1")
 		}
+	case verb == "is-enabled":
+		if !m.enabled {
+			return errors.New("exit status 1")
+		}
 	case verb == "bootstrap" || verb == "enable" && argv[0] == "systemctl":
-		m.loaded = true
+		m.loaded, m.enabled = true, true
 		m.up()
 	case verb == "bootout" || verb == "disable":
-		m.loaded = false
+		m.loaded, m.enabled = false, false
 		m.down()
-	case verb == "kill" && argv[2] == "SIGTERM" && m.stuck:
+	case slices.ContainsFunc(m.ignore, func(p string) bool { return strings.HasPrefix(line, p) }):
 	case verb == "kill" || verb == "stop":
 		m.down()
 	case verb == "kickstart" || verb == "start":
@@ -317,9 +323,9 @@ func words(t *testing.T, v string, exec bool) []string {
 }
 
 // TestLifecycle: what each command asks of each manager, step by step: a restart kills a watcher
-// that ignores SIGTERM through the manager, uninstall unloads an enabled unit that is not
-// running, and it removes only its own registration, never a task, the config or another
-// home's.
+// that ignores SIGTERM through launchd, never through systemd, and fails on one its stop leaves;
+// uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
+// and removes only its own registration, never a task, the config or another home's.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -372,11 +378,17 @@ func TestLifecycle(t *testing.T) {
 				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
 					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N}),
 					first.PID, self.PID},
-				{"restart a watcher that ignores SIGTERM", func() { m.stuck = true }, func() (any, error) { return s.Restart(e) }, self,
+				{"restart a watcher that ignores SIGTERM", func() { m.ignore = []string{"launchctl kill SIGTERM"} }, func() (any, error) { return s.Restart(e) }, self,
 					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
 						[]string{"systemctl --user stop " + N, "systemctl --user start " + N}),
 					self.PID, first.PID},
 				{"status", nil, func() (any, error) { return s.Status(e) }, self, loaded, self.PID, 0},
+				{"restart a watcher its stop leaves", func() { m.ignore = []string{"launchctl kill", "systemctl --user stop"} }, func() (any, error) {
+					if _, err := s.Restart(e); err == nil || !strings.Contains(err.Error(), "did not exit") || !strings.Contains(err.Error(), "munsu service status") {
+						return nil, fmt.Errorf("restart: %v", err)
+					}
+					return nil, nil
+				}, self, pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N}), 0, 0},
 				{"uninstall", func() {
 					for _, p := range kept[:2] {
 						os.MkdirAll(filepath.Dir(p), 0o700)
@@ -385,10 +397,16 @@ func TestLifecycle(t *testing.T) {
 						}
 					}
 				}, func() (any, error) { return s.Uninstall(e) }, self,
-					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L}, []string{"systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
 				{"install again", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
 				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(e) }, self,
-					pick([]string{"launchctl list " + L}, []string{"systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+					pick([]string{"launchctl list " + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+				{"uninstall a file that never loaded", func() {
+					if err := os.WriteFile(P, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}, func() (any, error) { return s.Uninstall(e) }, self,
+					pick([]string{"launchctl list " + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 			} {
 				if step.before != nil {
 					step.before()
