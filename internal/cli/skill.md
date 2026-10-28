@@ -282,18 +282,26 @@ is not the lead or a reader, or a seat `munsu spawn` added, retired ones include
 you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
 Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
 the notice in the inbox. When a live task holds the hook, munsu puts each in the inbox of the
-task's seat its `to` names, or, when `to` is empty, of the task's lead (yours for a root task,
-the parent seat for a child). A `to` that names a reader, names neither a seat of the task's
-layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused: the
-notice is dropped, never moved to the lead, and the refusal is printed to whoever ran the
-command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as
-for `doctor`, the `stop` hooks of your own `stop`, a refused `start` or a seat's refused `start`
-request, gives every notice to whoever ran or asked for it, whatever its `to`: printed to you,
-or put in the inbox of the seat that asked. So do the worktree release notices of your stop of a
-root task, and a child's in a `--children stop`; your stop of a child task, or a `--seat` stop,
-releases while the task is live, so their `to`s are judged as above. A stop the watcher runs, a
-seat's `stop` request or a council's end, refuses the same `to`s and puts the rest in the
-stopped task's lead's inbox, a root task's in its record (the ring names that path).
+task's seat its `to` names, or, when `to` is empty or `lead`, of the task's lead (yours for a
+root task, the parent seat for a child). A `to` that names a reader, names neither a seat of the
+task's layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused:
+the notice is dropped, never moved to the lead, and the refusal, naming the hook (for `worktree`
+also the seat and op), is printed to whoever ran the command, or logged in `watch.log` once per
+plugin, task, hook, `to` and reason. Each event delivers its notices once: the same text from
+another event (a second acquire, each seat's release, another hand-in) is delivered again, but a
+`tick` repeats, so its same text reaches a task once, even after you ack it. A hook with no live
+task, as for `doctor`, the `stop` hooks of your own `stop`, a refused `start` or a seat's refused
+`start` request, gives every notice to whoever ran or asked for it, whatever its `to`: printed
+to you, off a TTY in the `notices` of `doctor`'s and `stop`'s JSON or the `stop_notices` of a
+plugin command's `then: stop`, or put in the inbox of the seat that asked. So do the worktree
+release notices of your stop of a root task, a child's in a `--children stop`, and a read child
+council's that your `munsu start <id>` stops first, its parent seat getting none; your stop of
+a child task, or a `--seat` stop, releases while the task is live, so their `to`s are judged as
+above. A stop the watcher runs, a seat's `stop` request or
+a council's end, refuses the same `to`s and puts the rest of its release and `stop` notices in
+the stopped task's lead's inbox, framed `[plugin <name> notice to <seat>; ...]` when `to` named
+a seat; a root task's go in its record, and the ring of the lead's pane names that path. A lead
+with no pane is never rung: `munsu ls <id>` names where its unacked mail is.
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run

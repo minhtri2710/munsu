@@ -323,11 +323,11 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 }
 
 // pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once
-// per task, plugin and to, which its text names, so a tick that repeats it logs it once.
+// per task and Class, so a tick that repeats it logs it once.
 func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 	for _, n := range t.Route(w.e, ns) {
 		if n.Refused != "" {
-			w.once(t.ID, "refused notice "+t.UUID+" "+n.Refused, n.Refused)
+			w.refuse(t, n, false)
 		} else {
 			w.post(box{n.To, n.Seat}, n.Key, n.Text)
 		}

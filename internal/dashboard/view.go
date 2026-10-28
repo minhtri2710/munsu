@@ -3,7 +3,6 @@ package dashboard
 import (
 	"cmp"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -421,12 +420,8 @@ func Steps(s Snapshot) []string {
 		if t.AllDeadNext != "" {
 			out = append(out, t.AllDeadNext)
 		}
-		switch {
-		case t.Unacked == 0:
-		case t.Stopped != nil:
-			out = append(out, fmt.Sprintf("%s has %s unacked: its lead mail is in %s/", t.ID, messages(t.Unacked), ui.Tilde(filepath.Join(t.Stopped.Path, "seats", "lead", "inbox"))))
-		default:
-			out = append(out, fmt.Sprintf("%s has %s unacked: munsu inbox %s", t.ID, messages(t.Unacked), t.ID))
+		if t.Unacked > 0 {
+			out = append(out, fmt.Sprintf("%s has %s unacked: %s", t.ID, messages(t.Unacked), ui.Tilde(t.UnackedNext)))
 		}
 	}
 	return out

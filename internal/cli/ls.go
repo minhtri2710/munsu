@@ -197,6 +197,9 @@ func stoppedView(r *task.Record) dashboard.Task {
 		Unacked: len(r.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{},
 		Stopped: &dashboard.Stopped{At: r.At.Format(time.RFC3339), Why: r.Why, Path: r.Dir, PendingApply: r.PendingApply()},
 		Older:   olderList(r.Older)}
+	if v.Unacked > 0 {
+		v.UnackedNext = "its lead mail is in " + filepath.Join(r.Dir, "seats", "lead", "inbox") + "/"
+	}
 	ents, _ := os.ReadDir(filepath.Join(r.Dir, "seats"))
 	for _, d := range ents {
 		var st task.Seat
@@ -223,6 +226,9 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	dir := func(elem ...string) string { return a.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...) }
 	v := dashboard.Task{ID: t.ID, Project: t.Project, Layout: t.Layout.Name, Lead: t.Lead, Parent: t.Parent, State: "live", NoticeUnacked: t.CouncilNoticeUnacked(a.e),
 		Unacked: len(t.UnackedMail("lead")), Seats: []dashboard.Seat{}, Rounds: []dashboard.Round{}, Plugins: []dashboard.Plugin{}}
+	if v.Unacked > 0 {
+		v.UnackedNext = "munsu inbox " + t.ID
+	}
 	// From inside a seat Host refuses, so a seat with a pane reads unknown (§6).
 	inSeat := a.e.Seat != ""
 	host, herr := a.e.Host(t.Host)

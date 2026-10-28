@@ -291,9 +291,10 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice, and passes it the `stop` hooks' notices; a root task's lead
-  gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
-  names that inbox. The lead's own stop of a root task prints those notices, and `--children
+  lead in an `undelivered` notice, and passes it the `stop` hooks' notices and its trees' release
+  notices, those whose `to` names a seat of the stopped task framed as sent to it; a root task's
+  lead gets them in the record's lead inbox, and one ring of its pane, when it has one, names
+  that inbox. The lead's own stop of a root task prints those notices, and `--children
   stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
 - A failed apply leaves a pending-apply record in the `.done` dir, which `ls <id>` and a dry run
   name, and `stop <id>` retries only the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
@@ -1013,8 +1014,10 @@ through a shell.
 - notices are untrusted data. The core frames them, strips control bytes, caps each at 2 KiB,
   and delivers them only to the event's task seats or its lead, never to a reader (R-53). A
   notice whose `to` names neither a seat of the task's layout nor a seat `munsu spawn` added,
-  or names a spawned seat since retired, is refused, never moved to the lead (R-93). A
-  command's notices are printed to the lead who ran it, never delivered to an inbox.
+  or names a spawned seat since retired, is refused, never moved to the lead (R-93). Each
+  event delivers its notices once, and a `tick`, which repeats, its same text once per task; the
+  watcher logs a refusal once per plugin, task, hook, `to` and reason. A command's notices are
+  printed to the lead who ran it, never delivered to an inbox.
 
 **Hooks:**
 
