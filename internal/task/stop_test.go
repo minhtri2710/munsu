@@ -202,6 +202,26 @@ func TestStopRefusals(t *testing.T) {
 			f.host.killErr, f.host.killed = nil, nil
 			return StopOpts{}
 		}, ""},
+		{"a kill that fails after --seat retired worker-2", func(f *fixture, w *Seat) StopOpts {
+			spawned(f)
+			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+				f.t.Fatal(err)
+			}
+			f.host.killErr, f.host.killAt, f.host.killed = errors.New("close failed"), "t1/worker-1", nil
+			return StopOpts{}
+		}, "t1/soldier-1 is stopped, the stop of t1/worker-1 failed and every tree is kept: close failed"},
+		{"clone tree whose release fails partway, then the stop run again", func(f *fixture, w *Seat) StopOpts {
+			ro := filepath.Join(w.Tree.Path, "ro")
+			os.Mkdir(ro, 0o700)
+			os.WriteFile(filepath.Join(ro, "f"), nil, 0o600)
+			os.Chmod(ro, 0o500)
+			f.t.Cleanup(func() { os.Chmod(ro, 0o700) })
+			_, err := Stop(f.e, "t1", StopOpts{Discard: true})
+			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: ")
+			os.Chmod(ro, 0o700)
+			f.host.killed = nil
+			return StopOpts{Discard: true}
+		}, ""},
 		{"a branch git cannot delete", func(f *fixture, w *Seat) StopOpts { lockBranch(f, w); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is released: git branch -D munsu/t1-soldier-1: "},
 		{"a branch git could not delete, then the stop run again", func(f *fixture, w *Seat) StopOpts {
@@ -1494,6 +1514,19 @@ func TestStopDirect(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "cfg"), []byte("precious\n"), 0o644)
 			return StopOpts{}
 		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}},
+		{"a move to tasks/.done that fails after the readers' release, then the stop run again", func(f *fixture) StopOpts {
+			f.commit(f.primary, "b.txt")
+			if _, _, err := Review(f.e, "t1", ""); err != nil {
+				f.t.Fatal(err)
+			}
+			done := f.e.Home.Path("tasks", ".done")
+			os.MkdirAll(done, 0o500)
+			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
+			_, err := Stop(f.e, "t1", StopOpts{})
+			want(f.t, err, "the seats of t1 are stopped, the trees of t1/reviewer-1.r1 and t1/reviewer-2.r1 are released and every other tree is kept: rename ")
+			os.Chmod(done, 0o700)
+			return StopOpts{}
+		}, "main", nil},
 		{"config moved off direct after start", func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil},
 		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil},
 	} {

@@ -319,9 +319,9 @@ hand-in seat (R-24); seat indices are never reused.
   6. runs the `stop` apply hooks, passing `discard`;
   7. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`,
      the first second from then that no record of the id holds.
-- A failure after the first kill says which seats are stopped and which trees are released or
-  kept, and a later stop finishes the job; a failed apply says the task is stopped and its apply
-  pending.
+- A failure after the first kill says which seats are stopped, whose kill or release failed and
+  which trees are released or kept, a direct writer's primary always kept, and a later stop
+  finishes the job; a failed apply says the task is stopped and its apply pending.
 - For a direct task, the primary keeps every file, commit and branch: stop releases nothing there,
   and `restart` and `--fresh` never reset it. Last, it runs `git switch --no-overwrite-ignore
   <home>`, home being the project's `base:` (default `main`), only when the task branch is not

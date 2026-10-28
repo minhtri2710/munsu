@@ -462,26 +462,26 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return t.after(o, ss, n, n, err)
+			return t.after(o, ss, n, n, false, err)
 		}
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
-		return t.after(o, ss, n, n, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
+		return t.after(o, ss, n, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
 	}
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
-		return t.after(o, ss, n, n, err)
+		return t.after(o, ss, n, n, false, err)
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
-		return t.after(o, ss, n, n, err)
+		return t.after(o, ss, n, n, false, err)
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
-		return t.after(o, ss, n, n, err)
+		return t.after(o, ss, n, n, false, err)
 	}
 	done, err := t.toDone(e)
 	if err != nil {
-		return t.after(o, ss, n, n, err)
+		return t.after(o, ss, n, n, false, err)
 	}
 	rec := *t
 	rec.dir = done
@@ -629,7 +629,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 	names, trees := slices.Sorted(maps.Keys(ss)), []string(nil)
 	for i, name := range names {
 		if err := t.Kill(e, host, name); err != nil {
-			return nil, t.after(o, ss, i, 0, err)
+			return nil, t.after(o, ss, i, 0, true, err)
 		}
 		// The Human's shell lives in the primary, which a direct seat works in.
 		if p, err := filepath.EvalSymlinks(ss[name].Tree.Path); ss[name].Tree.Path != "" && ss[name].Provider != "direct" && err == nil {
@@ -638,28 +638,28 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 	}
 	n := len(names)
 	if err := cwdFree(trees, again); err != nil {
-		return nil, t.after(o, ss, n, 0, err)
+		return nil, t.after(o, ss, n, 0, false, err)
 	}
 	if !o.Discard {
 		if err := t.clean(e, ss, o, again); err != nil {
-			return nil, t.after(o, ss, n, 0, err)
+			return nil, t.after(o, ss, n, 0, false, err)
 		}
 	}
 	for i, name := range names {
 		s := ss[name]
 		if err := t.release(e, name, s, notices); err != nil {
-			return gone, t.after(o, ss, n, i, err)
+			return gone, t.after(o, ss, n, i, true, err)
 		}
 		if tip, ok := doomed(ctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
 				if _, err := g.Run(ctx, "worktree", "remove", "--force", "--", wt); err != nil {
-					return gone, t.after(o, ss, n, i+1, err)
+					return gone, t.after(o, ss, n, i+1, false, err)
 				}
 			}
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
-				return gone, t.after(o, ss, n, i+1, err)
+				return gone, t.after(o, ss, n, i+1, false, err)
 			}
 			gone = append(gone, Deleted{Branch: s.Branch, Sha: tip, Repo: primary})
 		}
@@ -675,9 +675,11 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 
 // after leads err, a failure once the kills began, with what the stop did by then, which a
 // seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
-// stopped were stopped and, when that is fewer than all, the next one's kill failed; the first
-// released had their trees released.
-func (t *Task) after(o StopOpts, ss map[string]*Seat, stopped, released int, err error) error {
+// stopped were stopped and the first released had their trees released; failed is a failure
+// of the next seat's kill, when fewer than all are stopped, or else of its release, which may
+// have removed part of its tree. A direct seat's tree, the primary, is always kept, and a seat
+// retired before this stop is never named as not stopped.
+func (t *Task) after(o StopOpts, ss map[string]*Seat, stopped, released int, failed bool, err error) error {
 	if err == nil {
 		return nil
 	}
@@ -691,37 +693,46 @@ func (t *Task) after(o StopOpts, ss map[string]*Seat, stopped, released int, err
 			did = append(did, t.are(names[:stopped])+" stopped")
 		}
 		did = append(did, "the stop of "+t.tag(names[stopped])+" failed")
-		if rest := names[stopped+1:]; len(rest) > 0 {
+		rest := slices.DeleteFunc(slices.Clone(names[stopped+1:]), func(n string) bool { return ss[n].Retired })
+		if len(rest) > 0 {
 			did = append(did, t.are(rest)+" not stopped")
 		}
-		return fmt.Errorf("%s and %s is kept: %w", strings.Join(did, ", "), tree, err)
+		return fmt.Errorf("%s: %w", and(append(did, tree+" is kept")), err)
 	}
 	var freed, kept []string
 	for i, name := range names {
-		if ss[name].Tree.Path == "" || ss[name].Provider == "direct" {
-			continue
-		}
-		if i < released {
+		switch s := ss[name]; {
+		case s.Tree.Path == "" || failed && i == released:
+		case i < released && s.Provider != "direct":
 			freed = append(freed, name)
-		} else {
+		default:
 			kept = append(kept, name)
 		}
 	}
-	did := "the seats of " + t.ID + " are stopped"
+	did := []string{"the seats of " + t.ID + " are stopped"}
 	if o.Seat != "" {
-		did = "seat " + t.tag(o.Seat) + " is stopped"
+		did = []string{"seat " + t.tag(o.Seat) + " is stopped"}
+	}
+	if failed {
+		did = append(did, "the release of "+t.tag(names[released])+" failed")
+		tree = "every other tree"
+	}
+	of := "the tree of "
+	if len(freed) > 1 {
+		of = "the trees of "
 	}
 	switch {
+	case len(freed) == 0 && (len(kept) > 0 || !failed):
+		did = append(did, tree+" is kept")
 	case len(freed) == 0:
-		did += " and " + tree + " is kept"
+	case len(kept) == 0 && !failed:
+		did = append(did, tree+" is released")
 	case len(kept) == 0:
-		did += " and " + tree + " is released"
-	case len(freed) == 1:
-		did += ", the tree of " + t.are(freed) + " released and every other tree is kept"
+		did = append(did, of+t.are(freed)+" released")
 	default:
-		did += ", the trees of " + t.are(freed) + " released and every other tree is kept"
+		did = append(did, of+t.are(freed)+" released", "every other tree is kept")
 	}
-	return fmt.Errorf("%s: %w", did, err)
+	return fmt.Errorf("%s: %w", and(did), err)
 }
 
 // are names seats ns of t, then is or are.
@@ -733,7 +744,15 @@ func (t *Task) are(ns []string) string {
 	if len(tags) == 1 {
 		return tags[0] + " is"
 	}
-	return strings.Join(tags[:len(tags)-1], ", ") + " and " + tags[len(tags)-1] + " are"
+	return and(tags) + " are"
+}
+
+// and joins xs with commas and a last "and".
+func and(xs []string) string {
+	if len(xs) < 2 {
+		return strings.Join(xs, "")
+	}
+	return strings.Join(xs[:len(xs)-1], ", ") + " and " + xs[len(xs)-1]
 }
 
 // doomed returns the tip of seat s's branch in the primary g when teardown deletes that branch.
