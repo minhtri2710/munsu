@@ -28,7 +28,10 @@ nothing reaches the remote or your session unless you act.
    nothing and says so.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
-   fails on a layout `config.yaml` names that does not exist.
+   fails on a layout `config.yaml` names that does not exist. For each project with no active
+   isolation plugin it adds a note, which never fails it: the project's seats run unfenced, and
+   it names the `munsu init --project <p>` flags for its writers and reader roles that still
+   lack their opt-in.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `watcher_version` means the watcher runs another
    munsu build; its step, `munsu inbox --wait` (`munsu inbox <id> --wait` with one live task),
@@ -82,7 +85,10 @@ nothing reaches the remote or your session unless you act.
    has not spawned yet as `starting`. When a seat fails to spawn, start still prints the task
    as started, then the error, and exits 1, and the task stays live: fix the cause, then
    respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
-   `munsu start <id>`.
+   `munsu start <id>`. With no screen to show, `munsu ls <id>/<seat>` says why in a note: a
+   `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
+   screen because its pane never opened or closed before munsu read it; why a seat did not
+   start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With

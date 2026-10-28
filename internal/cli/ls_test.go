@@ -323,7 +323,8 @@ func TestLsNotice(t *testing.T) {
 	}
 }
 
-// TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id.
+// TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id;
+// ls <id>/<seat> of a seat with no saved screen says why, in the JSON and on a TTY.
 func TestLsStopped(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	type rec struct {
@@ -349,7 +350,8 @@ func TestLsStopped(t *testing.T) {
 		seats      []dashboard.Seat
 		screen     []string
 		transcript []string
-		verify     bool // a harness verify task verify-0123abcd with a seat soldier-1
+		note       string // the screen note's start, in the JSON and in the TTY's Notes
+		verify     bool   // a harness verify task verify-0123abcd with a seat soldier-1
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; list the tasks with munsu ls"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
@@ -372,6 +374,8 @@ func TestLsStopped(t *testing.T) {
 			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}},
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
+		{name: "a seat the record keeps with no saved screen", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS",
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Level: "off"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen: its pane never opened"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS",
@@ -445,6 +449,15 @@ func TestLsStopped(t *testing.T) {
 			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
+			}
+			if strings.Contains(r.out.String(), `"screen_note"`) != (tc.note != "") || !strings.HasPrefix(s.ScreenNote, tc.note) {
+				t.Errorf("screen note %q, want %q: %s", s.ScreenNote, tc.note, r.out.String())
+			}
+			if tc.note != "" {
+				r.a.tty = true
+				if code := r.run(tc.args...); code != 0 || !strings.Contains(r.out.String(), "Notes") || !strings.Contains(r.out.String(), "! "+tc.note) {
+					t.Errorf("TTY: exit %d, want note %q: %s", code, tc.note, r.out.String())
+				}
 			}
 		})
 	}
