@@ -157,14 +157,23 @@ func concluded(t *task.Task) string {
 	return fmt.Sprintf("\n\nThe council has concluded; munsu stops %s once this notice is read.", t.ID)
 }
 
-// retire stops a council once its council notice is acked. A refused stop is logged once and
-// tried again on the next pass.
+// retire stops a council once its council notice is acked, as its task's job, so its stop
+// hooks and kills hold up no pass. A refused stop is logged once and tried again on a later
+// pass.
 func (w *watcher) retire(t *task.Task) {
-	r, err := t.Retire(w.e)
-	if err != nil {
-		w.once(t.ID, "retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
+	if !t.Layout.Council {
+		return
 	}
-	w.afterStop(t, r)
+	w.job(t.UUID, "retire "+t.UUID, func() {
+		e := w.e
+		var r task.StopResult
+		var err error
+		w.off(func() { r, err = t.Retire(e) })
+		if err != nil {
+			w.once(t.ID, "retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
+		}
+		w.afterStop(t, r)
+	})
 }
 
 func (w *watcher) kill(t *task.Task, seats ...string) {

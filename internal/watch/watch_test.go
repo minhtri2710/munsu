@@ -747,19 +747,25 @@ func TestRoundUnopened(t *testing.T) {
 // doubling to 10m, is not recorded, tells the lead after an hour, and is re-asked with the
 // same event id, also by a new watcher after a restart. A hook still running stalls no other
 // task: the pass routes its mail, and the same sha handed in meanwhile is a duplicate that runs
-// no hook. A pending hand-in a crash left beside its answer is not run again.
+// no hook. A start request whose child's start hook still runs holds its task's flock: the pass
+// skips that task, logging it once after a pane poll's wait, and its next request waits for a
+// later pass. A pending hand-in a crash left beside its answer is not run again.
 func TestDoneHooks(t *testing.T) {
 	for _, slow := range []bool{true, false} {
 		t.Run(fmt.Sprint("slow ", slow), func(t *testing.T) {
 			f := newFixture(t)
-			dir := f.plugin("forge", "done", nil)
+			dir := f.plugin("forge", "done, start", nil)
 			script := `touch "$d/ran"` + "\n"
 			if slow {
 				script = `i=0; while [ ! -e "$d/go" ] && [ $i -lt 200 ]; do sleep 0.01; i=$((i+1)); done` + "\n" + script
 			}
 			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(script), 0o600)
+			f.start("boss", "stand")
 			f.start("t1", "")
 			f.start("t2", "")
+			os.WriteFile(filepath.Join(dir, "start.sh"), []byte(`touch "$d/started"`+"\n"+script), 0o600)
+			rq := f.path("boss", "seats", "captain-1", "rw", "req")
+			os.WriteFile(filepath.Join(rq, m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			f.handIn("t1")
 			if _, err := task.Send(f.e, "t2/soldier-1", []byte("x"), false); err != nil {
 				t.Fatal(err)
@@ -769,12 +775,39 @@ func TestDoneHooks(t *testing.T) {
 			if len(f.inbox("t2", "soldier-1")) != 1 || slow && err == nil {
 				t.Fatalf("t2 inbox %v; the hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
+			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			os.WriteFile(filepath.Join(rq, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
+			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false); err != nil {
+				t.Fatal(err)
+			}
 			if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
+			_, err = os.Stat(filepath.Join(dir, "ran"))
+			if len(f.inbox("t2", "soldier-1")) != 2 || slow && (err == nil || !exists(filepath.Join(rq, m2+".yaml"))) {
+				t.Fatalf("t2 inbox %v while boss's start hook ran; a hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
+			}
+			if slow {
+				f.clock = f.clock.Add(panePoll)
+				f.w.files()
+				f.w.files()
+				if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "task boss: its flock has been held") })); n != 1 {
+					t.Fatalf("%d held-flock lines in %q", n, f.logs)
+				}
+			}
 			os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
 			f.w.jobs.Wait()
+			f.files()
+			for m, want := range map[string]string{m1: "started c2", m2: "spawned boss/captain-2"} {
+				var c consumed
+				store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c)
+				if c.Result != want {
+					t.Fatalf("boss request %s answered %q", m, c.Result)
+				}
+			}
 			all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
 			if rs := f.handins("t1", "soldier-1"); !slices.Equal(slices.Sorted(slices.Values(rs)), []string{"duplicate", "ok"}) || strings.Count(string(all), `"event":`) != 1 {
 				t.Fatalf("results %v, hook calls %d", rs, strings.Count(string(all), `"event":`))
@@ -1435,9 +1468,11 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				f.notice("boss", got[0], []string{"task gk did not open its round cleanly: pane server down\n", "check it with munsu ls gk"}, []string{"\x1b", "\r"})
 				// The same error in the next round is a notice of its own; in the same round it is one.
 				boss := f.load("boss")
+				f.w.mu.Lock()
 				for _, n := range []int{3, 3} {
 					f.w.seatsFailed(boss, "gk", n, errors.New("pane server \x1b[31mdown\x1b[0m\r"))
 				}
+				f.w.mu.Unlock()
 				if got := closes(); len(got) != 2 || !strings.HasPrefix(got[1], f.key("close", "gk", "r3")+"_") || strings.TrimPrefix(got[1], f.key("close", "gk", "r3")+"_") != strings.TrimPrefix(got[0], f.key("close", "gk", "r2")+"_") {
 					t.Fatalf("close notices %v", got)
 				}
@@ -1667,7 +1702,7 @@ func TestRequestInterrupted(t *testing.T) {
 			for range workers {
 				f.w.jobs.slots <- struct{}{}
 			}
-			f.w.recover()
+			f.w.files()
 			if tc.between != nil {
 				tc.between(f)
 			}
@@ -1822,7 +1857,8 @@ func TestSeatDirContainment(t *testing.T) {
 // TestMailCap: a seat's messages over mailCap a minute are held, neither delivered nor
 // dropped; the lead gets one notice per hold, and munsu release delivers them past the cap.
 // The lead's own mail is never held. The newest are held, and the lead reads in send order,
-// though names, being uuids, sort in any order.
+// though names, being uuids, sort in any order, and though messages lacking from: are rewritten
+// with it as they are delivered.
 func TestMailCap(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
@@ -1863,7 +1899,7 @@ func TestMailCap(t *testing.T) {
 	var names, sent []string
 	for i := 1; i <= mailCap+2; i++ {
 		p := filepath.Join(out, fmt.Sprintf("%08x-0000-4000-8000-000000000000", mailCap+2-i))
-		os.WriteFile(p, fmt.Appendf(nil, "from: t1/soldier-1\nto: t1/lead\n\ncap%d", i), 0o600)
+		os.WriteFile(p, fmt.Appendf(nil, "to: t1/lead\n\ncap%d", i), 0o600)
 		os.Chtimes(p, at, at.Add(time.Duration(i)*time.Second))
 		names, sent = append(names, filepath.Base(p)), append(sent, fmt.Sprintf("cap%d", i))
 	}
@@ -2493,7 +2529,8 @@ func TestRoundEnds(t *testing.T) {
 			f.files()
 			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "files", "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600)
 			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte(tc.v2+" req2\n"), 0o600)
-			f.w.recover()
+			f.w = newWatcher(f.e)
+			f.files()
 		} else {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
 			f.files()
@@ -4303,8 +4340,10 @@ func TestCouncilVote(t *testing.T) {
 		{"a crash between the last verdict and its tally", func(f *fixture) {
 			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "files", "req3.md"), []byte("reasons of advisor-3.r1"), 0o600)
 			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "verdict"), []byte("FAIL req3\n"), 0o600)
-			f.w.recover()
-			f.w.recover()
+			for range 2 {
+				f.w = newWatcher(f.e)
+				f.files()
+			}
 		}, []string{"tally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3", "advisor-3.r1: FAIL\n[t1/advisor-3.r1's text", "reasons of advisor-3.r1\n[whole text: "}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

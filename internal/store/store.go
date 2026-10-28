@@ -155,7 +155,15 @@ func (n *NoTask) Error() string { return "no task " + n.ID + "; list the tasks w
 
 // LockTasks flocks each task dir in chain order, root first, so ancestors are always
 // taken before descendants (§5 Writes).
-func LockTasks(h Home, chain []string) (*Lock, error) {
+func LockTasks(h Home, chain []string) (*Lock, error) { return lockTasks(h, chain, syscall.LOCK_EX) }
+
+// TryLockTasks is LockTasks without the wait: it fails with syscall.EWOULDBLOCK while another
+// holds one of the flocks.
+func TryLockTasks(h Home, chain []string) (*Lock, error) {
+	return lockTasks(h, chain, syscall.LOCK_EX|syscall.LOCK_NB)
+}
+
+func lockTasks(h Home, chain []string, how int) (*Lock, error) {
 	l := &Lock{}
 	for _, id := range chain {
 		f, err := os.OpenFile(h.Path("tasks", id), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_DIRECTORY, 0)
@@ -167,7 +175,7 @@ func LockTasks(h Home, chain []string) (*Lock, error) {
 			return nil, err
 		}
 		l.fds = append(l.fds, f)
-		if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil {
+		if err := syscall.Flock(int(f.Fd()), how); err != nil {
 			l.Unlock()
 			return nil, err
 		}

@@ -601,26 +601,26 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	n := len(ss)
 	if o.Seat != "" {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return t.after(o, ss, n, n, false, err)
+			return t.after(o, ss, n, false, err)
 		}
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
-		return t.after(o, ss, n, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
+		return t.after(o, ss, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
 	}
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
-		return t.after(o, ss, n, n, false, err)
+		return t.after(o, ss, n, false, err)
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
-		return t.after(o, ss, n, n, false, err)
+		return t.after(o, ss, n, false, err)
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
-		return t.after(o, ss, n, n, false, err)
+		return t.after(o, ss, n, false, err)
 	}
 	done, err := t.toDone(e)
 	if err != nil {
-		return t.after(o, ss, n, n, false, err)
+		return t.after(o, ss, n, false, err)
 	}
 	rec := *t
 	rec.dir = done
@@ -1048,8 +1048,8 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 		return gone, keep(), nil
 	}
 	names, trees := slices.Sorted(maps.Keys(ss)), []string(nil)
-	if i, err := t.kill(e, p.host, names...); err != nil {
-		return nil, nil, t.after(o, ss, i, 0, true, err)
+	if closed, unended, err := t.kill(e, p.host, names...); err != nil {
+		return nil, nil, t.unkilled(o, ss, closed, unended, err)
 	}
 	for _, name := range names {
 		// The Human's shell lives in the primary, which a direct seat works in.
@@ -1057,31 +1057,30 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 			trees = append(trees, path)
 		}
 	}
-	n := len(names)
 	if err := cwdFree(trees, again); err != nil {
-		return nil, nil, t.after(o, ss, n, 0, false, err)
+		return nil, nil, t.after(o, ss, 0, false, err)
 	}
 	if !o.Discard {
 		if err := p.clean(e); err != nil {
-			return nil, nil, t.after(o, ss, n, 0, false, err)
+			return nil, nil, t.after(o, ss, 0, false, err)
 		}
 	}
 	for i, name := range names {
 		s := ss[name]
 		tree, _ := p.owned(e, name)
 		if err := t.release(e, name, s, tree, notices); err != nil {
-			return gone, nil, t.after(o, ss, n, i, true, err)
+			return gone, nil, t.after(o, ss, i, true, err)
 		}
 		if tip, ok := doomed(ctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
 			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
 				if _, err := g.Run(ctx, "worktree", "remove", "--force", "--", wt); err != nil {
-					return gone, nil, t.after(o, ss, n, i+1, false, err)
+					return gone, nil, t.after(o, ss, i+1, false, err)
 				}
 			}
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
-				return gone, nil, t.after(o, ss, n, i+1, false, err)
+				return gone, nil, t.after(o, ss, i+1, false, err)
 			}
 			gone = append(gone, Deleted{Branch: s.Branch, Sha: tip, Repo: primary})
 		}
@@ -1095,31 +1094,51 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 	return gone, keep(), nil
 }
 
-// after leads err, a failure once the kills began, with what the stop did by then, which a
-// seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
-// stopped were stopped and the first released had their trees released; failed is a failure
-// of the next seat's kill, when fewer than all are stopped, or else of its release, which may
-// have removed part of its tree. A direct seat's tree, the primary, is always kept, and a seat
-// retired before this stop is never named as not stopped.
-func (t *Task) after(o StopOpts, ss map[string]*Seat, stopped, released int, failed bool, err error) error {
+// unkilled leads err, a failure of the kills, with what they did, which a seat's request result,
+// cut at its first "; ", keeps. Of the seats in name order, the first closed had their panes
+// closed, and were stopped but for those unended, whose groups were not ended; the next one's
+// stop failed before its close. A seat retired before this stop is never named as not stopped.
+func (t *Task) unkilled(o StopOpts, ss map[string]*Seat, closed int, unended []string, err error) error {
+	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
+	if o.Seat != "" {
+		tree = "its tree"
+	}
+	var did []string
+	if ended := slices.DeleteFunc(slices.Clone(names[:closed]), func(n string) bool { return slices.Contains(unended, n) }); len(ended) > 0 {
+		did = append(did, t.are(ended)+" stopped")
+	}
+	switch len(unended) {
+	case 0:
+	case 1:
+		did = append(did, "the stop of "+t.tag(unended[0])+" failed after its pane closed")
+	default:
+		tags := make([]string, len(unended))
+		for i, n := range unended {
+			tags[i] = t.tag(n)
+		}
+		did = append(did, "the stops of "+and(tags)+" failed after their panes closed")
+	}
+	if closed < len(names) {
+		did = append(did, "the stop of "+t.tag(names[closed])+" failed")
+		rest := slices.DeleteFunc(slices.Clone(names[closed+1:]), func(n string) bool { return ss[n].Retired })
+		if len(rest) > 0 {
+			did = append(did, t.are(rest)+" not stopped")
+		}
+	}
+	return fmt.Errorf("%s: %w", and(append(did, tree+" is kept")), err)
+}
+
+// after leads err, a failure once every seat is stopped, with what the stop did by then, which
+// a seat's request result, cut at its first "; ", keeps. Of the seats in name order, the first
+// released had their trees released; failed is a failure of the next seat's release, which may
+// have removed part of its tree. A direct seat's tree, the primary, is always kept.
+func (t *Task) after(o StopOpts, ss map[string]*Seat, released int, failed bool, err error) error {
 	if err == nil {
 		return nil
 	}
 	names, tree := slices.Sorted(maps.Keys(ss)), "every tree"
 	if o.Seat != "" {
 		tree = "its tree"
-	}
-	if stopped < len(names) {
-		var did []string
-		if stopped > 0 {
-			did = append(did, t.are(names[:stopped])+" stopped")
-		}
-		did = append(did, "the stop of "+t.tag(names[stopped])+" failed")
-		rest := slices.DeleteFunc(slices.Clone(names[stopped+1:]), func(n string) bool { return ss[n].Retired })
-		if len(rest) > 0 {
-			did = append(did, t.are(rest)+" not stopped")
-		}
-		return fmt.Errorf("%s: %w", and(append(did, tree+" is kept")), err)
 	}
 	var freed, kept []string
 	for i, name := range names {

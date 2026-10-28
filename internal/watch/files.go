@@ -25,14 +25,19 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// files is the 1s pass over every live task.
+// files is the 1s pass over every live task. A task whose flock another holds is routed and
+// rung, and the rest of it waits for a pass that finds the flock free.
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ts := w.tasks()
 	for _, t := range ts {
 		w.route(t)
-		w.locked(t, func(t *task.Task) {
+		w.try(t, func(t *task.Task) {
+			if w.recovered[t.ID] != t.UUID {
+				w.recovered[t.ID] = t.UUID
+				w.leftovers(t)
+			}
 			for _, s := range w.seatNames(t) {
 				w.heldNotice(t, s)
 				w.requests(t, s)
@@ -948,14 +953,14 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	if _, ok := reqUUID(name); ok && err != nil {
 		return nil, nil, err.Error()
 	}
-	act, why = w.action(t, s, name, data)
+	act, why = w.action(t, s, name, data, false)
 	return act, data, why
 }
 
 // action checks request name's name, size, fields and grant, and returns the action a valid one
 // runs as a job, holding mu but not the flock. A replay checks the request its consumed file
-// holds here too.
-func (w *watcher) action(t *task.Task, s, name string, data []byte) (act func() (result, detail string, err error), why string) {
+// holds here too, and its start only resumes.
+func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func() (result, detail string, err error), why string) {
 	if _, ok := reqUUID(name); !ok {
 		return nil, "the file name is not <uuid>.yaml"
 	}
@@ -995,22 +1000,26 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte) (act func() 
 			return nil, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			e := w.e
-			// A read council at the id is stopped first, and its lead told what went unread; a
-			// refused stop refuses the start.
-			if k, err := task.Load(e, q.ID); err == nil {
-				var r task.StopResult
-				w.off(func() { r, err = k.Retire(e) })
-				w.afterStop(k, r)
-				if err != nil {
-					return "started", "", err
-				}
-			}
+			e, by := w.e, t.ID+"/"+s
 			var c *task.Task
 			var err error
-			w.off(func() {
-				c, err = task.Child(e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
-			})
+			if replay {
+				w.off(func() { c, err = task.ResumeChild(e, by, q.ID) })
+			} else {
+				// A read council at the id is stopped first, and its lead told what went unread; a
+				// refused stop refuses the start.
+				if k, err := task.Load(e, q.ID); err == nil {
+					var r task.StopResult
+					w.off(func() { r, err = k.Retire(e) })
+					w.afterStop(k, r)
+					if err != nil {
+						return "started", "", err
+					}
+				}
+				w.off(func() {
+					c, err = task.Child(e, by, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
+				})
+			}
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
 				return "started", q.ID + "; " + w.seatsFailed(t, q.ID, w.rounds(q.ID), err), nil
@@ -1177,13 +1186,13 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 
 // replay acts again on request name, whose action began before a crash and may have run, so
 // it is answered with what it did. A spawn or stop finds what it already did: the seat spawned
-// for the request, or the stopped task. A start finds its child only while it is live and
-// descends from the seat, checked as the job begins, and resumes it; a start whose child is
-// gone, a review or a restart would act twice, so it is refused as perhaps run.
+// for the request, or the stopped task. A start only resumes its child, checked live and
+// descending from the seat under the flocks the resume holds; a start whose child is gone, a
+// review or a restart would act twice, so it is refused as perhaps run.
 func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
-	var k struct{ Kind, Verb, ID string }
+	var k struct{ Kind, Verb string }
 	yaml.Unmarshal(data, &k)
-	act, why := w.action(t, s, name, data)
+	act, why := w.action(t, s, name, data, true)
 	switch {
 	case why != "":
 		w.answer(t, s, name, "refused", why)
@@ -1192,10 +1201,9 @@ func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 	default:
 		w.job(t.UUID, "", func() {
 			w.act(t, s, name, leadCommand(data, t.Project), data, func() (result, detail string, err error) {
-				if k.Kind == "start" && !task.Descends(w.e, k.ID, t.ID+"/"+s) {
+				result, detail, err = act()
+				if k.Kind == "start" && errors.Is(err, task.ErrNotDescendant) {
 					err = errors.New("interrupted, perhaps after it ran")
-				} else {
-					result, detail, err = act()
 				}
 				if err != nil {
 					err = began{err}
@@ -1228,35 +1236,37 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	w.notice(box{t, s}, t.NoticeKey(result, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
-// recover is §5 Recovery 6: a consumed request not answered is replayed once its action began,
-// and refused ("interrupted") before that; an open round is tallied again, as a crash between a
-// verdict and its tally leaves it, and stop apply events with no terminal result are
-// re-delivered. Consumed hand-ins not answered are re-delivered by the first pass.
+// leftovers is §5 Recovery 6 for task t, which the first pass to take t's flock runs before
+// the rest of t: a consumed request not answered is replayed once its action began, and refused
+// ("interrupted") before that, and an open round is tallied again, as a crash between a verdict
+// and its tally leaves it. Consumed hand-ins not answered are re-delivered by the pass itself.
+// The caller holds the flock.
+func (w *watcher) leftovers(t *task.Task) {
+	for _, s := range w.seatNames(t) {
+		ents, _ := os.ReadDir(w.seatPath(t, s, "req"))
+		for _, d := range ents {
+			p := w.seatPath(t, s, "req", d.Name())
+			var c consumed
+			switch err := store.ReadYAML(p, 1<<20, &c); {
+			case exists(task.Answered(p)):
+				store.RemoveAll(w.seatPath(t, s), p)
+			case err == nil && c.Acting:
+				w.replay(t, s, d.Name(), []byte(c.Request))
+			default:
+				w.answer(t, s, d.Name(), "refused", "interrupted")
+			}
+		}
+	}
+	if rd, open := t.CurrentRound(); open {
+		w.tally(t, rd)
+	}
+}
+
+// recover is the rest of §5 Recovery 6, before the first file pass: stop apply events with no
+// terminal result are re-delivered.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, t := range w.tasks() {
-		w.locked(t, func(t *task.Task) {
-			for _, s := range w.seatNames(t) {
-				ents, _ := os.ReadDir(w.seatPath(t, s, "req"))
-				for _, d := range ents {
-					p := w.seatPath(t, s, "req", d.Name())
-					var c consumed
-					switch err := store.ReadYAML(p, 1<<20, &c); {
-					case exists(task.Answered(p)):
-						store.RemoveAll(w.seatPath(t, s), p)
-					case err == nil && c.Acting:
-						w.replay(t, s, d.Name(), []byte(c.Request))
-					default:
-						w.answer(t, s, d.Name(), "refused", "interrupted")
-					}
-				}
-			}
-			if rd, open := t.CurrentRound(); open {
-				w.tally(t, rd)
-			}
-		})
-	}
 	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
 	done := map[string]bool{}
 	for _, d := range ents {

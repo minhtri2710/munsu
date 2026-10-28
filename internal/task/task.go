@@ -402,6 +402,16 @@ func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 // beforeLock lets tests change a task between lockFor's first walk and its flocks.
 var beforeLock = func() {}
 
+// ErrNotDescendant matches lockFor's refusal of an id that, under the flocks, is not a live
+// task descending from the seat.
+var ErrNotDescendant = errors.New("not a live descendant")
+
+type notDescendant struct{ error }
+
+func (notDescendant) Is(target error) bool { return target == ErrNotDescendant }
+
+func (n notDescendant) Unwrap() error { return n.error }
+
 // lockFor flocks task id for the action of a seat's manage request, by "<task>/<seat>", or of
 // the lead's own command when by is "". A managed action flocks every live task from by's task
 // down to id, which retiring that seat and reparenting a child take, and acts only while the
@@ -449,8 +459,9 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	case store.ReadYAML(e.Home.Path("tasks", pid, "seats", seat, "seat.yaml"), 1<<20, s) == nil && s.Retired:
 		err = ErrRetired
 	case err != nil:
+		err = notDescendant{err}
 	case !slices.Equal(now, held):
-		err = fmt.Errorf("task %s does not descend from %s", id, by)
+		err = notDescendant{fmt.Errorf("task %s does not descend from %s", id, by)}
 	}
 	if err != nil {
 		lk.Unlock()

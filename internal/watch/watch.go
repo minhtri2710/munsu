@@ -50,7 +50,8 @@ var (
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
 // the refusals already logged. All of it is rebuilt from files after a restart. mu guards it: a
-// pass holds it, and so does a job, except while it waits off it.
+// pass holds it, and so does a job, except while it waits off it. Nothing waits on a task flock
+// while it holds mu.
 type watcher struct {
 	mu     sync.Mutex
 	e      task.Env
@@ -70,12 +71,16 @@ type watcher struct {
 	viewed bool
 	jobs   *pool
 	busy   map[string]bool // what each queued or running job acts on
+	// recovered is each task id's uuid whose §5 Recovery 6 step ran; blocked, when the pass first
+	// found each task's flock held in its current streak.
+	recovered map[string]string
+	blocked   map[string]time.Time
 }
 
 func newWatcher(e task.Env) *watcher {
 	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}}
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{}}
 }
 
 // pool runs jobs off the pass, at most workers at once, and each key's jobs one at a time in the
@@ -488,17 +493,49 @@ func (w *watcher) tasks() []*task.Task {
 	maps.DeleteFunc(w.seen, func(k string, _ *seen) bool { return gone(k) })
 	maps.DeleteFunc(w.undel, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })
+	maps.DeleteFunc(w.recovered, func(k, _ string) bool { return gone(k) })
+	maps.DeleteFunc(w.blocked, func(k string, _ time.Time) bool { return gone(k) })
 	return ts
 }
 
-// locked runs fn under the task flock after re-checking that tasks/<id> still holds k, the
-// task the caller loaded, so a racing stop wins and a later task at the id is left alone (§5
-// Writes).
+// locked, for a job, runs fn under the task flock after re-checking that tasks/<id> still
+// holds k, the task the caller loaded, so a racing stop wins and a later task at the id is left
+// alone (§5 Writes). It waits for the flock off mu.
 func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
-	lk, err := store.LockTasks(w.e.Home, []string{k.ID})
-	if err != nil {
-		return
+	h := w.e.Home
+	var lk *store.Lock
+	var err error
+	w.off(func() { lk, err = store.LockTasks(h, []string{k.ID}) })
+	if err == nil {
+		w.under(lk, k, fn)
 	}
+}
+
+// try, for the pass, is locked without the wait: while another holds k's flock it runs
+// nothing and returns false, so a later pass takes k. A task held for a whole pane poll is
+// logged once per streak.
+func (w *watcher) try(k *task.Task, fn func(t *task.Task)) bool {
+	lk, err := store.TryLockTasks(w.e.Home, []string{k.ID})
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		since, ok := w.blocked[k.ID]
+		if !ok {
+			since = now()
+			w.blocked[k.ID] = since
+		}
+		if now().Sub(since) >= panePoll {
+			w.once(k.ID, "flock "+k.ID, fmt.Sprintf("task %s: its flock has been held since %s; the watcher skips its requests, hand-ins and pane checks until it is free", k.ID, since.UTC().Format(time.RFC3339)))
+		}
+		return false
+	}
+	delete(w.blocked, k.ID)
+	delete(w.logged, "flock "+k.ID)
+	if err == nil {
+		w.under(lk, k, fn)
+	}
+	return true
+}
+
+func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 	defer lk.Unlock()
 	if t, err := task.Load(w.e, k.ID); err == nil && t.UUID == k.UUID {
 		fn(t)

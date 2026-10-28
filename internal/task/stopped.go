@@ -185,8 +185,8 @@ func (t *Task) noticeRead(e Env) bool {
 }
 
 // Retire stops council t once its lead acks its notice: a council ends with stop, and its result
-// must reach the lead before the task moves to tasks/.done (§4 council). The watcher's pass calls
-// it, and a start of t's id first, so a rerun right after the read never meets the old council.
+// must reach the lead before the task moves to tasks/.done (§4 council). The watcher calls it as
+// t's job, and a start of t's id first, so a rerun right after the read never meets the old council.
 // The stop is for t alone: once a rerun holds the id, it stops nothing and says nothing.
 func (t *Task) Retire(e Env) (StopResult, error) {
 	k, err := Load(e, t.ID)

@@ -43,7 +43,7 @@ func (w *watcher) panes() {
 	defer w.mu.Unlock()
 	gc := map[string][]string{}
 	for _, t := range w.tasks() {
-		w.locked(t, func(t *task.Task) {
+		w.try(t, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
 				w.poll(t, s, true)
 			}
@@ -395,7 +395,11 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(reRing)
 		case dead:
 			if b.seat != "lead" {
-				w.undelivered(b, w.gone(b, st.Gen)+"; "+w.waits(b), false, false)
+				why, ok := w.gone(b, st.Gen)
+				if !ok {
+					continue
+				}
+				w.undelivered(b, why+"; "+w.waits(b), false, false)
 			}
 			bl.rings = rings + 1
 		case busy:
@@ -425,18 +429,17 @@ func ended(b box, st *task.Seat) string {
 
 // gone is why seat b's process is gone: as its exit notice said, or, before its exit is
 // handled, as its pane reads; that first read decides for the generation, so the exit notice
-// gives the same reason.
-func (w *watcher) gone(b box, gen int) string {
+// gives the same reason. It is false, deciding nothing, while another holds b's task flock.
+func (w *watcher) gone(b box, gen int) (string, bool) {
 	if why := b.t.ExitWhy(b.seat, gen); why != "" {
-		return why
+		return why, true
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
 		_, err = host.Read(b.addr(), 1)
 	}
 	why := whyFrom(err)
-	w.locked(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
-	return why
+	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
 }
 
 // keep records why seat s's generation gen stopped, false when it cannot. The caller holds the

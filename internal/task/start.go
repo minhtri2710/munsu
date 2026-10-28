@@ -425,6 +425,16 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 // the request. It is checked under the requester task's flock, which retiring a seat takes.
 var ErrRetired = errors.New("the requesting seat is retired")
 
+// ResumeChild is a replayed start request's action from seat by: it resumes child id, and
+// starts nothing, only while id is a live task descending from by, checked under the flocks
+// the resume holds; otherwise it fails with ErrNotDescendant.
+func ResumeChild(e Env, by, id string) (*Task, error) {
+	if err := checkID(id); err != nil {
+		return nil, err
+	}
+	return resume(e, id, by, nil)
+}
+
 // beforeStart lets tests create a task between Child's existence check and Start's.
 var beforeStart = func() {}
 
