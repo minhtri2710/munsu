@@ -320,6 +320,15 @@ func TestStopChildren(t *testing.T) {
 			}
 			return "boss", StopOpts{Children: "stop"}
 		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; then run munsu stop boss --children stop again", []string{"boss"}, nil},
+		{"a grandchild's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
+			f.kid("boss/captain-1", "k1", "post")
+			f.kid("k1/captain-1", "gk", "duo")
+			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			k, _ := Load(f.e, "gk")
+			k.Plugins = append(k.Plugins, "forge")
+			k.save()
+			return "boss", StopOpts{Children: "stop"}
+		}, "task gk is stopped and its stop apply is pending in HOME/tasks/.done/gk.SECS/pending-apply.yaml, which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again", []string{"boss", "k1", "kid"}, nil},
 		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")
@@ -358,7 +367,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			r, err := Stop(f.e, id, o)
 			recs := []string{"HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)}
-			for _, k := range []string{"boss", "kid"} {
+			for _, k := range []string{"boss", "kid", "gk"} {
 				for _, d := range f.stopped(k) {
 					recs = append(recs, k+".SECS", filepath.Base(d))
 				}
@@ -836,30 +845,5 @@ func TestChildLeadHarness(t *testing.T) {
 				t.Fatalf("roles %+v, seat harness %s; want %s", k.Layout.Roles, s.Harness, tc.want)
 			}
 		})
-	}
-}
-
-// TestStopGrandchildApply: under --children stop, a grandchild's failed stop apply names its own
-// retry and the top parent's rerun once, and leaves the tasks above it live.
-func TestStopGrandchildApply(t *testing.T) {
-	f := newFixture(t)
-	f.boss("children: {layouts: [duo, post], depth: 2}\n")
-	f.kid("boss/captain-1", "k1", "post")
-	f.kid("k1/captain-1", "gk", "duo")
-	f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
-	k, err := Load(f.e, "gk")
-	if err != nil {
-		t.Fatal(err)
-	}
-	k.Plugins = append(k.Plugins, "forge")
-	k.save()
-	_, err = Stop(f.e, "boss", StopOpts{Children: "stop"})
-	if recs := f.stopped("gk"); len(recs) != 1 {
-		t.Fatalf("gk records %v", recs)
-	} else if msg := "task gk is stopped and its stop apply is pending in " + filepath.Join(recs[0], "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again"; err == nil || err.Error() != msg {
-		t.Fatalf("err %v, want %q", err, msg)
-	}
-	if got := f.live(); !slices.Equal(got, []string{"boss", "k1"}) {
-		t.Fatalf("live %v, want [boss k1]", got)
 	}
 }

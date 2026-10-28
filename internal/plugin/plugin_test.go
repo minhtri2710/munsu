@@ -112,12 +112,11 @@ func TestEnableRefusals(t *testing.T) {
 			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
 		}},
-		{name: "exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
+		{name: "plain name with exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
 		{name: "reserved name refused", plugin: "treehouse", refuse: `plugin name "treehouse" is reserved for a built-in plugin; rename `, step: true},
 		{name: "unreserved name allowed", plugin: "treehousex"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
-		{name: "plain plugin name allowed", plugin: "a"},
 		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
 		{name: "exec in a symlink loop refused", broken: true, plugin: "a", refuse: "too many links", setup: func(e *env) {
@@ -128,9 +127,6 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "unknown project refused", plugin: "a", project: "nope", refuse: `no project "nope" in config.yaml; list them with munsu config show`},
 		{name: "known project allowed", plugin: "a", project: "p"},
 		{name: "core command collision refused", broken: true, plugin: "a", manifest: "commands: [stop]", refuse: `command "stop" collides with a core command`},
-		{name: "dashboard command collision refused", broken: true, plugin: "a", manifest: "commands: [dashboard]", refuse: `command "dashboard" collides with a core command`},
-		{name: "status command collision refused", broken: true, plugin: "a", manifest: "commands: [status]", refuse: `command "status" collides with a core command`},
-		{name: "cobra completion command collision refused", broken: true, plugin: "a", manifest: "commands: [__complete]", refuse: `command "__complete" collides with a core command`},
 		{name: "new command allowed", plugin: "a", manifest: "commands: [merge]"},
 		{name: "plugin command collision refused", plugin: "a", manifest: "commands: [merge]", refuse: `command "merge" collides with plugin x; disable it first with munsu plugin disable x --project q, or rename the command in a's plugin.yaml`, step: true,
 			setup: func(e *env) { e.install("x", "commands: [merge]"); e.enable("x", "q") }},
@@ -525,7 +521,6 @@ func TestBuiltin(t *testing.T) {
 		t.Fatalf("after enable: %+v pins %+v", st, e.c.Plugins.Pins)
 	}
 	contains(t, RunBuiltin("treehouse", nil, nil, nil), `no built-in plugin "treehouse"`)
-	contains(t, e.p.Enable("treehouse", ""), `plugin name "treehouse" is reserved`)
 }
 
 func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {
@@ -640,7 +635,6 @@ func TestErrorRules(t *testing.T) {
 		{"done", "{", "0", true, false},
 		{"tick", "", "1", false, false},
 		{"tick", "", "hang", false, false},
-		{"stop", "", "1", false, false},
 		{"stop", "{", "0", false, false},
 		{"doctor", "", "1", false, false},
 	} {

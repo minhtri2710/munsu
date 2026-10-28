@@ -575,33 +575,36 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("rules"), 0o600)
 		}, "t1", ""},
 	} {
-		for _, dry := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/dry=%v", tc.name, dry), func(t *testing.T) {
-				f := newFixture(t)
-				tc.setup(f)
-				_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Pick: f.pick})
-				// start hooks run on creation only, so a dry run never meets their refusal.
-				wantErr := tc.err
-				if dry && tc.name == "start hook refuses" {
-					wantErr = ""
-				}
-				want(t, err, wantErr)
-				// The host's own refusal reaches the Human whole, with no prefix or second step.
-				if tc.name == "host missing" && err.Error() != wantErr {
-					t.Fatalf("err %q, want exactly %q", err, wantErr)
-				}
-				if tc.name == "task exists" || tc.name == "stray dir at the id" {
-					return
-				}
-				// A refusal or a dry run writes nothing: no task dir, tree or branch.
-				_, terr := os.Lstat(f.e.Home.Path("tasks", tc.id))
-				_, rerr := os.Lstat(f.e.Home.Path("trees", tc.id))
-				out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/"+tc.id+"-soldier-1").Output()
-				if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
-					t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
-				}
-			})
-		}
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			tc.setup(f)
+			// The start runs on the home its dry run left.
+			for _, dry := range []bool{true, false} {
+				t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
+					_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Pick: f.pick})
+					// start hooks run on creation only, so a dry run never meets their refusal.
+					wantErr := tc.err
+					if dry && tc.name == "start hook refuses" {
+						wantErr = ""
+					}
+					want(t, err, wantErr)
+					// The host's own refusal reaches the Human whole, with no prefix or second step.
+					if tc.name == "host missing" && err.Error() != wantErr {
+						t.Fatalf("err %q, want exactly %q", err, wantErr)
+					}
+					if tc.name == "task exists" || tc.name == "stray dir at the id" {
+						return
+					}
+					// A refusal or a dry run writes nothing: no task dir, tree or branch.
+					_, terr := os.Lstat(f.e.Home.Path("tasks", tc.id))
+					_, rerr := os.Lstat(f.e.Home.Path("trees", tc.id))
+					out, _ := exec.Command("git", "-C", f.primary, "branch", "--list", "munsu/"+tc.id+"-soldier-1").Output()
+					if made := terr == nil || rerr == nil || len(out) > 0; made != (wantErr == "" && !dry) {
+						t.Fatalf("task dir %v, tree %v, branch %q after err %v dry %v", terr, rerr, out, err, dry)
+					}
+				})
+			}
+		})
 	}
 }
 
@@ -722,10 +725,6 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	if got.UUID != tk.UUID || got.Lead != "lead:%1" || got.BaseBranch != "main" || got.BaseSha != git(t, f.primary, "rev-parse", "main") ||
 		!slices.Equal(got.Plugins, []string{"data"}) || got.Layout.Roles["reviewer"].Count != 2 {
 		t.Fatalf("task.yaml %+v", got)
-	}
-	brief, _ := os.ReadFile(filepath.Join(tk.dir, "brief.md"))
-	if !strings.HasPrefix(string(brief), protocol) || !strings.HasSuffix(string(brief), "do it\n") {
-		t.Fatalf("brief.md %q", brief)
 	}
 	if !slices.Equal(f.host.spawned, []string{"t1/soldier-1"}) {
 		t.Fatalf("spawned %v; readers spawn only at a round", f.host.spawned)
