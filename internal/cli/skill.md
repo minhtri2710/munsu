@@ -293,15 +293,17 @@ munsu prints `to <seat>` above a notice only when `to` names a seat of the task'
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
 you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
 Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
-the notice in the inbox: munsu puts each in the inbox of the task's seat its `to` names, or,
-when `to` is empty, of the task's lead (yours for a root task, the parent seat for a child). A
-`to` naming a reader or no seat of the task is refused: the notice is dropped, never moved to
-the lead, and the refusal is printed to whoever ran the command, or logged once per plugin, task
-and `to` in `watch.log`. When no live task holds the hook, as for `doctor`, `stop` or a refused
-`start`, munsu prints them to whoever ran the command; a seat's refused `start` request puts
-them in that seat's inbox. A stop the watcher runs, a seat's `stop` request or a council's end,
-puts them in the stopped task's lead's inbox, a root task's in its record (the ring names that
-path).
+the notice in the inbox. When a live task holds the hook, munsu puts each in the inbox of the
+task's seat its `to` names, or, when `to` is empty, of the task's lead (yours for a root task,
+the parent seat for a child). A `to` that names a reader, names neither a seat of the task's
+layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused: the
+notice is dropped, never moved to the lead, and the refusal is printed to whoever ran the
+command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as
+for `doctor`, your own `stop`, a refused `start` or a seat's refused `start` request, gives
+every notice to whoever ran or asked for it, whatever its `to`: printed to you, or put in the
+inbox of the seat that asked. A stop the watcher runs, a seat's `stop` request or a council's
+end, refuses the same `to`s and puts the rest in the stopped task's lead's inbox, a root task's
+in its record (the ring names that path).
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
