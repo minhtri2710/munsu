@@ -575,6 +575,29 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 	}
 }
 
+// TestLayoutVerifiesPerKey: layout next names one verify for projects whose passes share their
+// keys, and one per project when a project's provider gives another key.
+func TestLayoutVerifiesPerKey(t *testing.T) {
+	for _, tc := range []struct {
+		name, worktree string
+		want           []string
+	}{
+		{"same keys", "", []string{"munsu harness verify fake --layout duo --project p"}},
+		{"another provider", "clone", []string{"munsu harness verify fake --layout duo --project p", "munsu harness verify fake --layout duo --project q"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
+			q := f.e.Config.Projects["p"]
+			q.Worktree = tc.worktree
+			f.e.Config.Projects["q"] = q
+			if got := LayoutVerifies(f.e, "duo"); !slices.Equal(got, tc.want) {
+				t.Fatalf("next %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 // TestCheckActiveIsolation: while an isolation plugin is active for a project, check warns of no
 // reader without its opt-in and names no opt-in before a verify; while none is, it does both,
 // except for a layout with errors, which gets no warning and no verify: check names it as the
