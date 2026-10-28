@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -28,6 +29,12 @@ import (
 const (
 	filePoll = time.Second
 	panePoll = 30 * time.Second
+	// logCap is the size at which watch.log moves to watch.log.1, replacing the one before.
+	logCap = 1 << 20
+	// workers is how many jobs run off the pass at once. Each may wait up to a hook's 60s or on
+	// git, so four leave room for other tasks while three hooks hang, and cap what the watcher
+	// forks at once.
+	workers = 4
 )
 
 var (
@@ -42,11 +49,13 @@ var (
 )
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
-// the refusals already logged. All of it is rebuilt from files after a restart.
+// the refusals already logged. All of it is rebuilt from files after a restart. mu guards it: a
+// pass holds it, and so does a job, except while it waits off it.
 type watcher struct {
+	mu     sync.Mutex
 	e      task.Env
 	log    func(string)
-	logged map[string]bool
+	logged map[string]string // each logged key, to the id of the task it is about, or ""
 	bells  map[string]*bell
 	undel  map[string]time.Time
 	backs  map[string]*backoff
@@ -59,13 +68,80 @@ type watcher struct {
 	// until the first pass reads them.
 	view   []byte
 	viewed bool
-	later  []func()
-	hooks  sync.WaitGroup
+	jobs   *pool
+	busy   map[string]bool // what each queued or running job acts on
 }
 
 func newWatcher(e task.Env) *watcher {
-	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]bool{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{}}
+	return &watcher{e: e, log: func(s string) { log.Print(s) }, logged: map[string]string{}, bells: map[string]*bell{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{},
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}}
+}
+
+// pool runs jobs off the pass, at most workers at once, and each key's jobs one at a time in the
+// order they were queued.
+type pool struct {
+	mu    sync.Mutex
+	slots chan struct{}
+	queue map[string][]func()
+	all   sync.WaitGroup
+}
+
+func (p *pool) Go(key string, f func()) {
+	p.all.Add(1)
+	p.mu.Lock()
+	q, draining := p.queue[key]
+	p.queue[key] = append(q, f)
+	p.mu.Unlock()
+	if !draining {
+		go p.drain(key)
+	}
+}
+
+func (p *pool) drain(key string) {
+	for {
+		p.mu.Lock()
+		q := p.queue[key]
+		if len(q) == 0 {
+			delete(p.queue, key)
+			p.mu.Unlock()
+			return
+		}
+		p.queue[key] = q[1:]
+		p.mu.Unlock()
+		p.slots <- struct{}{}
+		q[0]()
+		<-p.slots
+		p.all.Done()
+	}
+}
+
+// Wait returns once every job, and every job those queued, has run.
+func (p *pool) Wait() { p.all.Wait() }
+
+// job queues f, which runs holding mu, on key's queue, unless a job that acts on what is queued
+// or running.
+func (w *watcher) job(key, what string, f func()) {
+	if what != "" {
+		if w.busy[what] {
+			return
+		}
+		w.busy[what] = true
+	}
+	w.jobs.Go(key, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		defer delete(w.busy, what)
+		f()
+	})
+}
+
+// off runs f, a hook, git or a seat action, without mu, so passes and other jobs go on while it
+// waits. f reads no watcher memory, w.e included: the pass reloads it.
+func (w *watcher) off(f func()) {
+	w.mu.Unlock()
+	defer w.mu.Lock()
+	f()
 }
 
 // End is why Run returned.
@@ -150,6 +226,7 @@ func Run(e task.Env, once bool) (End, error) {
 				return Ran, err
 			}
 			next = t.Add(panePoll)
+			rotate(h)
 			v := fresh()
 			if v != "" && v != start && v == moved {
 				over = v
@@ -167,15 +244,15 @@ func Run(e task.Env, once bool) (End, error) {
 			}
 		}
 		if once {
-			w.hooks.Wait()
+			w.jobs.Wait()
 			return Ran, nil
 		}
 		switch {
 		case over != "":
 			w.log(fmt.Sprintf("%s changed: version %s -> %s; watcher pid %d hands over", exe, start, over, id.PID))
-			w.hooks.Wait()
+			w.jobs.Wait()
 		case quiet:
-			w.hooks.Wait()
+			w.jobs.Wait()
 			if !idle(h) {
 				continue
 			}
@@ -204,6 +281,8 @@ func Run(e task.Env, once bool) (End, error) {
 // that does not load is logged once per distinct error until it loads again, which is logged
 // too, and the pass does nothing else: it never falls back to the old view.
 func (w *watcher) reload() bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	h := w.e.Home
 	data, err := os.ReadFile(h.Path("config.yaml"))
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
@@ -224,7 +303,7 @@ func (w *watcher) reload() bool {
 // errors logged, so a later break logs again even with the same error.
 func (w *watcher) loaded() bool {
 	n := len(w.logged)
-	maps.DeleteFunc(w.logged, func(k string, _ bool) bool { return strings.HasPrefix(k, "config ") })
+	maps.DeleteFunc(w.logged, func(k, _ string) bool { return strings.HasPrefix(k, "config ") })
 	if len(w.logged) < n {
 		w.log("config.yaml loads again")
 	}
@@ -232,7 +311,7 @@ func (w *watcher) loaded() bool {
 }
 
 func (w *watcher) unloaded(err error) bool {
-	w.once("config "+err.Error(), fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", err))
+	w.once("", "config "+err.Error(), fmt.Sprintf("config.yaml does not load: %v; the watcher acts on nothing until it does; fix it with munsu config edit --file PATH, PATH holding the whole fixed file, or with munsu config edit --editor, then run munsu check", err))
 	return false
 }
 
@@ -336,6 +415,34 @@ func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
+// rotate moves watch.log to watch.log.1 once it holds logCap bytes, replacing the one before,
+// when the watcher logs to it, as a detached watcher does; then it logs, and a crash writes, to a
+// new watch.log.
+func rotate(h store.Home) {
+	p := h.Path("watch.log")
+	out, ok := log.Writer().(*os.File)
+	fi, err := os.Lstat(p)
+	if !ok || err != nil || fi.Size() < logCap {
+		return
+	}
+	if oi, err := out.Stat(); err != nil || !os.SameFile(oi, fi) {
+		return
+	}
+	next, err := (*os.File)(nil), os.Rename(p, p+".1")
+	if err == nil {
+		next, err = openLog(h)
+	}
+	if err != nil {
+		log.Printf("rotate %s: %v", p, err)
+		return
+	}
+	log.SetOutput(next)
+	debug.SetCrashOutput(next, debug.CrashOptions{})
+	if out != os.Stderr {
+		out.Close()
+	}
+}
+
 // Stamp sets l to write watch.log lines, stamped in UTC like the notices, and returns it.
 func Stamp(l *log.Logger) *log.Logger {
 	l.SetFlags(log.LstdFlags | log.LUTC)
@@ -352,49 +459,55 @@ func logTo(h store.Home, line string) error {
 	return out.Close()
 }
 
-// once logs a refusal the first time it is seen, not on every poll.
-func (w *watcher) once(key, msg string) {
-	if !w.logged[key] {
-		w.logged[key] = true
+// once logs a refusal the first time it is seen, not on every poll; id is the task it is about,
+// "" for none.
+func (w *watcher) once(id, key, msg string) {
+	if _, ok := w.logged[key]; !ok {
+		w.logged[key] = id
 		w.log(msg)
 	}
 }
 
 // tasks loads every live task; one that fails to load is logged once and skipped, and a
-// stray is skipped silently.
+// stray is skipped silently. Then the memory of a task no longer in tasks/ is dropped.
 func (w *watcher) tasks() []*task.Task {
 	ents, _ := os.ReadDir(w.e.Home.Path("tasks"))
 	var ts []*task.Task
+	live := map[string]bool{}
 	for _, d := range ents {
 		if !task.IsTask(w.e.Home, d.Name()) {
 			continue
 		}
+		live[d.Name()] = true
 		t, err := task.Load(w.e, d.Name())
 		if err != nil {
-			w.once("load "+d.Name(), err.Error())
+			w.once(d.Name(), "load "+d.Name(), err.Error())
 			continue
 		}
 		ts = append(ts, t)
 	}
+	gone := func(k string) bool {
+		id, _, _ := strings.Cut(k, "/")
+		return !live[id]
+	}
+	maps.DeleteFunc(w.logged, func(_, id string) bool { return id != "" && !live[id] })
+	maps.DeleteFunc(w.seen, func(k string, _ *seen) bool { return gone(k) })
+	maps.DeleteFunc(w.undel, func(k string, _ time.Time) bool { return gone(k) })
+	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })
 	return ts
 }
 
 // locked runs fn under the task flock after re-checking that tasks/<id> still holds k, the
 // task the caller loaded, so a racing stop wins and a later task at the id is left alone (§5
-// Writes). Work queued in w.later runs after the flock is released.
+// Writes).
 func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
 	lk, err := store.LockTasks(w.e.Home, []string{k.ID})
 	if err != nil {
 		return
 	}
+	defer lk.Unlock()
 	if t, err := task.Load(w.e, k.ID); err == nil && t.UUID == k.UUID {
 		fn(t)
-	}
-	lk.Unlock()
-	later := w.later
-	w.later = nil
-	for _, f := range later {
-		f()
 	}
 }
 
@@ -445,7 +558,7 @@ func (w *watcher) leadBox(t *task.Task) (box, error) {
 func (w *watcher) toLead(t *task.Task, k, text string) {
 	lb, err := w.leadBox(t)
 	if err != nil {
-		w.once("notice "+k, fmt.Sprintf("notice %s: no lead gets it: %v", k, err))
+		w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no lead gets it: %v", k, err))
 		return
 	}
 	w.notice(lb, k, text)
@@ -464,7 +577,7 @@ func (w *watcher) notice(b box, k, text string) {
 // post is task.Post into b's inbox on the watcher's clock, except into a reader of an ended round.
 func (w *watcher) post(b box, k, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
-		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
+		w.once(b.t.ID, "notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
 		return false
 	}
 	linked, err := b.t.Post(b.seat, k, text, stamp(), &w.posted)
@@ -476,9 +589,9 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 
 // remote runs the notice hooks for a notice the Human must act on, once, when it is first
 // linked into the pane lead's inbox. The key names the task the notice is about, which a
-// held or undelivered notice climbs from, and the seat when the kind is a seat's. They run
-// off the watcher goroutine, so they log with log.Print; they fail open and are never
-// replayed (§9).
+// held or undelivered notice climbs from, and the seat when the kind is a seat's. They run as a
+// job that takes no mu, one at a time per task, so they log with log.Print; they fail open and
+// are never replayed (§9).
 func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
 	plugins := w.e.Plugins
@@ -503,7 +616,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	}
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
 		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
-	w.hooks.Go(func() {
+	w.jobs.Go("notice "+t.UUID, func() {
 		for _, r := range plugins.Run(context.Background(), active, c) {
 			if r.Failed != nil {
 				log.Print(r.Failed)

@@ -247,6 +247,15 @@ func (t *Task) seatDir(seat string, elem ...string) string {
 
 func (t *Task) tag(seat string) string { return t.ID + "/" + seat }
 
+// Answered is where the watcher keeps consumed hand-in or request p, in a seat's handin/ or
+// req/, once it is answered: seats/<s>/answered/<handin|req>/<name>. A p left beside its answer
+// is answered too.
+func Answered(p string) string {
+	dir, name := filepath.Split(p)
+	seat, kind := filepath.Split(filepath.Clean(dir))
+	return filepath.Join(seat, "answered", kind, name)
+}
+
 // PaneGone and ExitedOwn are why a seat stopped: its pane is gone, or the host kept it after
 // the seat exited.
 const (

@@ -168,11 +168,16 @@ func TestWatcherState(t *testing.T) {
 // TestDiagnose holds each stuck state doctor reports and the nearest state it does not.
 func TestDiagnose(t *testing.T) {
 	sha := "1111111111111111111111111111111111111111"
+	// A request with a result was answered, and a crash left it in req/ beside its answer.
 	req := func(result string) func(f *fixture) {
 		return func(f *fixture) {
 			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "req", "00000000-0000-4000-8000-000000000000.yaml")
 			os.MkdirAll(filepath.Dir(p), 0o700)
-			store.WriteYAML(p, map[string]string{"request": "kind: spawn\n", "result": result})
+			os.WriteFile(p, []byte("kind: spawn\n"), 0o600)
+			if result != "" {
+				os.MkdirAll(filepath.Dir(Answered(p)), 0o700)
+				store.WriteYAML(Answered(p), map[string]string{"request": "kind: spawn\n", "result": result})
+			}
 		}
 	}
 	reviewed := func(f *fixture) {

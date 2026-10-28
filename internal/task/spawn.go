@@ -337,12 +337,14 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
-	lf, err := lockSpawn(e)
-	if err != nil {
-		return err
-	}
-	err = host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
-	lf.Close()
+	err = func() error {
+		lf, err := lockSpawn(e)
+		if err != nil {
+			return err
+		}
+		defer lf.Close()
+		return host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
+	}()
 	if err != nil {
 		return err
 	}

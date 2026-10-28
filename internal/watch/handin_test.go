@@ -30,20 +30,20 @@ func TestLateVerdictNotice(t *testing.T) {
 			seat := "reviewer-1.r1"
 			f.start("t1", "")
 			f.handIn("t1")
-			f.w.files()
+			f.files()
 			if tc.absent {
 				os.WriteFile(f.path("t1", "seats", seat, "verdict"), []byte("ABSENT review_timeout\n"), 0o600)
 			} else {
 				f.vote("t1", seat, "PASS")
-				f.w.files()
+				f.files()
 			}
 			if tc.ended {
 				f.vote("t1", "reviewer-2.r1", "PASS")
-				f.w.files()
+				f.files()
 			}
 			if tc.again {
 				f.writeDone("t1", seat, task.Handin{Verdict: "FAIL", Body: "later"})
-				f.w.files()
+				f.files()
 			}
 			var late []string
 			for _, n := range f.inbox("t1", seat) {
@@ -68,15 +68,15 @@ func TestDoneDuplicateRace(t *testing.T) {
 	dir := f.plugin("forge", "done", map[string]string{"done": `{"retry":true}`})
 	f.start("t1", "")
 	f.handIn("t1")
-	f.w.files()
+	f.files()
 	f.clock = f.clock.Add(time.Second)
 	if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
 		t.Fatal(err)
 	}
-	f.w.files()
+	f.files()
 	os.Remove(filepath.Join(dir, "done.out"))
 	f.clock = f.clock.Add(time.Hour)
-	f.w.files()
+	f.files()
 	tk, _ := task.Load(f.e, "t1")
 	rs, _ := tk.Rounds()
 	got := f.handins("t1", "soldier-1")

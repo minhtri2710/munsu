@@ -36,8 +36,11 @@ type seen struct {
 	since   time.Time // the screen last changed
 }
 
-// panes is the 30s pass: every seat's pane, the tick hooks, and git gc --auto per primary.
+// panes is the 30s pass: every seat's pane, then, as jobs, the tick hooks and git gc --auto per
+// primary.
 func (w *watcher) panes() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	gc := map[string][]string{}
 	for _, t := range w.tasks() {
 		w.locked(t, func(t *task.Task) {
@@ -50,9 +53,14 @@ func (w *watcher) panes() {
 		gc[p.Path] = p.CacheEnv
 	}
 	for dir, strip := range gc {
-		if _, err := w.e.Git(dir, strip).Run(context.Background(), "gc", "--auto"); err != nil {
-			w.once("gc "+dir, err.Error())
-		}
+		g := w.e.Git(dir, strip)
+		w.job("gc "+dir, "gc "+dir, func() {
+			var err error
+			w.off(func() { _, err = g.Run(context.Background(), "gc", "--auto") })
+			if err != nil {
+				w.once("", "gc "+dir, err.Error())
+			}
+		})
 	}
 }
 
@@ -82,7 +90,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	host, err := w.e.Host(t.Host)
 	a, aerr := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
 	if err = cmp.Or(err, aerr); err != nil {
-		w.once("poll "+t.ID+"/"+s, err.Error())
+		w.once(t.ID, "poll "+t.ID+"/"+s, err.Error())
 		return
 	}
 	tag, k := t.ID+"/"+s, fmt.Sprintf("%s/%s.%d", t.ID, s, st.Gen)
@@ -179,7 +187,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 			return
 		}
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
-			w.once("close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
+			w.once(t.ID, "close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
 		}
 	}()
 	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
@@ -285,24 +293,32 @@ func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) {
 	}
 }
 
-// tick runs a live task's tick hooks; they fail open and are never replayed (§9).
+// tick runs a live task's tick hooks as a job, none while the last one still runs; they fail
+// open and are never replayed (§9).
 func (w *watcher) tick(t *task.Task) {
 	if len(t.Plugins) == 0 {
 		return
 	}
-	rs := w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)})
-	w.locked(t, func(t *task.Task) {
-		for _, r := range rs {
-			if r.Failed != nil {
-				w.log(r.Failed.Error())
-			}
-			if r.Status != "" {
-				os.MkdirAll(w.path(t, "status"), 0o700)
-				store.WriteFile(w.path(t, "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
-			}
-			w.pluginNotices(t, r.Notices)
-		}
+	plugins, c := w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
+	w.job(t.UUID, "tick "+t.UUID, func() {
+		var rs []plugin.Result
+		w.off(func() { rs = plugins.Run(context.Background(), t.Plugins, c) })
+		w.locked(t, func(t *task.Task) { w.ticked(t, rs) })
 	})
+}
+
+// ticked records a tick's results; the caller holds the flock.
+func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
+	for _, r := range rs {
+		if r.Failed != nil {
+			w.log(r.Failed.Error())
+		}
+		if r.Status != "" {
+			os.MkdirAll(w.path(t, "status"), 0o700)
+			store.WriteFile(w.path(t, "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
+		}
+		w.pluginNotices(t, r.Notices)
+	}
 }
 
 // pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once
@@ -310,7 +326,7 @@ func (w *watcher) tick(t *task.Task) {
 func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 	for _, n := range t.Route(w.e, ns) {
 		if n.Refused != "" {
-			w.once("refused notice "+t.UUID+" "+n.Refused, n.Refused)
+			w.once(t.ID, "refused notice "+t.UUID+" "+n.Refused, n.Refused)
 		} else {
 			w.post(box{n.To, n.Seat}, n.Key, n.Text)
 		}
@@ -427,7 +443,7 @@ func (w *watcher) gone(b box, gen int) string {
 // flock.
 func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 	if err := store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", gen, why)), 0o600); err != nil {
-		w.once("exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
+		w.once(t.ID, "exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
 		return false
 	}
 	return true
