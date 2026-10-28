@@ -414,12 +414,10 @@ var beforeStart = func() {}
 // beforeStartLock lets tests block a create's start.lock after its task flock.
 var beforeStartLock = func() {}
 
-// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
+// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child). The
+// caller has stopped a council at the id whose notice was read (Retire).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
-		return nil, err
-	}
-	if err := retireRead(e, o.ID); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {

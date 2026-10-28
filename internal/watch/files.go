@@ -910,9 +910,14 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			// A read council at the id is stopped here, so its lead is told what went unread.
+			// A read council at the id is stopped first, and its lead told what went unread; a
+			// refused stop refuses the start.
 			if k, err := task.Load(w.e, q.ID); err == nil {
-				w.retire(k)
+				r, err := k.Retire(w.e)
+				w.stopUnread(k, r)
+				if err != nil {
+					return "started", "", err
+				}
 			}
 			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
@@ -1037,8 +1042,9 @@ func (w *watcher) stopUnread(t *task.Task, r task.StopResult) {
 		_, s, _ := strings.Cut(u.Seat, "/")
 		w.noticeIn(in, lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, in %s/: %s.", u.Seat, t.ID, u.Inbox, u.Mail))
 	}
-	if t.Parent == "" {
-		w.ring(lb)
+	// munsu inbox reads live tasks only, so the ring names the record's inbox.
+	if host, err := w.e.Host(t.Host); err == nil && t.Parent == "" && t.Lead != "" {
+		host.Notify(t.Lead, "munsu: unread messages for stopped task "+t.ID+"; read them in "+in+"/")
 	}
 }
 

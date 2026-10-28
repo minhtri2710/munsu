@@ -173,12 +173,3 @@ func (t *Task) Retire(e Env) (StopResult, error) {
 func (t *Task) CouncilRerun() string {
 	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
 }
-
-// retireRead runs Retire on task id when it is live.
-func retireRead(e Env, id string) error {
-	if t, err := Load(e, id); err == nil {
-		_, err = t.Retire(e)
-		return err
-	}
-	return nil
-}

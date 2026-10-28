@@ -328,9 +328,11 @@ hand-in seat (R-24); seat indices are never reused.
   W-65).
 - A whole-task stop names, per seat it ends, the mail that seat never read, as an ended seat's
   `undelivered` notice names it (§6); a dry run names what would go unread. A retired seat or a
-  reader of an ended round is left out: its mail was named when it ended. A stop the watcher runs
-  or relays, a council's end or a managed stop, tells the stopped task's lead in an
-  `undelivered` notice; a root task's lead gets it in the record's lead inbox.
+  reader of an ended round is left out: the watcher names its mail on its first pass after the
+  seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
+  A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
+  lead in an `undelivered` notice; a root task's lead gets it in the record's lead inbox, and the
+  ring of its pane names that inbox.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and

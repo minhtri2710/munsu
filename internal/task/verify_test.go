@@ -437,7 +437,7 @@ func TestVerifyRefusals(t *testing.T) {
 			cwdWait = 300 * time.Millisecond
 			t.Cleanup(func() { cwdWait = 5 * time.Second })
 			f.sleepIn(f.e.Home.Path("verify", "trees", "soldier-1"))
-		}, "are stopped and every tree is kept: a process has its cwd in a tree (pid ", false},
+		}, "an earlier harness verify in HOME/verify: the seats of VID are stopped and every tree is kept: a process has its cwd in a tree (pid ", false},
 		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 		}, "", false},
@@ -506,8 +506,10 @@ func TestVerifyRefusals(t *testing.T) {
 			tc.setup(t, f, outside)
 			old := slices.Clone(f.host.spawned)
 			_, had := os.Lstat(f.e.Home.Path("verify", "task", "task.yaml"))
+			var vt Task
+			store.ReadYAML(f.e.Home.Path("verify", "task", "task.yaml"), 1<<20, &vt)
 			ps, cwds, err := verifyRun(t, f, "git-worktree")
-			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OLD", strings.Join(old, ""), "PID", fmt.Sprint(f.host.pid)).Replace(tc.err))
+			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OLD", strings.Join(old, ""), "PID", fmt.Sprint(f.host.pid), "VID", vt.ID).Replace(tc.err))
 			v, _ := harness.LoadVerified(f.e.Home)
 			if (tc.err == "") != (len(ps) == 2 && len(cwds) == 2 && len(v.Rows) == 2) {
 				t.Fatalf("passes %d, spawns %q, verified rows %d", len(ps), cwds, len(v.Rows))
