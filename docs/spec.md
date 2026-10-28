@@ -299,7 +299,9 @@ hand-in seat (R-24); seat indices are never reused.
   and the base branch; other seats' branches do not count, and a git error refuses. Both stops
   also count uncommitted changes in a writer's tree, untracked files included, as work; a
   reader's tree never counts. Council and standing tasks never need it, nor does a direct writer,
-  whose work is on the base branch.
+  whose work is on the base branch. Uncommitted changes are checked before the kills and again
+  after them, before any tree is released; changes found after the kills refuse with the seats
+  already stopped and every tree kept, and the stop run again finishes the job.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
@@ -315,7 +317,8 @@ hand-in seat (R-24); seat indices are never reused.
   4. releases the trees;
   5. deletes local branches and caches without following links;
   6. runs the `stop` apply hooks, passing `discard`;
-  7. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`.
+  7. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`,
+     the first second from then that no record of the id holds.
 - For a direct task, the primary keeps every file, commit and branch: stop releases nothing there,
   and `restart` and `--fresh` never reset it. Last, it runs `git switch --no-overwrite-ignore
   <home>`, home being the project's `base:` (default `main`), only when the task branch is not

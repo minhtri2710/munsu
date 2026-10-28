@@ -492,6 +492,22 @@ func TestStopChildrenFlag(t *testing.T) {
 			t.Errorf("%s, then the stop apply fails: exit %d %s", c.args, code, r.err.String())
 		}
 	}
+	// A stop that finds lone moved by another stop after it stopped kid2 still says so on a TTY:
+	// kid2's stop apply, by plugin mover, moves lone to tasks/.done.
+	m := lone(true)
+	mover := filepath.Join(m.home, ".munsu", "plugins", "mover")
+	write(t, filepath.Join(mover, "plugin.yaml"), []byte("name: mover\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
+	write(t, filepath.Join(mover, "run"), []byte("#!/bin/sh\ncat >/dev/null\nmv \"$HOME/.munsu/tasks/lone\" \"$HOME/.munsu/tasks/.done/lone.100\"\necho '{\"ok\": true}'\n"))
+	if err := os.Chmod(filepath.Join(mover, "run"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if code := m.run("plugin", "enable", "mover"); code != 0 {
+		t.Fatalf("enable mover: %s", m.err.String())
+	}
+	write(t, filepath.Join(m.home, ".munsu", "tasks", "kid2", "task.yaml"), task.Task{ID: "kid2", UUID: "u4", Project: "app", Host: "tmux", Parent: "lone/soldier-1", Plugins: []string{"mover"}})
+	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || m.out.String() != "lone already stopped\nkid2 stopped with its parent\n" {
+		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
+	}
 	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
 	for _, c := range []struct{ args, seat, role string }{
 		{"stop lone --children stop --discard --dry-run", "soldier-1", "soldier"},

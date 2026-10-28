@@ -458,20 +458,20 @@ func TestStopRaces(t *testing.T) {
 // touches the task now at the id, a rerun or a create still in flight. A stop pinned to x's uuid,
 // as a council's retire is, leaves the rerun alone too.
 func TestStopPlanMoved(t *testing.T) {
-	moved := func(t *testing.T) (*fixture, *Task, *stopping) {
+	moved := func(t *testing.T, o StopOpts) (*fixture, *Task, *stopping) {
 		h := newFixture(t)
 		old, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := planStop(h.e, "x", StopOpts{}, "munsu stop x")
+		p, err := planStop(h.e, "x", o, o.Typed("x"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return h, old, p
 	}
 	t.Run("a rerun holds the id", func(t *testing.T) {
-		h, old, p := moved(t)
+		h, old, p := moved(t, StopOpts{})
 		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
 			t.Fatal(err)
 		}
@@ -490,8 +490,21 @@ func TestStopPlanMoved(t *testing.T) {
 		}
 		git(t, h.primary, "rev-parse", "--verify", "refs/heads/munsu/x-soldier-1")
 	})
+	t.Run("a dry run after a rerun took the id", func(t *testing.T) {
+		h, _, p := moved(t, StopOpts{DryRun: true})
+		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"}); err != nil {
+			t.Fatal(err)
+		}
+		var r StopResult
+		if err := p.run(h.e, &r); !errors.Is(err, errMoved) || !reflect.DeepEqual(r, StopResult{}) {
+			t.Fatalf("the stale dry run reports %+v: %v", r, err)
+		}
+	})
 	t.Run("a create in flight holds the id", func(t *testing.T) {
-		h, _, p := moved(t)
+		h, _, p := moved(t, StopOpts{})
 		os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
 		if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
 			t.Fatal(err)

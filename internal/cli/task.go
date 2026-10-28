@@ -599,11 +599,7 @@ func (a *app) stopCmd() *cobra.Command {
 			res := map[string]any{"stopped": what, "already_stopped": r.Already, "stopped_children": append([]string{}, kids...),
 				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "dry_run": o.DryRun}
 			a.emit(res, func(w io.Writer) {
-				if r.Already {
-					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
-					return
-				}
-				if o.DryRun {
+				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
 					for _, k := range kids {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would stop with its parent"))
@@ -617,7 +613,12 @@ func (a *app) stopCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with"), o.Typed(as[0]))
 					return
 				}
-				fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
+				// A stop that finds its task moved by another still lists what it did before.
+				if r.Already {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
+				} else {
+					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
+				}
 				for _, k := range kids {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
 				}
