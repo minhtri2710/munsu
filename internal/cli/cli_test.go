@@ -23,6 +23,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -562,7 +563,8 @@ func TestStopStopped(t *testing.T) {
 
 // TestStopUnread: a whole-task stop names, per seat it ends, the mail that seat never read, in
 // JSON and on a TTY, and a dry run names what would go unread; mail that was read, and a retired
-// seat's, whose mail was named when it was retired, is not named.
+// seat's, whose mail was named when it was retired, is not named. The lead's stop of a root task
+// prints its trees' release notices.
 func TestStopUnread(t *testing.T) {
 	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 	l, _ := layout.Load("solo", "")
@@ -578,14 +580,30 @@ func TestStopUnread(t *testing.T) {
 		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
 		{"all read", "stop lone --json", false, true, false, []string{`"unread": []`}},
 		{"retired seat", "stop lone --json", false, false, true, []string{`"unread": []`}},
+		{"release notice", "stop lone --discard --json", false, true, false, []string{`"unread": []`}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
 			r.fixture(t)
 			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
-			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}})
+			k, s := task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}},
+				task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired, Wrap: plugin.Wrap{Level: "off"}}
+			if c.name == "release notice" {
+				tree, dir := filepath.Join(r.home, ".munsu", "trees", "lone", "soldier-2"), filepath.Join(r.home, ".munsu", "plugins", "tree")
+				write(t, filepath.Join(dir, "plugin.yaml"), []byte("name: tree\nversion: 1\nexec: run\nhooks: [worktree]\nplatforms: [darwin, linux]\n"))
+				write(t, filepath.Join(dir, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-release\"}]}'\n"))
+				if err := os.Chmod(filepath.Join(dir, "run"), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if code := r.run("plugin", "enable", "tree"); code != 0 {
+					t.Fatalf("enable tree: %s", r.err.String())
+				}
+				os.MkdirAll(tree, 0o700)
+				k.Plugins, s.Provider, s.Tree = []string{"tree"}, "tree", worktree.Tree{Path: tree}
+			}
+			write(t, filepath.Join(d, "task.yaml"), k)
 			write(t, filepath.Join(d, "layout.yaml"), l)
-			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired, Wrap: plugin.Wrap{Level: "off"}})
+			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
 			for _, n := range []string{m, "exit_lone_u3_soldier-2_1"} {
 				write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
 				if c.acked {
@@ -601,6 +619,9 @@ func TestStopUnread(t *testing.T) {
 			}
 			if !c.tty && len(c.want) == 1 && strings.Contains(out, "never read") {
 				t.Fatalf("named mail: %s", out)
+			}
+			if printed := strings.Contains(r.err.String(), "\nMARK-release"); printed != (c.name == "release notice") {
+				t.Fatalf("release notice printed %v: %s", printed, r.err.String())
 			}
 		})
 	}
