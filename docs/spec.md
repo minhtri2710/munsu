@@ -807,10 +807,10 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 - `start` refuses a version below `min_version`, or a harness with no live pass (R-43). A pass at
   another version only warns.
 - A pass covers a role's provider, isolation level and args fingerprint: the first 12 hex
-  digits of the sha256 of the role's `args` joined by NUL bytes. `start` accepts only a pass
-  whose fingerprint matches, so changing a role's `args` needs a new pass; `model` and `effort`
-  are not part of it. The fingerprint covers the argv, not the content of a file the args name
-  (R-44).
+  digits of a sha256 over the adapter's `command` and `version_cmd` and the role's `args`.
+  `start` accepts only a pass whose fingerprint matches, so changing a role's `args`, or the
+  adapter's `command` or `version_cmd`, needs a new pass; `model` and `effort` are not part of
+  it. The fingerprint covers the argv, not the content of a file the args name (R-44).
 - `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider,
   isolation level and args fingerprint of the roles that run it in the layout `--layout` names,
   default the project's layout, after §4 Config roles, with that role's `args`, `model` and
@@ -1145,7 +1145,9 @@ enabled list. A plugin on both lists runs once, at its global position.
 
 Output is lipgloss on a TTY, every styled surface in one theme (W-81, W-92), and stable JSON
 otherwise or with `--json`; the goldens and `--help` own its wording. Seat text is stripped of
-control bytes in all output, and every refusal prints the next command to run. A command that
+control bytes in all output, and every refusal prints the next command to run. An unknown
+subcommand of a command group is refused like an unknown flag, naming the group's `--help`; the
+group alone prints its help (R-92). A command that
 exits non-zero prints on stdout only what its entry requires of it (`check`'s and `doctor`'s
 report, `start`'s result at exit 3, `harness verify`'s passes) or what really happened before
 the error, and nothing when it refused before acting. Exit 3 means only that a wait timed
@@ -1375,7 +1377,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
 | R-43 | a harness below `min_version`, or with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-1 |
-| R-44 | a role whose args fingerprint has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82 |
+| R-44 | a role whose args, `command` or `version_cmd` fingerprint has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82, W-115 |
 | R-45 | `harness verify` on a held lock, a `verify` link, or an earlier run it cannot read, reach or tear down | §7 Verification | Human | TestVerifyRefusals | W-56 |
 | R-46 | a task whose `task.yaml` holds another id | §7 Verification | Human | TestLoadTaskID, TestSeatInboxTaskID | W-56, W-84 |
 | R-47 | `harness verify` of a harness no role of the layout runs | §7 Verification | Human | TestVerify, TestRefusals | W-46 |
@@ -1422,6 +1424,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-89 | a plugin command run in a seat | §9 Invocation | council studies/council-pcmd-wire-2026-10-26.md 2/3 | internal/cli.TestPluginCommand | W-105 |
 | R-90 | `review` while the hand-in seat's head is still the task's base sha | §3 Review round | Human, council studies/council-trial11-2026-10-27.md 3/3 | internal/task.TestReviewRefusals, internal/watch.TestRequestRefusals | W-108 |
 | R-91 | a write or none role whose `reports_to` names a read role | §4 Validation | Human | TestValidateRefusals | W-112 |
+| R-92 | an unknown subcommand of a command group | §10 CLI and testing | Human | internal/cli.TestRefusals | W-116 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1542,3 +1545,5 @@ they approve.
 | W-112 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-27 | "A: Từ chối ngay khi kiểm tra layout (Recommended)" | §4 Validation |
 | W-113 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Từ chối nếu còn thay đổi (Recommended)" | §3 Stop |
 | W-114 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "Áp dụng cùng luật (Recommended)" | §3 Stop |
+| W-115 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Đổi command thì phải verify lại (Recommended)" | §7 Verification |
+| W-116 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "A: Báo lỗi, thoát mã 1 (Recommended)" | §10 CLI and testing |

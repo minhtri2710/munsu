@@ -307,6 +307,9 @@ func TestRefusals(t *testing.T) {
 		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
 		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor"},
 		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
+		{"unknown subcommand of a group", "tmux", "", []string{"layout", "nosuch"}, "unknown command nosuch for munsu layout; see munsu layout --help"},
+		{"bare group", "tmux", "", []string{"layout"}, ""},
+		{"known subcommand of a group", "tmux", "", []string{"layout", "list"}, ""},
 		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
 		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
 		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
@@ -789,8 +792,8 @@ func TestStartEmptyBrief(t *testing.T) {
 func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"+
-		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, level: \"off\", args: 4938677602d0}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
 	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
@@ -819,7 +822,7 @@ func startable(t *testing.T, r *rig) {
 	}
 	root := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: 4938677602d0}\n"))
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
 		Projects: map[string]store.Project{"app": {Path: repo, Fence: "off", FenceRoles: map[string]string{"reviewer": "off"}}}})

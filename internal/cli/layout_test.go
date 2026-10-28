@@ -32,10 +32,14 @@ func layoutHome(t *testing.T, r *rig, config string) string {
 		config = "projects: {app: {path: /src/app}, web: {path: /src/web, roles: {r: {harness: omp}}}}\n"
 	}
 	write(t, filepath.Join(munsu, "config.yaml"), []byte(config))
+	claude, err := harness.Load("claude", filepath.Join(munsu, "harnesses"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	write(t, filepath.Join(munsu, "verified.yaml"), []byte("rows:\n"+
 		"- {harness: claude, version: \"1\", provider: direct, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
 		"- {harness: pi, version: \"1\", provider: clone, level: \"off\", args: x, date: \"2026-10-23\"}\n"+
-		"- {harness: claude, version: \"0\", provider: direct, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-23\"}\n"))
+		"- {harness: claude, version: \"0\", provider: direct, level: \"off\", args: "+claude.ArgsKey(nil)+", date: \"2026-10-23\"}\n"))
 	write(t, filepath.Join(munsu, "layouts", "mine.yaml"), []byte(mineYAML))
 	t.Setenv("PATH", t.TempDir()+":/usr/bin:/bin")
 	t.Setenv("VISUAL", "")

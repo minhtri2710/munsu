@@ -196,6 +196,15 @@ prompt_arg: ["{prompt}"]
 env: {FAKE_ENV: "1"}
 `
 
+// argsKey is the fingerprint verify records for args under the adapter file adapter.
+func argsKey(adapter string, args ...string) string {
+	a := &harness.Adapter{}
+	if err := store.DecodeYAML([]byte(adapter), a); err != nil {
+		panic(err)
+	}
+	return a.ArgsKey(args)
+}
+
 const stand = `name: stand
 standing: true
 roles:
@@ -261,7 +270,7 @@ func newFixture(t *testing.T) *fixture {
 
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict, args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict, args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: e3b0c44298fc}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: strict, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, level: strict, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, level: \"off\", args: 4938677602d0}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
@@ -418,6 +427,8 @@ func TestCheckID(t *testing.T) {
 
 // TestStartRefusals holds one blocking row and its nearest valid row per start refusal.
 func TestStartRefusals(t *testing.T) {
+	otherCommand := strings.Replace(fakeHarness, "command: [fakeagent]", "command: [otherbin]", 1)
+	otherVersionCmd := strings.Replace(fakeHarness, `version_cmd: [echo, "1.0"]`, `version_cmd: [echo, "fake 1.0"]`, 1)
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture)
@@ -474,14 +485,23 @@ func TestStartRefusals(t *testing.T) {
 		{"harness at min_version", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"min_version: \"1.0\"\n"), 0o600)
 		}, "t1", ""},
-		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for git-worktree at level off with args e3b0c44298fc; run munsu harness verify fake --layout duo --project p"},
+		{"no live pass", func(f *fixture) { os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600) }, "t1", "fake has no live pass for git-worktree at level off with args, command and version_cmd fingerprint 4938677602d0; run munsu harness verify fake --layout duo --project p"},
 		{"role args with no live pass", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
-		}, "t1", "role reviewer: fake has no live pass for git-worktree at level off with args " + harness.ArgsKey([]string{"--x"}) + "; run munsu harness verify fake --layout duo --project p"},
+		}, "t1", "role reviewer: fake has no live pass for git-worktree at level off with args, command and version_cmd fingerprint " + argsKey(fakeHarness, "--x") + "; run munsu harness verify fake --layout duo --project p"},
 		{"role args with a live pass", func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1)), 0o600)
 			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: "+harness.ArgsKey([]string{"--x"})+"}\n"...), 0o600)
+			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: "+argsKey(fakeHarness, "--x")+"}\n"...), 0o600)
+		}, "t1", ""},
+		{"harness command changed since its live pass", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(otherCommand), 0o600)
+		}, "t1", "role reviewer: fake has no live pass for git-worktree at level off with args, command and version_cmd fingerprint " + argsKey(otherCommand) + "; run munsu harness verify fake --layout duo --project p"},
+		{"harness version_cmd changed since its live pass", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(otherVersionCmd), 0o600)
+		}, "t1", "role reviewer: fake has no live pass for git-worktree at level off with args, command and version_cmd fingerprint " + argsKey(otherVersionCmd) + "; run munsu harness verify fake --layout duo --project p"},
+		{"harness env changed since its live pass", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `FAKE_ENV: "1"`, `FAKE_ENV: "2"`, 1)), 0o600)
 		}, "t1", ""},
 		{"no lead harness and no terminal", func(f *fixture) { f.leadless() }, "t1",
 			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
@@ -1487,7 +1507,7 @@ func TestReviewCloneWriter(t *testing.T) {
 
 func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 	f := newFixture(t)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"0.9\", provider: clone, level: \"off\", args: 4938677602d0}\n"), 0o600)
 	f.mustStart("t1")
 	if !strings.Contains(strings.Join(f.warns, "\n"), "fake 1.0 has no live pass; it passed at another version") {
 		t.Fatalf("warnings %q", f.warns)
@@ -1540,7 +1560,7 @@ func TestResumeKeepsParent(t *testing.T) {
 func TestHarnessCycles(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
-	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: e3b0c44298fc}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"), 0o600)
+	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, level: \"off\", args: 4938677602d0}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, level: \"off\", args: 4938677602d0}\n"), 0o600)
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
 	f.work(tk)
@@ -1593,9 +1613,10 @@ func TestLeadResolution(t *testing.T) {
 			rows := "rows:\n"
 			for n := range sources {
 				h := fmt.Sprintf("h%d", n)
-				os.WriteFile(f.e.Home.Path("harnesses", h+".yaml"), []byte(strings.NewReplacer("name: fake", "name: "+h, "fakeagent", h+"agent").Replace(fakeHarness)), 0o600)
+				adapter := strings.NewReplacer("name: fake", "name: "+h, "fakeagent", h+"agent").Replace(fakeHarness)
+				os.WriteFile(f.e.Home.Path("harnesses", h+".yaml"), []byte(adapter), 0o600)
 				os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", h+"agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
-				rows += "- {harness: " + h + ", version: \"1.0\", provider: git-worktree, level: \"off\", args: e3b0c44298fc}\n"
+				rows += "- {harness: " + h + ", version: \"1.0\", provider: git-worktree, level: \"off\", args: " + argsKey(adapter) + "}\n"
 			}
 			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(rows), 0o600)
 			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(one), 0o600)

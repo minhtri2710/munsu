@@ -356,7 +356,7 @@ func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn
 	case other:
 		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run %s", a.Name, version, verify), nil
 	}
-	return "", fmt.Errorf("%s has no live pass for %s at level %s with args %s; run %s", a.Name, k.Provider, k.Level, k.Args, verify)
+	return "", fmt.Errorf("%s has no live pass for %s at level %s with args, command and version_cmd fingerprint %s; run %s", a.Name, k.Provider, k.Level, k.Args, verify)
 }
 
 // Models runs models_cmd, bounded at 5s, and returns the models it lists: the selectors of a

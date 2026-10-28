@@ -808,10 +808,11 @@ func TestChildLeadHarness(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)), 0o600)
+			fake2 := strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(fake2), 0o600)
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "fake2agent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(string(v)+strings.ReplaceAll(strings.TrimPrefix(string(v), "rows:\n"), "harness: fake,", "harness: fake2,")), 0o600)
+			os.WriteFile(f.e.Home.Path("verified.yaml"), []byte(string(v)+strings.NewReplacer("harness: fake,", "harness: fake2,", argsKey(fakeHarness), argsKey(fake2)).Replace(strings.TrimPrefix(string(v), "rows:\n"))), 0o600)
 			f.e.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()

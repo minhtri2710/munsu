@@ -99,9 +99,16 @@ func TestAdminGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			write(t, filepath.Join(layouts, "council-review.yaml"), builtin)
+			key := func(h string) string {
+				a, err := harness.Load(h, filepath.Join(r.home, ".munsu", "harnesses"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return a.ArgsKey(nil)
+			}
 			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
-				"- {harness: claude, version: \"2.1.400\", provider: clone, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-20\"}\n"+
-				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, level: \"off\", args: "+harness.ArgsKey(nil)+", date: \"2026-10-01\"}\n"))
+				"- {harness: claude, version: \"2.1.400\", provider: clone, level: \"off\", args: "+key("claude")+", date: \"2026-10-20\"}\n"+
+				"- {harness: pi, version: \"0.9.0\", provider: git-worktree, level: \"off\", args: "+key("pi")+", date: \"2026-10-01\"}\n"))
 			r.plugin(t)
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p3", "plugin.yaml"), []byte("name: p3\nversion: 1\nexec: run\nhooks: [doctor]\nplatforms: [darwin, linux]\n"))
 			write(t, filepath.Join(r.home, ".munsu", "plugins", "p4", "plugin.yaml"), []byte("name: p4\nversion: 1\nexec: run\nhooks: [doctor]\ncommands: [land, sync]\nplatforms: [darwin, linux]\n"))

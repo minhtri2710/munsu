@@ -116,7 +116,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 
 	// Each verified role gets one seat of h. An access none role is verified as a writer, which
 	// gets a tree of the same provider.
-	roles, keys := map[string]layout.Role{}, t.verifyRoles(e, h)
+	roles, keys := map[string]layout.Role{}, t.verifyRoles(e, a)
 	for name := range keys {
 		r := l.Roles[name]
 		access := r.Access
@@ -186,14 +186,14 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	return passes, nil
 }
 
-// verifyRoles are the roles of t's layout that a live pass of h spawns, each with its key: one
-// per provider, level and args among the roles that run h.
-func (t *Task) verifyRoles(e Env, h string) map[string]harness.Key {
+// verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
+// per provider, level and args among the roles that run a.
+func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		r := t.Layout.Roles[name]
-		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}
-		if runs(e, r, h) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
+		k := harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(r.Args)}
+		if runs(e, r, a.Name) && !slices.Contains(slices.Collect(maps.Values(keys)), k) {
 			keys[name] = k
 		}
 	}
@@ -482,8 +482,8 @@ func runs(e Env, r layout.Role, h string) bool {
 	return slices.Contains(r.Harness, h)
 }
 
-// Needs lists the live passes harness h needs in each project's layout, per project.
-func Needs(e Env, h string) ([]Need, error) {
+// Needs lists the live passes harness a needs in each project's layout, per project.
+func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
 		l, err := layout.Load(cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
@@ -496,7 +496,7 @@ func Needs(e Env, h string) ([]Need, error) {
 		t := &Task{Project: p, Layout: l}
 		for _, name := range slices.Sorted(maps.Keys(l.Roles)) {
 			r := l.Roles[name]
-			if n := (Need{p, harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: harness.ArgsKey(r.Args)}}); runs(e, r, h) && !slices.Contains(out, n) {
+			if n := (Need{p, harness.Key{Provider: t.defaultProvider(e, name), Level: t.level(e, name), Args: a.ArgsKey(r.Args)}}); runs(e, r, a.Name) && !slices.Contains(out, n) {
 				out = append(out, n)
 			}
 		}
