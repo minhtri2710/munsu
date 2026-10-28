@@ -546,10 +546,12 @@ seats first, then its live descendants depth-first.
    `rev-parse HEAD` and `fsck --connectivity-only`. `access: none` seats skip this step.
 4. Lock files older than boot are removed.
 5. Dead seats respawn. A captain's restart line tells it to run `munsu ls` first.
-6. The watcher handles leftover files, tallies an open round again, so a crash between a
-   verdict and its tally does not leave the round open, and re-delivers `done` and `stop` apply
-   events with no terminal result (§9). It does so on the first pass whose `config.yaml` loads,
-   before that pass's file pass (§10 *A config.yaml that does not load*).
+6. The watcher re-delivers `stop` apply events with no terminal result (§9) on the first pass
+   whose `config.yaml` loads, before that pass's file pass (§10 *A config.yaml that does not
+   load*). On the first pass that takes a task's flock, before that pass consumes the task's
+   requests, it handles the task's leftover files and tallies its open round again, so a crash
+   between a verdict and its tally does not leave the round open; that pass also re-delivers
+   the task's `done` events with no terminal result.
 
 ## 6. Spawning, messaging and wakes
 
@@ -709,10 +711,13 @@ terminal (W-58).
   included (R-42).
 - It holds `watch.lock` and writes a beat.
 - It polls files every 1s, and panes and `tick` hooks every 30s.
-- Done, tick and notice hooks, git fetch and gc, and seat requests' actions run off the pass,
-  at most four at once, each task's in the order they were queued, its notice hooks apart. The
-  hooks and git hold no flock, so a slow one stalls no other task; a request's action holds
-  task flocks. A task's `tick` hooks are skipped while its last call runs.
+- Done, tick and notice hooks, git fetch and gc, seat requests' actions and a council's retire
+  run off the pass, at most four at once, each task's in the order they were queued, its notice
+  hooks apart. The pass never waits on a task's flock: it routes and rings a task whose flock
+  another holds and leaves the rest of it to a pass that finds the flock free (§5 Recovery 6),
+  logging a task held through a pane poll once. So a request's action, a council's retire, a
+  hook or git stalls no other task's routing; opening and ending a round, which spawn and kill
+  its readers, still do. A task's `tick` hooks are skipped while its last call runs.
 - A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
   replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view

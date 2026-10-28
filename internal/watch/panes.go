@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -43,7 +44,7 @@ func (w *watcher) panes() {
 	defer w.mu.Unlock()
 	gc := map[string][]string{}
 	for _, t := range w.tasks() {
-		w.locked(t, func(t *task.Task) {
+		w.try(t, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
 				w.poll(t, s, true)
 			}
@@ -334,9 +335,10 @@ func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 }
 
 type bell struct {
-	n, rings, gen int
-	ended         bool // the lead was told which mail the ended seat never read
-	first, next   time.Time
+	mail        []string // the unacked mail it rings for
+	rings, gen  int
+	ended       bool // the lead was told which mail the ended seat never read
+	first, next time.Time
 }
 
 type ringState int
@@ -361,18 +363,19 @@ func (w *watcher) doorbells(t *task.Task) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
-		n := len(b.t.UnackedMail(b.seat))
+		mail := b.t.UnackedMail(b.seat)
 		bl := w.bells[b.addr()]
-		if n == 0 || w.held(b) {
+		if len(mail) == 0 || w.held(b) {
 			delete(w.bells, b.addr())
 			continue
 		}
 		st, _, _ := w.seat(b.t, b.seat)
-		if bl == nil || n > bl.n || st.Gen != bl.gen {
+		// New mail starts the ladder over, also when an ack since the last pass kept the count.
+		if bl == nil || st.Gen != bl.gen || slices.ContainsFunc(mail, func(m string) bool { return !slices.Contains(bl.mail, m) }) {
 			bl = &bell{first: now(), gen: st.Gen}
 			w.bells[b.addr()] = bl
 		}
-		bl.n = n
+		bl.mail = mail
 		if why := ended(b, st); why != "" {
 			if !bl.ended {
 				w.undelivered(b, why, false, true)
@@ -395,7 +398,11 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.next = now().Add(reRing)
 		case dead:
 			if b.seat != "lead" {
-				w.undelivered(b, w.gone(b, st.Gen)+"; "+w.waits(b), false, false)
+				why, ok := w.gone(b, st.Gen)
+				if !ok {
+					continue
+				}
+				w.undelivered(b, why+"; "+w.waits(b), false, false)
 			}
 			bl.rings = rings + 1
 		case busy:
@@ -425,18 +432,17 @@ func ended(b box, st *task.Seat) string {
 
 // gone is why seat b's process is gone: as its exit notice said, or, before its exit is
 // handled, as its pane reads; that first read decides for the generation, so the exit notice
-// gives the same reason.
-func (w *watcher) gone(b box, gen int) string {
+// gives the same reason. It is false, deciding nothing, while another holds b's task flock.
+func (w *watcher) gone(b box, gen int) (string, bool) {
 	if why := b.t.ExitWhy(b.seat, gen); why != "" {
-		return why
+		return why, true
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
 		_, err = host.Read(b.addr(), 1)
 	}
 	why := whyFrom(err)
-	w.locked(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
-	return why
+	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
 }
 
 // keep records why seat s's generation gen stopped, false when it cannot. The caller holds the

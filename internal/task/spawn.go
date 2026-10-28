@@ -639,7 +639,7 @@ func ExecSeat(e Env, id, name string) error {
 
 // Kill closes the seat's pane, then ends what the seat started (kill).
 func (t *Task) Kill(e Env, host pane.Host, name string) error {
-	_, err := t.kill(e, host, name)
+	_, _, err := t.kill(e, host, name)
 	return err
 }
 
@@ -647,8 +647,9 @@ func (t *Task) Kill(e Env, host pane.Host, name string) error {
 // that ignored its pane's hangup, or a member of its group that did, leaves running. A seat's
 // group is read before its pane closes: the close proves the pane's process by its identity,
 // which a process killed first would no longer have. Every closed seat's group then shares one
-// hangup wait. kill returns how many seats, in order, it stopped, with the next one's failure.
-func (t *Task) kill(e Env, host pane.Host, names ...string) (int, error) {
+// hangup wait. kill returns how many seats, in order, had their panes closed, those of them whose
+// groups it did not end, and the first failure: of a group's end, else of the next seat's close.
+func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, error) {
 	var gs []*ending
 	var err error
 	for _, name := range names {
@@ -662,10 +663,8 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, error) {
 		}
 		gs = append(gs, &ending{name: name, group: group})
 	}
-	if n, gerr := t.endGroups(gs); gerr != nil {
-		return n, gerr
-	}
-	return len(gs), err
+	unended, gerr := t.endGroups(gs)
+	return len(gs), unended, cmp.Or(gerr, err)
 }
 
 // closePane saves the screen and closes the seat's pane when its identity matches. A dead
@@ -755,9 +754,10 @@ type ending struct {
 // seat's group, an exec'd one included, since it keeps the seat's pid in use as a group id;
 // then, by pid, each member that keeps its start time and name, one that left the group
 // included. Missed: a member that left the group and exec'd, and a late fork whose group holds
-// no member. It returns how many of gs, in order, are ended, with the next one's failure; a
-// failed read ends only the seats before it.
-func (t *Task) endGroups(gs []*ending) (int, error) {
+// no member. It returns the seats of gs it did not end, with the first failure. A failed read
+// leaves its seat unended, ends the seats before it on their last read, and gives the seats
+// after it a wait of their own, so a closed seat is left unended only by a failure of its own.
+func (t *Task) endGroups(gs []*ending) ([]string, error) {
 	n := len(gs)
 	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
 		var ps map[int]pane.Proc
@@ -792,20 +792,31 @@ func (t *Task) endGroups(gs []*ending) (int, error) {
 		}
 		return all, nil
 	})
-	for i, g := range gs[:n] {
-		if g.ok || g.held {
-			if err := killGroup(g.id.PID); err != nil {
-				return i, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
-			}
-		}
-		for _, m := range g.left {
-			if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-				return i, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
-			}
+	var unended []string
+	var first error
+	for _, g := range gs[:n] {
+		if kerr := g.end(); kerr != nil {
+			unended, first = append(unended, g.name), cmp.Or(first, fmt.Errorf("seat %s: %w", t.tag(g.name), kerr))
 		}
 	}
 	if err != nil && !errors.Is(err, errNotWithin) {
-		return n, err
+		rest, rerr := t.endGroups(gs[n+1:])
+		return slices.Concat(unended, []string{gs[n].name}, rest), cmp.Or(first, err, rerr)
 	}
-	return len(gs), nil
+	return unended, first
+}
+
+// end ends what is left of g on its last read.
+func (g *ending) end() error {
+	if g.ok || g.held {
+		if err := killGroup(g.id.PID); err != nil {
+			return err
+		}
+	}
+	for _, m := range g.left {
+		if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+			return err
+		}
+	}
+	return nil
 }
