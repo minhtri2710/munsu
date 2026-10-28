@@ -370,17 +370,18 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
-	if t.Parent == "" {
-		if t.Lead, err = adopt(host); err != nil {
-			return nil, err
-		}
-		if err := t.save(); err != nil {
-			return nil, err
-		}
-	}
 	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
 	if err != nil {
 		return nil, err
+	}
+	if t.Parent == "" {
+		if t.Lead, err = adopt(host); err == nil {
+			err = t.save()
+		}
+		if err != nil {
+			sl.Close()
+			return nil, err
+		}
 	}
 	var errs []error
 	for _, s := range t.seats() {

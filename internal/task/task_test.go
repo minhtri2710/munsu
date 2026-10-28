@@ -50,6 +50,8 @@ type fakeHost struct {
 	flaky  int
 	// spawning runs as each seat's spawn begins, while start still holds the task flock.
 	spawning func(tag string)
+	// adopting runs as a start adopts the lead's pane.
+	adopting func()
 }
 
 func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
@@ -150,6 +152,9 @@ func (f *fakeHost) Kill(tag string, id pane.Ident) error {
 	return nil
 }
 func (f *fakeHost) Adopt() (string, error) {
+	if f.adopting != nil {
+		f.adopting()
+	}
 	if f.lead == "" {
 		return "", pane.ErrNoPane
 	}
@@ -643,11 +648,14 @@ func TestStartWaitsForCreate(t *testing.T) {
 }
 
 // TestSpawningOnlyWhileStartSpawns: a create and a resume read Spawning through each seat spawn
-// and drop it on return; a restart's spawn, under the same task flock, never reads it.
+// and drop it on return; a resume reads it from its lead's adoption, before it saves the task,
+// and a create adopts before its task exists. A restart's spawn, under the same task flock, never
+// reads it.
 func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 	f := newFixture(t)
 	var got []string
 	f.host.spawning = func(tag string) { got = append(got, fmt.Sprint(tag, " ", Spawning(f.e.Home, "t1"))) }
+	f.host.adopting = func() { got = append(got, fmt.Sprint("adopt ", Spawning(f.e.Home, "t1"))) }
 	f.mustStart("t1")
 	after := []bool{Spawning(f.e.Home, "t1")}
 	f.host.state["t1/soldier-1"] = pane.Dead
@@ -658,7 +666,7 @@ func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 	if err := Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"t1/soldier-1 true", "t1/soldier-1 true", "t1/soldier-1 false"}; !slices.Equal(got, want) || slices.Contains(after, true) {
+	if want := []string{"adopt false", "t1/soldier-1 true", "adopt true", "t1/soldier-1 true", "t1/soldier-1 false"}; !slices.Equal(got, want) || slices.Contains(after, true) {
 		t.Fatalf("spawns %q, after create and resume %v; want %q, none after", got, after, want)
 	}
 }

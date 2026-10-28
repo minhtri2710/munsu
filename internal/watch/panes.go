@@ -169,17 +169,24 @@ func silentAfter(t *task.Task) time.Duration {
 // stands in. The markers match once more: a code goes through attention. Otherwise the lead
 // gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
 // review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
-// the pane the host kept. The reason is kept in seats/<s>/exit, so a restarted watcher, which
-// finds the pane it closed gone, still gives the one the lead was told.
+// the pane the host kept, once the reason is kept in seats/<s>/exit, so a restarted watcher,
+// which finds the pane it closed gone, still gives the one the lead was told. A reason that
+// could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
+	last, err := host.Read(t.ID+"/"+s, 200)
+	why, kept := w.exitWhy(t, s, st.Gen), true
+	if why == "" {
+		why = whyFrom(err)
+		kept = w.keep(t, s, st.Gen, why)
+	}
 	defer func() {
+		if !kept {
+			return
+		}
 		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
 			w.once("close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
 		}
 	}()
-	last, err := host.Read(t.ID+"/"+s, 200)
-	why := cmp.Or(w.exitWhy(t, s, st.Gen), whyFrom(err))
-	store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", st.Gen, why)), 0o600)
 	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
 	if why == paneGone {
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
@@ -423,7 +430,8 @@ func ended(b box, st *task.Seat) string {
 }
 
 // gone is why seat b's process is gone: as its exit notice said, or, before its exit is
-// handled, as its pane reads.
+// handled, as its pane reads; that first read decides for the generation, so the exit notice
+// gives the same reason.
 func (w *watcher) gone(b box, gen int) string {
 	if why := w.exitWhy(b.t, b.seat, gen); why != "" {
 		return why
@@ -432,7 +440,19 @@ func (w *watcher) gone(b box, gen int) string {
 	if err == nil {
 		_, err = host.Read(b.addr(), 1)
 	}
-	return whyFrom(err)
+	why := whyFrom(err)
+	w.locked(b.t.ID, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
+	return why
+}
+
+// keep records why seat s's generation gen stopped, false when it cannot. The caller holds the
+// flock.
+func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
+	if err := store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", gen, why)), 0o600); err != nil {
+		w.once("exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
+		return false
+	}
+	return true
 }
 
 // exitWhy is the reason seat s's exit of generation gen was handled with, "" before that.
