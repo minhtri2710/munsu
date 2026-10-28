@@ -192,7 +192,14 @@ func TestStopChildren(t *testing.T) {
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; merge it in the primary REPOS/repo, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop kid --discard; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1: drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		{"a child's uncommitted changes beside its unmerged work refuse the whole stop", func(f *fixture) (string, StopOpts) {
+			s, _ := Load(f.e, "kid")
+			w, _ := s.seat("soldier-1")
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return "boss", StopOpts{Children: "stop"}
+		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard\nchild task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1: drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"a child's unmerged work in another project's primary", func(f *fixture) (string, StopOpts) {
 			repo2 := filepath.Join(filepath.Dir(f.primary), "repo2")
 			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
@@ -205,7 +212,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			f.commit(must(x.seat("soldier-1")).Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop"}
-		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; merge it in the primary REPOS/repo2, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop x3 --discard; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
+		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; no round passed munsu/x3-soldier-1: drop it with munsu stop x3 --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
 		{"a child's uncommitted changes refuse the whole stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -225,7 +232,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
+		}, "child task kid is stopped: seat boss/captain-1: HOME/cache/boss/captain-1 is not provably inside HOME/cache: HOME/cache/boss/captain-1 is a link; nothing deleted; correct or clear it in HOME/tasks/boss/seats/captain-1/seat.yaml, then run munsu stop boss --discard --children stop again", []string{"boss"}, nil},
 		{"a child discarded first lets the parent stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -263,6 +270,10 @@ func TestStopChildren(t *testing.T) {
 				if r, err := Stopped(f.e, id); len(f.stopped(id)) != 1 || err != nil || r.Why != why {
 					f.t.Errorf("%s: record %+v, %v; want one in tasks/.done, why %q", id, r, err, why)
 				}
+			}
+			// The parent's own stop tells no parent seat that its child stopped.
+			if ns, _ := filepath.Glob(f.e.Home.Path("tasks", ".done", "*", "seats", "*", "inbox", "stopped_*")); len(ns) != 0 {
+				f.t.Errorf("stopped notices %v", ns)
 			}
 		}},
 		{"--seat with live children", func(f *fixture) (string, StopOpts) {
@@ -376,8 +387,13 @@ func TestStopChildren(t *testing.T) {
 			if wantErr := strings.NewReplacer(recs...).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
 				t.Fatalf("err %v, want %q", err, wantErr)
 			}
-			// The cwd check and the stop apply follow the kills, which a dry run never reaches.
-			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
+			// The cwd check and the stop apply follow the kills, which a dry run never reaches, and a
+			// dry run stops no child, so its refusal is not led by the children stopped.
+			stop := fmt.Sprint(err)
+			if err != nil && len(r.Stopped) > 0 {
+				_, stop, _ = strings.Cut(stop, " stopped: ")
+			}
+			if late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, "stop apply failed"); late && derr != nil || !late && fmt.Sprint(derr) != stop {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
 			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {

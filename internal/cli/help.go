@@ -147,10 +147,10 @@ munsu plugin enable notify
 # one: ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
 # names, or its lead when to is empty, a to naming a reader, neither a layout seat nor a seat
 # munsu spawn added, or a spawned seat since retired being refused, never moved to the lead (a
-# hook with no live task gives every notice, whatever its to, to whoever
-# ran or asked for it: printed to you for doctor, stop or a refused start, put in the seat's
-# inbox for a seat's refused start request, and logged to watch.log for its stop request); and
-# the hook's own fields:
+# hook with no live task gives every notice, whatever its to, to whoever ran or asked for it:
+# printed to you for doctor, your stop or a refused start, put in the seat's inbox for a seat's
+# refused start request; a stop the watcher runs refuses the same tos and puts the rest in the
+# stopped task's lead's inbox); and the hook's own fields:
 #   start       plugin_data, written once into the task
 #   spawn_wrap  env {KEY: VALUE}, never PATH, HOME, GIT_CONFIG_* or a key the seat env or an
 #               earlier plugin sets, and gitconfig [{key, value}]; an isolation plugin returns
@@ -161,7 +161,10 @@ munsu plugin enable notify
 #   notice      ok, and no notices
 #   stop        ok or refuse
 #   doctor      checks, a list of lines
-#   worktree    path, git_dir and common_dir, for context.op acquire, release or inspect`},
+#   worktree    runs only for a seat whose role, project or defaults set worktree: <plugin>;
+#               context.op acquire, with context.spec {primary, dest, branch, base, sha,
+#               reader}, and inspect, with context.path, return the tree as path, git_dir and
+#               common_dir; release, with context.tree {path, git_dir, common_dir}, returns ok`},
 	"munsu plugin list": {"", `munsu plugin list`},
 	"munsu plugin enable": {"", `munsu plugin enable notify
 munsu plugin enable notify --project app`},
@@ -299,7 +302,7 @@ func (a *app) fail(c *cobra.Command, err error) {
 		c = u.c
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), err.Error())
+	fmt.Fprintf(&b, "\n  %s\n\n  %s\n", ui.Badge(ui.Failed, "ERROR"), strings.ReplaceAll(strings.ReplaceAll(err.Error(), "\n", "\n  "), "\n  \n", "\n\n"))
 	if usage {
 		b.WriteString(examples(c))
 	}

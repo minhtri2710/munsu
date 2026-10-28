@@ -21,7 +21,6 @@ var whys = map[string]string{
 	"discard": "stopped with munsu stop --discard",
 	"council": "council concluded; its notice was read",
 	"parent":  "stopped with its parent task, munsu stop <parent> --children stop",
-	"request": "stopped at a lead's request",
 }
 
 // Record is the newest tasks/.done entry of a stopped task. Why is empty for a record with no
@@ -84,19 +83,25 @@ func Stopped(e Env, id string) (*Record, error) {
 		f.Close()
 		reason = strings.TrimSpace(string(why))
 	}
-	r.Why = whys[reason]
+	r.Why = whyText(reason, t.Parent)
+	return r, nil
+}
+
+// whyText is the ls text of a whyFile reason for a task whose parent link is parent.
+func whyText(reason, parent string) string {
 	// A command too long for the 4 KiB read leaves its quote open, so only the plugin scans.
 	var name, command string
 	switch n, _ := fmt.Sscanf(reason, pluginWhy, &name, &command); n {
 	case 1:
-		r.Why = oneLine("stopped by plugin " + name)
+		return oneLine("stopped by plugin " + name)
 	case 2:
-		r.Why = oneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
+		return oneLine(fmt.Sprintf("stopped by plugin %s after munsu %s", name, command))
 	}
-	if parent, _, _ := strings.Cut(t.Parent, "/"); reason == "parent" {
-		r.Why = strings.ReplaceAll(r.Why, "<parent>", parent)
+	if seat, ok := strings.CutPrefix(reason, "request "); ok {
+		return oneLine("stopped at the request of seat " + seat)
 	}
-	return r, nil
+	pid, _, _ := strings.Cut(parent, "/")
+	return strings.ReplaceAll(whys[reason], "<parent>", pid)
 }
 
 // oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
@@ -169,7 +174,8 @@ func (t *Task) Retire(e Env) (StopResult, error) {
 	return Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
 }
 
-// CouncilRerun is how council t runs again: it has no round to review again.
+// CouncilRerun is how council t runs again with the brief its record keeps: it has no round to
+// review again.
 func (t *Task) CouncilRerun() string {
-	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
+	return fmt.Sprintf("munsu start %s --layout %s --project %s --brief <record>/brief.md, <record> being the record path munsu ls %[1]s prints", t.ID, t.Layout.Name, t.Project)
 }

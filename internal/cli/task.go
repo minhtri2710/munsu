@@ -160,9 +160,20 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				a.emit(res, line)
 			}
-			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil)
+			// On a TTY each plugin notice prints as it lands; elsewhere the wait claims it only
+			// when it ends, so a kill mid-wait acks nothing.
+			var notices []task.Message
+			var pass func([]task.Message)
+			if a.tty {
+				pass = func(ms []task.Message) {
+					notices = append(notices, ms...)
+					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
+				}
+			}
+			fresh, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, true, pass)
+			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
-			if err != nil && !timedOut && len(msgs) == 0 {
+			if err != nil && !timedOut && len(fresh) == 0 {
 				return err
 			}
 			if msgs == nil {
@@ -179,13 +190,13 @@ func (a *app) startCmd() *cobra.Command {
 				case timedOut:
 					nextLine(w)
 				case concluded:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
 				case held:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim(step))
 				default:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					nextLine(w)
 				}
 			})
@@ -398,7 +409,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
@@ -580,11 +591,8 @@ func (a *app) stopCmd() *cobra.Command {
 			a.e.PrintNotices(r.Notices)
 			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
-				for _, k := range kids {
-					a.warn(k + " stopped with its parent")
-				}
 				for _, d := range r.Deleted {
-					a.warn(deletedLine(d))
+					a.warn(d.String())
 				}
 				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 					a.warn(k + " handed to " + r.Reparented[k])
@@ -600,7 +608,7 @@ func (a *app) stopCmd() *cobra.Command {
 			}
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
-			res := map[string]any{"stopped": what, "already_stopped": r.Already, "stopped_children": append([]string{}, kids...),
+			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "stopped_children": append([]string{}, kids...),
 				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
@@ -623,6 +631,9 @@ func (a *app) stopCmd() *cobra.Command {
 				// A stop that finds its task moved by another still lists what it did before.
 				if r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Dim("already stopped"))
+					if len(r.Applied) > 0 {
+						fmt.Fprintln(w, ui.Dim("the pending stop apply of "+strings.Join(r.Applied, ", ")+" ran"))
+					}
 				} else {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				}
@@ -630,7 +641,7 @@ func (a *app) stopCmd() *cobra.Command {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
 				}
 				for _, d := range r.Deleted {
-					fmt.Fprintln(w, ui.Dim(deletedLine(d)))
+					fmt.Fprintln(w, ui.Dim(d.String()))
 				}
 				for _, k := range slices.Sorted(maps.Keys(reparented)) {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
@@ -646,11 +657,6 @@ func (a *app) stopCmd() *cobra.Command {
 	c.Flags().StringVar(&o.Children, "children", "", "with live children: stop them too, or reparent them to the root task's lead")
 	c.Flags().BoolVar(&o.DryRun, "dry-run", false, "run the checks before the kills and print what would be stopped and deleted, stopping and deleting nothing; the cwd check runs only on the real stop, and a --seat dry run in a clone task fetches the hand-in branch into the primary")
 	return c
-}
-
-// deletedLine names a branch a stop deleted and the command that restores it.
-func deletedLine(d task.Deleted) string {
-	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
 }
 
 func (a *app) attachCmd() *cobra.Command {

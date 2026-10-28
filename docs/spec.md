@@ -191,21 +191,23 @@ refused in every command that takes a bare seat (R-5, W-97).
   pane-led task rebinds its lead to the caller's pane; a task with `parent:` keeps its parent.
 - **Wait.** A lead `start` of a council layout waits once the task runs, on create and on resume;
   `--wait` makes any other layout wait, and `--wait=false` opts out. It polls the lead inbox as
-  `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message,
-  which it prints and acks; Ctrl-C acks nothing. It names the next step, but after a council notice
-  or the `decide` or `stalled` of a latest round that is PASS or STALLED it names the integrate or
-  review step, since waiting helps neither (W-97). It exits 0 once a message printed, 3 on timeout
-  with the start result still on stdout, and 1 when refused or when the task stops mid-wait.
-  `--dry-run` never waits, and a task with a `parent:` never waits, since its notices go to the
-  parent seat, which `start` names instead (W-95). Refused before anything is written or resumed:
-  `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout` when
-  `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council and
-  no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
+  `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message
+  that is not a plugin notice (§9), which it prints and acks; Ctrl-C acks nothing. A plugin notice
+  never ends it: on a TTY it is printed and acked as it lands, elsewhere it is acked only when the
+  wait ends and printed in its result. It names the next step, but after a council notice or the
+  `decide` or `stalled` of a latest round that is PASS or STALLED it names the integrate or review
+  step, since waiting helps neither (W-97). It exits 0 once that message printed, 3 on timeout with
+  the start result and any plugin notice still on stdout, and 1 when refused or when the task stops
+  mid-wait. `--dry-run` never waits, and a task with a `parent:` never waits, since its notices go
+  to the parent seat, which `start` names instead (W-95). Refused before anything is written or
+  resumed: `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout`
+  when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council
+  and no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
 
-**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief. In a
-direct task only the hand-in seat commits, and every other writer edits only the files it was
-assigned and runs no git command that writes; munsu enforces that only through the
-first-parent check of §3 Hand-in (W-63).
+**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief once, so a
+recorded brief given again keeps one copy. In a direct task only the hand-in seat commits, and every
+other writer edits only the files it was assigned and runs no git command that writes; munsu
+enforces that only through the first-parent check of §3 Hand-in (W-63).
 
 **Status.** `munsu status`, in a seat, replaces `rw/status` whole: one line of at most 200 bytes
 and a percent from 0 to 100; with neither it clears the status. It refuses outside a seat, a
@@ -305,6 +307,10 @@ hand-in seat (R-24); seat indices are never reused.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
+- A refusal before the kills names, in one refusal, every blocker those checks find, each with
+  its step: unknown seat identities, live children or each child's refusal, uncommitted changes
+  and unmerged work. A tree munsu cannot prove, or whose changes git cannot read, is named too,
+  and keeps the merged check from running, since that check needs the tree.
 - A dry run runs the stop's checks before the kills, its children's included, refuses as the
   stop would there, and reports what the stop would stop, delete and hand off; the cwd check
   follows the kills, so it does not run. It kills nothing, runs no hook, takes no flock, and
@@ -334,18 +340,19 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice; a root task's lead gets it, and its trees' release notices, in
-  the record's lead inbox, and one ring of its pane names that inbox. The lead's own stop of a
-  root task prints those release notices.
+  lead in an `undelivered` notice, and passes it the `stop` hooks' notices; a root task's lead
+  gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
+  names that inbox. The lead's own stop of a root task prints those notices, and `--children
+  stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
-  the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
-  retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
+  the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
+  a seat already retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
   `--children` on a stopped task refuse, since nothing is left to change (R-24).
 - A stop acts only on the task it checked: under the flock, the task dir must still hold that
   task's uuid. When that task has moved, or its id now holds another task, one still being
   created included, the stop is a no-op and says the task was already stopped.
 - `stop-reason` is `council` (§4 council), `parent` (a parent's `--children stop`), `request`
-  (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
+  and the requesting seat (a managed stop, §4), `plugin` with the plugin and command (a plugin command's `then: stop`,
   §9), `discard`, or else `stop`.
 - `munsu gc` removes each `tasks/.done/<id>.<UTC seconds>` dir stamped longer ago than
   `--older` whose `task.yaml` names that id. It never removes one holding a pending-apply
@@ -539,7 +546,8 @@ link, holding `task.yaml`. Every reader of `tasks/` skips any other entry. A dir
 `doctor` reports and munsu never removes.
 
 **Writes.** Each task has one writer at a time, under its flock.
-- The watcher re-checks that the task exists, so a racing `stop` wins.
+- The watcher re-checks that the id still holds the task it loaded, by uuid, so a racing `stop`
+  wins and a later task at the id is left alone.
 - Ancestor flocks are taken before descendant ones. Inbox links take no flock.
 - Whole files go through tmp, fsync and rename.
 
@@ -720,6 +728,7 @@ the task's seats (R-41).
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
+| `stopped` | a whole stop of a child task, other than one its parent seat requested, its parent's own stop or a council's end; it names who stopped it and its record | the parent seat |
 | plugin kinds | a hook returns notices (§9) | task seats or lead, never a reader (R-53) |
 
 A `spawn` notice names the seat, the cause stripped of control bytes, and the seat's `dead_step`,
@@ -1021,7 +1030,7 @@ through a shell.
   request's retry of a pending `stop` apply under the requester's flocks (§4).
 - A root task's `start`, `done`, `tick`, `notice`, a `stop` apply otherwise, and `doctor` run
   outside every task flock. munsu records a `done`, `tick` or `notice` result under the flock
-  after the task-exists re-check, and discards a result that lost to `stop`.
+  after the re-check of §5 Writes, and discards a result that lost to `stop`.
 - A timeout or a non-zero exit is a per-call failure, handled by the hook's own rule: a
   fail-closed hook refuses that one call (R-88; a `seat_probe` timeout refuses that spawn only),
   `done` retries, and `tick` and `notice` fail open. It never quarantines.
@@ -1267,7 +1276,9 @@ name (R-64).
 
 Lists and shows adapter files and their passes, and runs `verify` (§7 Verification). **`harness
 list`** says, for each provider, level and fingerprint a configured project needs, what the §7
-start gate would refuse or warn. **`harness show`** holds only the keys the file sets. An
+start gate would refuse or warn. **`harness show`** holds only the keys the file sets, and marks
+stale a pass whose fingerprint no layout role's args give under the adapter's current `command`
+and `version_cmd`, since that gate refuses it. An
 adapter file that does not load is named by path in every command that loads it (W-97). R-45,
 R-47, R-49.
 
@@ -1298,9 +1309,9 @@ built-in or user layout (W-107), and a fence value that is not `off` or a level 
 project's active isolation plugin (R-4), except two warnings: a level of an isolation plugin the
 global or project lists name but that is not active for the project, since a seat does not get that
 level until the plugin is active; and any other fence value while a plugin those lists name has a
-manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass,
-a model or effort its resolved harness has no key for, a role no layout has, a plugins dir with
-a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
+manifest munsu cannot read, so its levels are unknown. Other warnings: a harness with no live pass
+for a key the §7 start gate would want of it, a model or effort its resolved harness has no key
+for, a role no layout has, a plugins dir with a built-in plugin's name (W-84), and, for a project with no active isolation plugin, one per read
 role of any built-in or user layout that lacks its opt-in, naming those layouts (§2), and a role
 with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
 

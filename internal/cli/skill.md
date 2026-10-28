@@ -70,9 +70,11 @@ nothing reaches the remote or your session unless you act.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
-   wait by default: it blocks until the task's first message lands, then prints and acks it,
-   and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
-   `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
+   wait by default: it blocks until the task's first message lands, then prints and acks it, and
+   exits 3 when `--timeout` (default 5m) passes first. A plugin notice does not end that wait,
+   though it does end `munsu inbox --wait`: on a terminal it is printed and acked as it lands,
+   otherwise acked when the wait ends and printed in its result. Run it in the foreground and
+   set `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
    `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
    whose `--timeout` defaults to 10m.
    A task with a parent never waits: its results land in the inbox of the parent seat, and
@@ -137,7 +139,8 @@ nothing reaches the remote or your session unless you act.
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
    dissent, and what would reopen it. Once you read that notice, munsu stops the council
    itself, whatever its outcome, so it needs no `munsu stop`; to run it again, start the same id
-   afresh with `munsu start <id> --layout <layout> --project <project>` and a brief.
+   afresh with `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`,
+   `<record>` being the record path `munsu ls <id>` prints.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -164,12 +167,15 @@ nothing reaches the remote or your session unless you act.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
    it; `--json` lists them under `deleted`, and the children a `--children stop` stopped under
    `stopped_children`. `--dry-run` runs the checks before the kills and prints what the stop
-   would stop, delete and hand off, or its refusal, stopping and deleting nothing. The cwd
+   would stop, delete and hand off, or its refusal, which names every blocker those checks find,
+   stopping and deleting nothing. The cwd
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
-   A stop of a stopped task, or `--seat` of a seat already retired, changes nothing and says it
-   was already stopped. `--seat`, `--discard` and `--children` on a stopped task refuse, since
-   nothing is left to change.
+   A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
+   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`.
+   Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
+   and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
+   refuse, since nothing is left to change.
    When every seat of a task reads dead at once, as when munsu's pane server is gone, `munsu ls <id>`
    and `munsu doctor` say so. Restart a writer with
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
@@ -214,7 +220,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
   end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
   notice, which stops it once you read it; then start it again with
-  `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`, `<record>`
+  being the record path `munsu ls <id>` prints. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
   `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
   after the edit get it; a running task's next round still gets a clone reader.
@@ -291,10 +298,12 @@ task's seat its `to` names, or, when `to` is empty, of the task's lead (yours fo
 the parent seat for a child). A `to` that names a reader, names neither a seat of the task's
 layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused: the
 notice is dropped, never moved to the lead, and the refusal is printed to whoever ran the
-command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as for `doctor`, `stop`, a refused `start` or a seat's
-refused `start` request, gives every notice to whoever ran or asked for it, whatever its `to`:
-printed to you, or put in the inbox of the seat that asked. A seat's `stop` request is run by
-the watcher, so its notices go to `watch.log`, not to the seat that asked.
+command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as
+for `doctor`, your own `stop`, a refused `start` or a seat's refused `start` request, gives
+every notice to whoever ran or asked for it, whatever its `to`: printed to you, or put in the
+inbox of the seat that asked. A stop the watcher runs, a seat's `stop` request or a council's
+end, refuses the same `to`s and puts the rest in the stopped task's lead's inbox, a root task's
+in its record (the ring names that path).
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run

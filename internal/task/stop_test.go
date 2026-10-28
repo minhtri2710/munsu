@@ -169,7 +169,48 @@ func TestStopRefusals(t *testing.T) {
 		err   string
 	}{
 		{"unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} },
-			"munsu/t1-soldier-1 not merged into main; merge it in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+			"munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"unmerged work a round passed", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work past a sha a round passed", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
+			f.commit(w.Tree.Path, "c.txt")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, and munsu/t1-soldier-1 has commits past it that no round passed: merge that sha in the primary <primary>, then drop the rest with munsu stop t1 --discard, or have a round pass them first"},
+		{"unmerged work past a sha a round passed that the base holds", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			pass := f.commit(w.Tree.Path, "b.txt")
+			f.round(tk, pass, "PASS")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", pass)
+			f.commit(w.Tree.Path, "c.txt")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which main already holds, and munsu/t1-soldier-1 has commits past it that no round passed: drop them with munsu stop t1 --discard, or have a round pass them first"},
+		{"a worker's unpassed work beside passed work that holds another worker's", func(f *fixture, w *Seat) StopOpts {
+			w2 := spawned(f)
+			tk, _ := Load(f.e, "t1")
+			w1, _ := tk.seat("worker-1")
+			f.commit(w1.Tree.Path, "c.txt")
+			git(f.t, w.Tree.Path, "merge", "-q", "--no-ff", "-m", "merge", w1.Branch)
+			f.round(tk, git(f.t, w.Tree.Path, "rev-parse", "HEAD"), "PASS")
+			f.commit(w2.Tree.Path, "d.txt")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1, munsu/t1-worker-1, munsu/t1-worker-2 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1 and munsu/t1-worker-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branches with munsu stop t1 --discard; no round passed munsu/t1-worker-2: after the merge, drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"uncommitted changes beside a worker's tree git cannot read", func(f *fixture, w *Seat) StopOpts {
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			tk, _ := Load(f.e, "t1")
+			w1, _ := tk.seat("worker-1")
+			os.WriteFile(filepath.Join(w1.Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
+			return StopOpts{}
+		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\ngit cannot read t1/worker-1's tree <trees>/worker-1 ("},
+		{"uncommitted changes beside unmerged work", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
+			return StopOpts{}
+		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\nmunsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first"},
 		{"work merged into the base branch", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -344,7 +385,7 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; merge it in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --seat worker-2 --discard"},
+		}, "munsu/t1-worker-2 not merged into main; no round passed munsu/t1-worker-2: drop it with munsu stop t1 --seat worker-2 --discard, or have a round pass it first"},
 		{"--seat on a dynamic seat with a modified tracked file", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
@@ -439,13 +480,17 @@ func TestStopRefusals(t *testing.T) {
 				p.Worktree = "clone"
 				f.e.Config.Projects["p"] = p
 			}
-			if strings.Contains(tc.name, "--seat") {
+			if strings.Contains(tc.name, "--seat") || strings.Contains(tc.name, "worker") {
 				os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+"limits: {max_seats: 4, max_depth: 1}\n"), 0o600)
 				f.e.Config.Defaults.Layout = "crew"
 			}
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			o := tc.setup(f, w)
+			pass := ""
+			if rs, _ := tk.Rounds(); len(rs) > 0 {
+				pass = rs[len(rs)-1].Sha
+			}
 			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
 			st := f.host.state["t1/soldier-1"]
@@ -462,9 +507,13 @@ func TestStopRefusals(t *testing.T) {
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary).Replace(tc.err))
+			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary, "<pass>", pass).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
 			late := strings.Contains(tc.err, " is kept: ") || strings.Contains(tc.err, " is released: ")
+			// Every blocker the checks before the kills find is one line of the one refusal.
+			if err != nil && !late && strings.Count(err.Error(), "\n") != strings.Count(tc.err, "\n") {
+				t.Fatalf("err %q names %d blockers, want %d", err, strings.Count(err.Error(), "\n")+1, strings.Count(tc.err, "\n")+1)
+			}
 			if late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
@@ -826,15 +875,16 @@ func (f *fixture) treePlugin(path string) {
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
 // worktree release's notices are returned for whoever stopped it to deliver, neither printed nor
-// posted; a child's go to the parent seat, which stays unless the same stop moves the parent
-// too, and then they are returned with the parent's.
+// posted; a child's go to the parent seat, which stays unless the same stop moves or retires
+// the parent seat too, and then they are returned with the parent's.
 func TestReleaseNotices(t *testing.T) {
 	for _, tc := range []struct {
-		row, id, children, inbox string // inbox is the live one a delivered notice lands in
+		row, id, seat, children, inbox string // inbox is the live one a delivered notice lands in
 	}{
-		{"whole stop of a root task", "t1", "", ""},
-		{"whole stop of a child task", "kid", "", "boss/captain-1"},
-		{"--children stop of a root parent", "boss", "stop", ""},
+		{"whole stop of a root task", "t1", "", "", ""},
+		{"whole stop of a child task", "kid", "", "", "boss/captain-1"},
+		{"--children stop of a root parent", "boss", "", "stop", ""},
+		{"--children stop of a parent seat", "boss", "captain-2", "stop", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -853,12 +903,19 @@ func TestReleaseNotices(t *testing.T) {
 			}
 			if owner == "kid" {
 				f.boss("children: {layouts: [duo]}\n")
-				f.kid("boss/captain-1", "kid", "duo")
+				parent := "boss/captain-1"
+				if tc.seat != "" {
+					if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+						t.Fatal(err)
+					}
+					parent = "boss/" + tc.seat
+				}
+				f.kid(parent, "kid", "duo")
 			} else {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Discard: true, Children: tc.children})
+			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: true, Children: tc.children})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -989,7 +1046,7 @@ func TestStopSeatRetires(t *testing.T) {
 }
 
 // TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
-// and stop <id> retries only the failed plugin's apply.
+// and stop <id> retries only the failed plugin's apply and names it.
 func TestStopApplyRetry(t *testing.T) {
 	f := newFixture(t)
 	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
@@ -1020,8 +1077,8 @@ func TestStopApplyRetry(t *testing.T) {
 	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
 	r, err = Stop(f.e, "t1", StopOpts{})
-	if want(t, err, ""); !r.Already {
-		t.Fatal("the retried apply of a stopped task is not already stopped")
+	if want(t, err, ""); !r.Already || !slices.Equal(r.Applied, []string{"forge"}) {
+		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r.Already, r.Applied)
 	}
 	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
 		t.Fatal("pending-apply.yaml kept after the retry passed")
@@ -1069,24 +1126,35 @@ func TestStopReusedID(t *testing.T) {
 
 // TestStopped: a whole-task stop of t1, a child of boss/captain-1, names its reason in the
 // tasks/.done record, and Stopped reads it; a record without the file shows no reason, and a
-// live task has no record.
+// live task has no record. The parent seat gets a stopped notice naming who stopped t1 and its
+// record, except from its own request or a council's end.
 func TestStopped(t *testing.T) {
 	for _, tc := range []struct {
 		name   string
 		o      StopOpts
 		unmark bool
 		why    string
+		notice string // the parent seat's stopped notice, REC its record; "" for none
 	}{
-		{"plain stop", StopOpts{}, false, "stopped with munsu stop"},
-		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard"},
-		{"the watcher's council stop", StopOpts{By: "council"}, false, "council concluded; its notice was read"},
-		{"a lead's managed stop", StopOpts{Requester: "boss/captain-1"}, false, "stopped at a lead's request"},
-		{"a record without the file", StopOpts{}, true, ""},
+		{"plain stop", StopOpts{}, false, "stopped with munsu stop", "task t1 was stopped by the lead with munsu stop t1; its record is REC"},
+		{"stop --discard", StopOpts{Discard: true}, false, "stopped with munsu stop --discard", "task t1 was stopped by the lead with munsu stop t1 --discard; its record is REC"},
+		{"stop --children stop of a child with no children", StopOpts{Children: "stop"}, false, "stopped with munsu stop", "task t1 was stopped by the lead with munsu stop t1 --children stop; its record is REC"},
+		{"the watcher's council stop", StopOpts{By: "council"}, false, "council concluded; its notice was read", ""},
+		{"a lead's managed stop", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", ""},
+		{"a managed stop by the parent's parent seat", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", "task t1 was stopped at the request of seat boss/captain-1; its record is REC"},
+		{"a record without the file", StopOpts{}, true, "", "task t1 was stopped by the lead with munsu stop t1; its record is REC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			f.boss("children: {layouts: [duo]}\n")
-			f.kid("boss/captain-1", "t1", "duo")
+			parent := "boss/captain-1"
+			if strings.Contains(tc.name, "parent's parent") {
+				f.boss("children: {layouts: [duo, post], depth: 2}\n")
+				f.kid(parent, "kid", "post")
+				parent = "kid/captain-1"
+			} else {
+				f.boss("children: {layouts: [duo]}\n")
+			}
+			f.kid(parent, "t1", "duo")
 			if r, err := Stopped(f.e, "t1"); r != nil || err != nil {
 				t.Fatalf("a live task has the record %+v: %v", r, err)
 			}
@@ -1098,6 +1166,20 @@ func TestStopped(t *testing.T) {
 			r, err := Stopped(f.e, "t1")
 			if err != nil || r == nil || r.Why != tc.why || r.Dir != f.stopped("t1")[0] || len(r.Older) != 0 {
 				t.Fatalf("record %+v: %v, want why %q", r, err, tc.why)
+			}
+			pid, ps, _ := strings.Cut(parent, "/")
+			var got []string
+			ns, _ := filepath.Glob(f.e.Home.Path("tasks", pid, "seats", ps, "inbox", "stopped_t1_*"))
+			for _, n := range ns {
+				b, _ := os.ReadFile(n)
+				got = append(got, string(b))
+			}
+			var notice []string
+			if tc.notice != "" {
+				notice = []string{fmt.Sprintf("from: munsu\nto: %s\n\n%s\n", parent, strings.ReplaceAll(tc.notice, "REC", r.Dir))}
+			}
+			if !slices.Equal(got, notice) {
+				t.Fatalf("parent seat %s notices %q, want %q", parent, got, notice)
 			}
 		})
 	}
