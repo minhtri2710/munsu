@@ -176,6 +176,19 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 			return StopOpts{}
 		}, ""},
+		{"uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateEdit(w.Tree.Path); return StopOpts{} },
+			"uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; the seats of t1 are stopped and every tree is kept; commit them there, or drop them with munsu stop t1 --discard"},
+		{"uncommitted changes made after the plan, committed, then the stop run again", func(f *fixture, w *Seat) StopOpts {
+			f.lateStop(w)
+			f.commit(w.Tree.Path, "late.txt")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			return StopOpts{}
+		}, ""},
+		{"uncommitted changes made after the plan, then the stop run again with --discard", func(f *fixture, w *Seat) StopOpts {
+			f.lateStop(w)
+			return StopOpts{Discard: true}
+		}, ""},
+		{"an edit made after the plan outside the trees", func(f *fixture, w *Seat) StopOpts { f.lateEdit(filepath.Dir(f.primary)); return StopOpts{} }, ""},
 		{"uncommitted changes discarded", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return StopOpts{Discard: true}
@@ -305,6 +318,10 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
 		}, dirty},
+		{"--seat on a dynamic seat with uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts {
+			f.lateEdit(spawned(f).Tree.Path)
+			return StopOpts{Seat: "worker-2"}
+		}, "uncommitted changes in t1/worker-2's tree <trees>/worker-2; seat t1/worker-2 is stopped and its tree is kept; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"},
 		{"--seat on a dynamic seat whose tree git cannot read", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
@@ -390,8 +407,9 @@ func TestStopRefusals(t *testing.T) {
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary).Replace(tc.err))
-			// The cwd check follows the kills, which a dry run never reaches.
-			if late := strings.Contains(tc.err, "cwd"); late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
+			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
+			late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, " is kept; ")
+			if late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
 			if derr != nil && !reflect.DeepEqual(d, StopResult{}) {
@@ -414,8 +432,8 @@ func TestStopRefusals(t *testing.T) {
 			// A clone writer's branch lives in its clone.
 			branch, _ := exec.Command("git", "-C", map[bool]string{false: f.primary, true: w.Tree.Path}[clone], "branch", "--list", w.Branch).Output()
 			if tc.err != "" {
-				// The cwd check is step 3, after the kill.
-				killed := len(f.host.killed) != 0 && !strings.Contains(tc.err, "cwd")
+				// Those late checks refuse after the kill, and every other refusal before it.
+				killed := (len(f.host.killed) != 0) != late
 				if strings.HasPrefix(tc.name, "tree gone") {
 					wterr = nil
 				}
@@ -781,6 +799,28 @@ func (f *fixture) sleepIn(dir string) {
 	f.t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
 }
 
+// lateEdit makes the stop's cwd check, which runs after the kills, write late.txt into dir first,
+// as a writer's edit after the stop's plan.
+func (f *fixture) lateEdit(dir string) {
+	f.t.Helper()
+	sh := fmt.Sprintf("#!/bin/sh\nprintf 'late\\n' > '%s'\n", filepath.Join(dir, "late.txt"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte(sh), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// lateStop runs a stop of t1 that refuses on w's edit made after its plan, then drops lateEdit.
+func (f *fixture) lateStop(w *Seat) {
+	f.t.Helper()
+	f.lateEdit(w.Tree.Path)
+	_, err := Stop(f.e, "t1", StopOpts{})
+	want(f.t, err, "uncommitted changes in t1/soldier-1's tree "+w.Tree.Path+"; the seats of t1 are stopped and every tree is kept")
+	if err := os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof")); err != nil {
+		f.t.Fatal(err)
+	}
+	f.host.killed = nil
+}
+
 // halfSpawn records seat in t1's Dynamic with no seat.yaml, as a spawn that failed between the two writes.
 func (f *fixture) halfSpawn(seat string) {
 	tk, err := Load(f.e, "t1")
@@ -884,6 +924,30 @@ func TestStopApplyRetry(t *testing.T) {
 	want(t, err, "no task t9, so there is nothing to stop; list the tasks with munsu ls")
 	_, err = Stop(f.e, "T1", StopOpts{})
 	want(t, err, `task id "T1" is not valid`)
+}
+
+// TestStopReusedID: stops of one id in one second, a rerun's included, each move the task to a
+// record of its own, and the newest record is the last task stopped.
+func TestStopReusedID(t *testing.T) {
+	f := newFixture(t)
+	var last string
+	for i := range 2 {
+		tk := f.mustStart("t1")
+		// Records of t1 at this second and the next, as an earlier stop of t1 in it leaves.
+		for s := range int64(2) {
+			os.MkdirAll(f.e.Home.Path("tasks", ".done", fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700)
+		}
+		if _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
+			t.Fatalf("stop %d: %v", i+1, err)
+		}
+		if _, err := os.Lstat(tk.dir); !errors.Is(err, fs.ErrNotExist) {
+			t.Fatalf("stop %d left t1 live: %v", i+1, err)
+		}
+		last = tk.UUID
+	}
+	if r, err := Stopped(f.e, "t1"); err != nil || r.UUID != last {
+		t.Fatalf("newest record %+v, want task %s: %v", r, last, err)
+	}
 }
 
 // TestStopped: a whole-task stop of t1, a child of boss/captain-1, names its reason in the

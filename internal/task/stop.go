@@ -409,7 +409,7 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		if err := t.planned(e); err != nil {
 			return err
 		}
-		tg, err := t.teardown(e, p.host, ss, p.again, true)
+		tg, err := t.teardown(e, p.host, ss, o, p.again)
 		r.Deleted = append(r.Deleted, tg...)
 		return err
 	}
@@ -430,7 +430,7 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err := p.childless(e); err != nil {
 		return err
 	}
-	tg, err := t.teardown(e, p.host, ss, p.again, false)
+	tg, err := t.teardown(e, p.host, ss, o, p.again)
 	if r.Deleted = append(r.Deleted, tg...); err != nil {
 		return err
 	}
@@ -445,15 +445,15 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
 		return err
 	}
-	done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, time.Now().UTC().Unix()))
-	if err := os.MkdirAll(filepath.Dir(done), 0o700); err != nil {
+	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
 		return err
 	}
 	direct := t.direct(e)
 	if err := store.WriteFile(filepath.Join(t.dir, whyFile), []byte(o.why()+"\n"), 0o600); err != nil {
 		return err
 	}
-	if err := os.Rename(t.dir, done); err != nil {
+	done, err := t.toDone(e)
+	if err != nil {
 		return err
 	}
 	lk.Unlock()
@@ -462,6 +462,17 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		t.leave(e, o.Discard)
 	}
 	return err
+}
+
+// toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
+// no record of the id holds, so each stop of a reused id keeps its own record.
+func (t *Task) toDone(e Env) (string, error) {
+	for sec := time.Now().UTC().Unix(); ; sec++ {
+		done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, sec))
+		if err := os.Rename(t.dir, done); !errors.Is(err, fs.ErrExist) {
+			return done, err
+		}
+	}
 }
 
 // leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
@@ -561,8 +572,9 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 // fails. The caller holds the task flock; again is its command, which a refusal tells the
 // Human to run again. Every path it deletes or runs git on is proven first, so a refusal
 // stops and deletes nothing. A dry run stops after the proofs and returns the branches the
-// stop would delete.
-func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string, dry bool) ([]Deleted, error) {
+// stop would delete. Without o.Discard, clean runs again after the kills: a writer's edit since
+// the plan keeps every tree, with the seats already stopped.
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, again string) ([]Deleted, error) {
 	primary, err := t.primary(e)
 	if err != nil {
 		return nil, err
@@ -575,7 +587,7 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
 	var gone []Deleted
-	if dry {
+	if o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
 			if tip, ok := doomed(ctx, g, ss[name]); ok {
 				gone = append(gone, Deleted{Branch: ss[name].Branch, Sha: tip, Repo: primary})
@@ -595,6 +607,18 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, again string
 	}
 	if err := cwdFree(trees, again); err != nil {
 		return nil, err
+	}
+	if !o.Discard {
+		if err := t.clean(e, ss, o, again); err != nil {
+			kept := "the seats of " + t.ID + " are stopped and every tree is kept"
+			if o.Seat != "" {
+				kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
+			}
+			if r := (*refusal)(nil); errors.As(err, &r) {
+				r.why += "; " + kept
+			}
+			return nil, err
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]

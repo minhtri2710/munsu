@@ -1853,7 +1853,7 @@ func TestChildOutcome(t *testing.T) {
 func TestReusedChildID(t *testing.T) {
 	f := newFixture(t)
 	f.start("boss", "stand")
-	for i := range 2 {
+	for range 2 {
 		kid := f.start("kid", "")
 		kid.Lead, kid.Parent = "", "boss/captain-1"
 		store.WriteYAML(f.path("kid", "task.yaml"), kid)
@@ -1865,10 +1865,8 @@ func TestReusedChildID(t *testing.T) {
 		ack := f.path("boss", "seats", "captain-1", "rw", "ack")
 		os.MkdirAll(ack, 0o700)
 		os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)
-		if i == 0 {
-			if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
-				t.Fatal(err)
-			}
+		if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
+			t.Fatal(err)
 		}
 	}
 	n := f.inbox("boss", "captain-1")
@@ -2761,9 +2759,7 @@ func TestBusyHold(t *testing.T) {
 			tc.end(f)
 			f.w.files()
 			f.w.files()
-			ends := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool {
-				return !strings.HasPrefix(k, f.key("undelivered", "t1", tc.seat)+"_") || !strings.HasSuffix(k, "_end")
-			})
+			ends := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return !strings.HasSuffix(k, "_end") })
 			if tc.why == "" {
 				if len(ends) != 0 {
 					t.Fatalf("live seat ended: %v", ends)
