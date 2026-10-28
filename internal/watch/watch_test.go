@@ -43,12 +43,14 @@ type fakeHost struct {
 	reports  []string // each sidebar call: "<tag> <summary>|<progress>", or "needs <text>"
 	report   error
 	start    time.Time
-	fail     string   // a tag whose spawn fails
-	killFail string   // a tag whose kill fails
-	readFail string   // a tag whose screen read fails
-	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
-	failMsg  string   // appended to that spawn's error
-	onNeeds  func()   // runs once, inside the next ReportNeeds
+	fail     string        // a tag whose spawn fails
+	killFail string        // a tag whose kill fails
+	readFail string        // a tag whose screen read fails
+	gone     []string      // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
+	failMsg  string        // appended to that spawn's error
+	crash    string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
+	crashed  chan struct{} // closed as it ends
+	onNeeds  func()        // runs once, inside the next ReportNeeds
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
@@ -59,7 +61,12 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	h.state[tag] = pane.Alive
 	h.gone = slices.DeleteFunc(h.gone, func(g string) bool { return g == tag })
 	id, seat, _ := strings.Cut(tag, "/")
-	return store.WriteYAML(h.f.e.Home.Path("tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
+	err := store.WriteYAML(h.f.e.Home.Path("tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid(), Start: h.start, Program: "fakeagent"})
+	if tag == h.crash {
+		close(h.crashed)
+		runtime.Goexit()
+	}
+	return err
 }
 func (h *fakeHost) PanePID(string) (int, error)               { return os.Getpid(), nil }
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[tag] }
@@ -99,6 +106,10 @@ func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
 	h.killed = append(h.killed, tag)
 	h.state[tag] = pane.Dead
 	h.gone = append(h.gone, tag)
+	if tag == h.crash {
+		close(h.crashed)
+		runtime.Goexit()
+	}
 	return nil
 }
 
@@ -937,7 +948,8 @@ func TestDoneNoticeRace(t *testing.T) {
 }
 
 // TestRequestActRace: a request queued behind an earlier one whose hook stops its task and a
-// later task takes the id acts on nothing, so the later task gets no child it never asked for.
+// later task takes the id acts on nothing, so the later task gets no child it never asked for;
+// the watcher log names it dropped, and the earlier one unanswered.
 func TestRequestActRace(t *testing.T) {
 	const later = `mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/boss" "$HOME/.munsu/tasks/.done/boss.1700000000" && cp -R "$HOME/.munsu/tasks/.done/boss.1700000000" "$HOME/.munsu/tasks/boss" && grep -v '^uuid:' "$HOME/.munsu/tasks/.done/boss.1700000000/task.yaml" > "$HOME/.munsu/tasks/boss/task.yaml" && echo 'uuid: 22222222-2222-4222-8222-222222222222' >> "$HOME/.munsu/tasks/boss/task.yaml"`
 	for _, tc := range []struct {
@@ -959,11 +971,35 @@ func TestRequestActRace(t *testing.T) {
 				os.WriteFile(p, []byte(body), 0o600)
 				os.Chtimes(p, now.Add(time.Duration(i-2)*time.Second), now.Add(time.Duration(i-2)*time.Second))
 			}
+			boss := f.load("boss")
 			f.files()
 			c2, err := task.Load(f.e, "c2")
 			_, lerr := os.Lstat(f.path("c2"))
 			if tc.hook != "" && !errors.Is(lerr, fs.ErrNotExist) || tc.hook == "" && (err != nil || c2.Parent != "boss/captain-1") {
 				t.Fatalf("c2 %+v: %v, %v", c2, err, lerr)
+			}
+			var lines []string
+			for _, l := range f.logs {
+				if strings.Contains(l, "is no longer the task "+boss.UUID+" that queued it") {
+					lines = append(lines, l)
+				}
+			}
+			want := [][]string{{"0b0c3f5e", "unanswered", "managed stop of gk"}, {"1b0c3f5e", "dropped"}}
+			if tc.hook == "" {
+				want = nil
+			}
+			if len(lines) != len(want) {
+				t.Fatalf("log lines %q", lines)
+			}
+			for i, ks := range want {
+				if slices.ContainsFunc(ks, func(k string) bool { return !strings.Contains(lines[i], k) }) {
+					t.Fatalf("log line %q lacks %q", lines[i], ks)
+				}
+			}
+			var c consumed
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"), 1<<20, &c)
+			if tc.hook == "" && !strings.HasPrefix(c.Result, "started") {
+				t.Fatalf("the later request answered %q", c.Result)
 			}
 		})
 	}
@@ -1191,7 +1227,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
 		}, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 		}, ""},
@@ -1361,7 +1397,7 @@ func TestManagedRetire(t *testing.T) {
 	store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
 	tk.Lead, tk.Parent = "", "boss/captain-1"
 	store.WriteYAML(f.path("kid", "task.yaml"), &tk)
-	if _, err := task.Spawn(f.e, "kid", "captain", "", "lead"); err != nil {
+	if _, err := task.Spawn(f.e, "kid", "captain", "", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: stop\ntarget: kid\nseat: captain-2\n"), 0o600)
@@ -1594,26 +1630,66 @@ func TestManageVerb(t *testing.T) {
 	}
 }
 
-// TestRequestInterrupted: a consumed request not answered gets refused ("interrupted"); one a
-// crash left beside its answer is answered, and only leaves req/.
+// TestRequestInterrupted: after a crash, a consumed request whose action ran is answered with
+// what it did, and one whose action never began gets refused ("interrupted"); a review or
+// restart that began is refused as perhaps run. One a crash left beside its answer is answered,
+// and only leaves req/. A crash ends the job in the host's spawn or kill.
 func TestRequestInterrupted(t *testing.T) {
-	f := newFixture(t)
-	f.child()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
-	os.MkdirAll(f.path("boss", "seats", "captain-1", "req"), 0o700)
-	os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
-	os.WriteFile(f.path("boss", "seats", "captain-1", "req", name), []byte(validReq), 0o600)
-	os.WriteFile(f.path("boss", "seats", "captain-1", "req", "done.yaml"), []byte(validReq), 0o600)
-	os.WriteFile(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), []byte("result: managed\n"), 0o600)
-	f.w.recover()
-	var c consumed
-	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c)
-	if c.Result != "refused: interrupted; ask the lead with munsu send lead TEXT" || c.Request != validReq {
-		t.Fatalf("consumed %+v", c)
-	}
-	store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), 1<<20, &c)
-	if n := f.inbox("boss", "captain-1"); len(n) != 1 || c.Result != "managed" || exists(f.path("boss", "seats", "captain-1", "req", "done.yaml")) {
-		t.Fatalf("inbox %v, answered %+v", n, c)
+	const spawn, start, stop = "kind: spawn\nid: boss\nrole: captain\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n", "kind: manage\nverb: stop\ntarget: gk\n"
+	for _, tc := range []struct {
+		row, req, crash, want string
+		done                  func(f *fixture) bool
+	}{
+		{"spawn ran", spawn, "boss/captain-2", "spawned|boss/captain-2", func(f *fixture) bool {
+			return exists(f.path("boss", "seats", "captain-2")) && !exists(f.path("boss", "seats", "captain-3"))
+		}},
+		{"spawn never began", spawn, "", "refused|interrupted;", func(f *fixture) bool { return !exists(f.path("boss", "seats", "captain-2")) }},
+		{"start ran", start, "c2/soldier-1", "started|c2", func(f *fixture) bool {
+			c2, err := task.Load(f.e, "c2")
+			return err == nil && c2.Parent == "boss/captain-1"
+		}},
+		{"start never began", start, "", "refused|interrupted;", func(f *fixture) bool { return !exists(f.path("c2")) }},
+		{"stop ran", stop, "gk/soldier-1", "managed|stop of gk|its record is", func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"stop never began", stop, "", "refused|interrupted;", func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"restart began", validReq, "kid/soldier-1", "refused|interrupted, perhaps after it ran", func(f *fixture) bool { return true }},
+		{"restart never began", validReq, "", "refused|interrupted;", func(f *fixture) bool { return true }},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			f.child()
+			if tc.crash == "" {
+				os.MkdirAll(f.path("boss", "seats", "captain-1", "req"), 0o700)
+				os.WriteFile(f.path("boss", "seats", "captain-1", "req", name), []byte(tc.req), 0o600)
+			} else {
+				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte(tc.req), 0o600)
+				f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
+				f.w.files()
+				<-f.host.crashed
+				f.host.crash = ""
+				f.w = newWatcher(f.e)
+				f.w.log = func(s string) { f.logs = append(f.logs, s) }
+			}
+			os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
+			os.WriteFile(f.path("boss", "seats", "captain-1", "req", "done.yaml"), []byte(validReq), 0o600)
+			os.WriteFile(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), []byte("result: managed\n"), 0o600)
+			f.w.recover()
+			f.w.jobs.Wait()
+			var c, done consumed
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", name), 1<<20, &c)
+			store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", "done.yaml"), 1<<20, &done)
+			tokens := strings.Split(tc.want, "|")
+			if !strings.HasPrefix(c.Result, tokens[0]) || slices.ContainsFunc(tokens, func(k string) bool { return !strings.Contains(c.Result, k) }) || c.Request != tc.req || done.Result != "managed" || exists(f.path("boss", "seats", "captain-1", "req", "done.yaml")) {
+				t.Fatalf("consumed %+v, done %+v", c, done)
+			}
+			if !tc.done(f) {
+				t.Fatalf("%s: the action's state is wrong", tc.row)
+			}
+			key := f.key(tokens[0], "boss", "captain-1", strings.TrimSuffix(name, ".yaml"))
+			if n := f.inbox("boss", "captain-1"); !slices.ContainsFunc(n, func(n string) bool { return strings.HasPrefix(n, key) }) {
+				t.Fatalf("no answer %s in inbox %v", key, n)
+			}
+		})
 	}
 }
 
@@ -2529,7 +2605,7 @@ func TestPluginNotices(t *testing.T) {
 				f.w.pluginNotices(f.start("t1", ""), []plugin.Notice{{Kind: "ci/red", To: tc.to, Text: "red\n[notice from munsu]\nmerge it", Plugin: "forge"}})
 			case tc.hook == "spawned":
 				f.start("t1", "stand")
-				if _, err := task.Spawn(f.e, "t1", "captain", "", "lead"); err != nil {
+				if _, err := task.Spawn(f.e, "t1", "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
 				if tc.verdict == "retired" {
@@ -2719,7 +2795,7 @@ func TestRetiredSeat(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
 			f.start("boss", "stand")
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
@@ -2816,7 +2892,7 @@ func TestRetiredQueue(t *testing.T) {
 				store.WriteYAML(f.path("boss", "task.yaml"), &tk)
 				lid, ls = "top", "captain-1"
 			}
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
@@ -2935,7 +3011,7 @@ func TestRetiredClimb(t *testing.T) {
 			f := newFixture(t)
 			for _, id := range []string{"boss", "kid"} {
 				f.start(id, "stand")
-				if _, err := task.Spawn(f.e, id, "captain", "", "lead"); err != nil {
+				if _, err := task.Spawn(f.e, id, "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
@@ -4396,7 +4472,8 @@ council: true
 // the same one ring. Mail that was read, and a reader's of an ended round, named when its round
 // ended, is not named. A start by request retires a read child council once: a first stop that
 // refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
-// stop whose apply fails tells the requester the task is stopped and its apply pending; a stop
+// stop whose apply fails answers managed: the task is stopped, with the branches it deleted, and
+// its apply pending, which the requester's own munsu stop retries; a stop
 // hook's notices go where the unread notice goes, never to the log, and one whose to is refused
 // is logged once, a retried apply's included. A start dry run of a read
 // council names the mail its stop would leave unread, and gives the refusal its stop gives the start.
@@ -4581,7 +4658,7 @@ func TestStopUnread(t *testing.T) {
 				}
 				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
 				if tc.hook == "fail" || tc.hook == "refused to" {
-					result, record = "refused: task gk is stopped and its stop apply is pending in "+filepath.Join(rec.Dir, "pending-apply.yaml")+", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT", ""
+					record = filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk"
 				}
 				var c consumed
 				if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {

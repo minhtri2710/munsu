@@ -25,6 +25,11 @@ CI runs the last three on ubuntu and macos, with tmux installed.
   words, no refusal.
 - **Refusal tests.** Each R row names its test table. That shared table gives each refusal two
   rows, one blocking and one for the nearest valid case.
+- **Test growth.** Extend an existing test or table row before adding a new test; a closeout
+  reports the net test-line change with a reason, and a reviewer files an unneeded or duplicate
+  test as a finding.
+- **Assertions.** Tests assert the exit code, the refusal id and key tokens, not whole sentences.
+  Data-safety text is the exception.
 - **Dependencies.** Only these: cobra (with its `pflag` flag types), `charm.land/lipgloss/v2`
   (with its `table`, `tree` and `list`), `charm.land/huh/v2`, `charm.land/bubbletea/v2`,
   `charm.land/bubbles/v2` (whose `progress` brings `github.com/charmbracelet/harmonica`),

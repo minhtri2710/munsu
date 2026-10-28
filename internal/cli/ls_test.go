@@ -366,6 +366,7 @@ func TestLsStopped(t *testing.T) {
 		mail                      string // soldier-1's sent mail: "unread", or "read" with its ack
 		leadRead                  bool   // the lead acked the mail in its inbox
 		exit                      string // soldier-2's exit file
+		pending                   []string
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
@@ -389,6 +390,7 @@ func TestLsStopped(t *testing.T) {
 		note       string // the screen note's start, in the JSON and in the TTY's Notes
 		unacked    int    // the lead's unacked mail in the record
 		verify     bool   // a harness verify task verify-0123abcd with a seat soldier-1
+		pending    []string
 	}{
 		{name: "no live task and no record", args: []string{"ls", "gone"}, code: 1, err: "no task gone; list the tasks with munsu ls"},
 		{name: "tasks/.done is a file", doneIsFile: true, args: []string{"ls", "gone"}, code: 1, err: "not a directory"},
@@ -396,6 +398,8 @@ func TestLsStopped(t *testing.T) {
 		{name: "an id that is a prefix up to a dash", records: []rec{solo("gone-x.100")}, args: []string{"ls", "gone"}, code: 1, err: "no task gone;"},
 		{name: "a seat of a stopped task", records: []rec{solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, code: 1, err: "task gone has no seat soldier-1;"},
 		{name: "one record", records: []rec{solo("gone.100")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
+		{name: "a record with a pending stop apply", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, pending: []string{"probe"}}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
+			pending: []string{"probe"}},
 		{name: "a dotted id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone.x"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record of a longer id beside it", records: []rec{solo("gone.100"), solo("gone.x.900")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "several records", records: []rec{solo("gone.100"), solo("gone.300"), solo("gone.200")}, args: []string{"ls", "gone"}, older: []int64{200, 100}, at: time.Unix(300, 0), outcome: "PASS"},
@@ -471,6 +475,9 @@ func TestLsStopped(t *testing.T) {
 				if rc.exit != "" {
 					write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte(rc.exit))
 				}
+				if rc.pending != nil {
+					write(t, filepath.Join(dir, "pending-apply.yaml"), map[string]any{"plugins": rc.pending, "discard": false, "event": "u/stop/apply"})
+				}
 			}
 			code := r.run(tc.args...)
 			if code != tc.code || !strings.Contains(r.err.String(), tc.err) {
@@ -502,9 +509,9 @@ func TestLsStopped(t *testing.T) {
 				}
 				return
 			}
-			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix()))}
+			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix())), PendingApply: tc.pending}
 			seats := append([]dashboard.Seat{}, tc.seats...)
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || *got.Stopped != want || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || !reflect.DeepEqual(*got.Stopped, want) || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
 			}
@@ -516,6 +523,11 @@ func TestLsStopped(t *testing.T) {
 			if strings.Contains(r.out.String(), `"screen_note"`) != (tc.note != "") || !strings.HasPrefix(s.ScreenNote, tc.note) {
 				t.Errorf("screen note %q, want %q: %s", s.ScreenNote, tc.note, r.out.String())
 			}
+			r.a.tty = true
+			if code := r.run(tc.args...); code != 0 || strings.Contains(r.out.String(), "stop apply of probe; run it with munsu stop "+id) != (tc.pending != nil) {
+				t.Errorf("TTY: exit %d, pending apply %v named? %s", code, tc.pending, r.out.String())
+			}
+			r.a.tty = false
 			if tc.note != "" {
 				r.a.tty = true
 				if code := r.run(tc.args...); code != 0 || !strings.Contains(r.out.String(), "Notes") || !strings.Contains(r.out.String(), "! "+tc.note) {

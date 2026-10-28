@@ -42,9 +42,10 @@ var (
 )
 
 // Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
-// requesting seat, whose can_spawn grant the watcher has checked. The seat is recorded before
-// it spawns, so a failed spawn is retried by resuming.
-func Spawn(e Env, id, role, text, by string) (string, error) {
+// requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
+// seat's request: a request a seat was already spawned for gets that seat again. The seat is
+// recorded before it spawns, so a failed spawn is retried by resuming.
+func Spawn(e Env, id, role, text, by, req string) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
@@ -59,6 +60,11 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 	t, err := loadLocked(e, id)
 	if err != nil {
 		return "", err
+	}
+	for s := range t.Dynamic {
+		if st, err := t.seat(s); req != "" && err == nil && st.Request == req {
+			return s, nil
+		}
 	}
 	if s, err := t.seat(by); err == nil && s.Retired {
 		return "", ErrRetired
@@ -114,7 +120,8 @@ func Spawn(e Env, id, role, text, by string) (string, error) {
 		t.Dynamic = map[string]int{}
 	}
 	t.Dynamic[seat] = depth
-	if err := cmp.Or(t.save(), t.record(seat)); err != nil {
+	// seat.yaml goes first: a crash before the save leaves the name free, so a replay reuses it.
+	if err := cmp.Or(store.WriteYAML(t.seatDir(seat, "seat.yaml"), &Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
 	if err := t.spawn(e, host, seat, false); err != nil {

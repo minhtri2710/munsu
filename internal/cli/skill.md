@@ -172,7 +172,8 @@ nothing reaches the remote or your session unless you act.
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
    A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
-   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`.
+   `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`;
+   `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`.
    Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
    and says it was already stopped. `--seat`, `--discard` and `--children` on a stopped task
    refuse, since nothing is left to change.
@@ -251,6 +252,9 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
 - A refused request reaches the seat as its first clause only; the whole reason, with its
   step, is the `request ... refused:` line in `~/.munsu/watch.log`.
+- A seat's request belongs to the task, by uuid, that queued it: if that task is stopped and a
+  new one takes its id first, the request is dropped, never acted on or answered, and
+  `~/.munsu/watch.log` names it.
 
 ## Many tasks at once
 

@@ -690,10 +690,22 @@ func (w *watcher) retry(t *task.Task, s, req string) {
 	}
 }
 
-// consumed is a consumed request in seats/<s>/req/; the result is written into it last.
+// consumed is a consumed request in seats/<s>/req/: the moved file until its action begins,
+// which writes it with Acting set, and the result is written into it last.
 type consumed struct {
 	Request string `yaml:"request,omitempty"`
+	Acting  bool   `yaml:"acting,omitempty"`
 	Result  string `yaml:"result"`
+}
+
+// request is the request text of the consumed file p.
+func request(p string) string {
+	var c consumed
+	if store.ReadYAML(p, 1<<20, &c) == nil && c.Acting {
+		return c.Request
+	}
+	data, _ := store.ReadNoFollow(p, 64<<10)
+	return string(data)
 }
 
 // manage is a kind: manage request: one can_manage verb over a descendant (§4).
@@ -770,26 +782,48 @@ func (w *watcher) requests(t *task.Task, s string) {
 			})
 			continue
 		}
-		w.job(t.UUID, "", func() {
-			// An earlier job's hook may have stopped t and let a later task take the id.
-			if k, err := task.Load(w.e, t.ID); err != nil || k.UUID != t.UUID {
-				return
-			}
-			result, detail, err := act()
-			w.locked(t, func(t *task.Task) {
-				var st task.Seat
-				store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
-				switch {
-				// The seat may retire while the action runs, and a restart may revive it after.
-				case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
-					w.unacted(t, s, name, cmd, err)
-				case err != nil:
-					w.answer(t, s, name, "refused", err.Error())
-				default:
-					w.answer(t, s, name, result, detail)
-				}
-			})
-		})
+		w.job(t.UUID, "", func() { w.act(t, s, name, cmd, data, act) })
+	}
+}
+
+// act, a job, writes consumed request name of seat s acting in place in req/, under the flock,
+// then runs its action and answers it. A request belongs to the task that queued it: once a later task holds the id, an
+// earlier request's hook having stopped t, it is not acted on, and an action that ran is not
+// answered; the watcher log names either.
+func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func() (result, detail string, err error)) {
+	acting := false
+	w.locked(t, func(t *task.Task) {
+		p := w.seatPath(t, s, "req", name)
+		if err := store.WriteYAML(p, consumed{Request: string(data), Acting: true}); err != nil {
+			w.once(t.ID, "record "+p, fmt.Sprintf("record %s: %v", p, err))
+		}
+		acting = true
+	})
+	if !acting {
+		w.log(fmt.Sprintf("request %s of %s/%s dropped: task %s is no longer the task %s that queued it", name, t.ID, s, t.ID, t.UUID))
+		return
+	}
+	result, detail, err := act()
+	answered := false
+	w.locked(t, func(t *task.Task) {
+		answered = true
+		var st task.Seat
+		store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
+		switch {
+		// The seat may retire while the action runs, and a restart may revive it after.
+		case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
+			w.unacted(t, s, name, cmd, err)
+		case err != nil:
+			w.answer(t, s, name, "refused", err.Error())
+		default:
+			w.answer(t, s, name, result, detail)
+		}
+	})
+	if !answered {
+		if err != nil {
+			result, detail = "refused:", oneLine(err)
+		}
+		w.log(fmt.Sprintf("request %s of %s/%s unanswered, %s %s: task %s is no longer the task %s that queued it", name, t.ID, s, result, detail, t.ID, t.UUID))
 	}
 }
 
@@ -815,10 +849,7 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 		line += fmt.Sprintf(", and its action failed: %v", cause)
 	}
 	w.log(line)
-	c := consumed{Result: "undelivered: the seat is retired, " + why}
-	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
-		c.Request = string(data)
-	}
+	c := consumed{Request: request(p), Result: "undelivered: the seat is retired, " + why}
 	w.record(t, p, c)
 	step := ""
 	switch {
@@ -889,8 +920,7 @@ func leadCommand(data []byte, project string) string {
 	return cmd
 }
 
-// validate checks a request's name, file, fields and grant, and returns the action a valid
-// one runs as a job, holding mu but not the flock.
+// validate checks a request's name and file, then its action's.
 func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
 	if _, ok := reqUUID(name); !ok {
 		return nil, nil, "the file name is not <uuid>.yaml"
@@ -899,6 +929,13 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	if err != nil {
 		return nil, nil, err.Error()
 	}
+	act, why = w.action(t, s, name, data)
+	return act, data, why
+}
+
+// action checks request name's fields and grant, and returns the action a valid one runs as a
+// job, holding mu but not the flock.
+func (w *watcher) action(t *task.Task, s, name string, data []byte) (act func() (result, detail string, err error), why string) {
 	var k struct{ Kind string }
 	yaml.Unmarshal(data, &k)
 	role, _ := t.Layout.SeatRole(s)
@@ -908,28 +945,28 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	case "spawn":
 		var q spawnReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, data, oneLine(err)
+			return nil, oneLine(err)
 		}
 		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
-			return nil, data, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
+			return nil, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
 		}
 		return func() (string, string, error) {
 			e, seat, err := w.e, "", error(nil)
-			w.off(func() { seat, err = task.Spawn(e, q.ID, q.Role, q.Text, s) })
+			w.off(func() { seat, err = task.Spawn(e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
 				w.locked(t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
 				return "spawned", q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
 			return "spawned", q.ID + "/" + seat, err
-		}, data, ""
+		}, ""
 	case "start":
 		var q startReq
 		if err := store.DecodeYAML(data, &q); err != nil {
-			return nil, data, oneLine(err)
+			return nil, oneLine(err)
 		}
 		if !r.CanStart {
-			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
+			return nil, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
 			e := w.e
@@ -953,20 +990,20 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 				return "started", q.ID + "; " + w.seatsFailed(t, q.ID, w.rounds(q.ID), err), nil
 			}
 			return "started", q.ID, err
-		}, data, ""
+		}, ""
 	case "manage":
 	default:
-		return nil, data, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
+		return nil, fmt.Sprintf("kind %q is not spawn, start or manage", k.Kind)
 	}
 	var keys map[string]any
 	yaml.Unmarshal(data, &keys)
 	for _, k := range []string{"discard", "children"} {
 		if _, ok := keys[k]; ok {
-			return nil, data, "--discard and --children are the lead's (never manageable); " + task.Step(t.Layout.Up(s), "ask %s")
+			return nil, "--discard and --children are the lead's (never manageable); " + task.Step(t.Layout.Up(s), "ask %s")
 		}
 	}
 	if err := store.DecodeYAML(data, &m); err != nil {
-		return nil, data, oneLine(err)
+		return nil, oneLine(err)
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
 	switch {
@@ -986,7 +1023,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 	return func() (string, string, error) {
 		detail, err := w.manage(t, s, id, seat, m)
 		return "managed", detail, err
-	}, data, why
+	}, why
 }
 
 // oneLine is err's text on one line, so a seat's refusal, cut to its first line, keeps a yaml
@@ -1049,6 +1086,12 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" {
 			what += "/" + m.Seat
 		}
+		// A task in its record is stopped, so a failed apply, the one failure after the move, is
+		// part of the answer: its step, munsu stop again, is the seat's own.
+		var pend string
+		if r.Moved != nil && err != nil {
+			pend, err = oneLine(err), nil
+		}
 		if r.Already {
 			did := "stop of " + what + ": already stopped"
 			if len(r.Applied) > 0 {
@@ -1059,12 +1102,12 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" && err == nil {
 			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
 		}
-		did := []string{"stop of " + what}
-		for _, d := range r.Deleted {
-			did = append(did, d.String())
-		}
+		did := slices.Concat([]string{"stop of " + what}, r.Branches())
 		if r.Moved != nil {
 			did = append(did, "its record is "+r.Moved.Dir())
+		}
+		if pend != "" {
+			did = append(did, pend)
 		}
 		return strings.Join(did, "; "), err
 	}
@@ -1106,6 +1149,24 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	}
 }
 
+// replay acts again on request name, whose action began before a crash and may have run, so
+// it is answered with what it did. A spawn, start or stop finds what it already did: the seat
+// spawned for the request, the child, which it resumes, or the stopped task. A review or
+// restart would act twice, so it is refused as perhaps run.
+func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
+	var m manage
+	yaml.Unmarshal(data, &m)
+	act, why := w.action(t, s, name, data)
+	switch {
+	case m.Kind == "manage" && m.Verb != "stop":
+		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran")
+	case why != "":
+		w.answer(t, s, name, "refused", why)
+	default:
+		w.job(t.UUID, "", func() { w.act(t, s, name, leadCommand(data, t.Project), data, act) })
+	}
+}
+
 // answer writes the result into the consumed request and sends it to the requester. A refusal
 // reaches the seat as its reason, the first line of its text before its first "; ", since
 // every step munsu gives, a wrapped one too, follows a "; ". Then comes the step to ask the seat
@@ -1118,18 +1179,15 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 		why, _, _ = strings.Cut(why, "; ")
 		text = "refused: " + why + "; " + task.Step(t.Layout.Up(s), "ask %s")
 	}
-	c := consumed{Result: plugin.Strip(strings.TrimSpace(text))}
-	if data, err := store.ReadNoFollow(p, 64<<10); err == nil {
-		c.Request = string(data)
-	}
+	c := consumed{Request: request(p), Result: plugin.Strip(strings.TrimSpace(text))}
 	w.record(t, p, c)
 	w.notice(box{t, s}, t.NoticeKey(result, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
-// recover is §5 Recovery 6: a consumed request not answered gets refused ("interrupted"), an
-// open round is tallied again, as a crash between a verdict and its tally leaves it, and stop
-// apply events with no terminal result are re-delivered. Consumed hand-ins not answered are
-// re-delivered by the first pass.
+// recover is §5 Recovery 6: a consumed request not answered is replayed once its action began,
+// and refused ("interrupted") before that; an open round is tallied again, as a crash between a
+// verdict and its tally leaves it, and stop apply events with no terminal result are
+// re-delivered. Consumed hand-ins not answered are re-delivered by the first pass.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1138,9 +1196,14 @@ func (w *watcher) recover() {
 			for _, s := range w.seatNames(t) {
 				ents, _ := os.ReadDir(w.seatPath(t, s, "req"))
 				for _, d := range ents {
-					if p := w.seatPath(t, s, "req", d.Name()); exists(task.Answered(p)) {
+					p := w.seatPath(t, s, "req", d.Name())
+					var c consumed
+					switch err := store.ReadYAML(p, 1<<20, &c); {
+					case exists(task.Answered(p)):
 						store.RemoveAll(w.seatPath(t, s), p)
-					} else {
+					case err == nil && c.Acting:
+						w.replay(t, s, d.Name(), []byte(c.Request))
+					default:
 						w.answer(t, s, d.Name(), "refused", "interrupted")
 					}
 				}

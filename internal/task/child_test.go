@@ -125,7 +125,7 @@ func TestChildRefusals(t *testing.T) {
 		{"existing id that does not descend", "children: {layouts: [duo]}\n", func(f *fixture) { f.mustStart("kid") }, "", StartOpts{},
 			"task kid exists and does not descend from boss/captain-1; pick another id", false},
 		{"existing id from a sibling seat", "children: {layouts: [duo]}\n", func(f *fixture) {
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			f.kid("boss/captain-2", "kid", "duo")
@@ -277,7 +277,7 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"--seat with live children", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead")
+			Spawn(f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			b, _ := Load(f.e, "boss")
 			b.Lead, f.e.Config.Labels = "", map[string]string{"lead": "general"}
@@ -285,7 +285,7 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "boss/captain-2 has live children k2; stop them too with munsu stop boss --seat captain-2 --children stop, or hand them to the lead of root task boss (general, no pane) with munsu stop boss --seat captain-2 --children reparent", []string{"boss", "k2", "kid"}, nil},
 		{"--seat with live children, reparent", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead")
+			Spawn(f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			return "boss", StopOpts{Seat: "captain-2", Children: "reparent"}
 		}, "", []string{"boss", "k2", "kid"}, func(f *fixture, r StopResult) {
@@ -294,7 +294,7 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"--seat whose seat has no child", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead")
+			Spawn(f.e, "boss", "captain", "", "lead", "")
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "", []string{"boss", "kid"}, func(f *fixture, _ StopResult) {
 			if b, _ := Load(f.e, "boss"); !must(b.seat("captain-2")).Retired {
@@ -606,7 +606,7 @@ func TestManageLock(t *testing.T) {
 				forge = f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			}
 			f.boss("children: {layouts: [duo, post]}\n")
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.seat == "" {
@@ -620,7 +620,7 @@ func TestManageLock(t *testing.T) {
 				}
 			} else {
 				f.kid("boss/captain-2", "kid", "post")
-				if _, err := Spawn(f.e, "kid", "captain", "", "lead"); err != nil {
+				if _, err := Spawn(f.e, "kid", "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
 				if _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
@@ -659,7 +659,7 @@ func TestManageLock(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			n := 0
