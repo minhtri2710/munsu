@@ -32,6 +32,9 @@ type Env struct {
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
 	Task, Seat string
 	Warn       func(string)
+	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
+	// logs it once per task and Class.
+	Refused func(t *Task, r Routed)
 	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
 	Ancestry func() ([]string, error)
 }

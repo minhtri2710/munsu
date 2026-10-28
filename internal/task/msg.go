@@ -202,10 +202,11 @@ func (t *Task) LeadBox(e Env) (*Task, string, error) {
 }
 
 // Routed is a plugin notice on its way into seat Seat's inbox of To under Key, or, when Refused
-// is set, refused.
+// is set, refused; Class is the refusal's plugin, hook, to and reason, the same for every event of
+// that hook, which a log names once.
 type Routed struct {
-	To                       *Task
-	Seat, Key, Text, Refused string
+	To                              *Task
+	Seat, Key, Text, Refused, Class string
 }
 
 // Route sends plugin notices, framed and capped by the plugin host, to t's lead or its seats:
@@ -213,16 +214,25 @@ type Routed struct {
 // Plugin rules).
 // A lead that does not load gets none. They are not core notices, so they run no notice hook.
 func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
+	const reach = "; notices reach only the task's layout seats, its spawned seats not retired, or its lead"
 	var out []Routed
 	for _, n := range ns {
 		to := cmp.Or(n.To, "lead")
 		role, _ := t.Layout.SeatRole(to)
-		if t.Layout.Roles[role].Access == "read" {
-			out = append(out, Routed{Refused: readerRefusal(n.Plugin, to)})
-			continue
+		why := ""
+		switch {
+		case t.Layout.Roles[role].Access == "read":
+			why = readerWhy
+		case to == "lead":
+		case !slices.Contains(t.seats(), to):
+			why = fmt.Sprintf("%s is neither a seat of layout %s nor a spawned seat of task %s%s", plugin.Strip(to), t.Layout.Name, t.ID, reach)
+		default:
+			if s, _ := t.seat(to); s.Retired {
+				why = fmt.Sprintf("%s is a spawned seat of task %s, since retired%s", plugin.Strip(to), t.ID, reach)
+			}
 		}
-		if to != "lead" && !t.live(to) {
-			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is neither a seat of layout %s nor a spawned seat of task %s that is not retired; notices reach only the task's layout seats, its spawned seats not retired, or its lead", n.Plugin, plugin.Strip(to), t.Layout.Name, t.ID)})
+		if why != "" {
+			out = append(out, Routed{Refused: noticeRefusal(n, true, to, why), Class: noticeRefusal(n, false, to, why)})
 			continue
 		}
 		box, seat := t, to
@@ -237,20 +247,15 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	return out
 }
 
-// live reports whether seat is one of t's layout seats, spawned or not, open round readers or
-// dynamic seats, and not retired.
-func (t *Task) live(seat string) bool {
-	if !slices.Contains(t.seats(), seat) {
-		return false
-	}
-	s, _ := t.seat(seat)
-	return !s.Retired
-}
-
 // noticeKey is the key plugin notice n is posted under: its kind and a hash of the plugin, kind,
-// to and text.
+// to, text and, but for a tick, which repeats, the event, so each event of a hook delivers its
+// notice once and a tick's same text is delivered once per task.
 func (t *Task) noticeKey(n plugin.Notice) string {
-	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text))
+	event := n.Event
+	if n.Hook == "tick" {
+		event = ""
+	}
+	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text + "\x00" + event))
 	kind := strings.Map(func(c rune) rune {
 		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
 			return c
@@ -260,13 +265,21 @@ func (t *Task) noticeKey(n plugin.Notice) string {
 	return t.NoticeKey(cmp.Or(kind, "notice"), hex.EncodeToString(sum[:6]))
 }
 
-func readerRefusal(name, to string) string {
-	return fmt.Sprintf("plugin %s notice to %s refused: notices reach only the task's seats or its lead, never a reader", name, plugin.Strip(to))
+const readerWhy = "notices reach only the task's seats or its lead, never a reader"
+
+// noticeRefusal is the refusal of notice n to to, naming the hook that returned it and, with
+// subject, a worktree call's seat and op.
+func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
+	from := n.Hook
+	if subject && n.Hook == "worktree" {
+		from += " " + filepath.Base(n.Event)
+	}
+	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), plugin.Strip(to), why)
 }
 
-// notices delivers plugin notices of a hook that ran for t, as Route sends them, and warns of
-// each it refuses or cannot post. A harness verify task has no lead inbox, so whoever ran the
-// command gets its notices.
+// notices delivers plugin notices of a hook that ran for t, as Route sends them, hands each it
+// refuses to e.Refused, or warns of it, and warns of each it cannot post. A harness verify task
+// has no lead inbox, so whoever ran the command gets its notices.
 func (t *Task) notices(e Env, ns []plugin.Notice) {
 	if verifyRE.MatchString(t.ID) {
 		e.PrintNotices(ns)
@@ -274,7 +287,9 @@ func (t *Task) notices(e Env, ns []plugin.Notice) {
 	}
 	var last time.Time
 	for _, n := range t.Route(e, ns) {
-		if n.Refused != "" {
+		if n.Refused != "" && e.Refused != nil {
+			e.Refused(t, n)
+		} else if n.Refused != "" {
 			e.warn(n.Refused)
 		} else if _, err := n.To.Post(n.Seat, n.Key, n.Text, time.Now(), &last); err != nil {
 			e.warn(fmt.Sprintf("notice %s to %s/%s: %v", n.Key, n.To.ID, n.Seat, err))
@@ -331,7 +346,7 @@ func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 		return ns
 	}
 	for _, n := range ns {
-		e.warn(readerRefusal(n.Plugin, e.Task+"/"+e.Seat))
+		e.warn(noticeRefusal(n, true, e.Task+"/"+e.Seat, readerWhy))
 	}
 	return nil
 }

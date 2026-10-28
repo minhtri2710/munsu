@@ -514,9 +514,12 @@ func TestLsStopped(t *testing.T) {
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
 			}
-			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's inbox.
+			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's inbox, in
+			// the JSON too, as a lead with no pane is never rung with it.
 			step := fmt.Sprintf("%s has 1 message unacked: its lead mail is in ~/.munsu/tasks/.done/%s.%d/seats/lead/inbox/", id, id, tc.at.Unix())
-			if steps := dashboard.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
+			next := fmt.Sprintf(`"unacked_next": "its lead mail is in %s/"`, filepath.Join(want.Path, "seats", "lead", "inbox"))
+			if steps := dashboard.Steps(s); got.Unacked != tc.unacked || slices.Contains(steps, step) != (tc.unacked > 0) || strings.Contains(r.out.String(), next) != (tc.unacked > 0) ||
+				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
 			if strings.Contains(r.out.String(), `"screen_note"`) != (tc.note != "") || !strings.HasPrefix(s.ScreenNote, tc.note) {

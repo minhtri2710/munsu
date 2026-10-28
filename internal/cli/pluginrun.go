@@ -85,16 +85,15 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if r.OK && r.Then == "stop" {
 		stopErr = a.spin("stopping "+id, func() (err error) {
 			sr, err = task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
-			a.e.PrintNotices(sr.Notices)
+			if a.tty {
+				a.e.PrintNotices(sr.Notices)
+			}
 			return err
 		})
 	}
 	stopped := r.OK && r.Then == "stop" && stopErr == nil
-	notices := []plugin.Notice{}
-	for _, n := range r.Notices {
-		notices = append(notices, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text})
-	}
-	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...)}
+	notices := jsonNotices(r.Notices)
+	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...), "stop_notices": jsonNotices(sr.Notices)}
 	if r.OK {
 		res["ok"] = true
 	} else {
@@ -130,4 +129,14 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 func addTo(unknown, more error) error {
 	head, tail, _ := strings.Cut(unknown.Error(), "\n")
 	return fmt.Errorf("%s; %w%s", head, more, strings.TrimRight("\n"+tail, "\n"))
+}
+
+// jsonNotices are plugin notices as JSON gives them, never nil: their kind and to stripped as
+// the host stripped their text.
+func jsonNotices(ns []plugin.Notice) []plugin.Notice {
+	out := []plugin.Notice{}
+	for _, n := range ns {
+		out = append(out, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text})
+	}
+	return out
 }

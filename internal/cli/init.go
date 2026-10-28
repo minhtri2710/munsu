@@ -297,8 +297,8 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		enabled = enabled || len(active) > 0
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
-			for _, n := range a.e.CallerNotices(r.Notices) {
-				notices = append(notices, doctorNotice{p, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text}})
+			for _, n := range jsonNotices(a.e.CallerNotices(r.Notices)) {
+				notices = append(notices, doctorNotice{p, n})
 			}
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
 			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(plugin.Strip(detail), "; "),

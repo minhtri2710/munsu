@@ -62,12 +62,15 @@ type Task struct {
 	State   string `json:"state"` // live, or stopped for a tasks/.done record
 	// Done: the task has a seat, none alive or unknown, no live child task, and its latest round
 	// has an outcome.
-	Done    bool     `json:"done"`
-	Unacked int      `json:"unacked"`
-	Seats   []Seat   `json:"seats"`
-	Rounds  []Round  `json:"rounds"`
-	Plugins []Plugin `json:"plugins"`
-	Stopped *Stopped `json:"stopped,omitempty"`
+	Done    bool `json:"done"`
+	Unacked int  `json:"unacked"`
+	// UnackedNext is where the lead's unacked mail is, which a lead with no pane is never rung
+	// for: munsu inbox <id>, or a stopped task's record lead inbox.
+	UnackedNext string   `json:"unacked_next,omitempty"`
+	Seats       []Seat   `json:"seats"`
+	Rounds      []Round  `json:"rounds"`
+	Plugins     []Plugin `json:"plugins"`
+	Stopped     *Stopped `json:"stopped,omitempty"`
 	// Older are the tasks/.done records of the same id stopped earlier, newest first: set, empty
 	// or not, by ls <id> only.
 	Older []Older `json:"older,omitzero"`
