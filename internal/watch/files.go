@@ -1057,6 +1057,12 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" {
 			what += "/" + m.Seat
 		}
+		// A task in its record is stopped, so a failed apply, the one failure after the move, is
+		// part of the answer: its step, munsu stop again, is the seat's own.
+		var pend string
+		if r.Moved != nil && err != nil {
+			pend, err = oneLine(err), nil
+		}
 		if r.Already {
 			did := "stop of " + what + ": already stopped"
 			if len(r.Applied) > 0 {
@@ -1067,12 +1073,12 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" && err == nil {
 			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
 		}
-		did := []string{"stop of " + what}
-		for _, d := range r.Deleted {
-			did = append(did, d.String())
-		}
+		did := slices.Concat([]string{"stop of " + what}, r.Branches())
 		if r.Moved != nil {
 			did = append(did, "its record is "+r.Moved.Dir())
+		}
+		if pend != "" {
+			did = append(did, pend)
 		}
 		return strings.Join(did, "; "), err
 	}

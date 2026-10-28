@@ -4381,7 +4381,8 @@ council: true
 // the same one ring. Mail that was read, and a reader's of an ended round, named when its round
 // ended, is not named. A start by request retires a read child council once: a first stop that
 // refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
-// stop whose apply fails tells the requester the task is stopped and its apply pending; a stop
+// stop whose apply fails answers managed: the task is stopped, with the branches it deleted, and
+// its apply pending, which the requester's own munsu stop retries; a stop
 // hook's notices go where the unread notice goes, never to the log, and one whose to is refused
 // is logged once, a retried apply's included. A start dry run of a read
 // council names the mail its stop would leave unread, and gives the refusal its stop gives the start.
@@ -4562,7 +4563,7 @@ func TestStopUnread(t *testing.T) {
 				}
 				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
 				if tc.hook == "fail" || tc.hook == "refused to" {
-					result, record = "refused: task gk is stopped and its stop apply is pending in "+filepath.Join(rec.Dir, "pending-apply.yaml")+", which munsu stop gk retries: stop apply failed for forge; ask the lead with munsu send lead TEXT", ""
+					record = filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk"
 				}
 				var c consumed
 				if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {

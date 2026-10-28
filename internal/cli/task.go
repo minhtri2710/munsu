@@ -602,8 +602,8 @@ func (a *app) stopCmd() *cobra.Command {
 			a.e.PrintNotices(r.Notices)
 			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
-				for _, d := range r.Deleted {
-					a.warn(d.String())
+				for _, b := range r.Branches() {
+					a.warn(b)
 				}
 				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 					a.warn(k + " handed to " + r.Reparented[k])
@@ -619,8 +619,9 @@ func (a *app) stopCmd() *cobra.Command {
 			}
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
-			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "stopped_children": append([]string{}, kids...),
-				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun}
+			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "pending_apply": append([]string{}, r.Pending...),
+				"stopped_children": append([]string{}, kids...), "deleted": append([]task.Deleted{}, r.Deleted...), "kept": append([]task.Kept{}, r.Kept...),
+				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
@@ -629,6 +630,9 @@ func (a *app) stopCmd() *cobra.Command {
 					}
 					for _, d := range r.Deleted {
 						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would delete branch %s at %s in %s", d.Branch, d.Sha, d.Repo)))
+					}
+					for _, k := range r.Kept {
+						fmt.Fprintln(w, ui.Dim(fmt.Sprintf("would keep branch %s at %s in %s: %s's tree is on it, and a stop deletes only the branches munsu made", k.Branch, k.Sha, k.Repo, k.Seat)))
 					}
 					for _, k := range slices.Sorted(maps.Keys(reparented)) {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
@@ -645,14 +649,17 @@ func (a *app) stopCmd() *cobra.Command {
 					if len(r.Applied) > 0 {
 						fmt.Fprintln(w, ui.Dim("the pending stop apply of "+strings.Join(r.Applied, ", ")+" ran"))
 					}
+					if len(r.Pending) > 0 {
+						fmt.Fprintf(w, "%s %s\n", ui.Warn("the stop apply of "+strings.Join(r.Pending, ", ")+" is pending, and the real stop runs it; run it with"), o.Typed(as[0]))
+					}
 				} else {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Good("stopped"))
 				}
 				for _, k := range kids {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("stopped with its parent"))
 				}
-				for _, d := range r.Deleted {
-					fmt.Fprintln(w, ui.Dim(d.String()))
+				for _, b := range r.Branches() {
+					fmt.Fprintln(w, ui.Dim(b))
 				}
 				for _, k := range slices.Sorted(maps.Keys(reparented)) {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
