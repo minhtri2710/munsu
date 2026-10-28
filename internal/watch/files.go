@@ -532,6 +532,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 	}
 	refusal, retry := "", false
 	var failed []plugin.Result
+	var notices []plugin.Notice
 	if h.Sha == t.BaseSha {
 		refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
 	} else if tip, err := t.Tip(w.e, s); err != nil || tip != h.Sha {
@@ -543,7 +544,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
 			Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
-			w.pluginNotices(t, r.Notices)
+			notices = append(notices, r.Notices...)
 			if r.Refuse != "" {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
@@ -554,14 +555,18 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		}
 	}
 	if refusal == "" && retry {
-		w.retry(t, s, req)
-		for _, r := range failed {
-			w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, endsOf(plugin.Strip(r.Failed.Error()), 150, 250), w.backs[req].next.UTC().Format(time.RFC3339)))
-		}
+		w.locked(id, func(t *task.Task) {
+			w.pluginNotices(t, notices)
+			w.retry(t, s, req)
+			for _, r := range failed {
+				w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, endsOf(plugin.Strip(r.Failed.Error()), 150, 250), w.backs[req].next.UTC().Format(time.RFC3339)))
+			}
+		})
 		return
 	}
 	delete(w.backs, req)
 	w.locked(id, func(t *task.Task) {
+		w.pluginNotices(t, notices)
 		p := w.seatPath(t, s, "handin", req)
 		if refusal != "" {
 			w.record(p, handin{h, "refused: " + refusal})
