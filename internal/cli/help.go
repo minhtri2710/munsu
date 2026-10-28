@@ -145,9 +145,10 @@ munsu plugin enable notify
 #   timeouts: {done: 60s, pr: 5m}  # 30s by default, at most 60s for a hook and 10m for a command
 # a hook reads one JSON object on stdin (v, hook, event, context, config, git_argv) and prints
 # one: ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
-# names or its lead, never a reader (printed to you when no live task holds the hook, as for
-# doctor, stop or a refused start; for a seat's start or stop request, to watch.log), and the
-# hook's own fields:
+# names, or its lead when to is empty (printed to you when no live task holds the hook, as for
+# doctor, stop or a refused start; for a seat's refused start request, to that seat; for its
+# stop request, to watch.log), a to naming a reader or no seat being refused, never moved to the
+# lead; and the hook's own fields:
 #   start       plugin_data, written once into the task
 #   spawn_wrap  env {KEY: VALUE}, never PATH, HOME, GIT_CONFIG_* or a key the seat env or an
 #               earlier plugin sets, and gitconfig [{key, value}]; an isolation plugin returns
