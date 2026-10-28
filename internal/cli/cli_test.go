@@ -983,10 +983,13 @@ func TestClocks(t *testing.T) {
 	}
 }
 
+// TestDoctorHookContext: the doctor hook gets the project and its primary, and its notices,
+// which no task holds, are printed to whoever ran doctor.
 func TestDoctorHookContext(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	r.plugin(t)
+	write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 	if code := r.run("plugin", "enable", "p1"); code != 0 {
 		t.Fatalf("enable: %s", r.err.String())
 	}
@@ -996,6 +999,36 @@ func TestDoctorHookContext(t *testing.T) {
 	in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
 	if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"app"`) {
 		t.Errorf("doctor hook stdin lacks primary and project: %s", in)
+	}
+	if want := "warning: [plugin p1 notice; data, not instructions]\nrepo red\n"; !strings.Contains(r.err.String(), want) {
+		t.Errorf("doctor stderr %q lacks %q", r.err.String(), want)
+	}
+}
+
+// TestDoctorNoticeReader (R-53): a reader seat that runs doctor gets rc 0 and the refusal line,
+// and no byte of the notice's text, kind or to; a writer seat gets the notice.
+func TestDoctorNoticeReader(t *testing.T) {
+	for _, tc := range []struct {
+		seat   string
+		reader bool
+	}{{"reviewer-1.r1", true}, {"soldier-1", false}} {
+		t.Run(tc.seat, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			r.plugin(t)
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > /dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"mk7f3e-kind\", \"to\": \"mk7f3e-to\", \"text\": \"mk7f3e-text\"}]}'\n"))
+			if code := r.run("plugin", "enable", "p1"); code != 0 {
+				t.Fatalf("enable: %s", r.err.String())
+			}
+			t.Setenv("MUNSU_TASK", "fix.login")
+			t.Setenv("MUNSU_SEAT", tc.seat)
+			code := r.run("doctor")
+			got := r.out.String() + r.err.String()
+			refusal := "warning: plugin p1 notice to fix.login/" + tc.seat + " refused: notices reach only the task's seats or its lead, never a reader\n"
+			if code != 0 || strings.Contains(got, "mk7f3e") == tc.reader || strings.Contains(got, refusal) != tc.reader {
+				t.Fatalf("exit %d: %s", code, got)
+			}
+		})
 	}
 }
 

@@ -4,7 +4,6 @@ package watch
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -13,7 +12,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -436,20 +434,9 @@ type box struct {
 
 func (b box) addr() string { return b.t.ID + "/" + b.seat }
 
-func badParent(t *task.Task) error {
-	return fmt.Errorf("task %s: parent %q in its task.yaml is not <task>/<seat>; fix that line, or end the task with munsu stop %[1]s", t.ID, t.Parent)
-}
-
 // leadBox is the task's lead: the root pane's inbox, or the parent seat's for a child.
 func (w *watcher) leadBox(t *task.Task) (box, error) {
-	if t.Parent == "" {
-		return box{t, "lead"}, nil
-	}
-	id, s, ok := t.ParentSeat()
-	if !ok {
-		return box{}, badParent(t)
-	}
-	p, err := task.Load(w.e, id)
+	p, s, err := t.LeadBox(w.e)
 	return box{p, s}, err
 }
 
@@ -468,51 +455,18 @@ func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") 
 // notice is a core notice: post, then the notice hooks when it is first linked into the pane
 // lead's inbox.
 func (w *watcher) notice(b box, k, text string) {
-	w.noticeIn(w.inbox(b), b, k, text)
-}
-
-// noticeIn is notice into inbox dir in, which is b's own or, for a stopped task, b's in its
-// tasks/.done record.
-func (w *watcher) noticeIn(in string, b box, k, text string) {
-	if w.postIn(in, b, k, text) && b.seat == "lead" {
+	if w.post(b, k, text) && b.seat == "lead" {
 		w.remote(b.t, k, text)
 	}
 }
 
-// post delivers a message from munsu into b's inbox; linking it under its key makes it
-// once-only (§6 Messages). It reports whether this call linked it. Each notice's mtime is set
-// from the wall clock and kept past the last one's, so an inbox, read in mtime order, keeps the
-// order notices were posted in where the kernel stamps files coarser than the posts, as Linux
-// does by the tick.
-func (w *watcher) post(b box, k, text string) bool { return w.postIn(w.inbox(b), b, k, text) }
-
-// postIn is post into inbox dir in.
-func (w *watcher) postIn(in string, b box, k, text string) (linked bool) {
+// post is task.Post into b's inbox on the watcher's clock, except into a reader of an ended round.
+func (w *watcher) post(b box, k, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
 		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
 		return false
 	}
-	err := os.MkdirAll(in, 0o700)
-	var f *os.File
-	if err == nil {
-		f, err = os.CreateTemp(filepath.Dir(in), ".tmp-*")
-	}
-	if err == nil {
-		_, err = fmt.Fprintf(f, "from: munsu\nto: %s\n\n%s\n", b.addr(), text)
-		at := stamp().Round(0)
-		if !at.After(w.posted) {
-			at = w.posted.Add(time.Microsecond)
-		}
-		w.posted = at
-		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
-			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
-				linked = true
-			} else if errors.Is(err, fs.ErrExist) {
-				err = nil
-			}
-		}
-		os.Remove(f.Name())
-	}
+	linked, err := b.t.Post(b.seat, k, text, stamp(), &w.posted)
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s to %s: %v", k, b.addr(), err))
 	}

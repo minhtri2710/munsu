@@ -768,6 +768,58 @@ func (f *fixture) treePlugin(path string) {
 	os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, level: \"off\", args: 4938677602d0}\n"...), 0o600)
 }
 
+// TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
+// worktree release's notices are printed to whoever stopped it, not posted there; a child's go
+// to the parent seat, which stays.
+func TestReleaseNotices(t *testing.T) {
+	for _, tc := range []struct {
+		row, id, inbox string // inbox is the live one a delivered notice lands in
+	}{
+		{"whole stop of a root task", "t1", ""},
+		{"whole stop of a child task", "kid", "boss/captain-1"},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			tree := f.e.Home.Path("trees", tc.id, "soldier-1")
+			os.MkdirAll(tree, 0o700)
+			f.treePlugin(tree)
+			os.WriteFile(f.e.Home.Path("plugins", "tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
+				"echo '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-'$op'\"}]}'\n"), 0o700)
+			if err := f.e.Plugins.Enable("tree", ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.id == "kid" {
+				f.boss("children: {layouts: [duo]}\n")
+				f.kid("boss/captain-1", "kid", "duo")
+			} else {
+				f.mustStart("t1")
+			}
+			f.warns = nil
+			if _, err := Stop(f.e, tc.id, StopOpts{Discard: true}); err != nil {
+				t.Fatal(err)
+			}
+			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.HasSuffix(s, "\nMARK-release") })
+			var posted []string
+			for _, glob := range []string{"tasks/.done/*/seats/lead/inbox/*", "tasks/*/seats/*/inbox/*"} {
+				files, _ := filepath.Glob(f.e.Home.Path(glob))
+				for _, p := range files {
+					if b, _ := os.ReadFile(p); strings.Contains(string(b), "MARK-release") {
+						posted = append(posted, p)
+					}
+				}
+			}
+			want := []string{}
+			if tc.inbox != "" {
+				id, s, _ := strings.Cut(tc.inbox, "/")
+				want = []string{f.e.Home.Path("tasks", id, "seats", s, "inbox")}
+			}
+			if printed != (tc.inbox == "") || len(posted) != len(want) || len(want) == 1 && filepath.Dir(posted[0]) != want[0] {
+				t.Fatalf("printed %v, posted %v, warnings %q", printed, posted, f.warns)
+			}
+		})
+	}
+}
+
 // forgeTree starts t1 and records out as its writer's tree, with the seat dead.
 func (f *fixture) forgeTree(out string) {
 	tk := f.mustStart("t1")

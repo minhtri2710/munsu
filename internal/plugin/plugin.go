@@ -491,6 +491,8 @@ type Notice struct {
 	Kind string `json:"kind"`
 	To   string `json:"to"`
 	Text string `json:"text"`
+	// Plugin is the plugin that returned it, set by the host, never by the plugin.
+	Plugin string `json:"-"`
 }
 
 type KV struct {
@@ -796,7 +798,7 @@ func decode(name, kind string, data []byte) (Output, string) {
 		return o, fmt.Sprintf("then %q is not stop", o.Then)
 	}
 	for i := range o.Notices {
-		o.Notices[i].Text = frame(name, o.Notices[i].Text)
+		o.Notices[i].Text, o.Notices[i].Plugin = frame(name, o.Notices[i].Text), name
 	}
 	return o, ""
 }
@@ -924,16 +926,17 @@ type Wrap struct {
 	Prefix    []string
 	Fenced    bool
 	Level     string
-	Notices   []Notice
 }
 
 // Wrap composes spawn_wrap: the other plugins in order, then the isolation plugin with the
-// composed env (§9 spawn_wrap composition).
-func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string, ic IsolationContext) (Wrap, error) {
+// composed env (§9 spawn_wrap composition). It returns the notices of each plugin that ran,
+// a refusal's too.
+func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string, ic IsolationContext) (Wrap, []Notice, error) {
 	ic.canon()
 	w := Wrap{Env: map[string]string{}, Level: ic.Level}
 	call := Call{Hook: "spawn_wrap", Event: event, Project: project, Context: ic}
 	var iso string
+	var ns []Notice
 	for _, name := range plugins {
 		m, cause, pin := p.check(name)
 		if m != nil && !slices.Contains(m.Hooks, "spawn_wrap") {
@@ -944,23 +947,23 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 			continue
 		}
 		r := p.invoke(ctx, name, m, cause, pin, call, false)
+		ns = append(ns, r.Notices...)
 		if !r.OK {
-			return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %q", name, r.Refuse)
+			return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap refused: %q", name, r.Refuse)
 		}
 		for _, k := range slices.Sorted(maps.Keys(r.Env)) {
 			if _, core := ic.Env[k]; core {
-				return Wrap{}, fmt.Errorf("plugin %s spawn_wrap env %s collides with the core seat env", name, k)
+				return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap env %s collides with the core seat env", name, k)
 			}
 			if _, dup := w.Env[k]; dup {
-				return Wrap{}, fmt.Errorf("plugin %s spawn_wrap env %s collides with an earlier plugin", name, k)
+				return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap env %s collides with an earlier plugin", name, k)
 			}
 			w.Env[k] = r.Env[k]
 		}
 		w.GitConfig = append(w.GitConfig, r.GitConfig...)
-		w.Notices = append(w.Notices, r.Notices...)
 	}
 	if iso == "" {
-		return w, nil
+		return w, ns, nil
 	}
 	env := maps.Clone(w.Env)
 	maps.Copy(env, ic.Env)
@@ -968,14 +971,15 @@ func (p *Host) Wrap(ctx context.Context, project, event string, plugins []string
 	call.Context = ic
 	m, cause, pin := p.check(iso)
 	r := p.invoke(ctx, iso, m, cause, pin, call, false)
+	ns = append(ns, r.Notices...)
 	if !r.OK {
-		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap refused: %q", iso, r.Refuse)
+		return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap refused: %q", iso, r.Refuse)
 	}
 	if r.Level != ic.Level {
-		return Wrap{}, fmt.Errorf("plugin %s spawn_wrap level %q differs from the resolved level %q", iso, r.Level, ic.Level)
+		return Wrap{}, ns, fmt.Errorf("plugin %s spawn_wrap level %q differs from the resolved level %q", iso, r.Level, ic.Level)
 	}
-	w.Prefix, w.Fenced, w.Level, w.Notices = r.Prefix, r.Fenced, r.Level, append(w.Notices, r.Notices...)
-	return w, nil
+	w.Prefix, w.Fenced, w.Level = r.Prefix, r.Fenced, r.Level
+	return w, ns, nil
 }
 
 // Probe runs every seat_probe; all must pass.
@@ -1017,12 +1021,13 @@ func ResolveLevel(in LevelInputs, levels []string) string {
 }
 
 // Provider returns the worktree provider of the plugin with that name, if the task's
-// snapshot holds it. event is <task uuid>/worktree/<seat>; each call appends .<op>.
-func (p *Host) Provider(name, project, event string, snapshot []string) (worktree.Provider, bool) {
+// snapshot holds it. event is <task uuid>/worktree/<seat>; each call appends .<op> and hands
+// its notices to notices.
+func (p *Host) Provider(name, project, event string, snapshot []string, notices func([]Notice)) (worktree.Provider, bool) {
 	if m, _ := p.load(name); !slices.Contains(snapshot, name) || m != nil && !slices.Contains(m.Hooks, "worktree") {
 		return nil, false
 	}
-	return provider{p, name, project, event}, true
+	return provider{p, name, project, event, notices}, true
 }
 
 // Isolation returns the first isolation plugin among names and its levels, loosest first.
@@ -1062,12 +1067,14 @@ func (p *Host) FenceSources(project string) (inactive map[string][]string, unrea
 type provider struct {
 	p                    *Host
 	name, project, event string
+	notices              func([]Notice)
 }
 
 func (v provider) op(ctx context.Context, op string, arg map[string]any) (worktree.Tree, error) {
 	m, cause, pin := v.p.check(v.name)
 	arg["op"] = op
 	r := v.p.invoke(ctx, v.name, m, cause, pin, Call{Hook: "worktree", Event: v.event + "." + op, Project: v.project, Context: arg}, false)
+	v.notices(r.Notices)
 	if !r.OK {
 		return worktree.Tree{}, fmt.Errorf("plugin %s worktree %s: %q", v.name, op, r.Refuse)
 	}

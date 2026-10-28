@@ -273,12 +273,8 @@ func (w *watcher) rootLead(t *task.Task) (box, error) {
 		if t.Parent == "" {
 			return box{t, "lead"}, nil
 		}
-		id, _, ok := t.ParentSeat()
-		if !ok {
-			return box{}, badParent(t)
-		}
 		var err error
-		if t, err = task.Load(w.e, id); err != nil {
+		if t, _, err = t.LeadBox(w.e); err != nil {
 			return box{}, err
 		}
 	}
@@ -547,7 +543,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
 			Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
-			w.pluginNotices(t, r)
+			w.pluginNotices(t, r.Notices)
 			if r.Refuse != "" {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
@@ -1023,8 +1019,8 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 
 // stopUnread tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
 // each seat the stop ended never read, as an ended seat's undelivered notice does. A root
-// task's lead inbox moved with it into its record, where munsu inbox <id> points, so the notice
-// goes there and the lead pane is rung.
+// task's lead inbox moved with it into its record, so the notice goes there, and the ring names
+// it: munsu inbox reads live tasks only.
 func (w *watcher) stopUnread(t *task.Task, r task.StopResult) {
 	if len(r.Unread) == 0 {
 		return
@@ -1034,17 +1030,15 @@ func (w *watcher) stopUnread(t *task.Task, r task.StopResult) {
 		w.log(fmt.Sprintf("task %s stopped with unread mail, and no lead is told: %v", t.ID, err))
 		return
 	}
-	in := w.inbox(lb)
 	if t.Parent == "" {
-		in = filepath.Join(r.Record, "seats", "lead", "inbox")
+		lb = box{r.Record, "lead"}
 	}
 	for _, u := range r.Unread {
 		_, s, _ := strings.Cut(u.Seat, "/")
-		w.noticeIn(in, lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, in %s/: %s.", u.Seat, t.ID, u.Inbox, u.Mail))
+		w.notice(lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, in %s/: %s.", u.Seat, t.ID, u.Inbox, u.Mail))
 	}
-	// munsu inbox reads live tasks only, so the ring names the record's inbox.
 	if host, err := w.e.Host(t.Host); err == nil && t.Parent == "" && t.Lead != "" {
-		host.Notify(t.Lead, "munsu: unread messages for stopped task "+t.ID+"; read them in "+in+"/")
+		host.Notify(t.Lead, "munsu: unread messages for stopped task "+t.ID+"; read them in "+r.Record.Inbox("lead")+"/")
 	}
 }
 

@@ -290,7 +290,10 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		ic.Branch = "refs/heads/" + s.Branch
 	}
 	ev := fmt.Sprintf("%s/%%s/%s.%d", t.UUID, name, s.Gen)
-	if s.Wrap, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic); err != nil {
+	var ns []plugin.Notice
+	s.Wrap, ns, err = e.Plugins.Wrap(ctx, t.Project, fmt.Sprintf(ev, "spawn_wrap"), active, ic)
+	t.notices(e, ns)
+	if err != nil {
 		return err
 	}
 	if !s.Wrap.Fenced {
@@ -306,6 +309,9 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		return err
 	}
 	probes, err := e.Plugins.Probe(ctx, t.Project, fmt.Sprintf(ev, "seat_probe"), active, ic)
+	for _, r := range probes {
+		t.notices(e, r.Notices)
+	}
 	if err != nil {
 		return err
 	}
@@ -360,7 +366,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	if r.Access == "none" {
 		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
 	}
-	prov, p, err := t.provider(e, s.Provider, name)
+	prov, p, err := t.provider(e, s.Provider, name, t.deliver(e))
 	if err != nil {
 		return err
 	}
@@ -400,7 +406,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {
-			if err := t.release(e, name, s); err != nil {
+			if err := t.release(e, name, s, t.deliver(e)); err != nil {
 				return err
 			}
 		}
