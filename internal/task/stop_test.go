@@ -146,6 +146,14 @@ func TestStopRefusals(t *testing.T) {
 		k, _ := tk.seat("worker-2")
 		return k
 	}
+	// mine commits on a branch soldier-1's tree makes, in place of its munsu branch.
+	mine := func(discard bool) func(f *fixture, w *Seat) StopOpts {
+		return func(f *fixture, w *Seat) StopOpts {
+			git(f.t, w.Tree.Path, "switch", "-q", "-c", "munsu/t1-mine")
+			f.commit(w.Tree.Path, "b.txt")
+			return StopOpts{Discard: discard}
+		}
+	}
 	const dirty = "uncommitted changes in t1/worker-2's tree <trees>/worker-2; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"
 	reviewed := func(f *fixture, w *Seat) {
 		tk, _ := Load(f.e, "t1")
@@ -220,16 +228,12 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, spawned(f).Tree.Path, "symbolic-ref", "HEAD", "refs/heads/unborn")
 			return StopOpts{}
 		}, "git cannot read t1/worker-2's tree <trees>/worker-2 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its changes are not proven committed; drop its work with munsu stop t1 --discard"},
-		{"tree on a branch the seat made with an unreviewed commit", func(f *fixture, w *Seat) StopOpts {
-			git(f.t, w.Tree.Path, "switch", "-q", "-c", "munsu/t1-mine")
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{}
-		}, "munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, and munsu/t1-mine has 1 commit past main, up to <head>; no round passed munsu/t1-mine: drop it with munsu stop t1 --discard, or have a round pass it first; a stop never deletes munsu/t1-mine, so --discard keeps it"},
-		{"tree on a branch the seat made with an unreviewed commit, discarded", func(f *fixture, w *Seat) StopOpts {
-			git(f.t, w.Tree.Path, "switch", "-q", "-c", "munsu/t1-mine")
-			f.commit(w.Tree.Path, "b.txt")
-			return StopOpts{Discard: true}
-		}, ""},
+		{"tree on a branch the seat made with an unreviewed commit", mine(false),
+			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, and munsu/t1-mine has 1 commit past main, up to <head>; munsu stop t1 --discard stops the task and keeps munsu/t1-mine, unreviewed, for your own git, or have a round pass it first"},
+		{"tree on a branch the seat made with an unreviewed commit, discarded", mine(true), ""},
+		{"clone tree on a branch the seat made with an unreviewed commit", mine(false),
+			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, which only that tree holds, with commits main does not hold, up to <head>; no round passed munsu/t1-mine: drop it with munsu stop t1 --discard, or have a round pass it first; --discard drops munsu/t1-mine with t1/soldier-1's tree"},
+		{"clone tree on a branch the seat made with an unreviewed commit, discarded", mine(true), ""},
 		{"work merged into the base branch", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)

@@ -658,7 +658,7 @@ func (t *Task) leave(e Env, discard bool) {
 func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
-	var open, moved, keeps []string
+	var open, moved, keeps, drops []string
 	var bad []error
 	tipsOf := map[string][]string{}
 	// check adds branch to open while one of tips is not in the base branch.
@@ -707,14 +707,29 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 			if b := t.seatBranch(e, tree.Path, s); b == "" {
 				tips = append(tips, head)
 			} else if check(b, []string{head}) {
-				n, _ := g.Run(ctx, "rev-list", "--count", head, "^refs/heads/"+t.BaseBranch)
-				commits := "commits"
-				if n == "1" {
-					commits = "commit"
+				at := fmt.Sprintf("%s/%s's tree is on %s, a branch munsu did not make, in place of %s", t.ID, name, b, s.Branch)
+				// A git-worktree tree shares its branches with the primary, which the stop keeps; a
+				// clone's live only in the clone, which release removes.
+				tip, ferr := g.Run(ctx, "for-each-ref", "--format=%(objectname)", "refs/heads/"+b)
+				switch {
+				case ferr != nil:
+					bad = append(bad, stepped{fmt.Errorf("git cannot read branch %s in the primary %s (%v); fix git there, then run %s again", b, proj.Path, ferr, again)})
+				case tip == head:
+					count := "commits"
+					n, cerr := g.Run(ctx, "rev-list", "--count", head, "^refs/heads/"+t.BaseBranch)
+					if cerr != nil {
+						count = fmt.Sprintf("commits that git cannot count (%v)", cerr)
+					} else if n == "1" {
+						count = "1 commit"
+					} else {
+						count = n + " commits"
+					}
+					moved = append(moved, fmt.Sprintf("%s, and %s has %s past %s, up to %s", at, b, count, t.BaseBranch, head))
+					keeps = append(keeps, b)
+				default:
+					moved = append(moved, fmt.Sprintf("%s, which only that tree holds, with commits %s does not hold, up to %s", at, t.BaseBranch, head))
+					drops = append(drops, fmt.Sprintf("%s with %s/%s's tree", b, t.ID, name))
 				}
-				moved = append(moved, fmt.Sprintf("%s/%s's tree is on %s, a branch munsu did not make, in place of %s, and %s has %s %s past %s, up to %s",
-					t.ID, name, b, s.Branch, b, n, commits, t.BaseBranch, head))
-				keeps = append(keeps, b)
 			}
 		}
 		if b, berr := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+s.Branch); berr == nil {
@@ -740,6 +755,9 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 	heldBy, pastBy := map[int][]string{}, map[int][]string{}
 	var unpassed []string
 	for _, b := range open {
+		if slices.Contains(keeps, b) {
+			continue
+		}
 		var in, under *Round
 		for _, c := range slices.Backward(rs) {
 			if Outcome(c.Outcome) != RoundPass {
@@ -805,7 +823,15 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		steps = append(steps, step)
 	}
 	if len(keeps) > 0 {
-		steps = append(steps, fmt.Sprintf("a stop never deletes %s, so --discard keeps %s", and(keeps), plural(keeps, "it", "them")))
+		it := plural(keeps, "it", "them")
+		step := fmt.Sprintf("%s stops the task and keeps %s, unreviewed, for your own git", o.cmd(t.ID), and(keeps))
+		if round != "" {
+			step += ", or have a round pass " + it + " first"
+		}
+		steps = append(steps, step)
+	}
+	if len(drops) > 0 {
+		steps = append(steps, "--discard drops "+and(drops))
 	}
 	why := strings.Join(append([]string{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch)}, moved...), "; ")
 	return errors.Join(append([]error{&refusal{why, strings.Join(steps, "; ")}}, bad...)...)
