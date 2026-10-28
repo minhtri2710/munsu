@@ -231,6 +231,12 @@ func TestStopRefusals(t *testing.T) {
 		{"tree on a branch the seat made with an unreviewed commit", mine(false),
 			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, and munsu/t1-mine has 1 commit past main, up to <head>; munsu stop t1 --discard stops the task and keeps munsu/t1-mine, unreviewed, for your own git, or have a round pass it first"},
 		{"tree on a branch the seat made with an unreviewed commit, discarded", mine(true), ""},
+		{"tree on a branch the seat made at a sha a round passed", func(f *fixture, w *Seat) StopOpts {
+			o := mine(false)(f, w)
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, git(f.t, w.Tree.Path, "rev-parse", "HEAD"), "PASS")
+			return o
+		}, "; munsu stop t1 --discard stops the task and keeps munsu/t1-mine for your own git"},
 		{"clone tree on a branch the seat made with an unreviewed commit", mine(false),
 			"munsu/t1-mine not merged into main; t1/soldier-1's tree is on munsu/t1-mine, a branch munsu did not make, in place of munsu/t1-soldier-1, which only that tree holds, with commits main does not hold, up to <head>; no round passed munsu/t1-mine: drop it with munsu stop t1 --discard, or have a round pass it first; --discard drops munsu/t1-mine with t1/soldier-1's tree"},
 		{"clone tree on a branch the seat made with an unreviewed commit, discarded", mine(true), ""},
