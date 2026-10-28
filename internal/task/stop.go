@@ -139,7 +139,7 @@ func (k Kept) String() string {
 // apply a stop of a stopped task ran, and Pending, those a dry run's would run; Moved, the task
 // as its tasks/.done record holds it; and Notices, for the caller to deliver: the stop apply
 // hooks' notices, and the release notices of a whole stop whose lead inbox moves or retires with
-// it.
+// it, or that the watcher runs.
 type StopResult struct {
 	Deleted    []Deleted
 	Kept       []Kept
@@ -581,12 +581,13 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 			r.Reparented[k.ID] = e.rootLead(p.root)
 		}
 	}
-	// A whole stop of a root task moves its lead inbox into the record, and its parent's
-	// --children stop moves or retires the parent seat that is a child's, so release's notices
-	// are held until the task is gone, then returned in Notices: the watcher posts them into the
-	// record's lead inbox, and a CLI stop prints them. Until then they are delivered.
+	// A whole stop of a root task moves its lead inbox into the record, its parent's --children
+	// stop moves or retires the parent seat that is a child's, and a stop the watcher runs moves
+	// the seats a release notice names, so release's notices are held until the task is gone, then
+	// returned in Notices: the watcher posts them, as it does the stop hooks', into the stopped
+	// task's lead's inbox, and a CLI stop prints them. Until then they are delivered.
 	notices, held, gone := t.deliver(e), []plugin.Notice(nil), false
-	if o.Seat == "" && (t.Parent == "" || o.By == "parent") {
+	if o.Seat == "" && (t.Parent == "" || o.By == "parent" || o.By == "council" || o.Requester != "") {
 		notices = func(ns []plugin.Notice) { held = append(held, ns...) }
 		defer func() {
 			if !gone {

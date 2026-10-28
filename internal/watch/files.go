@@ -1151,9 +1151,9 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 
 // afterStop tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
 // each seat the stop ended never read, as an ended seat's undelivered notice does, and posts the
-// stop's notices: its stop apply hooks', and the release notices a root task's stop held. A root
-// task's lead inbox moved with it into its record, so all go there, and one ring names it: munsu
-// inbox reads live tasks only.
+// stop's notices into that lead's inbox: its stop apply hooks', and the release notices the stop
+// held, one whose to names a seat of t framed as sent to it. A root task's lead inbox moved with
+// it into its record, so all go there, and one ring names it: munsu inbox reads live tasks only.
 func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	if len(r.Unread) == 0 && len(r.Notices) == 0 {
 		return
@@ -1172,10 +1172,13 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	}
 	posted := len(r.Unread) > 0
 	for _, n := range r.Moved.Route(w.e, r.Notices) {
-		if n.Refused != "" {
+		switch {
+		case n.Refused != "":
 			// Kept past t's memory, so a retried apply of the stopped task logs it once.
-			w.once("", "refused notice "+t.UUID+" "+n.Refused, n.Refused)
-		} else {
+			w.once("", "refused notice "+t.UUID+" "+n.Class, n.Refused)
+		case n.To == r.Moved && n.Seat != "lead":
+			posted = w.post(lb, n.Key, plugin.Readdress(n.Text, n.Seat)) || posted
+		default:
 			posted = w.post(lb, n.Key, n.Text) || posted
 		}
 	}
