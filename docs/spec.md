@@ -319,6 +319,9 @@ hand-in seat (R-24); seat indices are never reused.
   6. runs the `stop` apply hooks, passing `discard`;
   7. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`,
      the first second from then that no record of the id holds.
+- A failure after the first kill says which seats are stopped, whose kill or release failed and
+  which trees are released or kept, a direct writer's primary always kept, and a later stop
+  finishes the job; a failed apply says the task is stopped and its apply pending.
 - For a direct task, the primary keeps every file, commit and branch: stop releases nothing there,
   and `restart` and `--fresh` never reset it. Last, it runs `git switch --no-overwrite-ignore
   <home>`, home being the project's `base:` (default `main`), only when the task branch is not
@@ -331,8 +334,9 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice; a root task's lead gets it in the record's lead inbox, and the
-  ring of its pane names that inbox.
+  lead in an `undelivered` notice; a root task's lead gets it, and its trees' release notices, in
+  the record's lead inbox, and one ring of its pane names that inbox. The lead's own stop of a
+  root task prints those release notices.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and
@@ -712,6 +716,7 @@ the task's seats (R-41).
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
 | `undelivered` | a retired seat's request is not acted on (§4 Seat requests); keyed by the request's uuid | the seat's task lead only |
+| `undelivered` | a whole-task stop the watcher runs or relays, a council's end or a managed stop, ends a seat with mail it never read (§3 Stop) | the stopped task's lead; a root task's in its record's lead inbox |
 | `spawn` | a reader of a new round, a seat spawned by request, or a seat of a managed `review` or `restart`, or a child started by request, did not start | lead; the requester's lead for a managed or start request |
 | `close` | a managed `review` or `restart` hits a failure of its round other than a seat that did not start, such as an old reader that did not close; a hand-in's round cannot open, for any cause, a reader's lost opt-in (§2) among them; the hand-in waits and is retried each pass | the requester's lead; the task's lead for a hand-in round |
 | `held` | a seat's mail starts a hold over the mail cap | the root pane lead |
