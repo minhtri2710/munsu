@@ -301,7 +301,7 @@ hand-in seat (R-24); seat indices are never reused.
   reader's tree never counts. Council and standing tasks never need it, nor does a direct writer,
   whose work is on the base branch. Uncommitted changes are checked before the kills and again
   after them, before any tree is released; changes found after the kills refuse with the seats
-  already stopped and every tree kept, and the stop run again finishes the job.
+  already stopped and every tree kept, and a later stop that passes these checks finishes the job.
   `--discard` drops only the stopped task's work, never a live child's (§4 Stopping with
   children).
 - An unknown seat identity refuses the stop. munsu names the seat and deletes nothing.
@@ -326,6 +326,11 @@ hand-in seat (R-24); seat indices are never reused.
   rather than overwrite an ignored file home tracks. Otherwise it finishes the stop without
   switching and says why. It never merges, forces, stashes, resets or rewrites history (W-64,
   W-65).
+- A whole-task stop names, per seat it ends, the mail that seat never read, as an ended seat's
+  `undelivered` notice names it (§6); a dry run names what would go unread. A retired seat or a
+  reader of an ended round is left out: its mail was named when it ended. A stop the watcher runs
+  or relays, a council's end or a managed stop, tells the stopped task's lead in an
+  `undelivered` notice; a root task's lead gets it in the record's lead inbox.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply. `stop` is idempotent: on a stopped task, or with `--seat` on a seat already
   retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and

@@ -468,7 +468,13 @@ func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") 
 // notice is a core notice: post, then the notice hooks when it is first linked into the pane
 // lead's inbox.
 func (w *watcher) notice(b box, k, text string) {
-	if w.post(b, k, text) && b.seat == "lead" {
+	w.noticeIn(w.inbox(b), b, k, text)
+}
+
+// noticeIn is notice into inbox dir in, which is b's own or, for a stopped task, b's in its
+// tasks/.done record.
+func (w *watcher) noticeIn(in string, b box, k, text string) {
+	if w.postIn(in, b, k, text) && b.seat == "lead" {
 		w.remote(b.t, k, text)
 	}
 }
@@ -478,12 +484,14 @@ func (w *watcher) notice(b box, k, text string) {
 // from the wall clock and kept past the last one's, so an inbox, read in mtime order, keeps the
 // order notices were posted in where the kernel stamps files coarser than the posts, as Linux
 // does by the tick.
-func (w *watcher) post(b box, k, text string) (linked bool) {
+func (w *watcher) post(b box, k, text string) bool { return w.postIn(w.inbox(b), b, k, text) }
+
+// postIn is post into inbox dir in.
+func (w *watcher) postIn(in string, b box, k, text string) (linked bool) {
 	if round, ended := b.t.EndedRound(b.seat); ended {
 		w.once("notice "+k, fmt.Sprintf("notice %s to %s not posted: it belongs to ended round %d, which never runs again; the notice is not carried to a new round", k, b.addr(), round))
 		return false
 	}
-	in := w.inbox(b)
 	err := os.MkdirAll(in, 0o700)
 	var f *os.File
 	if err == nil {

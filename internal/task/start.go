@@ -79,8 +79,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		retire = true
 		if o.DryRun {
 			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
-		} else if err := k.Retire(e); err != nil {
+		} else if r, err := k.Retire(e); err != nil {
 			return nil, err
+		} else {
+			for _, u := range r.Unread {
+				e.warn(u.String())
+			}
 		}
 		if o.Brief == "" {
 			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())

@@ -81,9 +81,10 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		return fmt.Errorf("%w; run %s again", err, again)
 	}
 	var stopErr error
+	var sr task.StopResult
 	if r.OK && r.Then == "stop" {
-		stopErr = a.spin("stopping "+id, func() error {
-			_, err := task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
+		stopErr = a.spin("stopping "+id, func() (err error) {
+			sr, err = task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
 			return err
 		})
 	}
@@ -92,7 +93,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	for _, n := range r.Notices {
 		notices = append(notices, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text})
 	}
-	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped}
+	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...)}
 	if r.OK {
 		res["ok"] = true
 	} else {
@@ -112,6 +113,9 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		}
 		if stopped {
 			fmt.Fprintf(w, "%s %s\n", ui.Bold(id), ui.Good("stopped"))
+		}
+		for _, u := range sr.Unread {
+			fmt.Fprintln(w, ui.Warn(u.String()))
 		}
 	})
 	if !r.OK {

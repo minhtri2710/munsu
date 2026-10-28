@@ -177,7 +177,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, ""},
 		{"uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateEdit(w.Tree.Path); return StopOpts{} },
-			"uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; the seats of t1 are stopped and every tree is kept; commit them there, or drop them with munsu stop t1 --discard"},
+			"the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard"},
 		{"uncommitted changes made after the plan, committed, then the stop run again", func(f *fixture, w *Seat) StopOpts {
 			f.lateStop(w)
 			f.commit(w.Tree.Path, "late.txt")
@@ -242,19 +242,19 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, ""},
 		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
-			"a process has its cwd in a tree (pid "},
+			"the seats of t1 are stopped and every tree is kept: a process has its cwd in a tree (pid "},
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
 		{"lsof cannot list cwds", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			return StopOpts{}
-		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 again"},
+		}, "the seats of t1 are stopped and every tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 again"},
 		{"--seat while lsof cannot list cwds", func(f *fixture, w *Seat) StopOpts {
 			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
 				f.t.Fatal(err)
 			}
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			return StopOpts{Seat: "worker-2"}
-		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 --seat worker-2 again"},
+		}, "seat t1/worker-2 is stopped and its tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 --seat worker-2 again"},
 		{"--seat on the hand-in seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "soldier-1"} },
 			"seat soldier-1 is the hand-in seat; stop the whole task with munsu stop t1"},
 		{"--seat on a static seat", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "worker-1"} },
@@ -321,7 +321,7 @@ func TestStopRefusals(t *testing.T) {
 		{"--seat on a dynamic seat with uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts {
 			f.lateEdit(spawned(f).Tree.Path)
 			return StopOpts{Seat: "worker-2"}
-		}, "uncommitted changes in t1/worker-2's tree <trees>/worker-2; seat t1/worker-2 is stopped and its tree is kept; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"},
+		}, "seat t1/worker-2 is stopped and its tree is kept: uncommitted changes in t1/worker-2's tree <trees>/worker-2; commit them there, or drop them with munsu stop t1 --seat worker-2 --discard"},
 		{"--seat on a dynamic seat whose tree git cannot read", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
@@ -408,7 +408,7 @@ func TestStopRefusals(t *testing.T) {
 			os.Rename(f.primary+".gone", f.primary)
 			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
-			late := strings.Contains(tc.err, "cwd") || strings.Contains(tc.err, " is kept; ")
+			late := strings.Contains(tc.err, " is kept: ")
 			if late && derr != nil || !late && fmt.Sprint(derr) != fmt.Sprint(err) {
 				t.Fatalf("dry run err %v, stop err %v", derr, err)
 			}
@@ -814,7 +814,7 @@ func (f *fixture) lateStop(w *Seat) {
 	f.t.Helper()
 	f.lateEdit(w.Tree.Path)
 	_, err := Stop(f.e, "t1", StopOpts{})
-	want(f.t, err, "uncommitted changes in t1/soldier-1's tree "+w.Tree.Path+"; the seats of t1 are stopped and every tree is kept")
+	want(f.t, err, "the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree "+w.Tree.Path)
 	if err := os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof")); err != nil {
 		f.t.Fatal(err)
 	}

@@ -928,6 +928,12 @@ func TestRequestRefusals(t *testing.T) {
 			}
 		}
 	}
+	late := func(f *fixture) {
+		bin := f.t.TempDir()
+		sh := fmt.Sprintf("#!/bin/sh\nprintf 'late\\n' > '%s'\n", filepath.Join(f.seat("gk", "soldier-1").Tree.Path, "late.txt"))
+		os.WriteFile(filepath.Join(bin, "lsof"), []byte(sh), 0o700)
+		f.t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
 	moved := func(f *fixture) {
 		tree := f.seat("gk", "soldier-1").Tree.Path
 		os.WriteFile(filepath.Join(tree, "b.txt"), []byte("b\n"), 0o644)
@@ -952,6 +958,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main; ask the lead with munsu send lead TEXT", false, moved, ""},
+		{"stop of a writer that edits after the plan", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the seats of gk are stopped and every tree is kept: uncommitted changes in gk/soldier-1's tree ", false, late, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
 		{"task that does not exist", captain, name, "kind: manage\nverb: review\ntarget: nope\n", "task nope does not exist", false, nil, ""},
 		{"stop of a task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "no task nope, so there is nothing to stop", false, nil, ""},
@@ -4053,6 +4060,89 @@ func TestCouncilRetire(t *testing.T) {
 			}
 			if r, err := task.Stopped(f.e, "t1"); !tc.live && (err != nil || r == nil || r.Why != "council concluded; its notice was read") {
 				t.Fatalf("stopped record %+v: %v", r, err)
+			}
+		})
+	}
+}
+
+const pollx = `name: pollx
+roles:
+  advisor: {harness: fake, count: 3, access: read, prompt: reviewer.md}
+  scribe:  {harness: fake, count: 1, access: none, prompt: soldier.md}
+council: true
+`
+
+// TestStopUnread: a stop the watcher relays or runs tells the stopped task's lead the mail each
+// seat it ended never read: a managed stop's tells the stopped task's lead seat, not the
+// requester; a root council's goes into the record's lead inbox and rings the lead pane. Mail
+// that was read, and a reader's of an ended round, named when its round ended, is not named.
+func TestStopUnread(t *testing.T) {
+	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+	for _, tc := range []struct {
+		name           string
+		council, acked bool
+	}{
+		{"managed stop", false, false},
+		{"managed stop, all mail read", false, true},
+		{"root council", true, false},
+		{"root council, all mail read", true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			id, seat, seats := "gk", "soldier-1", []string{"soldier-1"}
+			if tc.council {
+				id, seat, seats = "t1", "scribe-1", []string{"scribe-1", "advisor-1.r1"}
+				os.WriteFile(f.e.Home.Path("layouts", "pollx.yaml"), []byte(pollx), 0o600)
+				f.start("t1", "pollx")
+			} else {
+				f.child()
+			}
+			for _, s := range seats {
+				os.WriteFile(f.path(id, "seats", s, "inbox", m), []byte("from: lead\n\nhi\n"), 0o600)
+				if tc.acked {
+					os.WriteFile(f.path(id, "seats", s, "rw", "ack", m), nil, 0o600)
+				}
+			}
+			k, ended := f.key("undelivered", id, seat, "stop"), f.key("undelivered", id, "advisor-1.r1", "stop")
+			notified := 0
+			if tc.council {
+				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
+					f.vote("t1", s, "PASS")
+				}
+				f.w.files()
+				f.w.files()
+				os.MkdirAll(f.path("t1", "seats", "lead", "ack"), 0o700)
+				os.WriteFile(f.path("t1", "seats", "lead", "ack", f.key("council", "t1", "1")), nil, 0o600)
+				notified = len(f.host.notifies)
+			} else {
+				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
+			}
+			f.w.files()
+			rec, err := task.Stopped(f.e, id)
+			if err != nil || rec == nil {
+				t.Fatalf("%s not stopped: %v; round %q, logs %v", id, err, f.read(id, "round"), f.logs)
+			}
+			inbox := f.path("kid", "seats", "soldier-1", "inbox")
+			if tc.council {
+				inbox = filepath.Join(rec.Dir, "seats", "lead", "inbox")
+			}
+			data, err := os.ReadFile(filepath.Join(inbox, k))
+			text := fmt.Sprintf("messages to %s/%s are undelivered: task %s was stopped. Never read, in %s/: %s.", id, seat, id, filepath.Join(rec.Dir, "seats", seat, "inbox"), m)
+			if tc.acked != (err != nil) || !tc.acked && !strings.Contains(string(data), text) {
+				t.Fatalf("notice %s: %q, %v; want %q", k, data, err, text)
+			}
+			if _, err := os.Lstat(filepath.Join(inbox, ended)); err == nil {
+				t.Fatalf("the ended reader's mail was named again: %s", ended)
+			}
+			if tc.council {
+				if _, err := os.Lstat(f.path("t1")); err == nil {
+					t.Fatal("the notice recreated tasks/t1")
+				}
+				if n := len(f.host.notifies) - notified; n != map[bool]int{true: 0, false: 1}[tc.acked] {
+					t.Fatalf("the stop rang the lead pane %d times: %v", n, f.host.notifies)
+				}
+			} else if slices.ContainsFunc(f.inbox("boss", "captain-1"), func(n string) bool { return strings.HasPrefix(n, "undelivered_gk_") }) {
+				t.Fatalf("the requester got the unread notice: %v", f.inbox("boss", "captain-1"))
 			}
 		})
 	}

@@ -437,7 +437,7 @@ func TestVerifyRefusals(t *testing.T) {
 			cwdWait = 300 * time.Millisecond
 			t.Cleanup(func() { cwdWait = 5 * time.Second })
 			f.sleepIn(f.e.Home.Path("verify", "trees", "soldier-1"))
-		}, "an earlier harness verify in HOME/verify: a process has its cwd in a tree (pid ", false},
+		}, "are stopped and every tree is kept: a process has its cwd in a tree (pid ", false},
 		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 		}, "", false},

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -465,19 +464,6 @@ func (w *watcher) waits(b box) string {
 	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
 }
 
-// unread names the sent mail, named by a uuid, and counts munsu's notices, whose keys may carry
-// a seat's text.
-func unread(mail []string) string {
-	names := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return !task.UUIDName.MatchString(m) })
-	switch n := len(mail) - len(names); {
-	case n == 1:
-		names = append(names, "1 notice from munsu")
-	case n > 1:
-		names = append(names, fmt.Sprintf("%d notices from munsu", n))
-	}
-	return strings.Join(names, ", ")
-}
-
 // held reports a seat on hold whose pane is neither dead nor retired; those still escalate
 // at once (§6).
 func (w *watcher) held(b box) bool {
@@ -561,7 +547,7 @@ func (w *watcher) undelivered(b box, why string, live, end bool) {
 	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
 	if end {
-		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), unread(mail))
+		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(mail))
 	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()
