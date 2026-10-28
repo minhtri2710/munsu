@@ -124,12 +124,14 @@ func (d Deleted) String() string {
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
 // task it Stopped, each it Reparented, with the root task's lead it went to, and the mail each
 // seat a whole-task stop ended never read, Unread, all also when a later step fails; Already,
-// when the task or seat was stopped before; Moved, the task as its tasks/.done record holds it;
-// and Notices, the release notices of a root task's whole stop, which its moved lead inbox
-// cannot take, for the caller to deliver.
+// when the task or seat was stopped before; Applied, the plugins whose pending stop apply a
+// stop of a stopped task ran; Moved, the task as its tasks/.done record holds it; and Notices,
+// the release notices of a root task's whole stop, which its moved lead inbox cannot take, for
+// the caller to deliver.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
+	Applied    []string
 	Stopped    []string
 	Reparented map[string]string
 	Unread     []Unread
@@ -149,8 +151,8 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 		return StopResult{}, fmt.Errorf("--children takes stop or reparent, not %q", o.Children)
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-		err := retryApply(e, id, o)
-		return StopResult{Already: err == nil}, err
+		ran, err := retryApply(e, id, o)
+		return StopResult{Already: err == nil, Applied: ran}, err
 	}
 	p, err := planStop(e, id, o, o.Typed(id))
 	if errors.Is(err, errMoved) {
@@ -523,7 +525,7 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
 		t.toParent(e, o, done)
 	}
-	err = apply(e, t, done, pa)
+	_, err = apply(e, t, done, pa)
 	if direct {
 		t.leave(e, o.Discard)
 	}
@@ -1089,15 +1091,18 @@ func cwdFree(trees []string, again string) error {
 	}
 }
 
-// apply runs the stop apply hooks of p.Plugins, then keeps only the calls that did not
-// finish in the pending-apply record. Its failure leads with the stopped task and that record,
-// which a seat's request result, cut at its first "; ", keeps.
-func apply(e Env, t *Task, done string, p pendingApply) error {
-	var failed []string
+// apply runs the stop apply hooks of p.Plugins, returns the plugins whose apply ran and
+// succeeded, then keeps only the calls that did not finish in the pending-apply record. Its
+// failure leads with the stopped task and that record, which a seat's request result, cut at
+// its first "; ", keeps.
+func apply(e Env, t *Task, done string, p pendingApply) ([]string, error) {
+	var ran, failed []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		e.PrintNotices(r.Notices)
-		if !r.OK {
+		if r.OK {
+			ran = append(ran, r.Plugin)
+		} else {
 			failed = append(failed, r.Plugin)
 		}
 	}
@@ -1112,26 +1117,26 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 		}
 	}
 	if err != nil {
-		return fmt.Errorf("task %[1]s is stopped and its stop apply is pending in %[2]s, which munsu stop %[1]s retries: %[3]w", t.ID, rec, err)
+		return nil, fmt.Errorf("task %[1]s is stopped and its stop apply is pending in %[2]s, which munsu stop %[1]s retries: %[3]w", t.ID, rec, err)
 	}
-	return nil
+	return ran, nil
 }
 
-// retryApply stops a task that is no longer live: it retries a pending apply, and refuses
-// --seat, --discard and --children, which have nothing left to change. A managed stop takes
-// lockFor's flocks, and holds them through the apply.
-func retryApply(e Env, id string, o StopOpts) error {
+// retryApply stops a task that is no longer live: it retries a pending apply, returning the
+// plugins whose apply ran and succeeded, and refuses --seat, --discard and --children, which have nothing
+// left to change. A managed stop takes lockFor's flocks, and holds them through the apply.
+func retryApply(e Env, id string, o StopOpts) ([]string, error) {
 	dir, pend, err := pending(e.Home, id)
 	switch {
 	case err != nil:
-		return err
+		return nil, err
 	case dir == "":
-		return &refusal{"no task " + id + ", so there is nothing to stop", "list the tasks with munsu ls"}
+		return nil, &refusal{"no task " + id + ", so there is nothing to stop", "list the tasks with munsu ls"}
 	}
 	if o.Requester != "" {
 		lk, err := lockFor(e, id, o.Requester, dir)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		defer lk.Unlock()
 	}
@@ -1151,19 +1156,16 @@ func retryApply(e Env, id string, o StopOpts) error {
 		if n := len(flags); n > 1 {
 			list, verb = strings.Join(flags[:n-1], ", ")+" and "+flags[n-1], "have"
 		}
-		return &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
+		return nil, &refusal{fmt.Sprintf("task %s is already stopped%s, so %s %s nothing left to change", id, why, list, verb),
 			"see its record with munsu ls " + id}
 	}
-	if o.DryRun {
-		return nil
-	}
-	if !pend {
-		return nil
+	if o.DryRun || !pend {
+		return nil, nil
 	}
 	var p pendingApply
 	t := &Task{}
 	if err := cmp.Or(store.ReadYAML(filepath.Join(dir, "pending-apply.yaml"), 1<<20, &p), store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, t)); err != nil {
-		return err
+		return nil, err
 	}
 	return apply(e, t, dir, p)
 }

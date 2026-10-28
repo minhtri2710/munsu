@@ -30,7 +30,7 @@ func (w *watcher) files() {
 	ts := w.tasks()
 	for _, t := range ts {
 		w.route(t)
-		w.locked(t.ID, func(t *task.Task) {
+		w.locked(t, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
 				w.heldNotice(t, s)
 				w.requests(t, s)
@@ -356,12 +356,12 @@ func (w *watcher) handins(t *task.Task, s string) {
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
-			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
+			w.later = append(w.later, func() { w.worker(t, s, req, h.Handin) })
 			continue
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
 		} else {
-			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
+			w.later = append(w.later, func() { w.done(t, s, req, h.Handin) })
 			continue
 		}
 		if h.Result == "late" {
@@ -397,18 +397,18 @@ func (w *watcher) record(p string, v any) {
 	}
 }
 
-// worker checks a worker's hand-in outside the flock: its branch is fetched into the primary,
-// where the hand-in seat merges it, and must be at the handed-in sha.
-func (w *watcher) worker(id, s, req string, h task.Handin) {
-	t, err := task.Load(w.e, id)
-	if err != nil {
+// worker checks a worker's hand-in of task k outside the flock: its branch is fetched into the
+// primary, where the hand-in seat merges it, and must be at the handed-in sha.
+func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
+	t, err := task.Load(w.e, k.ID)
+	if err != nil || t.UUID != k.UUID {
 		return
 	}
 	tip, err := t.Tip(w.e, s)
 	if err == nil && tip != h.Sha {
 		err = fmt.Errorf("the tip is %s", tip)
 	}
-	w.locked(id, func(t *task.Task) {
+	w.locked(t, func(t *task.Task) {
 		p := w.seatPath(t, s, "handin", req)
 		if err != nil {
 			first, _, _ := strings.Cut(err.Error(), "\n")
@@ -520,14 +520,15 @@ func (w *watcher) remembers(t *task.Task, readers []string) string {
 	return out
 }
 
-// done runs the hand-in seat's hand-in: the tip check, the done hooks with their backoff,
-// then the next round. Hooks run outside the flock, and the result is recorded under it.
-func (w *watcher) done(id, s, req string, h task.Handin) {
+// done runs the hand-in seat's hand-in of task k: the tip check, the done hooks with their
+// backoff, then the next round. Hooks run outside the flock, and the result is recorded under it.
+func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	if b := w.backs[req]; b != nil && now().Before(b.next) {
 		return
 	}
+	id := k.ID
 	t, err := task.Load(w.e, id)
-	if err != nil {
+	if err != nil || t.UUID != k.UUID {
 		return
 	}
 	refusal, retry := "", false
@@ -555,7 +556,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		}
 	}
 	if refusal == "" && retry {
-		w.locked(id, func(t *task.Task) {
+		w.locked(t, func(t *task.Task) {
 			w.pluginNotices(t, notices)
 			w.retry(t, s, req)
 			for _, r := range failed {
@@ -565,7 +566,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		return
 	}
 	delete(w.backs, req)
-	w.locked(id, func(t *task.Task) {
+	w.locked(t, func(t *task.Task) {
 		w.pluginNotices(t, notices)
 		p := w.seatPath(t, s, "handin", req)
 		if refusal != "" {
@@ -630,16 +631,18 @@ func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string {
 	fails, rest := task.SpawnFailures(err), task.Unspawned(err)
 	var seats []string
-	w.locked(id, func(t *task.Task) {
-		for _, f := range fails {
-			w.spawnFailed(by, t, f.Seat, f)
-			seats = append(seats, id+"/"+f.Seat)
-		}
-		for _, e := range rest {
-			sum := sha256.Sum256([]byte(e.Error()))
-			w.toLead(by, t.NoticeKey("close", fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
-		}
-	})
+	if k, lerr := task.Load(w.e, id); lerr == nil {
+		w.locked(k, func(t *task.Task) {
+			for _, f := range fails {
+				w.spawnFailed(by, t, f.Seat, f)
+				seats = append(seats, id+"/"+f.Seat)
+			}
+			for _, e := range rest {
+				sum := sha256.Sum256([]byte(e.Error()))
+				w.toLead(by, t.NoticeKey("close", fmt.Sprintf("r%d", n), hex.EncodeToString(sum[:6])), fmt.Sprintf("task %s did not open its round cleanly: %s\ncheck it with munsu ls %s", id, plugin.Strip(e.Error()), id))
+			}
+		})
+	}
 	switch {
 	case len(rest) == 0:
 		return strings.Join(seats, ", ") + " did not start, and the lead has the cause and the step"
@@ -742,7 +745,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 		}
 		if why != "" {
 			w.later = append(w.later, func() {
-				w.locked(t.ID, func(t *task.Task) {
+				w.locked(t, func(t *task.Task) {
 					var st task.Seat
 					store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 					if _, ok := reqUUID(name); ok && st.Retired {
@@ -756,7 +759,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 		}
 		w.later = append(w.later, func() {
 			result, detail, err := act()
-			w.locked(t.ID, func(t *task.Task) {
+			w.locked(t, func(t *task.Task) {
 				var st task.Seat
 				store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 				switch {
@@ -897,7 +900,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			seat, err := task.Spawn(w.e, q.ID, q.Role, q.Text, s)
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
-				w.locked(q.ID, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
+				w.locked(t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
 				return "spawned", q.ID + "/" + seat + "; it did not start, and the lead has the cause and the step", nil
 			}
 			return "spawned", q.ID + "/" + seat, err
@@ -968,10 +971,12 @@ func oneLine(err error) string { return strings.Join(strings.Fields(err.Error())
 
 // rounds is how many rounds task id has recorded.
 func (w *watcher) rounds(id string) (n int) {
-	w.locked(id, func(t *task.Task) {
-		rs, _ := t.Rounds()
-		n = len(rs)
-	})
+	if k, err := task.Load(w.e, id); err == nil {
+		w.locked(k, func(t *task.Task) {
+			rs, _ := t.Rounds()
+			n = len(rs)
+		})
+	}
 	return n
 }
 
@@ -1088,7 +1093,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 // are re-delivered by the first pass.
 func (w *watcher) recover() {
 	for _, t := range w.tasks() {
-		w.locked(t.ID, func(t *task.Task) {
+		w.locked(t, func(t *task.Task) {
 			for _, s := range w.seatNames(t) {
 				ents, _ := os.ReadDir(w.seatPath(t, s, "req"))
 				for _, d := range ents {

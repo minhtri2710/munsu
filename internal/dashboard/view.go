@@ -99,8 +99,8 @@ func taskLine(label func(string) string, t Task) string {
 	return ui.Bold(t.ID) + "  " + strings.Join(meta, ui.Dim(" · "))
 }
 
-// seatNode is a seat's lines, w wide: its mark, name, state, role, harness and
-// fence; then what needs the Human; then its progress and status, inline from 100 columns;
+// seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role, harness
+// and fence; then what needs the Human; then its progress and status, inline from 100 columns;
 // then its hold, held mail and unacked mail.
 func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
@@ -113,6 +113,9 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 		head += "  " + ui.Warn(s.State)
 	default:
 		head += "  " + ui.Dim(s.State)
+	}
+	if s.Exit != "" {
+		head += " " + ui.Dim("("+s.Exit+")")
 	}
 	head += "  " + ui.Dim(strings.Join([]string{label(s.Role), s.Harness, "fence " + cmp.Or(s.Level, "?")}, " · "))
 	if clock != "" {

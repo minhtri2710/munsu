@@ -379,14 +379,15 @@ func (w *watcher) tasks() []*task.Task {
 	return ts
 }
 
-// locked runs fn under the task flock after re-checking that the task exists, so a racing
-// stop wins (§5 Writes). Work queued in w.later runs after the flock is released.
-func (w *watcher) locked(id string, fn func(t *task.Task)) {
-	lk, err := store.LockTasks(w.e.Home, []string{id})
+// locked runs fn under the task flock after re-checking that tasks/<id> still holds k, the
+// task the caller loaded, so a racing stop wins and a later task at the id is left alone (§5
+// Writes). Work queued in w.later runs after the flock is released.
+func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
+	lk, err := store.LockTasks(w.e.Home, []string{k.ID})
 	if err != nil {
 		return
 	}
-	if t, err := task.Load(w.e, id); err == nil {
+	if t, err := task.Load(w.e, k.ID); err == nil && t.UUID == k.UUID {
 		fn(t)
 	}
 	lk.Unlock()

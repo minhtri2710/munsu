@@ -363,15 +363,29 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("harnesses") }
 	var raw bool
-	passes := func(name string) ([]harness.VerifiedRow, error) {
+	// passes are ad's live passes, each stale when no layout role's args give its fingerprint
+	// under ad's command and version_cmd, so start refuses it for every role.
+	passes := func(ad *harness.Adapter) ([]shownPass, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
 			return nil, err
 		}
-		rows := []harness.VerifiedRow{}
+		fps, ldir := map[string]bool{}, a.e.Home.Path("layouts")
+		for _, n := range layout.List(ldir) {
+			if l, err := layout.Load(n, ldir); err == nil {
+				for _, r := range l.Roles {
+					fps[ad.ArgsKey(r.Args)] = true
+				}
+			}
+		}
+		rows := []shownPass{}
 		for _, r := range v.Rows {
-			if r.Harness == name {
-				rows = append(rows, r)
+			if r.Harness == ad.Name {
+				p := shownPass{VerifiedRow: r}
+				if !fps[r.Args] {
+					p.Stale = "no layout role's args under " + ad.Name + "'s command and version_cmd give its fingerprint " + r.Args + ", so start refuses it"
+				}
+				rows = append(rows, p)
 			}
 		}
 		return rows, nil
@@ -415,7 +429,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("%w; fix it, then run munsu check", err)
 			}
-			rows, err := passes(as[0])
+			rows, err := passes(ad)
 			if err != nil {
 				return err
 			}
@@ -424,6 +438,11 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 		}}, &raw),
 		a.verifyCmd())
+}
+
+type shownPass struct {
+	harness.VerifiedRow `yaml:",inline"`
+	Stale               string `yaml:",omitempty"`
 }
 
 // harnessRow is one adapter in harness list: its installed version, its passes at that version
@@ -588,7 +607,7 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 }
 
 // harnessView is an adapter's keys in panels, those with no value left out, then its passes.
-func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.VerifiedRow) string {
+func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
 	r, short, name := a.r(), false, plugin.Strip(ad.Name)
 	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
 	keys := func(m map[string]string) string { return plugin.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
@@ -626,7 +645,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.Ver
 		cells = append(cells, a.panel("Attention", att, &short))
 	}
 	out := []string{r.Header("harness "+name, "["+from+"]"), "", r.Grid(cells...), ui.Bold(" Live passes")}
-	var steps []string
+	var notes, steps []string
 	if short {
 		steps = append(steps, "munsu harness show "+name+" --yaml")
 	}
@@ -636,12 +655,19 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []harness.Ver
 	} else {
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
-			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date)}
+			rows[i] = []string{plugin.Strip(p.Version), plugin.Strip(p.Provider), plugin.Strip(p.Level), plugin.Strip(p.Date), ui.Mark(ui.OK, "live")}
+			if p.Stale != "" {
+				rows[i][4] = ui.Mark(ui.Warning, "stale")
+				notes = append(notes, plugin.Strip(fmt.Sprintf("%s %s/%s is stale: %s", p.Version, p.Provider, p.Level, p.Stale)))
+			}
 		}
-		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE"}, rows))
+		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "LEVEL", "DATE", "STATE"}, rows))
+		if len(notes) > 0 {
+			steps = append(steps, "munsu harness verify "+name)
+		}
 	}
-	if len(steps) > 0 {
-		out = append(out, r.Footer(nil, steps))
+	if len(notes)+len(steps) > 0 {
+		out = append(out, r.Footer(notes, steps))
 	}
 	return strings.Join(out, "\n")
 }

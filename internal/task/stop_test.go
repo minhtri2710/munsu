@@ -1038,7 +1038,7 @@ func TestStopSeatRetires(t *testing.T) {
 }
 
 // TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
-// and stop <id> retries only the failed plugin's apply.
+// and stop <id> retries only the failed plugin's apply and names it.
 func TestStopApplyRetry(t *testing.T) {
 	f := newFixture(t)
 	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
@@ -1069,8 +1069,8 @@ func TestStopApplyRetry(t *testing.T) {
 	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
 	r, err = Stop(f.e, "t1", StopOpts{})
-	if want(t, err, ""); !r.Already {
-		t.Fatal("the retried apply of a stopped task is not already stopped")
+	if want(t, err, ""); !r.Already || !slices.Equal(r.Applied, []string{"forge"}) {
+		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r.Already, r.Applied)
 	}
 	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
 		t.Fatal("pending-apply.yaml kept after the retry passed")

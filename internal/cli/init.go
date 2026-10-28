@@ -337,6 +337,12 @@ type check struct {
 	group, label, meta string
 }
 
+// doctorNotice is a notice of a doctor hook, with the project it ran for.
+type doctorNotice struct {
+	Project string `json:"project"`
+	plugin.Notice
+}
+
 const paneChecksSkipped = "pane checks skipped: a seat cannot reach munsu's pane server"
 
 func (a *app) doctorCmd() *cobra.Command {
@@ -421,13 +427,15 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			}
 		}
 	}
-	enabled := false
+	enabled, notices := false, []doctorNotice{}
 	for _, p := range projects {
 		active := slices.DeleteFunc(a.e.Plugins.Active(p), func(n string) bool { return only != "" && n != only })
 		enabled = enabled || len(active) > 0
 		for _, r := range a.e.Plugins.Run(context.Background(), active, plugin.Call{Hook: "doctor", Event: task.NewUUID() + "/doctor/run", Project: p,
 			Context: map[string]any{"project": p, "primary": c.Projects[p].Path}}) {
-			a.e.PrintNotices(r.Notices)
+			for _, n := range a.e.CallerNotices(r.Notices) {
+				notices = append(notices, doctorNotice{p, plugin.Notice{Kind: plugin.Strip(n.Kind), To: plugin.Strip(n.To), Text: n.Text}})
+			}
 			detail := strings.Join(append(r.Checks, r.Refuse, errText(r.Failed)), "; ")
 			cs = append(cs, check{Name: "plugin " + r.Plugin + " for project " + p, OK: r.OK && r.Failed == nil, Detail: strings.Trim(plugin.Strip(detail), "; "),
 				Fix: "fix it, then run munsu plugin doctor " + r.Plugin, group: "Plugins", label: r.Plugin, meta: map[bool]string{true: "project " + p}[p != ""]})
@@ -484,7 +492,7 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		}
 		refusal = cmp.Or(refusal, err)
 	}
-	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes}, func(w io.Writer) {
+	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes, "notices": notices}, func(w io.Writer) {
 		var tty []string
 		for _, p := range unfenced {
 			line := plugin.Strip(p) + ": no active isolation plugin, so its seats run unfenced with full credentials"
@@ -519,6 +527,12 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			return
 		}
 		fmt.Fprintln(w, a.doctorView(pluginsOnly, enabled, cs, fs, tty))
+		for _, n := range notices {
+			if n.Project != "" {
+				fmt.Fprintln(w, ui.Dim("project "+plugin.Strip(n.Project)))
+			}
+			fmt.Fprintln(w, n.Text)
+		}
 	})
 	return refusal
 }
