@@ -589,14 +589,11 @@ func Diagnose(e Env) ([]Finding, error) {
 		}
 		add("orphan_pane", next+", then close the pane", "a pane is tagged %s, but %s", tag, why)
 	}
-	ids := make([]string, len(ts))
-	for i, t := range ts {
-		ids[i] = t.ID
-	}
-	w, live := Watcher(e), map[string]bool{}
-	watching := w != pane.Dead
-	if b, err := ReadBeat(e.Home); w == pane.Alive && err == nil && b.Version != BinaryVersion() && len(ids) > 0 {
-		add("watcher_version", WakeStep(ids), "the watcher (pid %d) runs munsu version %s and this munsu is version %s", b.Ident.PID, b.Version, BinaryVersion())
+	w, b := Readiness(e, time.Now())
+	watching, live := w != WatcherStopped && w != WatcherStale, map[string]bool{}
+	none := "no watcher runs"
+	if w == WatcherStale {
+		none = fmt.Sprintf("the watcher (pid %d) last beat at %s", b.Ident.PID, b.Time.UTC().Format(time.RFC3339))
 	}
 	strays, err := Strays(e.Home)
 	if err != nil {
@@ -609,7 +606,7 @@ func Diagnose(e Env) ([]Finding, error) {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", WakeStep(ids), "task %s is live and no watcher runs%s", t.ID, t.waitingOnWatcher())
+			add("no_watcher", ServiceStep(w), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -718,32 +715,50 @@ func (t *Task) waitingOnWatcher() string {
 	return "; waiting for it: " + strings.Join(parts, ", ")
 }
 
-// WakeStep is the lead call that starts a stopped watcher for the live tasks ids: a wait on the
-// inbox of the one task, or of every live task.
-func WakeStep(ids []string) string {
-	if len(ids) == 1 {
-		return "munsu inbox " + ids[0] + " --wait"
-	}
-	return "munsu inbox --wait"
-}
+// StaleAfter is how old a ready watcher's last beat may be: three pane polls (§6 Watcher).
+const StaleAfter = 90 * time.Second
 
-// Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
-// beat or a process that is gone or another reads as dead, an unreadable one as unknown.
-func Watcher(e Env) pane.State {
+// The states of a home's watcher (§6 Watcher).
+const (
+	WatcherReady    = "ready"
+	WatcherStarting = "starting"
+	WatcherStale    = "stale"
+	WatcherStopped  = "stopped"
+	WatcherUnknown  = "unknown"
+)
+
+// Readiness judges the home's watcher at now from watch.beat and watch.lock and takes no lock. It
+// is stopped when no beat names a process that the §5 identity rule proves while watch.lock is
+// held, unknown when the beat or the process cannot be read, starting before its first pass on a
+// loaded config.yaml, stale when its last beat is older than StaleAfter, else ready.
+func Readiness(e Env, now time.Time) (string, Beat) {
 	b, err := ReadBeat(e.Home)
 	if errors.Is(err, fs.ErrNotExist) {
-		return pane.Dead
+		return WatcherStopped, b
 	} else if err != nil {
-		return pane.Unknown
+		return WatcherUnknown, b
 	}
 	got, err := e.Sys.probe(b.Ident.PID)
 	switch {
 	case errors.Is(err, pane.ErrNoProcess):
-		return pane.Dead
+		return WatcherStopped, b
 	case err != nil:
-		return pane.Unknown
-	case !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program:
-		return pane.Dead
+		return WatcherUnknown, b
+	case !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program || !held(e.Home.Path("watch.lock"), 0):
+		return WatcherStopped, b
+	case b.Ready.IsZero():
+		return WatcherStarting, b
+	case now.Sub(b.Time) > StaleAfter:
+		return WatcherStale, b
 	}
-	return pane.Alive
+	return WatcherReady, b
+}
+
+// ServiceStep is the step for a watcher in state that is not ready: a stale one is restarted,
+// any other is installed, which also starts a registered service.
+func ServiceStep(state string) string {
+	if state == WatcherStale {
+		return "munsu service restart"
+	}
+	return "munsu service install"
 }

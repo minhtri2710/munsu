@@ -1,0 +1,356 @@
+// Package service registers a home's watcher with the OS user manager (§6 Watcher): launchd on
+// macOS, systemd --user on Linux.
+package service
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+)
+
+const (
+	// readyWait bounds install's and restart's wait for a ready watcher (R-96).
+	readyWait = 30 * time.Second
+	// exitWait bounds the wait for a stopped watcher to exit: the manager's 90s stop and a beat.
+	exitWait = 95 * time.Second
+	poll     = 200 * time.Millisecond
+)
+
+// Run runs argv within timeout and reports only how it exited; its output is never read.
+type Run func(timeout time.Duration, argv ...string) error
+
+// Service is the user manager of one OS user, reached only through run.
+type Service struct {
+	m     manager
+	uid   int
+	now   func() time.Time
+	sleep func(time.Duration)
+}
+
+// OS is the service of this OS user: its registration dir comes from the user database, never
+// $HOME, so a fake HOME cannot hide or move it.
+func OS() (*Service, error) {
+	u, err := user.Current()
+	if err != nil {
+		return nil, fmt.Errorf("the user database has no home for this user: %w", err)
+	}
+	dir := filepath.Join(u.HomeDir, ".config", "systemd", "user")
+	if runtime.GOOS == "darwin" {
+		dir = filepath.Join(u.HomeDir, "Library", "LaunchAgents")
+	}
+	return New(runtime.GOOS, dir, os.Getuid(), execRun), nil
+}
+
+// New is the service of uid's manager for goos, launchd on darwin and systemd elsewhere, with
+// its registrations in dir.
+func New(goos, dir string, uid int, run Run) *Service {
+	var m manager = systemd{run, dir}
+	if goos == "darwin" {
+		m = launchd{run, dir, uid}
+	}
+	return &Service{m: m, uid: uid, now: time.Now, sleep: time.Sleep}
+}
+
+func execRun(timeout time.Duration, argv ...string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return exec.CommandContext(ctx, argv[0], argv[1:]...).Run()
+}
+
+// unit is what a registration says: the job's name, its argv, its env and its home's root.
+type unit struct {
+	Label, Root string
+	Argv        []string
+	// Env is sorted by key.
+	Env [][2]string
+}
+
+type manager interface {
+	name() string
+	path(label string) string
+	render(u unit) []byte
+	load(label, path string) error
+	unload(label string) error
+	// reload tells the manager a registration file is gone.
+	reload() error
+	stop(label string) error
+	start(label string) error
+	loaded(label string) bool
+}
+
+// failed is a manager call that did not exit 0.
+func failed(argv []string, err error) error {
+	return fmt.Errorf("%s failed: %v; see munsu service status", strings.Join(argv, " "), err)
+}
+
+// Label names the service of uid for the home at root: one per uid and canonical root, so an
+// alias or a symlinked HOME names the same one.
+func Label(uid int, root string) string {
+	sum := sha256.Sum256([]byte(strconv.Itoa(uid) + "\x00" + root))
+	return "munsu.watch." + hex.EncodeToString(sum[:8])
+}
+
+// unit is e's home's registration: munsu's absolute path and watch, and only HOME, PATH, the
+// locale, HERDR_SOCKET_PATH when set and the service's name.
+func (s *Service) unit(e task.Env) (unit, error) {
+	if err := os.MkdirAll(e.Home.Root, 0o700); err != nil {
+		return unit{}, err
+	}
+	root, err := filepath.EvalSymlinks(e.Home.Root)
+	if err != nil {
+		return unit{}, err
+	}
+	exe, err := os.Executable()
+	if err == nil {
+		exe, err = filepath.Abs(exe)
+	}
+	if err != nil {
+		return unit{}, err
+	}
+	u := unit{Label: Label(s.uid, root), Root: root, Argv: []string{exe, "watch"}}
+	for _, kv := range e.Environ {
+		k, v, _ := strings.Cut(kv, "=")
+		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" {
+			v, _ = store.LookupEnv(e.Environ, k)
+			u.Env = append(u.Env, [2]string{k, v})
+		}
+	}
+	u.Env = append(u.Env, [2]string{"MUNSU_SERVICE", u.Label})
+	slices.SortFunc(u.Env, func(a, b [2]string) int { return strings.Compare(a[0], b[0]) })
+	u.Env = slices.CompactFunc(u.Env, func(a, b [2]string) bool { return a[0] == b[0] })
+	return u, nil
+}
+
+// Registration is the path of e's home's registration file.
+func (s *Service) Registration(e task.Env) (string, error) {
+	u, err := s.unit(e)
+	if err != nil {
+		return "", err
+	}
+	return s.m.path(u.Label), nil
+}
+
+// Installed is what install did.
+type Installed struct {
+	Service      string `json:"service"`
+	Manager      string `json:"manager"`
+	Registration string `json:"registration"`
+	PID          int    `json:"pid"`
+	Changed      bool   `json:"changed"`
+}
+
+// Install writes e's home's registration when it differs, loads it, reloading a changed one,
+// and waits for the service's watcher to be ready (R-96).
+func (s *Service) Install(e task.Env) (Installed, error) {
+	u, err := s.unit(e)
+	if err != nil {
+		return Installed{}, err
+	}
+	p, data := s.m.path(u.Label), s.m.render(u)
+	old, err := store.ReadNoFollow(p, 1<<20)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Installed{}, err
+	}
+	in := Installed{Service: u.Label, Manager: s.m.name(), Registration: p, Changed: !bytes.Equal(old, data)}
+	if in.Changed {
+		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+			return in, err
+		}
+		if err := store.WriteFile(p, data, 0o600); err != nil {
+			return in, err
+		}
+	}
+	loaded := s.m.loaded(u.Label)
+	if loaded && in.Changed {
+		if err := s.m.unload(u.Label); err != nil {
+			return in, err
+		}
+		loaded = false
+	}
+	if !loaded {
+		if err := s.m.load(u.Label, p); err != nil {
+			return in, err
+		}
+	}
+	b, err := s.ready(e, u.Label, 0)
+	in.PID = b.Ident.PID
+	return in, err
+}
+
+// Restarted is what restart did.
+type Restarted struct {
+	Service     string `json:"service"`
+	PID         int    `json:"pid"`
+	PreviousPID int    `json:"previous_pid"`
+}
+
+// Restart stops the service's watcher, waits for it to exit and starts the next, which must be
+// ready within 30s (R-96).
+func (s *Service) Restart(e task.Env) (Restarted, error) {
+	u, err := s.unit(e)
+	if err != nil {
+		return Restarted{}, err
+	}
+	r := Restarted{Service: u.Label}
+	_, b := task.Readiness(e, s.now())
+	if b.Service == u.Label {
+		r.PreviousPID = b.Ident.PID
+	}
+	if err := s.m.stop(u.Label); err != nil {
+		return r, err
+	}
+	if err := s.wait(exitWait, func() bool { return s.gone(e, u.Label, r.PreviousPID) }); err != nil {
+		return r, fmt.Errorf("watcher pid %d of service %s did not exit within %s; see munsu service status", r.PreviousPID, u.Label, exitWait)
+	}
+	if err := s.m.start(u.Label); err != nil {
+		return r, err
+	}
+	b, err = s.ready(e, u.Label, r.PreviousPID)
+	r.PID = b.Ident.PID
+	return r, err
+}
+
+// Uninstalled is what uninstall did.
+type Uninstalled struct {
+	Service      string `json:"service"`
+	Registration string `json:"registration"`
+	Removed      bool   `json:"removed"`
+}
+
+// Uninstall unloads the service, waits for its watcher to exit and removes its registration. It
+// touches nothing in the home: no task, pane, queue or config.
+func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
+	u, err := s.unit(e)
+	if err != nil {
+		return Uninstalled{}, err
+	}
+	out := Uninstalled{Service: u.Label, Registration: s.m.path(u.Label)}
+	if s.m.loaded(u.Label) {
+		if err := s.m.unload(u.Label); err != nil {
+			return out, err
+		}
+	}
+	if err := s.wait(exitWait, func() bool { return s.gone(e, u.Label, 0) }); err != nil {
+		return out, fmt.Errorf("the watcher of service %s did not exit within %s; see munsu service status", u.Label, exitWait)
+	}
+	err = os.Remove(out.Registration)
+	if errors.Is(err, fs.ErrNotExist) {
+		return out, nil
+	}
+	if err != nil {
+		return out, err
+	}
+	out.Removed = true
+	return out, s.m.reload()
+}
+
+// Status is the service of a home as status reports it.
+type Status struct {
+	Service      string `json:"service"`
+	Manager      string `json:"manager"`
+	Registration string `json:"registration"`
+	Registered   bool   `json:"registered"`
+	Loaded       bool   `json:"loaded"`
+	// State is unregistered, registered (not loaded), failed (loaded, with no live watcher of
+	// its own), running (not ready yet), ready or stale.
+	State string    `json:"state"`
+	PID   int       `json:"pid,omitempty"`
+	Beat  time.Time `json:"beat,omitzero"`
+	// Current is whether the registration is what install would write now.
+	Current bool `json:"current"`
+	// RestartNeeded is whether munsu's binary changed after the watcher started.
+	RestartNeeded bool   `json:"restart_needed"`
+	Next          string `json:"next,omitempty"`
+}
+
+// Status reads e's home's service: its registration, whether the manager has it loaded and its
+// watcher's readiness. It changes nothing.
+func (s *Service) Status(e task.Env) (Status, error) {
+	u, err := s.unit(e)
+	if err != nil {
+		return Status{}, err
+	}
+	st := Status{Service: u.Label, Manager: s.m.name(), Registration: s.m.path(u.Label), State: "unregistered"}
+	data, err := store.ReadNoFollow(st.Registration, 1<<20)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return st, err
+	}
+	st.Registered, st.Current = err == nil, err == nil && bytes.Equal(data, s.m.render(u))
+	st.Loaded = st.Registered && s.m.loaded(u.Label)
+	w, b := task.Readiness(e, s.now())
+	switch {
+	case !st.Registered:
+	case !st.Loaded:
+		st.State = "registered"
+	case b.Service != u.Label || w == task.WatcherStopped || w == task.WatcherUnknown:
+		st.State = "failed"
+	case w == task.WatcherStarting:
+		st.State = "running"
+	default:
+		st.State = w
+	}
+	if st.State == "running" || st.State == task.WatcherReady || st.State == task.WatcherStale {
+		st.PID, st.Beat = b.Ident.PID, b.Time
+		// A start time has whole seconds, so a binary written in the second the watcher started
+		// reads as older.
+		fi, err := os.Stat(u.Argv[0])
+		st.RestartNeeded = err == nil && fi.ModTime().Truncate(time.Second).After(b.Ident.Start)
+	}
+	switch {
+	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
+		st.Next = "munsu service install"
+	case st.State == task.WatcherStale || st.RestartNeeded:
+		st.Next = "munsu service restart"
+	}
+	return st, nil
+}
+
+// ready waits for the service's ready watcher, one other than pid old when old is not 0.
+func (s *Service) ready(e task.Env, label string, old int) (task.Beat, error) {
+	var w string
+	var b task.Beat
+	err := s.wait(readyWait, func() bool {
+		w, b = task.Readiness(e, s.now())
+		return w == task.WatcherReady && b.Service == label && (old == 0 || b.Ident.PID != old)
+	})
+	if err == nil {
+		return b, nil
+	}
+	if b.Service != label && w != task.WatcherStopped && w != task.WatcherUnknown {
+		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, e.Home.Path("watch.lock"))
+	}
+	return b, fmt.Errorf("the watcher of service %s was not ready within %s (it is %s); see munsu service status", label, readyWait, w)
+}
+
+// gone is whether no watcher of the service runs, or only one other than pid old when old is
+// not 0.
+func (s *Service) gone(e task.Env, label string, old int) bool {
+	w, b := task.Readiness(e, s.now())
+	return w == task.WatcherStopped || b.Service != label || old != 0 && b.Ident.PID != old
+}
+
+// wait polls ok until it holds or d passes.
+func (s *Service) wait(d time.Duration, ok func() bool) error {
+	for end := s.now().Add(d); !ok(); s.sleep(poll) {
+		if s.now().After(end) {
+			return errors.New("timed out")
+		}
+	}
+	return nil
+}

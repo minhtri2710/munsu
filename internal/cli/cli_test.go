@@ -13,6 +13,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/iotest"
 	"time"
@@ -20,6 +21,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/dashboard"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/worktree"
@@ -57,8 +59,12 @@ type rig struct {
 	a        *app
 	out, err bytes.Buffer
 	home     string
-	ensured  int
 	host     fakeHost
+	// lock is watch.lock, held while a watcher runs (watcher).
+	lock *os.File
+	// managed are the user manager calls, which fail with managerErr.
+	managed    []string
+	managerErr error
 }
 
 func newRig(t *testing.T, tty bool) *rig {
@@ -86,7 +92,13 @@ func newRig(t *testing.T, tty bool) *rig {
 			}
 			return host, nil
 		},
-		ensure: func(task.Env) error { r.ensured++; return nil }, inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitInbox, sys: task.OS(), cwd: cwd, environ: os.Environ()}
+		svc: func() (*service.Service, error) {
+			return service.New("darwin", filepath.Join(home, "Library", "LaunchAgents"), os.Getuid(), func(_ time.Duration, argv ...string) error {
+				r.managed = append(r.managed, strings.Join(argv, " "))
+				return r.managerErr
+			}), nil
+		},
+		inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitInbox, sys: task.OS(), cwd: cwd, environ: os.Environ()}
 	return r
 }
 
@@ -156,19 +168,30 @@ func (r *rig) fixture(t *testing.T) {
 	}
 }
 
-// watcher writes the watch.beat of a running watcher: this test process, of this binary.
+// watcher makes the home's watcher ready the way a running one does: this test process holds
+// watch.lock until the test ends and writes a beat after its first pass.
 func (r *rig) watcher(t *testing.T) {
 	t.Helper()
 	id, err := pane.Probe(os.Getpid())
 	if err != nil {
 		t.Fatal(err)
 	}
-	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), map[string]any{"ident": id, "version": binaryVersion(), "time": time.Now()})
+	now := time.Now()
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: now, Time: now})
+	if r.lock != nil {
+		return
+	}
+	if r.lock, err = os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+		err = syscall.Flock(int(r.lock.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Unflock(r.lock) })
 }
 
 func golden(t *testing.T, name, got string) {
 	t.Helper()
-	got = strings.ReplaceAll(got, binaryVersion(), "$VERSION")
 	p := filepath.Join("testdata", name)
 	if *update {
 		if err := os.WriteFile(p, []byte(got), 0o644); err != nil {
@@ -276,6 +299,22 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
+const notReady = "the home's watcher is stopped, so munsu opens no seat pane; install its service with munsu service install"
+
+// noWatcher stops the fixture's watcher: watch.lock is free.
+func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
+
+// entries lists the task and seat dirs.
+func entries(t *testing.T, r *rig) []string {
+	t.Helper()
+	tasks, err := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*"))
+	seats, err2 := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "*", "seats", "*"))
+	if err != nil || err2 != nil {
+		t.Fatal(err, err2)
+	}
+	return append(tasks, seats...)
+}
+
 // TestRefusals holds each cli refusal's blocking row and its nearest valid row. A row with a
 // seat runs as that seat of fix.login.
 func TestRefusals(t *testing.T) {
@@ -283,41 +322,64 @@ func TestRefusals(t *testing.T) {
 		name, host, seat string
 		args             []string
 		refusal          string
+		// setup runs after the fixture, which makes the home's watcher ready.
+		setup func(*testing.T, *rig)
 	}{
 		{"spawn request from a seat that is gone", "tmux", "soldier-9", []string{"spawn", "fix.login", "soldier"},
-			"MUNSU_TASK and MUNSU_SEAT name fix.login/soldier-9, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead"},
-		{"spawn request from a live seat", "tmux", "soldier-1", []string{"spawn", "fix.login", "soldier"}, ""},
-		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "munsu status runs inside a seat; read the seats' status with munsu ls"},
-		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, ""},
-		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101; give 0 to 100"},
-		{"status percent 100", "tmux", "soldier-1", []string{"status", "--percent", "100"}, ""},
-		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1; give 0 to 100"},
-		{"status percent 0", "tmux", "soldier-1", []string{"status", "--percent", "0"}, ""},
-		{"status over the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 201)}, "the -m text is 201 bytes, over the 200-byte cap; shorten it"},
-		{"status at the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 200)}, ""},
-		{"status with a line break", "tmux", "soldier-1", []string{"status", "-m", "a\nb"}, "the -m text holds a line break; a status is one line"},
-		{"status on one line", "tmux", "soldier-1", []string{"status", "-m", "a b"}, ""},
-		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
-		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, ""},
-		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls <id>/<seat> --transcript"},
-		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, ""},
-		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript"},
-		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file"},
-		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login"},
-		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, ""},
-		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9"},
-		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, ""},
-		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor"},
-		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor"},
-		{"doctor host present", "tmux", "", []string{"doctor"}, ""},
-		{"unknown subcommand of a group", "tmux", "", []string{"layout", "nosuch"}, "unknown command nosuch for munsu layout; see munsu layout --help"},
-		{"bare group", "tmux", "", []string{"layout"}, ""},
-		{"known subcommand of a group", "tmux", "", []string{"layout", "list"}, ""},
-		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>"},
-		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x"},
-		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `},
-		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`},
-		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp"},
+			"MUNSU_TASK and MUNSU_SEAT name fix.login/soldier-9, which is not a live seat; run this in a live seat's pane, or unset both to run it as the lead", nil},
+		{"spawn request from a live seat", "tmux", "soldier-1", []string{"spawn", "fix.login", "soldier"}, "", nil},
+		{"status from the lead", "tmux", "", []string{"status", "-m", "x"}, "munsu status runs inside a seat; read the seats' status with munsu ls", nil},
+		{"status from a seat", "tmux", "soldier-1", []string{"status", "-m", "x"}, "", nil},
+		{"status percent over 100", "tmux", "soldier-1", []string{"status", "--percent", "101"}, "--percent is 101; give 0 to 100", nil},
+		{"status percent 100", "tmux", "soldier-1", []string{"status", "--percent", "100"}, "", nil},
+		{"status percent below 0", "tmux", "soldier-1", []string{"status", "--percent", "-1"}, "--percent is -1; give 0 to 100", nil},
+		{"status percent 0", "tmux", "soldier-1", []string{"status", "--percent", "0"}, "", nil},
+		{"status over the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 201)}, "the -m text is 201 bytes, over the 200-byte cap; shorten it", nil},
+		{"status at the cap", "tmux", "soldier-1", []string{"status", "-m", strings.Repeat("x", 200)}, "", nil},
+		{"status with a line break", "tmux", "soldier-1", []string{"status", "-m", "a\nb"}, "the -m text holds a line break; a status is one line", nil},
+		{"status on one line", "tmux", "soldier-1", []string{"status", "-m", "a b"}, "", nil},
+		{"ls unknown seat", "tmux", "", []string{"ls", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login", nil},
+		{"ls known seat", "tmux", "", []string{"ls", "fix.login/soldier-1"}, "", nil},
+		{"ls transcript of a task", "tmux", "", []string{"ls", "fix.login", "--transcript"}, "--transcript reads one seat; run munsu ls <id>/<seat> --transcript", nil},
+		{"ls transcript of a seat", "tmux", "", []string{"ls", "fix.login/soldier-1", "--transcript"}, "", nil},
+		{"ls transcript of a seat without one", "tmux", "", []string{"ls", "fix.login/soldier-2", "--transcript"}, "seat fix.login/soldier-2 has no transcript", nil},
+		{"ls transcript that is not a regular file", "tmux", "", []string{"ls", "fix.login/reviewer-1.r1", "--transcript"}, "transcript is not a regular file", nil},
+		{"hold unknown seat", "tmux", "", []string{"hold", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9; list its seats with munsu ls fix.login", nil},
+		{"hold off a known seat", "tmux", "", []string{"hold", "--off", "fix.login/soldier-1"}, "", nil},
+		{"release unknown seat", "tmux", "", []string{"release", "fix.login/soldier-9"}, "task fix.login has no seat soldier-9", nil},
+		{"release known seat", "tmux", "", []string{"release", "fix.login/soldier-1"}, "", nil},
+		{"doctor missing host", "herdr", "", []string{"doctor"}, "pane host herdr is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run munsu doctor", nil},
+		{"doctor no host set", "", "", []string{"doctor"}, "no pane host is set; run munsu init, then run munsu doctor", nil},
+		{"doctor host present", "tmux", "", []string{"doctor"}, "", nil},
+		{"unknown subcommand of a group", "tmux", "", []string{"layout", "nosuch"}, "unknown command nosuch for munsu layout; see munsu layout --help", nil},
+		{"bare group", "tmux", "", []string{"layout"}, "", nil},
+		{"known subcommand of a group", "tmux", "", []string{"layout", "list"}, "", nil},
+		{"bad arguments", "tmux", "", []string{"send", "x"}, "usage: munsu send <to>", nil},
+		{"good arguments", "tmux", "", []string{"send", "x", "hi", "--dry-run"}, "no live task has a seat x", nil},
+		{"verify unknown layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "nope"}, `no layout \"nope\" in `, nil},
+		{"verify unknown harness", "tmux", "", []string{"harness", "verify", "nope", "--project", "app", "--layout", "solo"}, `unknown harness \"nope\"; list adapters with munsu harness list, or add one as ~/.munsu/harnesses/<name>.yaml`, nil},
+		{"verify named layout", "tmux", "", []string{"harness", "verify", "omp", "--project", "app", "--layout", "solo"}, "layout solo has no role that runs omp", nil},
+		{"service install in a seat", "tmux", "soldier-1", []string{"service", "install"}, "a seat cannot manage the watcher service; ask your lead", nil},
+		{"service restart in a seat", "tmux", "soldier-1", []string{"service", "restart"}, "a seat cannot manage the watcher service; ask your lead", nil},
+		{"service uninstall in a seat", "tmux", "soldier-1", []string{"service", "uninstall"}, "a seat cannot manage the watcher service; ask your lead", nil},
+		{"service status in a seat", "tmux", "soldier-1", []string{"service", "status"}, "", nil},
+		{"start with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, notReady, noWatcher},
+		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
+			// fix.login's direct writer would hold the new task's primary.
+			if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+				t.Fatal(err)
+			}
+			startable(t, r)
+			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+		}},
+		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
+		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
+		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; " + notReady, func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
+		}},
+		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
+		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -329,15 +391,31 @@ func TestRefusals(t *testing.T) {
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: c.host,
 				Roles: map[string]store.Role{"soldier": {Harness: store.Names{"claude"}}, "reviewer": {Harness: store.Names{"pi"}}}},
 				Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
+			if c.setup != nil {
+				c.setup(t, r)
+			}
+			before := entries(t, r)
 			code := r.run(c.args...)
 			got := r.err.String()
 			if c.refusal == "" && code != 0 || c.refusal != "" && !strings.Contains(got, c.refusal) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, c.refusal, got)
 			}
-			if c.refusal != "" && code != 1 {
-				t.Errorf("exit %d, want 1", code)
+			if c.refusal != "" && (code != 1 || len(r.managed) != 0 || !slices.Equal(entries(t, r), before)) {
+				t.Errorf("exit %d, want 1; user manager calls %q; tasks and seats %q, were %q", code, r.managed, entries(t, r), before)
 			}
 		})
+	}
+}
+
+// TestProcessPATH: Execute's one PATH filter drops relative entries and the home's seat roots.
+func TestProcessPATH(t *testing.T) {
+	for _, tc := range []struct{ name, home, want string }{
+		{"a home", "HOME=/h", "/usr/bin:/h/.munsu/bin"},
+		{"no home", "HOME=", "/h/.munsu/tasks/t/seats/w/rw:/usr/bin:/h/.munsu/bin"},
+	} {
+		if got := processPATH([]string{tc.home, "PATH=bin:/h/.munsu/tasks/t/seats/w/rw:/usr/bin:.:/h/.munsu/bin"}); got != tc.want {
+			t.Errorf("%s: PATH %q, want %q", tc.name, got, tc.want)
+		}
 	}
 }
 
@@ -420,9 +498,6 @@ func TestSeatRequests(t *testing.T) {
 				t.Errorf("%v: %s = %v, want %v", c.args, k, got[k], v)
 			}
 		}
-	}
-	if r.ensured != 0 {
-		t.Errorf("a seat started the watcher %d times", r.ensured)
 	}
 }
 
@@ -683,6 +758,7 @@ func (h spawnHost) Spawn(tag, _, _ string, _ []string) error {
 	return store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
 }
 func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
+func (spawnHost) Adopt() (string, error)      { return "lead:%1", nil }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check, opens round 2 and reaches its reader's spawn.
@@ -730,11 +806,12 @@ func TestSpawnLead(t *testing.T) {
 	write(t, filepath.Join(m, "tasks", "t1", "brief.md"), []byte("do it\n"))
 	write(t, filepath.Join(m, "tasks", "t1", "seats", "soldier-1", "seat.yaml"), task.Seat{Role: "soldier", Provider: "git-worktree", Branch: "munsu/t1-soldier-1"})
 	r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
+	r.watcher(t)
 	if code := r.run("spawn", "t1", "worker", "-m", "take the parser"); code != 0 || !strings.Contains(r.out.String(), `"spawned": "t1/worker-2"`) {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 	}
-	if b, _ := os.ReadFile(filepath.Join(m, "tasks", "t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" || r.ensured != 1 {
-		t.Fatalf("brief %q, watcher ensured %d times", b, r.ensured)
+	if b, _ := os.ReadFile(filepath.Join(m, "tasks", "t1", "seats", "worker-2", "brief.md")); string(b) != "do it\n\ntake the parser\n" {
+		t.Fatalf("brief %q", b)
 	}
 }
 
@@ -909,6 +986,7 @@ func TestStartEmptyBrief(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			startable(t, r)
+			r.watcher(t)
 			code := r.run(append([]string{"start", "new1", "--project", "app"}, tc.args...)...)
 			got := r.out.String() + r.err.String()
 			if tc.want != "" && (code != 1 || !strings.Contains(got, tc.want)) || tc.want == "" && (code != 0 || !strings.Contains(got, `"state": "valid"`)) {
@@ -1132,32 +1210,6 @@ func TestInitPluginIdempotent(t *testing.T) {
 	}
 }
 
-func TestEnsureAfterSuccessFromLeadOnly(t *testing.T) {
-	for _, c := range []struct {
-		name string
-		seat bool
-		args []string
-		want int
-	}{
-		{"refused start", false, []string{"start", "Bad_ID", "-m", "hi"}, 0},
-		{"lead send", false, []string{"send", "fix.login/soldier-1", "hi"}, 1},
-		{"seat send", true, []string{"send", "lead", "hi"}, 0},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, false)
-			r.fixture(t)
-			if c.seat {
-				t.Setenv("MUNSU_TASK", "fix.login")
-				t.Setenv("MUNSU_SEAT", "soldier-1")
-			}
-			r.run(c.args...)
-			if r.ensured != c.want {
-				t.Errorf("ensured %d times, want %d: %s", r.ensured, c.want, r.err.String())
-			}
-		})
-	}
-}
-
 // TestDashboardPaths: off a TTY dashboard prints the ls snapshot; its keys run the real
 // commands with their output discarded.
 func TestDashboardPaths(t *testing.T) {
@@ -1168,8 +1220,8 @@ func TestDashboardPaths(t *testing.T) {
 	}
 	golden(t, "ls.json.golden", strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
 	r.out.Reset()
-	if err := r.a.quiet("send", "fix.login/soldier-1", "hi", "--dry-run"); err != nil || r.out.Len() != 0 || r.ensured != 0 {
-		t.Errorf("quiet send: %v, out %q, ensured %d", err, r.out.String(), r.ensured)
+	if err := r.a.quiet("send", "fix.login/soldier-1", "hi", "--dry-run"); err != nil || r.out.Len() != 0 {
+		t.Errorf("quiet send: %v, out %q", err, r.out.String())
 	}
 	if err := r.a.quiet("restart", "fix.login/soldier-9"); err == nil || !strings.Contains(err.Error(), "soldier-9") {
 		t.Errorf("quiet restart of a missing seat: %v", err)

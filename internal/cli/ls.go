@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"charm.land/lipgloss/v2"
@@ -23,9 +22,6 @@ import (
 )
 
 const configDoesNotLoad = "config.yaml does not load"
-
-// binaryVersion is hashed once, since the dashboard takes a snapshot every refresh.
-var binaryVersion = sync.OnceValue(task.BinaryVersion)
 
 func (a *app) lsCmd() *cobra.Command {
 	var tr bool
@@ -75,13 +71,8 @@ func (a *app) lsCmd() *cobra.Command {
 // snapshot reads every live task, or one, and with seat that seat's screen. A stopped id is
 // read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
-	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e)]}
-	if s.Watcher == "" {
-		s.Watcher = "unknown"
-	}
-	if b, err := task.ReadBeat(a.e.Home); err == nil && s.Watcher == "running" {
-		s.WatcherVersion = b.Version
-	}
+	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
+	s.Watcher, _ = task.Readiness(a.e, time.Now())
 	ts, err := task.List(a.e)
 	if err != nil {
 		return s, err
@@ -155,12 +146,12 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		}
 		s.Tasks = append(s.Tasks, v)
 	}
-	switch live := liveIDs(s.Tasks); {
-	case len(live) == 0:
-	case s.Watcher == "stopped":
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.WakeStep(live)
-	case s.WatcherVersion != "" && s.WatcherVersion != binaryVersion():
-		s.WatcherNote, s.WatcherStep = fmt.Sprintf("the watcher runs munsu version %s and this munsu is version %s", plugin.Strip(s.WatcherVersion), binaryVersion()), task.WakeStep(live)
+	switch {
+	case len(liveIDs(s.Tasks)) == 0:
+	case s.Watcher == task.WatcherStopped:
+		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.ServiceStep(s.Watcher)
+	case s.Watcher == task.WatcherStale:
+		s.WatcherNote, s.WatcherStep = "the watcher has not beaten for "+dur(task.StaleAfter)+", so hand-ins and mail wait", task.ServiceStep(s.Watcher)
 	}
 	return s, nil
 }

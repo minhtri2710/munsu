@@ -211,7 +211,14 @@ func TestInitProjectFlags(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.check(t, got, repo)
-			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) {
+			// A registered service ends the note naming munsu service install.
+			s, _ := r.a.svc()
+			reg, err := s.Registration(r.a.e)
+			if err != nil || !slices.ContainsFunc(out.Notes, func(n string) bool { return strings.Contains(n, "munsu service install") }) {
+				t.Errorf("notes %q (%v), want one naming munsu service install", out.Notes, err)
+			}
+			write(t, reg, []byte{})
+			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), `"changed": false`) || strings.Contains(r.out.String(), "munsu service install") {
 				t.Errorf("re-run: exit %d %s%s", code, r.out.String(), r.err.String())
 			}
 		})

@@ -283,7 +283,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	return t.awaitIdent(e, host, name)
 }
 
-// lockSpawn takes the home-wide spawn.lock; closing the file releases it.
+// lockSpawn takes the home-wide spawn.lock; store.Unflock releases it.
 func lockSpawn(e Env) (*os.File, error) { return lockFile(e.Home.Path("spawn.lock")) }
 
 func lockFile(path string) (*os.File, error) {

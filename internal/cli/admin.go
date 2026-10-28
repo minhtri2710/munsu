@@ -389,7 +389,7 @@ func (a *app) harnessCmd() *cobra.Command {
 		}
 		return rows, nil
 	}
-	return group("harness", "Adapters and live passes",
+	c := group("harness", "Adapters and live passes",
 		&cobra.Command{Use: "list", Short: "List adapters and their sources; the text view adds versions and live passes", Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
 			v, err := harness.LoadVerified(a.e.Home)
 			if err != nil {
@@ -437,6 +437,8 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 		}}, &raw),
 		a.verifyCmd())
+	c.Long = "Adapters and live passes. An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them."
+	return c
 }
 
 type shownPass struct {

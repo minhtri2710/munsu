@@ -15,5 +15,5 @@
 ╭─ Next steps ─────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ → munsu plugin enable nope, or set worktree with munsu config edit --file PATH, PATH holding the whole new file, or  │
 │   with munsu config edit --editor                                                                                    │
-│ → munsu inbox fix.login --wait                                                                                       │
+│ → munsu service install                                                                                              │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

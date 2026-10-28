@@ -595,36 +595,30 @@ func TestLsStoppedGolden(t *testing.T) {
 	}
 }
 
-// TestLsWatcher: ls reports the watcher from watch.beat, running, stopped or unknown, and a
-// running one's version, and names the step that starts it for a stopped one, or moves it for
-// one of another version, only with a live task. It starts nothing and never reads
-// watch.lock: a held lock without a beat still reads stopped.
+// TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
+// unknown, and names the step that starts a stopped one or restarts a stale one only with a live
+// task. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
-	const old = "0123456789abcdef"
-	oldBeat := func(t *testing.T, r *rig) {
-		r.watcher(t)
-		b, err := os.ReadFile(filepath.Join(r.home, ".munsu", "watch.beat"))
+	stale := func(t *testing.T, r *rig) {
+		id, err := pane.Probe(os.Getpid())
 		if err != nil {
 			t.Fatal(err)
 		}
-		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), []byte(strings.ReplaceAll(string(b), binaryVersion(), old)))
+		at := time.Now().Add(-2 * task.StaleAfter)
+		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at})
 	}
-	const oldNote = "the watcher runs munsu version " + old + " and this munsu is version "
+	const staleNote = "the watcher has not beaten for 1m30s"
 	for _, tc := range []struct {
 		name, state, step string
-		version, note     string // note: what TTY ls says of the watcher
+		note              string // what TTY ls says of the watcher
 		beat              func(t *testing.T, r *rig)
 		drop              bool
-		second            bool
 		done              bool // only a stopped task is left, asked for by id
 	}{
-		{name: "running", state: "running", version: binaryVersion()},
-		{name: "running another version", state: "running", version: old, step: "munsu inbox fix.login --wait", note: oldNote, beat: oldBeat},
-		{name: "running another version, no task", state: "running", version: old, drop: true, beat: oldBeat},
-		{name: "stopped, one task", state: "stopped", step: "munsu inbox fix.login --wait", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
-			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
-		}},
-		{name: "stopped, two tasks", state: "stopped", step: "munsu inbox --wait", note: "no watcher runs", second: true, beat: func(t *testing.T, r *rig) {
+		{name: "ready", state: "ready"},
+		{name: "stale", state: "stale", step: "munsu service restart", note: staleNote, beat: stale},
+		{name: "stale, no task", state: "stale", drop: true, beat: stale},
+		{name: "stopped, one task", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
@@ -641,25 +635,12 @@ func TestLsWatcher(t *testing.T) {
 			for _, tty := range []bool{false, true} {
 				r := newRig(t, tty)
 				r.fixture(t)
-				if tc.second {
-					d := filepath.Join(r.home, ".munsu", "tasks", "fix.other")
-					taskDir(t, d, "fix.other", "solo", "")
-				}
 				if tc.beat != nil {
 					tc.beat(t, r)
 				}
 				if tc.drop {
 					os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks"))
 				}
-				// A live watcher holds watch.lock; with the lock held and no beat, ls must still say stopped.
-				lk, err := os.OpenFile(filepath.Join(r.home, ".munsu", "watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-				if err != nil {
-					t.Fatal(err)
-				}
-				if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { lk.Close() })
 				args := []string{"ls"}
 				if tc.done {
 					taskDir(t, r.tasks(".done", "scout.q.100"), "scout.q", "scout", "1 "+sha+" open\n1 "+sha+" PASS\n")
@@ -673,22 +654,18 @@ func TestLsWatcher(t *testing.T) {
 				}
 				out := r.out.String()
 				if tty {
-					noted := strings.Contains(out, "no watcher runs") || strings.Contains(out, oldNote)
+					noted := strings.Contains(out, "no watcher runs") || strings.Contains(out, staleNote)
 					if noted != (tc.note != "") || !strings.Contains(out, tc.note) || !strings.Contains(out, tc.step) {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {
 					var s struct {
-						Watcher        string
-						WatcherVersion string `json:"watcher_version"`
-						WatcherNext    string `json:"watcher_next"`
+						Watcher     string
+						WatcherNext string `json:"watcher_next"`
 					}
-					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherVersion != tc.version || s.WatcherNext != tc.step {
-						t.Errorf("watcher %q version %q next %q (%v), want %q %q next %q", s.Watcher, s.WatcherVersion, s.WatcherNext, err, tc.state, tc.version, tc.step)
+					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherNext != tc.step {
+						t.Errorf("watcher %q next %q (%v), want %q next %q", s.Watcher, s.WatcherNext, err, tc.state, tc.step)
 					}
-				}
-				if r.ensured != 0 {
-					t.Errorf("ls ensured the watcher %d times", r.ensured)
 				}
 			}
 		})

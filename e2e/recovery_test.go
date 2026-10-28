@@ -35,8 +35,8 @@ func (r *rig) calls(prefix string) []string {
 }
 
 // TestDoneReplay kills the watcher inside the done hook, after the plugin's work and
-// before munsu records its result. The next watcher re-delivers the same done event, and
-// the round opens once.
+// before munsu records its result. The next watcher the controller runs re-delivers the same
+// done event, with no lead call, and the round opens once.
 func TestDoneReplay(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
@@ -47,15 +47,7 @@ func TestDoneReplay(t *testing.T) {
 			"reviewer: munsu done PASS -m ok",
 		}, "\n"))
 		uuid := r.uuid("replay1")
-		r.waitFor("the watcher killed in the done hook", time.Minute, func() bool {
-			_, err := os.Lstat(marker)
-			_, werr := watcher(r.home)
-			return err != nil && werr != nil
-		})
-		if tk, _ := r.task("replay1"); len(tk.Rounds) != 0 || len(r.calls("done ")) != 1 {
-			t.Fatalf("before the replay: rounds %v, done calls %q", tk.Rounds, r.calls("done "))
-		}
-		r.must("start", "replay1")
+		r.waitFor("the watcher killed in the done hook", time.Minute, func() bool { _, err := os.Lstat(marker); return err != nil })
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("replay1", 1); return o != "" })
 		done := r.calls("done " + uuid + "/done/")
 		opens := strings.Count(read(r.path("h", ".munsu", "tasks", "replay1", "round")), " open\n")
@@ -67,11 +59,10 @@ func TestDoneReplay(t *testing.T) {
 
 // TestStopApplyRetry fails the stop apply once. The task still moves to tasks/.done with a
 // pending-apply record, and the retry runs only the apply, with the same event id: through
-// munsu stop, or through a restarted watcher.
+// munsu stop, or through the watcher the controller runs after a crash.
 func TestStopApplyRetry(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		r.plugin()
-		r.must("start", "live1", "-m", "a task whose start restarts the watcher")
 		for _, tc := range []struct {
 			name, id  string
 			byWatcher bool
@@ -91,7 +82,6 @@ func TestStopApplyRetry(t *testing.T) {
 			}
 			if tc.byWatcher {
 				r.killWatcher()
-				r.must("start", "live1")
 			} else {
 				r.must("stop", tc.id)
 			}

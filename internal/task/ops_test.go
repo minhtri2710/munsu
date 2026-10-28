@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -118,52 +119,82 @@ func (g goneHost) PanePID(tag string) (int, error) {
 	return 1, nil
 }
 
-// beat writes the watch.beat of a watcher in state st; a dead one writes none.
-func beat(f *fixture, st pane.State) {
+// watching holds f's watch.lock until the test ends, as a running watcher does.
+func watching(f *fixture) {
 	f.t.Helper()
-	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
-	if st != pane.Dead {
-		store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": BinaryVersion(), "time": time.Now()})
+	lk, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err == nil {
+		err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+	}
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { store.Unflock(lk) })
+}
+
+var beatID = pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+
+// beat makes f's watcher read as state: a stopped one writes no beat, a stale one beat at
+// beatID's start, an unknown one's process table fails.
+func beat(f *fixture, state string) {
+	f.t.Helper()
+	if state != WatcherStopped {
+		watching(f)
+		at := time.Now()
+		if state == WatcherStale {
+			at = beatID.Start
+		}
+		store.WriteYAML(f.e.Home.Path("watch.beat"), Beat{Ident: beatID, Ready: beatID.Start, Time: at})
 	}
 	f.e.Sys.probe = func(int) (pane.Ident, error) {
-		return id, map[bool]error{true: errors.New("ps failed")}[st == pane.Unknown]
+		return beatID, map[bool]error{true: errors.New("ps failed")}[state == WatcherUnknown]
 	}
 }
 
-// TestWatcherState: doctor reads the watcher from watch.beat by process identity, without
-// watch.lock.
+// TestWatcherState: ls, doctor and the start gate read the watcher from watch.beat by process
+// identity, the lock it holds, its first pass and the age of its beat, taking no lock.
 func TestWatcherState(t *testing.T) {
 	t.Parallel()
-	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
+	id := beatID
+	now := id.Start.Add(time.Hour)
+	ready := Beat{Ident: id, Ready: now.Add(-time.Minute), Time: now.Add(-StaleAfter)}
 	for _, tc := range []struct {
 		name  string
-		beat  string
+		beat  any
+		lock  bool
 		got   pane.Ident
 		err   error
-		state pane.State
+		state string
 	}{
-		{"no beat", "", id, nil, pane.Dead},
-		{"beat of a live watcher", "ok", id, nil, pane.Alive},
-		{"watcher process gone", "ok", id, pane.ErrNoProcess, pane.Dead},
-		{"pid reused by a later process", "ok", pane.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, pane.Dead},
-		{"pid reused by another program", "ok", pane.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, pane.Dead},
-		{"process table unreadable", "ok", id, errors.New("ps failed"), pane.Unknown},
-		{"beat unreadable", "ident: [\n", id, nil, pane.Unknown},
+		{"no beat", nil, true, id, nil, WatcherStopped},
+		{"ready watcher", ready, true, id, nil, WatcherReady},
+		{"watcher before its first loaded pass", Beat{Ident: id, Time: now}, true, id, nil, WatcherStarting},
+		{"beat older than StaleAfter", Beat{Ident: id, Ready: ready.Ready, Time: ready.Time.Add(-time.Second)}, true, id, nil, WatcherStale},
+		{"watch.lock free", ready, false, id, nil, WatcherStopped},
+		{"watcher process gone", ready, true, id, pane.ErrNoProcess, WatcherStopped},
+		{"pid reused by a later process", ready, true, pane.Ident{PID: 7, Start: id.Start.Add(time.Second), Program: id.Program}, nil, WatcherStopped},
+		{"pid reused by another program", ready, true, pane.Ident{PID: 7, Start: id.Start, Program: "vim"}, nil, WatcherStopped},
+		{"process table unreadable", ready, true, id, errors.New("ps failed"), WatcherUnknown},
+		{"beat unreadable", "ident: [\n", true, id, nil, WatcherUnknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			if tc.beat == "ok" {
-				store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
-			} else if tc.beat != "" {
-				os.WriteFile(f.e.Home.Path("watch.beat"), []byte(tc.beat), 0o600)
+			switch b := tc.beat.(type) {
+			case Beat:
+				store.WriteYAML(f.e.Home.Path("watch.beat"), b)
+			case string:
+				os.WriteFile(f.e.Home.Path("watch.beat"), []byte(b), 0o600)
+			}
+			if tc.lock {
+				watching(f)
 			}
 			f.e.Sys.probe = func(int) (pane.Ident, error) { return tc.got, tc.err }
-			if got := Watcher(f.e); got != tc.state {
+			if got, _ := Readiness(f.e, now); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}
-			if _, err := os.Lstat(f.e.Home.Path("watch.lock")); err == nil {
-				t.Fatal("doctor created watch.lock")
+			if _, err := os.Lstat(f.e.Home.Path("watch.lock")); !tc.lock && err == nil {
+				t.Fatal("reading the state created watch.lock")
 			}
 		})
 	}
@@ -222,11 +253,6 @@ func TestDiagnose(t *testing.T) {
 	at := func(elem ...string) func(f *fixture) string {
 		return func(f *fixture) string { return f.e.Home.Path(elem...) }
 	}
-	oldBeat := func(f *fixture) {
-		b, _ := ReadBeat(f.e.Home)
-		b.Version = "old"
-		store.WriteYAML(f.e.Home.Path("watch.beat"), b)
-	}
 	stray := func(name string) func(f *fixture) {
 		return func(f *fixture) { os.WriteFile(f.e.Home.Path("tasks", name), nil, 0o600) }
 	}
@@ -237,59 +263,59 @@ func TestDiagnose(t *testing.T) {
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name    string
-		watcher pane.State
+		watcher string
 		setup   func(f *fixture)
 		live    []string
 		want    []string
 	}{
-		{"watcher runs", pane.Alive, nil, nil, nil},
-		{"no watcher", pane.Dead, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
-		{"no watcher, hand-ins and mail waiting", pane.Dead, func(f *fixture) {
+		{"watcher runs", WatcherReady, nil, nil, nil},
+		{"no watcher", WatcherStopped, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
+		{"no watcher, hand-ins and mail waiting", WatcherStopped, func(f *fixture) {
 			for _, p := range []string{"soldier-1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3"} {
 				p = f.e.Home.Path("tasks", "t1", "seats", p)
 				os.MkdirAll(filepath.Dir(p), 0o700)
 				os.WriteFile(p, nil, 0o600)
 			}
-		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 outbox messages -> munsu inbox t1 --wait"}},
-		{"no watcher, a request waiting", pane.Dead, func(f *fixture) {
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 outbox messages -> munsu service install"}},
+		{"no watcher, a request waiting", WatcherStopped, func(f *fixture) {
 			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "rw", "req", "r1")
 			os.MkdirAll(filepath.Dir(p), 0o700)
 			os.WriteFile(p, nil, 0o600)
-		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu inbox t1 --wait"}},
-		{"watcher state unknown", pane.Unknown, nil, nil, nil},
-		{"watcher of another version", pane.Alive, oldBeat, nil, []string{"watcher_version: the watcher (pid 7) runs munsu version old and this munsu is version %v -> munsu inbox t1 --wait"}},
-		{"stray file in tasks", pane.Alive, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
-		{"dot file in tasks", pane.Alive, stray(".notes.txt"), nil, nil},
-		{"seat exited, unreported", pane.Alive, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu service install"}},
+		{"watcher state unknown", WatcherUnknown, nil, nil, nil},
+		{"stale watcher", WatcherStale, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> munsu service restart"}},
+		{"stray file in tasks", WatcherReady, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
+		{"dot file in tasks", WatcherReady, stray(".notes.txt"), nil, nil},
+		{"seat exited, unreported", WatcherReady, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
-		{"seat exited, exit notice sent", pane.Alive, func(f *fixture) {
+		{"seat exited, exit notice sent", WatcherReady, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, nil},
-		{"seat exited at an attention code", pane.Alive, func(f *fixture) {
+		{"seat exited at an attention code", WatcherReady, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
 			s, _ := tk.seat("soldier-1")
 			s.Attention = "trust_gate"
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), s)
 		}, nil, nil},
-		{"child seat exited, unreported", pane.Alive, childExited("boss/captain-1", nil), nil, unreported},
-		{"child seat exited, exit notice in the parent seat's inbox", pane.Alive, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},
-		{"child seat exited, parent id climbs out of tasks", pane.Alive, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
-		{"child seat exited, parent id climbs out of tasks to a writer seat", pane.Alive, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
-		{"child seat exited, parent seat climbs out of its dir", pane.Alive, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
-		{"every seat dead at once, unreported", pane.Alive, func(f *fixture) {
+		{"child seat exited, unreported", WatcherReady, childExited("boss/captain-1", nil), nil, unreported},
+		{"child seat exited, exit notice in the parent seat's inbox", WatcherReady, childExited("boss/captain-1", at("tasks", "boss", "seats", "captain-1", "inbox")), nil, []string{strayOf("boss")}},
+		{"child seat exited, parent id climbs out of tasks", WatcherReady, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
+		{"child seat exited, parent id climbs out of tasks to a writer seat", WatcherReady, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
+		{"child seat exited, parent seat climbs out of its dir", WatcherReady, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
+		{"every seat dead at once, unreported", WatcherReady, func(f *fixture) {
 			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
-		{"two seats, one still alive", pane.Alive, func(f *fixture) {
+		{"two seats, one still alive", WatcherReady, func(f *fixture) {
 			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
 		}, nil, unreported},
-		{"every seat dead, one already reported", pane.Alive, func(f *fixture) {
+		{"every seat dead, one already reported", WatcherReady, func(f *fixture) {
 			reviewed(f)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
@@ -297,26 +323,26 @@ func TestDiagnose(t *testing.T) {
 			tk, _ := Load(f.e, "t1")
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
-		{"two seats dead, one alive", pane.Alive, func(f *fixture) {
+		{"two seats dead, one alive", WatcherReady, func(f *fixture) {
 			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1"}},
-		{"pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
+		{"pending apply", WatcherReady, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
-		{"stopped without pending apply", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
-		{"pane of a stopped task", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
+		{"stopped without pending apply", WatcherReady, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
+		{"pane of a stopped task", WatcherReady, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
 			[]string{"orphan_pane: a pane is tagged t0/soldier-1, but task t0 is stopped -> fake-attach t0/soldier-1, then close the pane"}},
-		{"stopped task, pane gone", pane.Alive, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
-		{"pane of a retired seat", pane.Alive, retired, []string{"t1/soldier-2"},
+		{"stopped task, pane gone", WatcherReady, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
+		{"pane of a retired seat", WatcherReady, retired, []string{"t1/soldier-2"},
 			[]string{"orphan_pane: a pane is tagged t1/soldier-2, but seat t1/soldier-2 is retired -> fake-attach t1/soldier-2, then close the pane"}},
-		{"retired seat, pane gone", pane.Alive, retired, nil, nil},
-		{"consumed request without a result", pane.Dead, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait",
+		{"retired seat, pane gone", WatcherReady, retired, nil, nil},
+		{"consumed request without a result", WatcherStopped, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install",
 			"unanswered_request: request %h/tasks/t1/seats/soldier-1/req/00000000-0000-4000-8000-000000000000.yaml was consumed and has no result -> munsu start t1"}},
-		{"consumed request with a result", pane.Dead, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
-		{"round past review_timeout", pane.Dead, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait",
+		{"consumed request with a result", WatcherStopped, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
+		{"round past review_timeout", WatcherStopped, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install",
 			"round_timeout: round 1 of task t1 is open past review_timeout 45m0s -> munsu start t1"}},
-		{"round within review_timeout", pane.Dead, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
+		{"round within review_timeout", WatcherStopped, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -341,7 +367,7 @@ func TestDiagnose(t *testing.T) {
 			}
 			var want []string
 			for _, w := range tc.want {
-				want = append(want, strings.NewReplacer("%h", f.e.Home.Root, "%v", BinaryVersion()).Replace(w))
+				want = append(want, strings.NewReplacer("%h", f.e.Home.Root).Replace(w))
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("findings\n%q\nwant\n%q", got, want)

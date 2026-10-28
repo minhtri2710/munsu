@@ -3,6 +3,7 @@ package watch
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -3952,7 +3953,7 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	task.Stop(f.e, "t1", task.StopOpts{Discard: true})
 	os.Remove(filepath.Join(dir, "stop.pid"))
 	os.Remove(filepath.Join(dir, "stop.out"))
-	if end, err := run(f.e, f.sys, true); end != Ran || err != nil {
+	if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
 		t.Fatal(end, err)
 	}
 	pid, _ := os.ReadFile(filepath.Join(dir, "stop.pid"))
@@ -3984,7 +3985,7 @@ func TestRunLogsWarnings(t *testing.T) {
 			local := time.Local
 			time.Local = time.FixedZone("UTC+5", 5*3600)
 			t.Cleanup(func() { debug.SetCrashOutput(nil, debug.CrashOptions{}); time.Local = local })
-			if end, err := run(f.e, f.sys, true); end != Ran || err != nil {
+			if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
 				t.Fatal(end, err)
 			}
 			logs, _ := os.ReadFile(f.e.Home.Path("watch.log"))
@@ -4006,7 +4007,8 @@ func TestRunLogsWarnings(t *testing.T) {
 }
 
 // TestRunBeatsFirst: a watcher that holds watch.lock has written its beat before it reads
-// config.yaml, so ls and doctor never read a starting watcher as stopped.
+// config.yaml, so ls and doctor never read a starting watcher as stopped; that beat is not ready,
+// and the beat after its first pass on the loaded config.yaml is, naming the service it runs for.
 func TestRunBeatsFirst(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -4015,8 +4017,9 @@ func TestRunBeatsFirst(t *testing.T) {
 	if err := syscall.Mkfifo(f.e.Home.Path("config.yaml"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	f.e.Environ = append(f.e.Environ, "MUNSU_SERVICE=munsu.watch.0123456789abcdef")
 	done := make(chan error, 1)
-	go func() { _, err := run(f.e, f.sys, true); done <- err }()
+	go func() { _, err := run(context.Background(), f.e, f.sys, true); done <- err }()
 	b, err := task.ReadBeat(f.e.Home)
 	for end := time.Now().Add(5 * time.Second); err != nil && len(done) == 0 && time.Now().Before(end); b, err = task.ReadBeat(f.e.Home) {
 		time.Sleep(10 * time.Millisecond)
@@ -4031,38 +4034,63 @@ func TestRunBeatsFirst(t *testing.T) {
 	go os.WriteFile(f.e.Home.Path("config.yaml"), cfg, 0o600)
 	select {
 	case rerr := <-done:
-		if err != nil || b.Ident.PID != os.Getpid() || rerr != nil {
-			t.Fatalf("beat %+v, %v while reading config.yaml; run %v", b, err, rerr)
+		after, aerr := task.ReadBeat(f.e.Home)
+		if err != nil || b.Ident.PID != os.Getpid() || !b.Ready.IsZero() || rerr != nil || aerr != nil || !after.Ready.Equal(f.clock) || after.Service != "munsu.watch.0123456789abcdef" {
+			t.Fatalf("beat %+v, %v while reading config.yaml; beat %+v, %v after the pass; run %v", b, err, after, aerr, rerr)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("the watcher did not return after config.yaml was written")
 	}
 }
 
-// TestRunLockHeld: Run reports ran false and runs no pass while another holds watch.lock, and
-// leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the unlock,
-// also when it fails.
+// TestRunLockHeld: with once, Run reports Held and runs no pass while another holds watch.lock,
+// and leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the
+// unlock, also when it fails. Without once it waits for the lock, logging the holder once, and
+// runs once the holder frees it.
 func TestRunLockHeld(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ held, fail bool }{{true, false}, {false, false}, {false, true}} {
+	for _, tc := range []struct{ held, fail, wait bool }{{true, false, false}, {false, false, false}, {false, true, false}, {true, false, true}} {
 		held := tc.held
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
 		if tc.fail {
 			os.MkdirAll(f.e.Home.Path("watch.beat", "x"), 0o700)
 		}
+		var lk *os.File
 		if held {
-			lk, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			var err error
+			lk, err = os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer lk.Close()
+			defer store.Unflock(lk)
 			if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX); err != nil {
 				t.Fatal(err)
 			}
 			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
 		}
-		end, err := run(f.e, f.sys, true)
+		if tc.wait {
+			ctx, cancel := context.WithCancel(context.Background())
+			sleeps := 0
+			f.sys.sleep = func(time.Duration) {
+				switch sleeps++; sleeps {
+				case 2:
+					os.Remove(f.e.Home.Path("watch.pid"))
+					store.Unflock(lk)
+				case 3:
+					cancel()
+				}
+			}
+			var logs strings.Builder
+			f.sys.log.SetOutput(&logs)
+			end, err := run(ctx, f.e, f.sys, false)
+			cancel()
+			if end != Stopped || err != nil || sleeps != 3 || strings.Count(logs.String(), "another watcher (pid 1) holds") != 1 {
+				t.Fatalf("waiting: end %v, err %v, sleeps %d, log %q", end, err, sleeps, logs.String())
+			}
+			continue
+		}
+		end, err := run(context.Background(), f.e, f.sys, true)
 		beat, _ := os.Stat(f.e.Home.Path("watch.beat"))
 		_, pid := os.Lstat(f.e.Home.Path("watch.pid"))
 		if (err != nil) != tc.fail || (end == Held) != held || (beat != nil && beat.Mode().IsRegular()) == (held || tc.fail) || (pid == nil) != held {
@@ -4071,177 +4099,95 @@ func TestRunLockHeld(t *testing.T) {
 	}
 }
 
-// TestRunIdle: after a pass the watcher exits when tasks/ holds no task and no dir a start
-// holds (a task that fails to load, or a tasks/ it cannot read, keeps it up; a stray does not),
-// or hands over when its beats find its executable at one new version twice in a row. It logs
-// its start and one exit line, removes watch.pid, frees watch.lock, keeps watch.beat at its start
-// version, and when a task is live after the unlock it starts a successor, whose watch.pid stays.
-func TestRunIdle(t *testing.T) {
-	mk := func(names ...string) func(store.Home) {
-		return func(h store.Home) {
-			for _, n := range names {
-				os.MkdirAll(h.Path("tasks", n), 0o700)
-				os.WriteFile(h.Path("tasks", n, "task.yaml"), nil, 0o600)
+// TestRunStaysUp: the watcher never exits on its own. An empty home, a home whose last task
+// stopped, and one where a task appears after an idle stretch keep it up, and a task that appears
+// is routed with no lead call. It returns only once ctx ends, after that pass, logging its start
+// and stop, with watch.pid removed and watch.lock free.
+func TestRunStaysUp(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		row  string
+		step func(f *fixture, sleeps int)
+	}{
+		{"an empty home", nil},
+		{"the last task stopped", func(f *fixture, sleeps int) {
+			if sleeps == 1 {
+				f.stopped("t0")
 			}
-		}
-	}
-	rm := func(n int, names ...string) func(store.Home, int) {
-		return func(h store.Home, sleeps int) {
-			if sleeps == n {
-				for _, name := range names {
-					os.RemoveAll(h.Path("tasks", name))
+		}},
+		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
+			if sleeps == 2 {
+				f.start("t1", "")
+				if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+					f.t.Fatal(err)
 				}
 			}
-		}
-	}
-	var held *os.File
-	hold := func(h store.Home) {
-		os.MkdirAll(h.Path("tasks", "half"), 0o700)
-		held, _ = os.Open(h.Path("tasks", "half"))
-		syscall.Flock(int(held.Fd()), syscall.LOCK_EX)
-	}
-	exits := fmt.Sprintf("watcher pid %d exits: no task is live", os.Getpid())
-	hands := func(v string) string {
-		exe, _ := os.Executable()
-		return fmt.Sprintf("%s changed: version v1 -> %s; watcher pid %d hands over", exe, v, os.Getpid())
-	}
-	for _, tc := range []struct {
-		row       string
-		setup     func(store.Home)
-		step      func(h store.Home, sleeps int)
-		versions  []string // each beat's fresh hash; every pass beats when set
-		appear    bool
-		successor bool
-		passes    int
-		detach    int
-		last      string
-	}{
-		{"no tasks dir", func(store.Home) {}, nil, nil, false, false, 1, 0, exits},
-		{"empty tasks dir", mk(), nil, nil, false, false, 1, 0, exits},
-		{"only dot entries", mk(".done"), nil, nil, false, false, 1, 0, exits},
-		{"a task that is gone after one pass", mk("t1"), rm(1, "t1"), nil, false, false, 2, 0, exits},
-		{"a stray file", func(h store.Home) { mk(".done")(h); os.WriteFile(h.Path("tasks", "notes"), nil, 0o600) }, nil, nil, false, false, 1, 0, exits},
-		{"a stray dir", func(h store.Home) { os.MkdirAll(h.Path("tasks", "half"), 0o700) }, nil, nil, false, false, 1, 0, exits},
-		{"a dir a start holds", hold, func(h store.Home, sleeps int) {
-			if sleeps == 2 {
-				held.Close()
-			}
-		}, nil, false, false, 3, 0, exits},
-		{"tasks that cannot be read", func(h store.Home) { os.WriteFile(h.Path("tasks"), nil, 0o600) }, rm(2, ""), nil, false, false, 3, 0, exits},
-		{"a task appears after the unlock", mk(), nil, nil, true, false, 1, 1, exits},
-		{"a successor writes watch.pid after the unlock", mk(), nil, nil, true, true, 1, 1, exits},
-		{"a new version on two beats hands over", mk("t1"), nil, []string{"v1", "v2", "v2"}, false, false, 3, 1, hands("v2")},
-		{"a new version on two beats, no task left after the unlock", mk("t1"), nil, []string{"v1", "v2", "v2"}, false, false, 3, 0, hands("v2")},
-		{"a new version on one beat does not", mk("t1"), rm(3, "t1"), []string{"v2", "v1", "v2", "v3"}, false, false, 4, 0, exits},
-		{"an unreadable executable does not", mk("t1"), rm(3, "t1"), []string{"", "", ""}, false, false, 4, 0, exits},
+		}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			h := f.e.Home
-			f.sys.version = func() string { return "v1" }
-			beats := 0
-			f.sys.fresh = func() string {
-				if tc.versions == nil {
-					return "v1"
-				}
-				beats++
-				return tc.versions[min(beats, len(tc.versions))-1]
+			if tc.row == "the last task stopped" {
+				f.start("t0", "")
 			}
-			tc.setup(h)
-			sleeps, detached, released_ := 0, 0, 0
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			sleeps := 0
 			f.sys.sleep = func(time.Duration) {
-				if sleeps++; sleeps > 5 {
-					t.Fatal("the watcher never exited")
-				}
-				if tc.versions != nil {
-					f.clock = f.clock.Add(panePoll)
-				}
+				sleeps++
 				if tc.step != nil {
-					tc.step(h, sleeps)
+					tc.step(f, sleeps)
 				}
-			}
-			f.sys.detach = func(got store.Home) error {
-				if got != h {
-					t.Fatalf("detach(%v)", got)
+				if sleeps == 4 {
+					cancel()
 				}
-				detached++
-				return nil
 			}
 			var logs strings.Builder
 			f.sys.log.SetOutput(&logs)
-			f.sys.released = func() {
-				released_++
-				if running(h) {
-					t.Fatal("watch.lock is held at the re-read")
-				}
-				if _, err := os.Lstat(h.Path("watch.pid")); err == nil {
-					t.Fatal("watch.pid is left at the unlock")
-				}
-				if tc.appear {
-					mk("t9")(h)
-				}
-				if tc.successor {
-					os.WriteFile(h.Path("watch.pid"), []byte("4242\n"), 0o600)
-				}
-				if tc.detach == 0 {
-					os.RemoveAll(h.Path("tasks", "t1"))
-				}
+			end, err := run(ctx, f.e, f.sys, false)
+			if end != Stopped || err != nil || sleeps != 4 {
+				t.Fatalf("end %v err %v after %d sleeps", end, err, sleeps)
 			}
-			want := Idle
-			if strings.Contains(tc.last, "hands over") && tc.detach == 1 {
-				want = Handover
+			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
+				t.Fatalf("watcher %s after Run returned", st)
 			}
-			end, err := run(f.e, f.sys, false)
-			if end != want || err != nil || sleeps+1 != tc.passes || detached != tc.detach || released_ != 1 {
-				t.Fatalf("end %v err %v passes %d detach %d released %d", end, err, sleeps+1, detached, released_)
+			if _, err := os.Lstat(h.Path("watch.pid")); err == nil {
+				t.Fatal("watch.pid is left after Run returned")
 			}
-			if running(h) {
-				t.Fatal("watch.lock is held after Run returned")
-			}
-			if pid, err := os.ReadFile(h.Path("watch.pid")); tc.successor != (err == nil) || tc.successor && string(pid) != "4242\n" {
-				t.Fatalf("watch.pid %q, %v", pid, err)
-			}
-			if b, err := task.ReadBeat(h); err != nil || b.Version != "v1" {
-				t.Fatalf("watch.beat %+v, %v", b, err)
+			if tc.row == "a task appears after an idle stretch" && len(f.inbox("t1", "soldier-1")) != 1 {
+				t.Fatalf("the lead's mail was not routed: inbox %v", f.inbox("t1", "soldier-1"))
 			}
 			exe, _ := os.Executable()
 			lines := strings.Split(strings.TrimSpace(logs.String()), "\n")
-			if start := fmt.Sprintf("watcher pid %d version v1 started (%s)", os.Getpid(), exe); !strings.HasSuffix(lines[0], start) || !strings.HasSuffix(lines[len(lines)-1], tc.last) || strings.Count(logs.String(), "exits")+strings.Count(logs.String(), "hands over") != 1 {
-				t.Fatalf("watch.log %q, want the start line %q and the last line %q", logs.String(), start, tc.last)
-			}
-			if strings.Contains(logs.String(), "half") || strings.Contains(logs.String(), "notes") {
-				t.Fatalf("watch.log names a stray: %q", logs.String())
+			start, stop := fmt.Sprintf("watcher pid %d started (%s)", os.Getpid(), exe), fmt.Sprintf("watcher pid %d stops: context canceled", os.Getpid())
+			if !strings.HasSuffix(lines[0], start) || !strings.HasSuffix(lines[len(lines)-1], stop) {
+				t.Fatalf("watch.log %q, want the start line %q and the last line %q", logs.String(), start, stop)
 			}
 		})
 	}
 }
 
-// TestRunIdleHook: the exiting watcher waits for its notice hooks; with none it returns at once.
-// A task that appears while it waits keeps it up: it neither unlocks nor starts a successor.
-// The hook holds on two FIFOs the test keeps open for reading and writing, so the test's open,
-// close or write cannot block, die of SIGPIPE or see EOF; the test releases the hook once Run is
-// parked in WaitGroup.Wait. The hook opens both read-write first, so its opens never block, and
-// it reads release on a read-only end alone, so once the test's ends close, on any path or a
-// killed test binary, it sees EOF and exits. The only deadline is generous, for a failing run.
-func TestRunIdleHook(t *testing.T) {
+// TestRunStopsAfterHooks: a watcher whose ctx ended waits for its notice hooks before it
+// returns; with none it returns after that pass. The hook holds on two FIFOs the test keeps open
+// for reading and writing, so the test's open, close or write cannot block, die of SIGPIPE or see
+// EOF; the test releases the hook once Run is parked in WaitGroup.Wait. The hook opens both
+// read-write first, so its opens never block, and it reads release on a read-only end alone, so
+// once the test's ends close, on any path or a killed test binary, it sees EOF and exits. The
+// only deadline is generous, for a failing run.
+func TestRunStopsAfterHooks(t *testing.T) {
+	t.Parallel()
 	const generous = time.Minute
-	for _, tc := range []struct {
-		row          string
-		hook, appear bool
-	}{
-		{"hook in flight", true, false},
-		{"no hook", false, false},
-		{"a task appears while the hook runs", true, true},
-	} {
-		t.Run(tc.row, func(t *testing.T) {
+	for _, hook := range []bool{true, false} {
+		t.Run(fmt.Sprint(hook), func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
-			h := f.e.Home
 			f.host.start = f.clock
 			f.start("t1", "")
 			f.host.screen["t1/soldier-1"] = []string{"bye"}
 			dir := t.TempDir()
 			var started, release *os.File
-			if tc.hook {
+			if hook {
 				fifo := func(name string) *os.File {
 					p := filepath.Join(dir, name)
 					if err := syscall.Mkfifo(p, 0o600); err != nil {
@@ -4262,25 +4208,18 @@ func TestRunIdleHook(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			detached := 0
-			f.sys.detach = func(store.Home) error { detached++; return nil }
-			holder := make(chan *os.File, 1)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
 			sleeps := 0
 			f.sys.sleep = func(time.Duration) {
 				sleeps++
-				switch {
-				case sleeps == 1:
+				switch sleeps {
+				case 1:
 					f.host.state["t1/soldier-1"] = pane.Dead
 					f.clock = f.clock.Add(panePoll)
-				case sleeps == 2:
-					f.stopped("t1")
-				case sleeps == 3 && tc.appear:
-					// t9 is a start still writing its task, under its flock; a start that fails
-					// removes its dir.
-					(<-holder).Close()
-					os.RemoveAll(h.Path("tasks", "t9"))
+					cancel()
 				default:
-					t.Error("the watcher never exited")
+					t.Error("the watcher slept after its ctx ended")
 					runtime.Goexit()
 				}
 			}
@@ -4289,7 +4228,7 @@ func TestRunIdleHook(t *testing.T) {
 			finished := make(chan struct{})
 			go func() {
 				defer close(finished)
-				end, err = run(f.e, f.sys, false)
+				end, err = run(ctx, f.e, f.sys, false)
 			}()
 			t.Cleanup(func() {
 				if release != nil {
@@ -4302,7 +4241,7 @@ func TestRunIdleHook(t *testing.T) {
 				}
 			})
 			deadline := time.After(generous)
-			if tc.hook {
+			if hook {
 				hooked := make(chan struct{})
 				go func() {
 					started.Read(make([]byte, 1))
@@ -4324,29 +4263,20 @@ func TestRunIdleHook(t *testing.T) {
 					case <-time.After(time.Millisecond):
 					}
 				}
-				if tc.appear {
-					os.MkdirAll(h.Path("tasks", "t9"), 0o700)
-					lk, _ := os.Open(h.Path("tasks", "t9"))
-					syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
-					holder <- lk
-				}
 				if _, err := release.WriteString("\n"); err != nil {
 					t.Fatal(err)
 				}
 			}
 			select {
 			case <-finished:
-				if end != Idle || err != nil {
+				if end != Stopped || err != nil {
 					t.Fatalf("Run returned %v, end %v", err, end)
 				}
 			case <-deadline:
 				t.Fatal("Run did not return")
 			}
-			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != tc.hook {
+			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != hook {
 				t.Fatalf("hook ended: %v", err)
-			}
-			if want := 3; tc.appear != (sleeps == want) || detached != 0 {
-				t.Fatalf("sleeps %d detach %d", sleeps, detached)
 			}
 		})
 	}
@@ -4365,22 +4295,24 @@ func parkedInWait() bool {
 	return slices.ContainsFunc(runStacks(), func(g string) bool { return strings.Contains(g, "sync.(*WaitGroup).Wait") })
 }
 
-// TestRunIdleClears: a task that ends during a pass that saw it does not end the watcher at
-// once; the next pass sends the sidebar clear, then it exits.
+// TestRunIdleClears: a task that ends during a pass that saw it gets its sidebar clear on the
+// next pass, and the watcher stays up.
 func TestRunIdleClears(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.start("t1", "")
 	st := f.seat("t1", "soldier-1")
 	st.Attention = "trust_gate"
 	store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
 	f.host.onNeeds = func() { f.stopped("t1") }
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	passes := 0
 	f.sys.sleep = func(time.Duration) {
-		if passes++; passes > 3 {
-			t.Fatal("the watcher never exited")
-		}
+		passes++
+		cancel()
 	}
-	if end, err := run(f.e, f.sys, false); end != Idle || err != nil {
+	if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
 		t.Fatal(end, err)
 	}
 	if got := f.host.reports[len(f.host.reports)-2:]; passes != 1 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
@@ -4388,135 +4320,6 @@ func TestRunIdleClears(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); len(data) != 0 {
 		t.Fatalf("watch.needs %q", data)
-	}
-}
-
-// TestEnsure: a running watcher of the same version is left alone; another version is
-// signalled, after a watch.log line, only when its identity matches, and once its pid is gone a
-// new one starts unless a watcher it handed over to holds watch.lock; the caller is warned with
-// only what happened: its replacement started, or the old one's successor runs. None running
-// starts one; a seat never starts it. The old watcher holds watch.lock itself, so the lock frees
-// as it dies. The watch.log line is stamped in UTC.
-func TestEnsure(t *testing.T) {
-	const (
-		replaced = "the watcher (pid %d) ran munsu version v0, so munsu replaced it with version v1"
-		handed   = "the watcher (pid %d) of munsu version v0 has exited, and the watcher it handed over to runs"
-	)
-	for _, tc := range []struct {
-		row            string
-		running, match bool
-		dead           bool
-		ver, seat      string
-		started        bool
-		err            string
-		successor      bool // a watcher the old one handed over to holds watch.lock
-		warn           string
-		noStart        bool // the replacement fails to start
-	}{
-		{"none running", false, true, false, "", "", true, "", false, "", false},
-		{"from a seat", false, true, false, "", "soldier-1", false, "", false, "", false},
-		{"same version", true, true, false, "v1", "", false, "", false, "", false},
-		{"other version", true, true, false, "v0", "", true, "", false, replaced, false},
-		{"other version, its replacement fails to start", true, true, false, "v0", "", true, "cannot start", false, "", true},
-		{"other version, identity mismatch", true, false, false, "v0", "", false, "does not match its identity; not signalled", false, "", false},
-		{"other version, beat pid gone", true, true, true, "v0", "", true, "", false, "", false},
-		{"other version, its successor holds the lock", true, true, false, "v0", "", false, "", true, handed, false},
-		{"other version, gone before the signal, its successor holds the lock", true, true, true, "v0", "", false, "", true, handed, false},
-	} {
-		t.Run(tc.row, func(t *testing.T) {
-			f := newFixture(t)
-			f.sys.version = func() string { return "v1" }
-			local := time.Local
-			time.Local = time.FixedZone("UTC+5", 5*3600)
-			t.Cleanup(func() { time.Local = local })
-			started := false
-			f.sys.detach = func(store.Home) error {
-				started = true
-				if tc.noStart {
-					return errors.New("cannot start")
-				}
-				return nil
-			}
-			os.MkdirAll(f.e.Home.Root, 0o700)
-			old := exec.Command("sleep", "30")
-			var lk *os.File
-			if tc.running {
-				lk, _ = os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
-				syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
-				t.Cleanup(func() { lk.Close() })
-				if !tc.successor {
-					old.ExtraFiles = []*os.File{lk}
-				}
-			}
-			old.Start()
-			t.Cleanup(func() { old.Process.Kill() })
-			exited := make(chan struct{})
-			go func() { old.Wait(); close(exited) }()
-			if tc.running {
-				if !tc.dead && !tc.successor {
-					lk.Close()
-				}
-				id, _ := pane.Probe(old.Process.Pid)
-				if !tc.match {
-					id.Start = id.Start.Add(-time.Hour)
-				}
-				store.WriteYAML(f.e.Home.Path("watch.beat"), task.Beat{Ident: id, Version: tc.ver, Time: f.clock})
-				if tc.dead {
-					old.Process.Kill()
-					<-exited
-				}
-				if tc.dead && tc.successor {
-					// It was alive at the probe, so the signal finds no process.
-					first := true
-					f.sys.probe = func(pid int) (pane.Ident, error) {
-						if first {
-							first = false
-							return id, nil
-						}
-						return pane.Probe(pid)
-					}
-				}
-			}
-			e := f.e
-			e.Seat = tc.seat
-			var warns []string
-			e.Warn = func(s string) { warns = append(warns, s) }
-			f.sys.sleep = func(time.Duration) { time.Sleep(10 * time.Millisecond) }
-			f.sys.now = time.Now
-			err := ensure(e, f.sys)
-			if tc.err == "" && err != nil || tc.err != "" && (err == nil || !strings.Contains(err.Error(), tc.err)) || started != tc.started {
-				t.Fatalf("err %v started %v", err, started)
-			}
-			signalled := tc.ver == "v0" && tc.match && (!tc.dead || tc.successor)
-			logged, _ := os.ReadFile(f.e.Home.Path("watch.log"))
-			line := fmt.Sprintf("watcher pid %d replaced: version v0 -> v1\n", old.Process.Pid)
-			if strings.HasSuffix(string(logged), line) != signalled {
-				t.Fatalf("watch.log %q", logged)
-			}
-			if signalled {
-				stamp := strings.TrimSuffix(string(logged), " "+line)
-				stamp = stamp[strings.LastIndex(stamp, "\n")+1:]
-				if at, err := time.ParseInLocation("2006/01/02 15:04:05", stamp, time.UTC); err != nil || time.Since(at).Abs() > time.Minute {
-					t.Fatalf("stamp %q: %v", stamp, err)
-				}
-			}
-			if want := []string{fmt.Sprintf(tc.warn, old.Process.Pid)}; tc.warn == "" && len(warns) > 0 || tc.warn != "" && !slices.Equal(warns, want) {
-				t.Fatalf("warnings %q, want %q", warns, tc.warn)
-			}
-			if tc.ver == "v0" && tc.match && !tc.dead {
-				select {
-				case <-exited:
-				case <-time.After(5 * time.Second):
-					t.Fatal("the old watcher was not signalled")
-				}
-			} else if !tc.dead {
-				select {
-				case <-exited:
-					t.Fatal("a watcher was signalled")
-				default:
-				}
-			}
-		})
 	}
 }
 
@@ -5236,7 +5039,7 @@ func TestRunBadConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
-	if end, err := run(f.e, f.sys, true); end != Ran || err != nil {
+	if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
 		t.Fatal(end, err)
 	}
 	if _, err := os.Stat(f.e.Home.Path("watch.beat")); err != nil || len(f.inbox("t1", "soldier-1")) != 0 {
@@ -5262,6 +5065,8 @@ func TestRunRecoversFirst(t *testing.T) {
 	f.handIn("t2")
 	good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
 	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	sleeps := 0
 	f.sys.sleep = func(time.Duration) {
 		switch sleeps++; sleeps {
@@ -5273,11 +5078,12 @@ func TestRunRecoversFirst(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			f.stopped("t2")
+			cancel()
 		case 5:
-			t.Fatal("the watcher never exited")
+			t.Fatal("the watcher never stopped")
 		}
 	}
-	if end, err := run(f.e, f.sys, false); end != Idle || err != nil {
+	if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
 		t.Fatal(end, err)
 	}
 	if order, _ := os.ReadFile(filepath.Join(dir, "order")); string(order) != "stop\ndone\n" {

@@ -1,0 +1,480 @@
+package service
+
+import (
+	"context"
+	"encoding/xml"
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+	"github.com/minhtri2710/munsu/internal/task"
+	"github.com/minhtri2710/munsu/internal/watch"
+)
+
+const uid = 501
+
+// home is a munsu home under a fresh dir whose env carries a token no registration may hold.
+func home(t *testing.T) task.Env {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := store.Home{Root: filepath.Join(dir, ".munsu")}
+	if err := os.MkdirAll(h.Root, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.WriteYAML(h.Path("config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}}); err != nil {
+		t.Fatal(err)
+	}
+	return task.Env{Home: h, Sys: task.OS(), Environ: []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C",
+		"FOO_TOKEN=secret", "TMUX=/tmp/x,1,0", "MUNSU_SEAT=soldier-1", "PATH=/opt/bin:/usr/bin"},
+		Host: func(string) (pane.Host, error) { return nil, os.ErrNotExist }}
+}
+
+// fake records each call and keeps the one state a manager reports: whether the job is
+// loaded. up and down run where the manager would start or stop the watcher.
+type fake struct {
+	calls    []string
+	loaded   bool
+	fail     string
+	up, down func()
+}
+
+func (m *fake) run(_ time.Duration, argv ...string) error {
+	line := strings.Join(argv, " ")
+	m.calls = append(m.calls, line)
+	if m.fail != "" && strings.HasPrefix(line, m.fail) {
+		return errors.New("exit status 1")
+	}
+	verb := argv[1]
+	if argv[0] == "systemctl" {
+		verb = argv[2]
+	}
+	switch {
+	case verb == "list" || verb == "is-active":
+		if !m.loaded {
+			return errors.New("exit status 1")
+		}
+	case verb == "bootstrap" || verb == "enable" && argv[0] == "systemctl":
+		m.loaded = true
+		m.up()
+	case verb == "bootout" || verb == "disable":
+		m.loaded = false
+		m.down()
+	case verb == "kill" || verb == "stop":
+		m.down()
+	case verb == "kickstart" || verb == "start":
+		m.up()
+	}
+	return nil
+}
+
+// watcher stands in for the service's watcher in e's home: up holds watch.lock and writes a
+// ready beat for an identity, down frees the lock.
+type watcher struct {
+	t     *testing.T
+	e     task.Env
+	label string
+	lk    *os.File
+}
+
+func (w *watcher) up(id pane.Ident) func() {
+	return func() {
+		lk, err := os.OpenFile(w.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+		if err == nil {
+			err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
+		}
+		now := time.Now()
+		if err == nil {
+			err = store.WriteYAML(w.e.Home.Path("watch.beat"), task.Beat{Ident: id, Service: w.label, Ready: now, Time: now})
+		}
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		w.lk = lk
+	}
+}
+
+func (w *watcher) down() {
+	if w.lk != nil {
+		store.Unflock(w.lk)
+		w.lk = nil
+	}
+}
+
+func child(t *testing.T) pane.Ident {
+	t.Helper()
+	c := exec.Command("sleep", "60")
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Process.Kill(); c.Wait() })
+	for {
+		id, err := pane.Probe(c.Process.Pid)
+		if err == nil && strings.HasPrefix(id.Program, "sleep") {
+			return id
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// TestIdentity: one service per uid and canonical root, so a symlinked home names the same one.
+func TestIdentity(t *testing.T) {
+	t.Parallel()
+	e := home(t)
+	link := filepath.Join(filepath.Dir(e.Home.Root), "link")
+	if err := os.Symlink(e.Home.Root, link); err != nil {
+		t.Fatal(err)
+	}
+	other := home(t)
+	label := func(uid int, e task.Env) string {
+		u, err := New("darwin", t.TempDir(), uid, nil).unit(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return u.Label
+	}
+	viaLink := e
+	viaLink.Home.Root = link
+	got := label(uid, e)
+	if !strings.HasPrefix(got, "munsu.watch.") || len(got) != len("munsu.watch.")+16 {
+		t.Errorf("label %q", got)
+	}
+	if label(uid, viaLink) != got {
+		t.Error("a symlinked home names another service")
+	}
+	if label(uid, other) == got || label(uid+1, e) == got {
+		t.Error("another home or uid names the same service")
+	}
+}
+
+// TestRender: each manager's file, read back, runs munsu's absolute path with only the allowlisted
+// env, never stops the seats' pane server with the watcher, bounds its stop at 90s and sets no
+// working dir; a path with a space, %, $, ", \ and a newline reads back unchanged.
+func TestRender(t *testing.T) {
+	t.Parallel()
+	e := home(t)
+	odd := filepath.Join(filepath.Dir(e.Home.Root), "a b%c$d\"e\\f\ng", ".munsu")
+	for _, goos := range []string{"darwin", "linux"} {
+		s := New(goos, t.TempDir(), uid, nil)
+		u, err := s.unit(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEnv := map[string]string{"HOME": filepath.Dir(odd), "PATH": "/opt/bin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C", "MUNSU_SERVICE": u.Label}
+		if u.Env[0][0] != "HOME" || u.Env[0][1] != filepath.Dir(e.Home.Root) {
+			t.Fatalf("%s: env %q", goos, u.Env)
+		}
+		u.Root, u.Argv[0], u.Env[0][1] = odd, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
+		f := parse(t, goos, s.m.render(u))
+		if !slices.Equal(f.argv, u.Argv) || !filepath.IsAbs(f.argv[0]) {
+			t.Errorf("%s: argv %q, want %q", goos, f.argv, u.Argv)
+		}
+		if len(f.env) != len(wantEnv) {
+			t.Errorf("%s: env %v, want %v", goos, f.env, wantEnv)
+		}
+		for k, v := range wantEnv {
+			if f.env[k] != v {
+				t.Errorf("%s: env %s=%q, want %q", goos, k, f.env[k], v)
+			}
+		}
+		want := map[string]string{"AbandonProcessGroup": "true", "ExitTimeOut": "90", "KeepAlive": "true", "RunAtLoad": "true",
+			"StandardOutPath": filepath.Join(odd, "watch.log"), "StandardErrorPath": filepath.Join(odd, "watch.log"), "Label": u.Label}
+		if goos == "linux" {
+			want = map[string]string{"KillMode": "process", "TimeoutStopSec": "90", "Restart": "always", "Type": "simple", "WantedBy": "default.target"}
+		}
+		for k, v := range want {
+			if f.keys[k] != v {
+				t.Errorf("%s: %s = %q, want %q", goos, k, f.keys[k], v)
+			}
+		}
+		for _, k := range []string{"WorkingDirectory", "StandardOutput"} {
+			if _, ok := f.keys[k]; ok {
+				t.Errorf("%s sets %s", goos, k)
+			}
+		}
+	}
+}
+
+type file struct {
+	argv []string
+	env  map[string]string
+	keys map[string]string
+}
+
+// parse reads a plist or a unit back into its argv, env and other keys.
+func parse(t *testing.T, goos string, data []byte) file {
+	t.Helper()
+	f := file{env: map[string]string{}, keys: map[string]string{}}
+	if goos == "linux" {
+		for l := range strings.Lines(string(data)) {
+			k, v, ok := strings.Cut(strings.TrimSuffix(l, "\n"), "=")
+			switch {
+			case !ok:
+			case k == "ExecStart":
+				f.argv = words(t, v, true)
+			case k == "Environment":
+				ek, ev, _ := strings.Cut(words(t, v, false)[0], "=")
+				f.env[ek] = ev
+			default:
+				f.keys[k] = v
+			}
+		}
+		return f
+	}
+	d := xml.NewDecoder(strings.NewReader(string(data)))
+	var path []string
+	var key, text string
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return f
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch tk := tok.(type) {
+		case xml.StartElement:
+			path, text = append(path, tk.Name.Local), ""
+			if tk.Name.Local == "true" || tk.Name.Local == "false" {
+				text = tk.Name.Local
+			}
+		case xml.CharData:
+			text += string(tk)
+		case xml.EndElement:
+			path = path[:len(path)-1]
+			switch {
+			case tk.Name.Local == "key" && len(path) == 3:
+				key = "env:" + text
+			case tk.Name.Local == "key":
+				key = text
+			case len(path) == 3 && key == "ProgramArguments":
+				f.argv = append(f.argv, text)
+			case len(path) == 3 && strings.HasPrefix(key, "env:"):
+				f.env[strings.TrimPrefix(key, "env:")] = text
+			case len(path) == 2 && tk.Name.Local != "array" && tk.Name.Local != "dict":
+				f.keys[key] = text
+			}
+		}
+	}
+}
+
+// words splits a unit value into its double-quoted words, undoing C escapes, %% and, in an
+// ExecStart, $$.
+func words(t *testing.T, v string, exec bool) []string {
+	t.Helper()
+	var out []string
+	for v != "" {
+		if v[0] == ' ' {
+			v = v[1:]
+			continue
+		}
+		if v[0] != '"' {
+			t.Fatalf("unquoted word in %q", v)
+		}
+		var b strings.Builder
+		i := 1
+		for ; v[i] != '"'; i++ {
+			switch c := v[i]; {
+			case c == '\\' && v[i+1] == 'n':
+				b.WriteByte('\n')
+				i++
+			case c == '\\' && v[i+1] == 't':
+				b.WriteByte('\t')
+				i++
+			case c == '\\' && v[i+1] == 'x':
+				n, _ := strconv.ParseUint(v[i+2:i+4], 16, 8)
+				b.WriteByte(byte(n))
+				i += 3
+			case c == '\\':
+				b.WriteByte(v[i+1])
+				i++
+			case c == '%' || exec && c == '$':
+				b.WriteByte(c)
+				i++
+			default:
+				b.WriteByte(c)
+			}
+		}
+		out, v = append(out, b.String()), v[i+1:]
+	}
+	return out
+}
+
+// TestLifecycle: what each command asks of each manager, and that uninstall removes only its
+// own registration.
+func TestLifecycle(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"darwin", "linux"} {
+		t.Run(goos, func(t *testing.T) {
+			t.Parallel()
+			e, dir := home(t), t.TempDir()
+			m := &fake{}
+			s := New(goos, dir, uid, m.run)
+			u, err := s.unit(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			self, err := pane.Probe(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			first := child(t)
+			L, P, N := u.Label, s.m.path(u.Label), "munsu-watch-"+strings.TrimPrefix(u.Label, "munsu.watch.")+".service"
+			fresh := map[string][]string{
+				"darwin": {"launchctl list " + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+				"linux":  {"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}}
+			unchanged := map[string][]string{"darwin": {"launchctl list " + L}, "linux": {"systemctl --user is-active --quiet " + N}}
+			changed := map[string][]string{
+				"darwin": {"launchctl list " + L, "launchctl bootout gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+				"linux": {"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload",
+					"systemctl --user enable --now " + N}}
+			restart := map[string][]string{
+				"darwin": {"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L},
+				"linux":  {"systemctl --user stop " + N, "systemctl --user start " + N}}
+			uninstall := map[string][]string{
+				"darwin": {"launchctl list " + L, "launchctl bootout gui/501/" + L},
+				"linux":  {"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}}
+			w := &watcher{t: t, e: e, label: L}
+			m.down = w.down
+			t.Cleanup(w.down)
+			for _, step := range []struct {
+				name string
+				do   func() (any, error)
+				up   pane.Ident
+				want []string
+			}{
+				{"install", func() (any, error) { return s.Install(e) }, first, fresh[goos]},
+				{"install unchanged", func() (any, error) { return s.Install(e) }, first, unchanged[goos]},
+				{"install after PATH moved", func() (any, error) { e.Environ = append(e.Environ, "PATH=/usr/bin"); return s.Install(e) }, first, changed[goos]},
+				{"restart", func() (any, error) { return s.Restart(e) }, self, restart[goos]},
+				{"status", func() (any, error) { return s.Status(e) }, self, unchanged[goos]},
+				{"uninstall", func() (any, error) { return s.Uninstall(e) }, self, uninstall[goos]},
+			} {
+				m.calls, m.up = nil, w.up(step.up)
+				got, err := step.do()
+				if err != nil || !slices.Equal(m.calls, step.want) {
+					t.Fatalf("%s: %v\ncalls %q\nwant  %q", step.name, err, m.calls, step.want)
+				}
+				switch r := got.(type) {
+				case Installed:
+					if r.PID != first.PID || r.Changed != (step.name != "install unchanged") {
+						t.Errorf("%s: %+v", step.name, r)
+					}
+				case Restarted:
+					if r.PreviousPID != first.PID || r.PID != self.PID {
+						t.Errorf("%s: %+v", step.name, r)
+					}
+				case Status:
+					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != self.PID || r.Next != "" {
+						t.Errorf("%s: %+v", step.name, r)
+					}
+				}
+			}
+			if _, err := os.Lstat(P); err == nil {
+				t.Error("uninstall left its registration")
+			}
+			st, err := s.Status(e)
+			if err != nil || st.State != "unregistered" || st.Next != "munsu service install" {
+				t.Errorf("after uninstall: %+v %v", st, err)
+			}
+		})
+	}
+}
+
+// TestUninstallKeepsTheRest: uninstall removes its own registration only, never a task, the
+// config or another home's.
+func TestUninstallKeepsTheRest(t *testing.T) {
+	t.Parallel()
+	e, dir := home(t), t.TempDir()
+	s := New("darwin", dir, uid, func(time.Duration, ...string) error { return nil })
+	u, err := s.unit(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := s.m.path(Label(uid, "/elsewhere/.munsu"))
+	for _, p := range []string{s.m.path(u.Label), other, e.Home.Path("tasks", "t1", "task.yaml")} {
+		os.MkdirAll(filepath.Dir(p), 0o700)
+		if err := os.WriteFile(p, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err := s.Uninstall(e); err != nil || !r.Removed {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, p := range []string{other, e.Home.Path("tasks", "t1", "task.yaml"), e.Home.Path("config.yaml")} {
+		if _, err := os.Lstat(p); err != nil {
+			t.Errorf("uninstall removed %s", p)
+		}
+	}
+}
+
+// TestRefusals holds R-96's rows: install and restart fail on a manager call that fails and on a
+// watcher not ready within 30s, each naming munsu service status, and the nearest valid case,
+// a manager that runs a real watcher, installs.
+func TestRefusals(t *testing.T) {
+	t.Parallel()
+	for _, goos := range []string{"darwin", "linux"} {
+		for _, tc := range []struct {
+			name, fail string
+			restart    bool
+			watcher    bool
+			want       string
+		}{
+			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, "failed: exit status 1; see munsu service status"},
+			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, "failed: exit status 1; see munsu service status"},
+			{"install: no ready watcher within 30s", "", false, false, "was not ready within 30s (it is stopped); see munsu service status"},
+			{"restart: no ready watcher within 30s", "", true, false, "was not ready within 30s (it is stopped); see munsu service status"},
+			{"install: the manager runs a watcher", "", false, true, ""},
+		} {
+			t.Run(goos+"/"+tc.name, func(t *testing.T) {
+				t.Parallel()
+				e := home(t)
+				m := &fake{fail: tc.fail, up: func() {}, down: func() {}}
+				s := New(goos, t.TempDir(), uid, m.run)
+				clock := time.Now()
+				if !tc.watcher {
+					s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
+				}
+				u, err := s.unit(e)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if tc.watcher {
+					ctx, cancel := context.WithCancel(context.Background())
+					ended := make(chan struct{})
+					m.up = func() {
+						we := e
+						we.Environ = append(slices.Clone(e.Environ), "MUNSU_SERVICE="+u.Label)
+						go func() { defer close(ended); watch.Run(ctx, we, false) }()
+					}
+					t.Cleanup(func() { cancel(); <-ended })
+				}
+				if tc.restart {
+					_, err = s.Restart(e)
+				} else {
+					_, err = s.Install(e)
+				}
+				if tc.want == "" && err != nil || tc.want != "" && (err == nil || !strings.HasSuffix(err.Error(), tc.want)) {
+					t.Fatalf("err %v, want %q", err, tc.want)
+				}
+				if tc.want == "" {
+					if w, b := task.Readiness(e, time.Now()); w != task.WatcherReady || b.Service != u.Label {
+						t.Errorf("watcher %s for service %q", w, b.Service)
+					}
+				}
+			})
+		}
+	}
+}

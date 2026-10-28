@@ -17,7 +17,7 @@ import (
 )
 
 // TestDoctorStuckState: doctor exits non-zero on a stuck state and prints its next command,
-// and exits zero once a watcher of its own version runs; ls beside a stray in tasks/ still
+// and exits zero once a ready watcher runs; ls beside a stray in tasks/ still
 // lists the tasks.
 func TestDoctorStuckState(t *testing.T) {
 	beat := filepath.Join(".munsu", "watch.beat")
@@ -26,12 +26,8 @@ func TestDoctorStuckState(t *testing.T) {
 		setup                 func(t *testing.T, r *rig)
 	}{
 		{name: "a watcher runs", cmd: "doctor"},
-		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu inbox fix.login --wait", setup: func(t *testing.T, r *rig) {
+		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, beat))
-		}},
-		{name: "a watcher of another version", cmd: "doctor", kind: "watcher_version", next: "munsu inbox fix.login --wait", setup: func(t *testing.T, r *rig) {
-			b, _ := os.ReadFile(filepath.Join(r.home, beat))
-			write(t, filepath.Join(r.home, beat), []byte(strings.ReplaceAll(string(b), binaryVersion(), "0123456789abcdef")))
 		}},
 		{name: "a stray file", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
 			write(t, r.tasks("notes.txt"), []byte("x"))

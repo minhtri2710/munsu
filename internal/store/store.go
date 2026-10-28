@@ -554,7 +554,10 @@ func LookPath(name, path string) (string, error) {
 		return exec.LookPath(name)
 	}
 	for _, dir := range filepath.SplitList(path) {
-		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil && filepath.IsAbs(dir) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil {
 			return p, nil
 		}
 	}

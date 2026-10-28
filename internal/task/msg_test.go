@@ -377,7 +377,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.timesOut {
 				timeout = 60 * time.Millisecond
 			}
-			msgs, err := WaitInbox(e, tc.id, "", tc.all, timeout, 5*time.Millisecond, nil, false, nil)
+			msgs, err := WaitInbox(e, tc.id, "", tc.all, timeout, 5*time.Millisecond, false, nil)
 			if tc.timesOut != errors.Is(err, ErrNoMessage) {
 				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
 			}
@@ -435,7 +435,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 				os.MkdirAll(ack, 0o700)
 				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 			}
-			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, nil, true, nil)
+			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, true, nil)
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			if len(msgs) != 1 || msgs[0].Path != p {
 				t.Fatalf("messages %+v, want only %s", msgs, p)
@@ -484,7 +484,7 @@ func TestInboxClaim(t *testing.T) {
 			var msgs []Message
 			var err error
 			if tc.wait {
-				msgs, err = WaitInbox(e, "t1", "", tc.all, 0, time.Millisecond, nil, false, nil)
+				msgs, err = WaitInbox(e, "t1", "", tc.all, 0, time.Millisecond, false, nil)
 			} else {
 				msgs, err = Inbox(e, "t1", tc.all)
 			}
@@ -541,7 +541,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			}
 			var err error
 			if tc.wait {
-				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond, nil, false, nil)
+				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond, false, nil)
 			} else {
 				_, err = Inbox(f.e, "t1", false)
 			}
@@ -551,19 +551,18 @@ func TestInboxStoppedTask(t *testing.T) {
 }
 
 // TestWaitInboxReplaced: a wait reads only the task it started on. Once that task stops and a
-// later task takes its id, between polls or while ensure runs, the wait ends as a stopped task's
+// later task takes its id between polls, the wait ends as a stopped task's
 // does, names the later task, and leaves its mail unclaimed; while it runs, its mail ends the wait.
 func TestWaitInboxReplaced(t *testing.T) {
 	t.Parallel()
 	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"
 	for _, tc := range []struct {
-		name, in string
+		name     string
 		replaced bool
 		err      string
 	}{
-		{"replaced mid-wait leaves the later task's mail", "pass", true, stopped},
-		{"replaced while ensure runs leaves the later task's mail", "ensure", true, stopped},
-		{"the same task's mail ends the wait", "pass", false, ""},
+		{"replaced mid-wait leaves the later task's mail", true, stopped},
+		{"the same task's mail ends the wait", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -599,15 +598,9 @@ func TestWaitInboxReplaced(t *testing.T) {
 				os.MkdirAll(later.seatDir("lead", "inbox"), 0o700)
 				os.WriteFile(filepath.Join(later.seatDir("lead", "inbox"), "m2"), []byte("from: t1/x\n\nhi"), 0o600)
 			}
-			// With pass, the first read claims the notice and passes it on, and the task is
-			// replaced before the next poll; with ensure, before the first read.
-			var msgs []Message
-			var err error
-			if tc.in == "ensure" {
-				msgs, err = WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, func() error { replace(); return nil }, false, nil)
-			} else {
-				msgs, err = WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, nil, true, func([]Message) { replace() })
-			}
+			// The first read claims the notice and passes it on, and the task is replaced before
+			// the next poll.
+			msgs, err := WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, true, func([]Message) { replace() })
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			if tc.replaced && (!strings.Contains(err.Error(), "later-uuid") || !strings.Contains(err.Error(), "munsu inbox t1")) {
 				t.Fatalf("err %v names no later task and its inbox step", err)
@@ -627,53 +620,6 @@ func TestWaitInboxReplaced(t *testing.T) {
 func TestWaitInboxNoTasks(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond, nil, false, nil)
+	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond, false, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
-}
-
-// TestWaitInboxEnsure: ensure runs once however many polls follow, before any ack, and its
-// error ends the wait with nothing acked.
-func TestWaitInboxEnsure(t *testing.T) {
-	t.Parallel()
-	for _, tc := range []struct {
-		name    string
-		unacked int
-		fail    bool
-		calls   int
-		err     string
-	}{
-		{"polls without a message", 0, false, 1, ErrNoMessage.Error()},
-		{"a message is already there", 1, false, 1, ""},
-		{"ensure fails", 1, true, 1, "no watcher"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			f := newFixture(t)
-			tk := f.mustStart("t1")
-			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
-			os.MkdirAll(in, 0o700)
-			for i := range tc.unacked {
-				os.WriteFile(filepath.Join(in, "u"+string(rune('0'+i))), []byte("from: t1/x\n\nhi"), 0o600)
-			}
-			calls := 0
-			ensure := func() error {
-				calls++
-				if _, err := os.Lstat(filepath.Join(ack, "u0")); err == nil {
-					t.Error("acked before ensure")
-				}
-				if tc.fail {
-					return errors.New("no watcher")
-				}
-				return nil
-			}
-			_, err := WaitInbox(f.e, "t1", "", false, 40*time.Millisecond, 5*time.Millisecond, ensure, false, nil)
-			want(t, err, tc.err)
-			if calls != tc.calls {
-				t.Fatalf("ensure ran %d times, want %d", calls, tc.calls)
-			}
-			if _, aerr := os.Lstat(filepath.Join(ack, "u0")); tc.fail && aerr == nil {
-				t.Fatal("ensure error left a message acked")
-			}
-		})
-	}
 }

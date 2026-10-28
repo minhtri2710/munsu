@@ -16,10 +16,10 @@ import (
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/service"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
-	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 )
@@ -38,16 +38,17 @@ type app struct {
 	// runs attach with tty and prompt off.
 	terminal bool
 	// width wraps help; 0 when the terminal reports none.
-	width  int
-	host   func(name, home string) (pane.Host, error)
-	ensure func(task.Env) error
-	sys    *task.Sys
+	width int
+	host  func(name, home string) (pane.Host, error)
+	// svc is the OS user manager that runs the home's watcher service.
+	svc func() (*service.Service, error)
+	sys *task.Sys
 	// cwd is the working directory munsu started in, environ the env, its PATH filtered.
 	cwd     string
 	environ []string
 	// inboxPoll is how often inbox --wait reads the inbox dirs; waitInbox is start's wait.
 	inboxPoll time.Duration
-	waitInbox func(e task.Env, id, uuid string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]task.Message)) ([]task.Message, error)
+	waitInbox func(e task.Env, id, uuid string, all bool, timeout, poll time.Duration, skip bool, pass func([]task.Message)) ([]task.Message, error)
 	// models is what each harness's models_cmd listed, run once per command.
 	models map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
@@ -59,21 +60,27 @@ type app struct {
 
 func Execute() int {
 	// The one PATH filter (§8), before any lookup: every binary munsu resolves, and every child's
-	// PATH, comes from it. A home that does not open drops only relative entries; the command
-	// then fails on it.
+	// PATH, comes from it.
+	os.Setenv("PATH", processPATH(os.Environ()))
 	sys := task.OS()
 	cwd, _ := os.Getwd()
-	h, _ := store.Open(os.Environ())
-	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), task.Env{Home: h, Sys: sys}.Roots()))
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	stdin := term.IsTerminal(int(os.Stdin.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && stdin, terminal: stdin,
-		width: w, host: pane.New, ensure: watch.Ensure, inboxPoll: time.Second, waitInbox: task.WaitInbox, sys: sys, cwd: cwd, environ: os.Environ()}
+		width: w, host: pane.New, svc: service.OS, inboxPoll: time.Second, waitInbox: task.WaitInbox, sys: sys, cwd: cwd, environ: os.Environ()}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)
 	}
 	return a.run(os.Args[1:])
+}
+
+// processPATH is environ's PATH without relative entries and the seat roots of its home. A home
+// that does not open drops only relative entries; the command then fails on it.
+func processPATH(environ []string) string {
+	h, _ := store.Open(environ)
+	path, _ := store.LookupEnv(environ, "PATH")
+	return store.FilteredPATH(path, task.Env{Home: h}.Roots())
 }
 
 func (a *app) run(args []string) int {
@@ -135,7 +142,7 @@ func (a *app) root() *cobra.Command {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
-		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.execSeatCmd(), a.pluginRunCmd())
 	// cobra adds these at Execute; adding them here lets describe and the help table see them.
 	root.InitDefaultHelpCmd()

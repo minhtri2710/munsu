@@ -74,6 +74,5 @@
       ]
     }
   ],
-  "watcher": "running",
-  "watcher_version": "$VERSION"
+  "watcher": "ready"
 }
