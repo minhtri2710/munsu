@@ -664,12 +664,12 @@ body.
 - `munsu inbox --wait` polls the inbox dirs once a second and the records that say whether the task
   still runs; a lead's wait on an id reads only the task it found there first, by uuid, never a
   later task at the id. It types into no pane and rings nothing. It returns at once if an unacked
-  message waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once, after it
-  has found a live box and before it reads or acks; a seat's wait never does, a wait with no live
-  task starts nothing and keeps its error, an error from the start ends the wait with exit 1 before
-  any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1 if the
-  task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75). `--timeout`
-  without `--wait` is refused before any message is read or acked (R-40).
+  message waits, else when one lands. A lead's wait first starts the watcher (§6 Watcher), once,
+  after it has found a live box and before it reads or acks; a seat's wait never does, a wait with
+  no live task starts nothing and keeps its error, an error from the start ends the wait with exit
+  1 before any ack, and a watcher that dies during a wait costs that wait its timeout. It exits 1
+  if the task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75).
+  `--timeout` without `--wait` is refused before any message is read or acked (R-40).
 
 **Re-ring ladder.**
 - Unacked messages are rung again at 90s, three times. The ladder starts over when new mail

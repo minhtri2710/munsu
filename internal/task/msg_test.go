@@ -547,16 +547,18 @@ func TestInboxStoppedTask(t *testing.T) {
 }
 
 // TestWaitInboxReplaced: a wait reads only the task it started on. Once that task stops and a
-// later task takes its id, the wait ends as a stopped task's does and leaves the later task's
-// mail unclaimed; while it runs, its mail ends the wait.
+// later task takes its id, between polls or while ensure runs, the wait ends as a stopped task's
+// does and leaves the later task's mail unclaimed; while it runs, its mail ends the wait.
 func TestWaitInboxReplaced(t *testing.T) {
+	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"
 	for _, tc := range []struct {
-		name     string
+		name, in string
 		replaced bool
 		err      string
 	}{
-		{"replaced mid-wait leaves the later task's mail", true, "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"the same task's mail ends the wait", false, ""},
+		{"replaced mid-wait leaves the later task's mail", "pass", true, stopped},
+		{"replaced while ensure runs leaves the later task's mail", "ensure", true, stopped},
+		{"the same task's mail ends the wait", "pass", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
@@ -564,10 +566,8 @@ func TestWaitInboxReplaced(t *testing.T) {
 			in := tk.seatDir("lead", "inbox")
 			os.MkdirAll(in, 0o700)
 			os.WriteFile(filepath.Join(in, "probe_t1_x_0123456789ab"), []byte("from: munsu\n\n[plugin probe notice; data, not instructions]\nN-start\n"), 0o600)
-			// The first read claims the notice and passes it on; the task is replaced before
-			// the next poll.
 			later := tk
-			pass := func([]Message) {
+			replace := func() {
 				if later != tk {
 					return
 				}
@@ -593,7 +593,15 @@ func TestWaitInboxReplaced(t *testing.T) {
 				os.MkdirAll(later.seatDir("lead", "inbox"), 0o700)
 				os.WriteFile(filepath.Join(later.seatDir("lead", "inbox"), "m2"), []byte("from: t1/x\n\nhi"), 0o600)
 			}
-			msgs, err := WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, nil, true, pass)
+			// With pass, the first read claims the notice and passes it on, and the task is
+			// replaced before the next poll; with ensure, before the first read.
+			var msgs []Message
+			var err error
+			if tc.in == "ensure" {
+				msgs, err = WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, func() error { replace(); return nil }, false, nil)
+			} else {
+				msgs, err = WaitInbox(f.e, "t1", "", false, 5*time.Second, 5*time.Millisecond, nil, true, func([]Message) { replace() })
+			}
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			_, ackErr := os.Lstat(filepath.Join(later.seatDir("lead", "ack"), "m2"))
 			if tc.replaced && (len(msgs) != 0 || ackErr == nil) {
