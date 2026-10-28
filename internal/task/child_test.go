@@ -2,7 +2,6 @@ package task
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -405,9 +404,14 @@ func must[T any](v T, _ error) T { return v }
 
 // TestStopRaces: a child written while its parent stops is never orphaned. A child whose
 // parent was moved away under the flock is not written, and a stop that finds a child started
-// after its checks refuses before it touches the task; in a child's plan the step also names the
+// before its flock refuses before it touches the task; in a child's stop the step also names the
 // parent's rerun. A child start waits for its parent's flock.
 func TestStopRaces(t *testing.T) {
+	// first runs between a stop's first load and its flocks.
+	first := func(t *testing.T, fn func()) {
+		beforeStopLock = func() { beforeStopLock = func() {}; fn() }
+		t.Cleanup(func() { beforeStopLock = func() {} })
+	}
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
 	_, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
@@ -418,12 +422,8 @@ func TestStopRaces(t *testing.T) {
 	os.Remove(f.e.Home.Path("tasks", "gone"))
 
 	f.boss("children: {layouts: [duo]}\n")
-	p, err := planStop(f.e, "boss", StopOpts{}, "munsu stop boss")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.kid("boss/captain-1", "kid", "duo")
-	err = p.run(f.e, &StopResult{})
+	first(t, func() { f.kid("boss/captain-1", "kid", "duo") })
+	_, err = Stop(f.e, "boss", StopOpts{})
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
@@ -432,12 +432,9 @@ func TestStopRaces(t *testing.T) {
 	g := newFixture(t)
 	g.boss("children: {layouts: [duo, post], depth: 2}\n")
 	g.kid("boss/captain-1", "k1", "post")
-	if p, err = planStop(g.e, "boss", StopOpts{Children: "stop"}, "munsu stop boss --children stop"); err != nil {
-		t.Fatal(err)
-	}
-	g.kid("k1/captain-1", "gk", "duo")
+	first(t, func() { g.kid("k1/captain-1", "gk", "duo") })
 	const raced = "k1 has live children gk; stop them too with munsu stop k1 --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop k1 --children reparent; then run munsu stop boss --children stop again"
-	if err = p.run(g.e, &StopResult{}); err == nil || err.Error() != raced {
+	if _, err = Stop(g.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != raced {
 		t.Fatalf("err %v, want %q", err, raced)
 	}
 	if got := g.live(); !slices.Equal(got, []string{"boss", "gk", "k1"}) {
@@ -464,33 +461,34 @@ func TestStopRaces(t *testing.T) {
 	}
 }
 
-// TestStopPlanMoved: a stop planned on x that runs only after x was moved away is done, and never
-// touches the task now at the id, a rerun or a create still in flight. A stop pinned to x's uuid,
-// as a council's retire is, leaves the rerun alone too.
+// TestStopPlanMoved: a stop that loaded x and gets its flock only after x was moved away is
+// done, and never touches the task now at the id, a rerun or a create still in flight. A stop
+// pinned to x's uuid, as a council's retire is, leaves the rerun alone too.
 func TestStopPlanMoved(t *testing.T) {
-	moved := func(t *testing.T, o StopOpts) (*fixture, *Task, *stopping) {
+	// moved starts x and runs between before the next stop's flocks.
+	moved := func(t *testing.T, between func(h *fixture)) (*fixture, *Task) {
 		h := newFixture(t)
 		old, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
 		if err != nil {
 			t.Fatal(err)
 		}
-		p, err := planStop(h.e, "x", o, o.Typed("x"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		return h, old, p
+		beforeStopLock = func() { beforeStopLock = func() {}; between(h) }
+		t.Cleanup(func() { beforeStopLock = func() {} })
+		return h, old
 	}
 	t.Run("a rerun holds the id", func(t *testing.T) {
-		h, old, p := moved(t, StopOpts{})
-		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
-			t.Fatal(err)
-		}
-		rerun, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
-			t.Fatalf("the stale stop ran: %v", err)
+		var rerun *Task
+		h, old := moved(t, func(h *fixture) {
+			if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
+				t.Fatal(err)
+			}
+			var err error
+			if rerun, err = Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"}); err != nil {
+				t.Fatal(err)
+			}
+		})
+		if r, err := Stop(h.e, "x", StopOpts{}); err != nil || !r.Already {
+			t.Fatalf("the stale stop ran: %+v, %v", r, err)
 		}
 		if r, err := Stop(h.e, "x", StopOpts{By: "council", UUID: old.UUID}); err != nil || !r.Already {
 			t.Fatalf("a stop pinned to the old x: %+v, %v", r, err)
@@ -500,28 +498,16 @@ func TestStopPlanMoved(t *testing.T) {
 		}
 		git(t, h.primary, "rev-parse", "--verify", "refs/heads/munsu/x-soldier-1")
 	})
-	t.Run("a dry run after a rerun took the id", func(t *testing.T) {
-		h, _, p := moved(t, StopOpts{DryRun: true})
-		if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"}); err != nil {
-			t.Fatal(err)
-		}
-		var r StopResult
-		if err := p.run(h.e, &r); !errors.Is(err, errMoved) || !reflect.DeepEqual(r, StopResult{}) {
-			t.Fatalf("the stale dry run reports %+v: %v", r, err)
-		}
-	})
 	t.Run("a create in flight holds the id", func(t *testing.T) {
-		h, _, p := moved(t, StopOpts{})
-		os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
-		if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
-			t.Fatal(err)
-		}
-		os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
-		if err := p.run(h.e, &StopResult{}); !errors.Is(err, errMoved) {
-			t.Fatalf("the stale stop over a create in flight: %v", err)
+		h, _ := moved(t, func(h *fixture) {
+			os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
+			if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
+				t.Fatal(err)
+			}
+			os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
+		})
+		if r, err := Stop(h.e, "x", StopOpts{}); err != nil || !r.Already {
+			t.Fatalf("the stale stop over a create in flight: %+v, %v", r, err)
 		}
 		if ents, err := os.ReadDir(h.e.Home.Path("tasks", "x")); err != nil || len(ents) != 0 {
 			t.Fatalf("the create in flight's dir %v: %v", ents, err)

@@ -401,7 +401,8 @@ func (t *Task) discard(e Env, host pane.Host, vdir, again string) error {
 			return stepped{fmt.Errorf("seat %s (pid %d) cannot be checked; end pid %d, then run %s", t.tag(d.Name()), id.PID, id.PID, again)}
 		}
 	}
-	if _, _, err := t.teardown(e, host, ss, StopOpts{Discard: true}, again, t.deliver(e)); err != nil {
+	p := &stopping{t: t, o: StopOpts{Discard: true}, host: host, ss: ss, again: again}
+	if _, _, err := p.teardown(e, t.deliver(e)); err != nil {
 		return err
 	}
 	return os.RemoveAll(vdir)

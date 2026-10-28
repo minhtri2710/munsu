@@ -354,7 +354,11 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {
-			if err := t.release(e, name, s, t.deliver(e)); err != nil {
+			tree, err := t.owned(e, name, s)
+			if err == nil {
+				err = t.release(e, name, s, tree, t.deliver(e))
+			}
+			if err != nil {
 				return err
 			}
 		}
@@ -633,22 +637,35 @@ func ExecSeat(e Env, id, name string) error {
 	return execve(bin, argv, list)
 }
 
-// Kill closes the seat's pane, then ends what the seat started, which a seat that ignored its
-// pane's hangup, or a member of its group that did, leaves running. The group is ended after
-// the close: the close proves the pane's process by its identity, which a process killed
-// first would no longer have.
+// Kill closes the seat's pane, then ends what the seat started (kill).
 func (t *Task) Kill(e Env, host pane.Host, name string) error {
-	group, err := t.group(name)
-	if err != nil {
-		return fmt.Errorf("seat %s: %w", t.tag(name), err)
+	_, err := t.kill(e, host, name)
+	return err
+}
+
+// kill closes the panes of seats names in order, then ends what each seat started, which a seat
+// that ignored its pane's hangup, or a member of its group that did, leaves running. A seat's
+// group is read before its pane closes: the close proves the pane's process by its identity,
+// which a process killed first would no longer have. Every closed seat's group then shares one
+// hangup wait. kill returns how many seats, in order, it stopped, with the next one's failure.
+func (t *Task) kill(e Env, host pane.Host, names ...string) (int, error) {
+	var gs []*ending
+	var err error
+	for _, name := range names {
+		group, gerr := t.group(name)
+		if gerr != nil {
+			err = fmt.Errorf("seat %s: %w", t.tag(name), gerr)
+			break
+		}
+		if err = t.closePane(e, host, name); err != nil {
+			break
+		}
+		gs = append(gs, &ending{name: name, group: group})
 	}
-	if err := t.closePane(e, host, name); err != nil {
-		return err
+	if n, gerr := t.endGroups(gs); gerr != nil {
+		return n, gerr
 	}
-	if err := t.endGroup(name, group); err != nil {
-		return fmt.Errorf("seat %s: %w", t.tag(name), err)
-	}
-	return nil
+	return len(gs), err
 }
 
 // closePane saves the screen and closes the seat's pane when its identity matches. A dead
@@ -718,57 +735,77 @@ func (t *Task) group(name string) ([]pane.Ident, error) {
 	return g, err
 }
 
-// hangupWait bounds how long a closed seat's group gets to exit on the hangup.
+// hangupWait bounds how long closed seats' groups get to exit on the hangup.
 var hangupWait = 3 * time.Second
 
-// endGroup gives the seat's group hangupWait to exit on the hangup, then ends what is left,
-// on the last read: the seat's process group while its identity proves it, or while a member
-// of group, the snapshot taken before the close, keeps its start time and is still in the
+// ending is a closed seat's group, snapshotted before the close, and what the last read of it
+// found: whether its identity still proves its pid, whether a member is still in its group, and
+// the members left, by pid.
+type ending struct {
+	name           string
+	group          []pane.Ident
+	id             pane.Ident
+	ok, held, done bool
+	left           []pane.Ident
+}
+
+// endGroups gives the groups of closed seats gs hangupWait, together, to exit on the hangup,
+// then ends what is left of each, on its last read: the seat's process group while its identity
+// proves it, or while a member of its group snapshot keeps its start time and is still in the
 // seat's group, an exec'd one included, since it keeps the seat's pid in use as a group id;
 // then, by pid, each member that keeps its start time and name, one that left the group
 // included. Missed: a member that left the group and exec'd, and a late fork whose group holds
-// no member.
-func (t *Task) endGroup(name string, group []pane.Ident) error {
-	var id pane.Ident
-	var ok, held bool
-	var left []pane.Ident
+// no member. It returns how many of gs, in order, are ended, with the next one's failure; a
+// failed read ends only the seats before it.
+func (t *Task) endGroups(gs []*ending) (int, error) {
+	n := len(gs)
 	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
-		var err error
-		if id, ok, err = t.proven(name); err != nil {
-			return false, err
-		}
-		held, left = false, nil
-		if len(group) > 0 {
-			ps, err := procs()
-			if err != nil {
-				return false, err
+		var ps map[int]pane.Proc
+		read, all := false, true
+		for i, g := range gs {
+			if g.done {
+				continue
 			}
-			for _, m := range group {
+			var err error
+			if g.id, g.ok, err = t.proven(g.name); err == nil && len(g.group) > 0 && !read {
+				ps, err = procs()
+				read = true
+			}
+			if err != nil {
+				n = i
+				return false, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
+			}
+			g.held, g.left = false, nil
+			for _, m := range g.group {
 				p, live := ps[m.PID]
 				if !live || !p.Start.Equal(m.Start) {
 					continue
 				}
 				// An ident gone since the snapshot reads pid 0, and kill(0) is munsu's own group.
-				held = held || id.PID > 0 && p.PGID == id.PID
+				g.held = g.held || g.id.PID > 0 && p.PGID == g.id.PID
 				if p.Program == m.Program {
-					left = append(left, m)
+					g.left = append(g.left, m)
 				}
 			}
+			g.done = !g.ok && !g.held && len(g.left) == 0
+			all = all && g.done
 		}
-		return !ok && !held && len(left) == 0, nil
+		return all, nil
 	})
+	for i, g := range gs[:n] {
+		if g.ok || g.held {
+			if err := killGroup(g.id.PID); err != nil {
+				return i, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
+			}
+		}
+		for _, m := range g.left {
+			if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
+				return i, fmt.Errorf("seat %s: %w", t.tag(g.name), err)
+			}
+		}
+	}
 	if err != nil && !errors.Is(err, errNotWithin) {
-		return err
+		return n, err
 	}
-	if ok || held {
-		if err := killGroup(id.PID); err != nil {
-			return err
-		}
-	}
-	for _, m := range left {
-		if err := syscall.Kill(m.PID, syscall.SIGKILL); err != nil && !errors.Is(err, syscall.ESRCH) {
-			return err
-		}
-	}
-	return nil
+	return len(gs), nil
 }
