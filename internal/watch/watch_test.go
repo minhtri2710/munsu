@@ -2766,7 +2766,8 @@ func TestRingGuards(t *testing.T) {
 }
 
 // TestLadder: the first ring and three re-rings 90s apart, then undelivered to the lead, at
-// most once per seat per hour; a dead endpoint escalates at once; an ack stops the ladder.
+// most once per seat per hour; a dead endpoint escalates at once; an ack stops the ladder, and
+// new mail starts it over at once, also when an ack between two passes keeps the count.
 func TestLadder(t *testing.T) {
 	f := newFixture(t)
 	f.start("t1", "")
@@ -2809,6 +2810,15 @@ func TestLadder(t *testing.T) {
 	f.files()
 	if f.w.bells["t1/soldier-1"] != nil {
 		t.Fatalf("bells %v", f.w.bells)
+	}
+	f.host.state["t1/soldier-1"], f.host.gone = pane.Alive, nil
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m4"), []byte("from: lead\n\nx"), 0o600)
+	f.files()
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "ack", "m4"), nil, 0o600)
+	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m5"), []byte("from: lead\n\nx"), 0o600)
+	f.files()
+	if len(f.host.rings) != 10 {
+		t.Fatalf("m4 then m5 after m4's ack: rings %d", len(f.host.rings))
 	}
 }
 
