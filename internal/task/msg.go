@@ -277,9 +277,9 @@ func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
 	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), plugin.Strip(to), why)
 }
 
-// notices delivers plugin notices of a hook that ran for t, as Route sends them, and warns of
-// each it refuses or cannot post. A harness verify task has no lead inbox, so whoever ran the
-// command gets its notices.
+// notices delivers plugin notices of a hook that ran for t, as Route sends them, hands each it
+// refuses to e.Refused, or warns of it, and warns of each it cannot post. A harness verify task
+// has no lead inbox, so whoever ran the command gets its notices.
 func (t *Task) notices(e Env, ns []plugin.Notice) {
 	if verifyRE.MatchString(t.ID) {
 		e.PrintNotices(ns)
@@ -287,7 +287,9 @@ func (t *Task) notices(e Env, ns []plugin.Notice) {
 	}
 	var last time.Time
 	for _, n := range t.Route(e, ns) {
-		if n.Refused != "" {
+		if n.Refused != "" && e.Refused != nil {
+			e.Refused(t, n)
+		} else if n.Refused != "" {
 			e.warn(n.Refused)
 		} else if _, err := n.To.Post(n.Seat, n.Key, n.Text, time.Now(), &last); err != nil {
 			e.warn(fmt.Sprintf("notice %s to %s/%s: %v", n.Key, n.To.ID, n.Seat, err))

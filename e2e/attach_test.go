@@ -32,7 +32,7 @@ func TestAttachStdin(t *testing.T) {
 	}
 	// Seats spawn with new-window -d, so att1's window stays current until something selects att2's.
 	windowOf := func(tag string) string {
-		for _, l := range strings.Split(r.tmux("-L", "munsu", "list-panes", "-a", "-F", "#{window_id} #{@munsu_seat}"), "\n") {
+		for _, l := range strings.Split(r.seats("list-panes", "-a", "-F", "#{window_id} #{@munsu_seat}"), "\n") {
 			if w, label, _ := strings.Cut(l, " "); label == tag {
 				return w
 			}
@@ -41,7 +41,7 @@ func TestAttachStdin(t *testing.T) {
 		return ""
 	}
 	current := func() string {
-		return strings.TrimSpace(r.tmux("-L", "munsu", "display-message", "-p", "-t", "munsu:", "#{window_id}"))
+		return strings.TrimSpace(r.seats("display-message", "-p", "-t", "munsu:", "#{window_id}"))
 	}
 	first, target := windowOf("att1/soldier-1"), windowOf("att2/soldier-1")
 	if current() != first {
@@ -85,13 +85,13 @@ func TestAttachStdin(t *testing.T) {
 	t.Cleanup(func() { c.Process.Kill() })
 	var client string
 	r.waitFor("a client on the seat server", 10*time.Second, func() bool {
-		client = strings.TrimSpace(r.tmux("-L", "munsu", "list-clients", "-F", "#{client_name}"))
+		client = strings.TrimSpace(r.seats("list-clients", "-F", "#{client_name}"))
 		return client != ""
 	})
 	if current() != target {
 		t.Fatalf("attached, window %s, want att2's %s", current(), target)
 	}
-	r.tmux("-L", "munsu", "detach-client", "-t", client)
+	r.seats("detach-client", "-t", client)
 	select {
 	case err := <-exited:
 		if err != nil || !strings.Contains(pty.String(), "munsu exit 0") {

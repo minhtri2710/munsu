@@ -292,10 +292,12 @@ another event (a second acquire, each seat's release, another hand-in) is delive
 `tick` repeats, so its same text reaches a task once, even after you ack it. A hook with no live
 task, as for `doctor`, the `stop` hooks of your own `stop`, a refused `start` or a seat's refused
 `start` request, gives every notice to whoever ran or asked for it, whatever its `to`: printed
-to you, off a TTY in the `notices` of `doctor`'s and `stop`'s JSON, or put in the inbox of the
-seat that asked. So do the worktree release notices of your stop of a root task, and a child's
-in a `--children stop`; your stop of a child task, or a `--seat` stop, releases while the task
-is live, so their `to`s are judged as above. A stop the watcher runs, a seat's `stop` request or
+to you, off a TTY in the `notices` of `doctor`'s and `stop`'s JSON or the `stop_notices` of a
+plugin command's `then: stop`, or put in the inbox of the seat that asked. So do the worktree
+release notices of your stop of a root task, a child's in a `--children stop`, and a read child
+council's that your `munsu start <id>` stops first, its parent seat getting none; your stop of
+a child task, or a `--seat` stop, releases while the task is live, so their `to`s are judged as
+above. A stop the watcher runs, a seat's `stop` request or
 a council's end, refuses the same `to`s and puts the rest of its release and `stop` notices in
 the stopped task's lead's inbox, framed `[plugin <name> notice to <seat>; ...]` when `to` named
 a seat; a root task's go in its record, and the ring of the lead's pane names that path. A lead

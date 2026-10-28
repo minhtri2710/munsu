@@ -918,13 +918,14 @@ func (f *fixture) treePlugin(path string) {
 func TestReleaseNotices(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		row, id, seat, children, inbox, requester string // inbox is the live one a delivered notice lands in
+		row, id, seat, children, inbox, requester, by string // inbox is the live one a delivered notice lands in
 	}{
-		{"whole stop of a root task", "t1", "", "", "", ""},
-		{"whole stop of a child task", "kid", "", "", "boss/captain-1", ""},
-		{"managed stop of a child task", "kid", "", "", "", "boss/captain-1"},
-		{"--children stop of a root parent", "boss", "", "stop", "", ""},
-		{"--children stop of a parent seat", "boss", "captain-2", "stop", "", ""},
+		{"whole stop of a root task", "t1", "", "", "", "", ""},
+		{"whole stop of a child task", "kid", "", "", "boss/captain-1", "", ""},
+		{"managed stop of a child task", "kid", "", "", "", "boss/captain-1", ""},
+		{"council end of a child task", "kid", "", "", "", "", "council"},
+		{"--children stop of a root parent", "boss", "", "stop", "", "", ""},
+		{"--children stop of a parent seat", "boss", "captain-2", "stop", "", "", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -956,7 +957,7 @@ func TestReleaseNotices(t *testing.T) {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester == "", Children: tc.children, Requester: tc.requester})
+			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: tc.children, Requester: tc.requester, By: tc.by})
 			if err != nil {
 				t.Fatal(err)
 			}

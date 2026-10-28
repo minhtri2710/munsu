@@ -39,6 +39,9 @@ type Env struct {
 	// comes from it.
 	Environ []string
 	Warn    func(string)
+	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
+	// logs it once per task and Class.
+	Refused func(t *Task, r Routed)
 	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
 	Ancestry func() ([]string, error)
 	Sys      *Sys

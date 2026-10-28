@@ -149,10 +149,11 @@ munsu plugin enable notify
 # the refusal naming the hook and logged once per plugin, task, hook, to and reason; each event
 # delivers the same text again, a repeating tick once per task (a hook with no live task gives
 # every notice, whatever its to, to whoever ran or asked for it: printed to you for doctor, your
-# stop's stop hooks or a refused start, off a TTY in doctor's and stop's JSON instead, put in the
-# seat's inbox for a seat's refused start request; your stop of a root task, or --children stop,
-# prints the worktree release notices so, but a child task's own stop or a --seat stop judges
-# their tos as a live task's; a stop the watcher runs refuses the same tos and puts the rest of
+# stop's stop hooks or a refused start, off a TTY in the JSON of doctor, stop or a command's
+# then: stop instead, put in the seat's inbox for a seat's refused start request; your stop of a
+# root task, --children stop, or a start that stops a read child council first, prints the
+# worktree release notices so, but a child task's own stop or a --seat stop judges their tos as
+# a live task's; a stop the watcher runs refuses the same tos and puts the rest of
 # its release and stop notices in the stopped task's lead's inbox, framed as sent to the seat a
 # to named; a root task's lead's, in its record, is rung only with a pane, and munsu ls names
 # it); and the hook's own fields:

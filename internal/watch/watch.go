@@ -86,12 +86,36 @@ type watcher struct {
 	// found each task's flock held in its current streak.
 	recovered map[string]string
 	blocked   map[string]time.Time
+	// refused is each refused plugin notice logged, as logged is; rmu guards it, not mu, since
+	// task code hands refusals to Env.Refused both under mu and off it.
+	rmu     sync.Mutex
+	refused map[string]string
 }
 
 func newWatcher(e task.Env, s *sys) *watcher {
-	return &watcher{e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
+	w := &watcher{e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{},
-		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{}}
+		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
+		refused: map[string]string{}}
+	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }
+	return w
+}
+
+// refuse logs refused plugin notice r of task t once per t's uuid and r's Class, whichever hook
+// or seat request ran it; kept keeps that past t's memory, so a retried stop apply of a stopped
+// task logs it once.
+func (w *watcher) refuse(t *task.Task, r task.Routed, kept bool) {
+	id := t.ID
+	if kept {
+		id = ""
+	}
+	w.rmu.Lock()
+	defer w.rmu.Unlock()
+	k := t.UUID + " " + r.Class
+	if _, ok := w.refused[k]; !ok {
+		w.refused[k] = id
+		w.log(r.Refused)
+	}
 }
 
 // pool runs jobs off the pass, at most workers at once, and each key's jobs one at a time in the
@@ -505,6 +529,9 @@ func (w *watcher) tasks() []*task.Task {
 		return !live[id]
 	}
 	maps.DeleteFunc(w.logged, func(_, id string) bool { return id != "" && !live[id] })
+	w.rmu.Lock()
+	maps.DeleteFunc(w.refused, func(_, id string) bool { return id != "" && !live[id] })
+	w.rmu.Unlock()
 	maps.DeleteFunc(w.seen, func(k string, _ *seen) bool { return gone(k) })
 	maps.DeleteFunc(w.undel, func(k string, _ time.Time) bool { return gone(k) })
 	maps.DeleteFunc(w.sent, func(k string, _ []time.Time) bool { return gone(k) })

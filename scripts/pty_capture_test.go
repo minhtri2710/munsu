@@ -42,8 +42,9 @@ case $3 in
 cwd)
 	env -i "$(command -v perl)" -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper </dev/null >/dev/null 2>&1 &
 	echo $! > "$1.pids"
-	tmux -L munsu new-session -d -s x 'sleep 301'
-	tmux -L munsu display-message -p -t x '#{pid} #{pane_pid}' >> "$1.pids"
+	mkdir -p "$HOME/.munsu"
+	tmux -S "$HOME/.munsu/tmux.sock" new-session -d -s x 'sleep 301'
+	tmux -S "$HOME/.munsu/tmux.sock" display-message -p -t x '#{pid} #{pane_pid}' >> "$1.pids"
 	;;
 argv)
 	(cd / && exec env -i "$(command -v perl)" -MPOSIX -e 'POSIX::setsid(); exec @ARGV' "$4" pty-sleeper "$HOME/argv") </dev/null >/dev/null 2>&1 &
@@ -78,7 +79,7 @@ type row struct {
 	bin     string // abs, relative, noexec
 	outdir  string // ok, missing, unreadable
 	tmpdir  string // "" for a short dir under /tmp, real for the real home, tmp for /tmp, limit and long for a tmux socket path of 103 and 104 bytes
-	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label-munsu for a plain -L label
+	sock    string // "" for none, root or root-env for the pane's own socket, decoy or decoy-env for a server outside the root, decoy-label for one reached through a -L label with slashes, label for a plain -L label
 	detach  string // cwd or argv: what alone ties the fake's detached processes to the root
 	hup     bool   // send SIGHUP once the detached processes are up
 	// guard mode
@@ -134,7 +135,7 @@ var rows = []row{
 	{name: "fixture socket outside the root", mode: "script", sock: "decoy", refused: "tmux socket outside the root", ranFake: true},
 	{name: "fixture socket under the root", mode: "script", sock: "root"},
 	{name: "-L label reaches a server outside the root", mode: "script", sock: "decoy-label", tmpdir: "tmp", refused: "tmux socket label holds a slash", ranFake: true},
-	{name: "-L label without a slash", mode: "script", sock: "label-munsu", tmpdir: "tmp"},
+	{name: "-L label without a slash", mode: "script", sock: "label", tmpdir: "tmp"},
 	{name: "TMUX names a server outside the root", mode: "script", sock: "decoy-env", refused: "tmux socket outside the root", ranFake: true},
 	{name: "TMUX names the pane server", mode: "script", sock: "root-env"},
 	{name: "binary leaves detached processes", mode: "script", detach: "cwd"},
@@ -151,14 +152,14 @@ var rows = []row{
 	{name: "no -S, TMUX_TMPDIR under the root", mode: "wrapper", args: []string{"list-panes"}},
 	{name: "no -S, TMUX_TMPDIR missing so tmux falls back to /tmp", mode: "wrapper", args: []string{"list-panes"}, wenv: []string{"TMUX_TMPDIR=@indir/missing"}, refused: "tmux socket outside the root"},
 	{name: "-L label leaves the socket directory", mode: "wrapper", args: []string{"-L", "../x", "list-panes"}, refused: "tmux socket label holds a slash"},
-	{name: "-L label without a slash", mode: "wrapper", args: []string{"-L", "munsu", "list-panes"}},
+	{name: "-L label without a slash", mode: "wrapper", args: []string{"-L", "human", "list-panes"}},
 	{name: "-L, TMUX_TMPDIR outside the root", mode: "wrapper", args: []string{"-L", "human", "list-panes"}, wenv: []string{"TMUX_TMPDIR=@outdir"}, refused: "tmux socket outside the root"},
 	{name: "-L, TMUX_TMPDIR under the root", mode: "wrapper", args: []string{"-L", "human", "list-panes"}},
 	{name: "TMUX names a socket outside the root", mode: "wrapper", args: []string{"send-keys", "x"}, wenv: []string{"TMUX=@out,1,0"}, refused: "tmux socket outside the root"},
 	{name: "TMUX names a socket under the root", mode: "wrapper", args: []string{"send-keys", "x"}, wenv: []string{"TMUX=@in,1,0"}},
 	{name: "TMUX outside the root is ignored with -L", mode: "wrapper", args: []string{"-L", "x", "list-panes"}, wenv: []string{"TMUX=@out,1,0"}},
 	{name: "unknown tmux flag", mode: "wrapper", args: []string{"-Z", "list-panes"}, refused: "tmux flag not understood"},
-	{name: "-S after the command is not a socket", mode: "wrapper", args: []string{"-L", "munsu", "capture-pane", "-S", "-5"}},
+	{name: "-S after the command is not a socket", mode: "wrapper", args: []string{"-L", "human", "capture-pane", "-S", "-5"}},
 	{name: "pane has a HERDR_ variable", mode: "guard", env: "herdr", refused: "HERDR_"},
 	{name: "pane env is clean", mode: "guard", env: "clean"},
 	{name: "pane PATH reaches a herdr binary", mode: "guard", env: "herdr-on-path", refused: "herdr is reachable on PATH"},
@@ -499,8 +500,8 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	case "decoy-label":
 		// From /tmp/pty-capture.X/tmux/tmux-UID, four levels up is /.
 		sock = "label:../../../../" + strings.TrimPrefix(decoy(t), "/")
-	case "label-munsu":
-		sock = "label:munsu"
+	case "label":
+		sock = "label:human"
 	}
 	text := "TRUECOLOR-OK"
 	if r.hup {
