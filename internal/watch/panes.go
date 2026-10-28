@@ -305,11 +305,12 @@ func (w *watcher) tick(t *task.Task) {
 	})
 }
 
-// pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once.
+// pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once
+// per task, plugin and to, which its text names, so a tick that repeats it logs it once.
 func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 	for _, n := range t.Route(w.e, ns) {
 		if n.Refused != "" {
-			w.once("notice "+n.Key, n.Refused)
+			w.once("refused notice "+t.UUID+" "+n.Refused, n.Refused)
 		} else {
 			w.post(box{n.To, n.Seat}, n.Key, n.Text)
 		}
@@ -442,11 +443,16 @@ func whyFrom(err error) string {
 }
 
 // waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
-// revives it, else named to the lead once the seat ends; then the step Restart's rules give.
+// revives it, else named to the lead once the seat ends; then the step Restart's rules give. A
+// reader's new round, which that step may offer, never carries it.
 func (w *watcher) waits(b box) string {
 	step, revives := b.t.DeadStep(b.seat)
 	if revives {
-		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
+		s := fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
+		if roundOf(b.seat) > 0 && b.t.HandinSeat() != "" {
+			s += "; a new round does not carry it, so send it again to that round's reader"
+		}
+		return s
 	}
 	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
 }
