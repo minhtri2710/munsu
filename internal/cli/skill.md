@@ -299,11 +299,13 @@ the parent seat for a child). A `to` that names a reader, names neither a seat o
 layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused: the
 notice is dropped, never moved to the lead, and the refusal is printed to whoever ran the
 command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as
-for `doctor`, your own `stop`, a refused `start` or a seat's refused `start` request, gives
-every notice to whoever ran or asked for it, whatever its `to`: printed to you, or put in the
-inbox of the seat that asked. A stop the watcher runs, a seat's `stop` request or a council's
-end, refuses the same `to`s and puts the rest in the stopped task's lead's inbox, a root task's
-in its record (the ring names that path).
+for `doctor`, the `stop` hooks of your own `stop`, a refused `start` or a seat's refused `start`
+request, gives every notice to whoever ran or asked for it, whatever its `to`: printed to you,
+or put in the inbox of the seat that asked. So do the worktree release notices of your stop of a
+root task, and a child's in a `--children stop`; your stop of a child task, or a `--seat` stop,
+releases while the task is live, so their `to`s are judged as above. A stop the watcher runs, a
+seat's `stop` request or a council's end, refuses the same `to`s and puts the rest in the
+stopped task's lead's inbox, a root task's in its record (the ring names that path).
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run

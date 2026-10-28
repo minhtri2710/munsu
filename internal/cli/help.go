@@ -148,9 +148,11 @@ munsu plugin enable notify
 # names, or its lead when to is empty, a to naming a reader, neither a layout seat nor a seat
 # munsu spawn added, or a spawned seat since retired being refused, never moved to the lead (a
 # hook with no live task gives every notice, whatever its to, to whoever ran or asked for it:
-# printed to you for doctor, your stop or a refused start, put in the seat's inbox for a seat's
-# refused start request; a stop the watcher runs refuses the same tos and puts the rest in the
-# stopped task's lead's inbox); and the hook's own fields:
+# printed to you for doctor, your stop's stop hooks or a refused start, put in the seat's inbox
+# for a seat's refused start request; your stop of a root task, or --children stop, prints the
+# worktree release notices so, but a child task's own stop or a --seat stop judges their tos as
+# a live task's; a stop the watcher runs refuses the same tos and puts the rest in the stopped
+# task's lead's inbox); and the hook's own fields:
 #   start       plugin_data, written once into the task
 #   spawn_wrap  env {KEY: VALUE}, never PATH, HOME, GIT_CONFIG_* or a key the seat env or an
 #               earlier plugin sets, and gitconfig [{key, value}]; an isolation plugin returns

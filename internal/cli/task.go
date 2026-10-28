@@ -170,7 +170,7 @@ func (a *app) startCmd() *cobra.Command {
 					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
 				}
 			}
-			fresh, err := waitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, true, pass)
+			fresh, err := waitInbox(a.e, t.ID, t.UUID, false, timeout, inboxPoll, nil, true, pass)
 			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(fresh) == 0 {
@@ -183,7 +183,7 @@ func (a *app) startCmd() *cobra.Command {
 			res["messages"] = msgs
 			step, held := outcomeStep(t, msgs)
 			// A wait that ended in an error on a task no longer live has no inbox left to wait on.
-			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID) != nil
+			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID, t.UUID) != nil
 			if gone {
 				next = "munsu ls " + t.ID
 			}
@@ -412,7 +412,7 @@ func (a *app) inboxCmd() *cobra.Command {
 				again += " --all"
 			}
 			if !wait && c.Flags().Changed("timeout") {
-				if err := task.CheckInbox(a.e, id); err != nil {
+				if err := task.CheckInbox(a.e, id, ""); err != nil {
 					return fmt.Errorf("--timeout only applies with --wait; %w", err)
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
@@ -420,7 +420,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead, false, nil)
+				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, inboxPoll, a.ensureLead, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}

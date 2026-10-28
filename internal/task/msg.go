@@ -355,9 +355,9 @@ type Message struct {
 	plugin bool
 }
 
-// inboxDir is one box: in and ack are its dirs, rel the inbox's place under the task dir, which
-// a stopped task's record keeps.
-type inboxDir struct{ in, ack, id, rel string }
+// inboxDir is one box of the task id with uuid: in and ack are its dirs, rel the inbox's place
+// under the task dir, which a stopped task's record keeps.
+type inboxDir struct{ in, ack, id, uuid, rel string }
 
 // inboxDirs are the boxes Inbox reads: the seat's own, or the lead's of one task or every live task.
 func inboxDirs(e Env, id string) ([]inboxDir, error) {
@@ -366,7 +366,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, filepath.Join("seats", e.Seat, "inbox")}}, nil
+		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox")}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -387,7 +387,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, filepath.Join("seats", "lead", "inbox")})
+		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox")})
 	}
 	return boxes, nil
 }
@@ -402,18 +402,25 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	return readInbox(boxes, all)
 }
 
-// CheckInbox returns the error WaitInbox would give for id before it reads a box: a task that
-// is not there or is stopped, or no live task.
-func CheckInbox(e Env, id string) error {
-	_, err := waitDirs(e, id)
+// CheckInbox returns the error WaitInbox would give for id and uuid before it reads a box: a
+// task that is not there or is stopped, or no live task.
+func CheckInbox(e Env, id, uuid string) error {
+	_, err := waitDirs(e, id, uuid)
 	return err
 }
 
-// waitDirs are the boxes WaitInbox polls; no box is an error, since nothing could arrive.
-func waitDirs(e Env, id string) ([]inboxDir, error) {
+// waitDirs are the boxes WaitInbox polls; no box is an error, since nothing could arrive. A lead's
+// box of id whose task is not uuid's is the stopped task's error: a later task holds the id.
+func waitDirs(e Env, id, uuid string) ([]inboxDir, error) {
 	boxes, err := inboxDirs(e, id)
 	if err == nil && len(boxes) == 0 {
 		err = errors.New("no live task to wait on")
+	}
+	if err == nil && uuid != "" && id != "" && e.Seat == "" && boxes[0].uuid != uuid {
+		err = &store.NoTask{ID: id}
+		if r, _ := stoppedAs(e, id, uuid); r != nil {
+			err = r.mailNotice()
+		}
 	}
 	return boxes, err
 }
@@ -422,26 +429,29 @@ func waitDirs(e Env, id string) ([]inboxDir, error) {
 var ErrNoMessage = errors.New("no message arrived")
 
 // WaitInbox polls every poll until a box holds an unacked message, then reads and acks as Inbox
-// does. It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has
+// does. A lead's wait on id reads only the task with uuid, or with "" the task it finds first.
+// It only reads the inbox dirs, and calls ensure, when it is not nil, once, after it has
 // found a live box and before it reads or acks; an ensure error ends the wait. With skip set, a
 // plugin notice does not end the wait: with pass set, a read that claimed only plugin notices goes
 // to pass; else each plugin notice is read once and left unclaimed until the wait ends, then
 // claimed and returned with the rest, a stop included. The wait ends with an error if the task is
 // gone or stopped, and with ErrNoMessage after timeout.
-func WaitInbox(e Env, id string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]Message)) ([]Message, error) {
+func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]Message)) ([]Message, error) {
 	deadline := time.Now().Add(timeout)
 	held := map[string]bool{}
 	var kept []Message
 	for {
-		boxes, err := waitDirs(e, id)
+		boxes, err := waitDirs(e, id, uuid)
 		if err != nil {
 			return kept, fmt.Errorf("stopped waiting: %w", err)
 		}
+		uuid = boxes[0].uuid
 		if ensure != nil {
 			if err := ensure(); err != nil {
 				return nil, err
 			}
 			ensure = nil
+			continue
 		}
 		last := !time.Now().Before(deadline)
 		claim := !skip || pass != nil || last

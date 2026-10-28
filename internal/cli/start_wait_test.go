@@ -126,7 +126,7 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 // stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
 func (r *rig) failWait(t *testing.T, how string) {
 	t.Helper()
-	waitInbox = func(e task.Env, id string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
+	waitInbox = func(e task.Env, id, uuid string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
 		msgs, err := task.Inbox(e, id, false)
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
@@ -136,7 +136,7 @@ func (r *rig) failWait(t *testing.T, how string) {
 		if err := os.Rename(filepath.Join(r.home, ".munsu", "tasks", id), done); err != nil {
 			return msgs, err
 		}
-		return msgs, fmt.Errorf("stopped waiting: %w", task.CheckInbox(e, id))
+		return msgs, fmt.Errorf("stopped waiting: %w", task.CheckInbox(e, id, uuid))
 	}
 	t.Cleanup(func() { waitInbox = task.WaitInbox })
 }
