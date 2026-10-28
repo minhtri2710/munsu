@@ -30,8 +30,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// fakeHost writes the ident exec-seat would write, and records rings, notifies and kills.
+// fakeHost writes the ident exec-seat would write, and records rings, notifies and kills. Jobs
+// call it at once, as they call a real host, so mu guards it.
 type fakeHost struct {
+	mu       sync.Mutex
 	f        *fixture
 	state    map[string]pane.State
 	screen   map[string][]string
@@ -54,6 +56,8 @@ type fakeHost struct {
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if tag == h.fail {
 		return fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
@@ -68,9 +72,15 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 	}
 	return err
 }
-func (h *fakeHost) PanePID(string) (int, error)               { return os.Getpid(), nil }
-func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return h.state[tag] }
+func (h *fakeHost) PanePID(string) (int, error) { return os.Getpid(), nil }
+func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.state[tag]
+}
 func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
 		return nil, errors.New("pane unreadable")
 	}
@@ -79,27 +89,41 @@ func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
 	}
 	return h.screen[tag], nil
 }
-func (h *fakeHost) Ring(tag string) error { h.rings = append(h.rings, tag); return nil }
+func (h *fakeHost) Ring(tag string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.rings = append(h.rings, tag)
+	return nil
+}
 func (h *fakeHost) Notify(tag, text string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.notifies, h.notes = append(h.notifies, tag), append(h.notes, text)
 	return nil
 }
 func (h *fakeHost) Report(tag, summary, progress string) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	h.reports = append(h.reports, tag+" "+summary+"|"+progress)
 	return h.report
 }
 func (h *fakeHost) ReportNeeds(text string) error {
+	h.mu.Lock()
 	h.reports = append(h.reports, "needs "+text)
-	if fn := h.onNeeds; fn != nil {
-		h.onNeeds = nil
+	fn, err := h.onNeeds, h.report
+	h.onNeeds = nil
+	h.mu.Unlock()
+	if fn != nil {
 		fn()
 	}
-	return h.report
+	return err
 }
 func (h *fakeHost) Attach(string) error              { return nil }
 func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
 		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
 	}
