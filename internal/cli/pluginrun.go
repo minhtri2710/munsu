@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"os"
 	"slices"
 	"strings"
 
@@ -32,10 +31,10 @@ func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--jso
 // does not load. A seat runs none (R-89), refused before config is read, and --help reads no
 // config either.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
-	if os.Getenv("MUNSU_SEAT") != "" {
+	if a.getenv("MUNSU_SEAT") != "" {
 		up := "lead"
-		if h, err := store.Open(); err == nil {
-			up = task.Env{Home: h, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT")}.Up()
+		if h, err := store.Open(a.environ); err == nil {
+			up = task.Env{Home: h, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Environ: a.environ, Sys: a.sys}.Up()
 		}
 		return addTo(unknown, errors.New("a seat runs no plugin command; "+task.Step(up, "ask %s to run it")))
 	}

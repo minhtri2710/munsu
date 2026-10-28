@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -19,12 +20,24 @@ import (
 
 type Home struct{ Root string }
 
-func Open() (Home, error) {
-	dir, err := os.UserHomeDir()
-	if err != nil {
-		return Home{}, err
+// Open is the home under env's $HOME.
+func Open(env []string) (Home, error) {
+	dir, _ := LookupEnv(env, "HOME")
+	if dir == "" {
+		return Home{}, errors.New("$HOME is not defined")
 	}
 	return Home{Root: filepath.Join(dir, ".munsu")}, nil
+}
+
+// LookupEnv is os.LookupEnv on env, a list of key=value; the last entry for key wins, as in a
+// child's env.
+func LookupEnv(env []string, key string) (string, bool) {
+	for _, kv := range slices.Backward(env) {
+		if k, v, ok := strings.Cut(kv, "="); ok && k == key {
+			return v, true
+		}
+	}
+	return "", false
 }
 
 func (h Home) Path(elem ...string) string {
@@ -185,9 +198,16 @@ func lockTasks(h Home, chain []string, how int) (*Lock, error) {
 
 func (l *Lock) Unlock() {
 	for i := len(l.fds) - 1; i >= 0; i-- {
-		l.fds[i].Close()
+		Unflock(l.fds[i])
 	}
 	l.fds = nil
+}
+
+// Unflock drops f's flock, then closes f. A close alone leaves the flock held while a child
+// forked meanwhile still has f open before its exec.
+func Unflock(f *os.File) {
+	syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+	f.Close()
 }
 
 type Config struct {
@@ -525,6 +545,20 @@ func FilteredPATH(path string, seatRoots []string) string {
 		}
 	}
 	return strings.Join(keep, string(filepath.ListSeparator))
+}
+
+// LookPath is exec.LookPath on path instead of the process PATH: a name with a slash is
+// checked as it is, and a bare name is looked up in path's absolute entries.
+func LookPath(name, path string) (string, error) {
+	if strings.Contains(name, "/") {
+		return exec.LookPath(name)
+	}
+	for _, dir := range filepath.SplitList(path) {
+		if p, err := exec.LookPath(filepath.Join(dir, name)); err == nil && filepath.IsAbs(dir) {
+			return p, nil
+		}
+	}
+	return "", &exec.Error{Name: name, Err: exec.ErrNotFound}
 }
 
 // Under reports whether p is one of roots or inside one.

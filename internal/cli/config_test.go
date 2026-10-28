@@ -133,7 +133,7 @@ func TestConfigRefusals(t *testing.T) {
 func TestFormKeepsConcurrentWrite(t *testing.T) {
 	for _, args := range [][]string{{"config", "edit"}, {"init"}} {
 		r := newRig(t, false)
-		t.Chdir(t.TempDir())
+		r.a.cwd = t.TempDir()
 		cfg := filepath.Join(r.home, ".munsu", "config.yaml")
 		write(t, cfg, []byte("plugins: {enabled: [p1]}\n"))
 		write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "plugin.yaml"), []byte("name: p1\nhooks: [doctor]\n"))
@@ -169,7 +169,7 @@ func TestRacedConfigNextStep(t *testing.T) {
 	} {
 		t.Run(strings.Join(c.args, " ")+" "+c.during, func(t *testing.T) {
 			r := newRig(t, false)
-			t.Chdir(t.TempDir())
+			r.a.cwd = t.TempDir()
 			r.plugin(t)
 			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
 			during := func() { write(t, cfg, []byte(c.during)) }
@@ -408,7 +408,9 @@ func TestConfigWritersWaitForLock(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			t.Chdir(t.TempDir())
+			// --file c.yaml reads from the process cwd.
+			r.a.cwd = t.TempDir()
+			t.Chdir(r.a.cwd)
 			cfg := filepath.Join(r.home, ".munsu", "config.yaml")
 			write(t, cfg, []byte("max_tasks: 2\n"))
 			mine := filepath.Join(r.home, ".munsu", "layouts", "mine.yaml")
@@ -537,7 +539,7 @@ func TestRepoProjectSymlink(t *testing.T) {
 		if err := os.Mkdir(filepath.Join(repo, "sub"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		t.Chdir(filepath.Join(path, "sub"))
+		r.a.cwd = filepath.Join(path, "sub")
 		if code := r.run("init"); code != 0 || !strings.Contains(r.out.String(), `"project": "app"`) || !strings.Contains(r.out.String(), `"changed": false`) {
 			t.Errorf("link %v: exit %d\n%s%s", link, code, r.out.String(), r.err.String())
 		}

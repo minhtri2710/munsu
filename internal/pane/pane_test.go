@@ -679,8 +679,6 @@ func TestProbePSFailures(t *testing.T) {
 // A host call that does not answer within callWait is a failed call naming the host, the
 // command and the bound, even when the hung host leaves a child holding its output.
 func TestCallWait(t *testing.T) {
-	callWait = 2 * time.Second
-	t.Cleanup(func() { callWait = 10 * time.Second })
 	for _, r := range []struct{ name, script, out, err string }{
 		{"hung host", "sleep 30", "", "herdr pane read p1 did not answer within 2s"},
 		{"host that answers", "echo screen", "screen\n", ""},
@@ -692,7 +690,7 @@ func TestCallWait(t *testing.T) {
 			}
 			t.Setenv("PATH", dir+":"+os.Getenv("PATH"))
 			start := time.Now()
-			out, err := execRun(false, "herdr", "pane", "read", "p1")
+			out, err := execRun(2*time.Second)(false, "herdr", "pane", "read", "p1")
 			if string(out) != r.out || fmt.Sprint(err) != map[bool]string{true: "<nil>", false: r.err}[r.err == ""] || time.Since(start) > 10*time.Second {
 				t.Fatalf("execRun = %q, %v after %s", out, err, time.Since(start))
 			}

@@ -207,12 +207,12 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	}
 	if capped {
 		k := t.ID + "/" + from
-		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return now().Sub(at) >= time.Minute })
+		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return w.sys.now().Sub(at) >= time.Minute })
 		if len(w.sent[k]) >= mailCap {
 			w.hold(t, from, own, p)
 			return
 		}
-		w.sent[k] = append(w.sent[k], now())
+		w.sent[k] = append(w.sent[k], w.sys.now())
 	}
 	dst := filepath.Join(w.inbox(b), filepath.Base(p))
 	if err := os.MkdirAll(w.inbox(b), 0o700); err != nil {
@@ -382,7 +382,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
 		} else {
-			if b := w.backs[req]; b == nil || !now().Before(b.next) {
+			if b := w.backs[req]; b == nil || !w.sys.now().Before(b.next) {
 				w.job(t.UUID, p, func() { w.done(t, s, req, h.Handin) })
 			}
 			continue
@@ -699,12 +699,12 @@ func endsOf(s string, head, tail int) string {
 func (w *watcher) retry(t *task.Task, s, req string) {
 	b := w.backs[req]
 	if b == nil {
-		b = &backoff{since: now()}
+		b = &backoff{since: w.sys.now()}
 		w.backs[req] = b
 	}
 	b.delay = min(max(2*b.delay, 30*time.Second), 10*time.Minute)
-	b.next = now().Add(b.delay)
-	if !b.told && now().Sub(b.since) >= time.Hour {
+	b.next = w.sys.now().Add(b.delay)
+	if !b.told && w.sys.now().Sub(b.since) >= time.Hour {
 		b.told = true
 		w.toLead(t, t.NoticeKey("retrying", s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}

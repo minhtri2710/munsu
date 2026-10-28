@@ -35,6 +35,7 @@ func (f *fixture) crew(limits string) {
 // seat) instead: a retired dynamic seat comes back only if it fits max_seats again, and a
 // live one restarts even when full.
 func TestSpawnRefusals(t *testing.T) {
+	t.Parallel()
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
 	spawnAs := func(f *fixture, by string) {
 		if _, err := Spawn(f.e, "t1", "worker", "", by, ""); err != nil {
@@ -78,6 +79,7 @@ func TestSpawnRefusals(t *testing.T) {
 		{"restart while the host is over max_load", fit, func(f *fixture) { spawnWorker(f); f.load(1, 2, nil) }, "restart", "worker-2", "", "worker-2", 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.crew(tc.limits)
 			if tc.setup != nil {
@@ -114,6 +116,7 @@ func TestSpawnRefusals(t *testing.T) {
 // spawn stopped before its seat.yaml, still with its own brief. A spawn without -m never takes
 // the brief an unrecorded spawn left.
 func TestSpawnedSeat(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.crew("limits: {max_seats: 6, max_depth: 1}\n")
 	tk, _ := Load(f.e, "t1")
@@ -161,6 +164,7 @@ func TestSpawnedSeat(t *testing.T) {
 // TestHostBusySparesResumeAndRounds: max_load gates only new work, so a resume and a round's
 // readers still spawn while the host is over it (§3 Start, §4).
 func TestHostBusySparesResumeAndRounds(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	f.work(tk)
@@ -180,6 +184,7 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 // TestUserPrompts: start appends each config prompts file to the roles it names, after the
 // role's own prompt, and leaves other roles alone.
 func TestUserPrompts(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("prompts"), 0o700)
 	os.WriteFile(f.e.Home.Path("prompts", "rules.md"), []byte("keep it small\n"), 0o600)
@@ -198,6 +203,7 @@ func TestUserPrompts(t *testing.T) {
 // TestSeatEnvBriefUnchecked: a seat brief that cannot be checked fails the env; only a
 // missing one falls back to the task brief.
 func TestSeatEnvBriefUnchecked(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
@@ -214,6 +220,7 @@ func TestSeatEnvBriefUnchecked(t *testing.T) {
 // TestTreeReaderRound: a reader's tree is cut only for a seat of the open round; restart
 // refuses an ended round's reader first, so tree is called directly.
 func TestTreeReaderRound(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ seat, err string }{
 		{"reviewer-1.r1", "reader t1/reviewer-1.r1 is not in the open round"},
 		{"reviewer-1.r2", ""},

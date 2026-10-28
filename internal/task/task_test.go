@@ -176,6 +176,8 @@ type fixture struct {
 	project string
 	execs   map[string]execCall
 	warns   []string
+	// endedGroups are the pids the fixture's killGroup was asked to end.
+	endedGroups []int
 	// harness, layout and pick are start --harness, --layout and the TTY pick of
 	// TestStartRefusals' starts.
 	harness, layout string
@@ -235,12 +237,17 @@ func TestMain(m *testing.M) {
 	}
 	repoTemplate = filepath.Join(dir, "repo")
 	gc := filepath.Join(dir, "gitconfig")
-	os.WriteFile(gc, []byte(fixtureGitconfig), 0o600)
+	os.WriteFile(gc, []byte(fixtureGitconfig), 0o400)
+	// The tests' own git calls read this, and no test may change it; munsu reads each fixture's
+	// Env.Environ.
+	os.Setenv("HOME", dir)
+	os.Setenv("GIT_CONFIG_GLOBAL", gc)
+	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.MkdirAll(repoTemplate, 0o700)
 	os.WriteFile(filepath.Join(repoTemplate, "a.txt"), []byte("a\n"), 0o644)
 	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "a.txt"}, {"commit", "-q", "-m", "init"}} {
 		cmd := exec.Command("git", args...)
-		cmd.Dir, cmd.Env = repoTemplate, append(os.Environ(), "HOME="+dir, "GIT_CONFIG_GLOBAL="+gc, "GIT_CONFIG_NOSYSTEM=1")
+		cmd.Dir = repoTemplate
 		if out, err := cmd.CombinedOutput(); err != nil {
 			fmt.Fprintf(os.Stderr, "git %v: %v: %s", args, err, out)
 			os.RemoveAll(dir)
@@ -262,12 +269,8 @@ func newFixture(t *testing.T) *fixture {
 	bin := filepath.Join(dir, "bin")
 	os.MkdirAll(bin, 0o700)
 	os.WriteFile(filepath.Join(bin, "fakeagent"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
-	t.Setenv("HOME", dir)
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	t.Setenv("GIT_CONFIG_GLOBAL", gc)
-	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
-	t.Setenv("CLAUDECODE", "1")
-	t.Setenv("FOO_TOKEN", "secret")
+	environ := slices.Concat(os.Environ(), []string{"HOME=" + dir, "PATH=" + bin + ":" + os.Getenv("PATH"), "GIT_CONFIG_GLOBAL=" + gc,
+		"GIT_CONFIG_NOSYSTEM=1", "CLAUDECODE=1", "FOO_TOKEN=secret"})
 	primary := filepath.Join(dir, "repo")
 	if err := os.CopyFS(primary, os.DirFS(repoTemplate)); err != nil {
 		t.Fatal(err)
@@ -286,7 +289,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f := &fixture{t: t, primary: primary, project: "p", execs: map[string]execCall{}}
 	f.host = &fakeHost{e: &f.e, state: map[string]pane.State{}, died: map[string][]string{}, pid: os.Getpid(), lead: "lead:%1"}
-	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c), Host: func(name string) (pane.Host, error) {
+	f.e = Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		switch name {
 		case "fake":
 			return f.host, nil
@@ -294,10 +297,11 @@ func newFixture(t *testing.T) *fixture {
 			return nil, pane.NotInstalled(name)
 		}
 		return pane.New(name, h.Root)
-	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }}
+	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }, Sys: OS()}
 	boot := time.Now()
-	probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
-	execve = func(bin string, argv, env []string) error {
+	sys := f.e.Sys
+	sys.probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
+	sys.execve = func(bin string, argv, env []string) error {
 		m := map[string]string{}
 		for _, kv := range env {
 			k, v, _ := strings.Cut(kv, "=")
@@ -307,22 +311,22 @@ func newFixture(t *testing.T) *fixture {
 		return nil
 	}
 	// A seat's pid here is the test process's own, so no group or member is signalled.
-	endedGroups = nil
-	killGroup = func(pid int) error { endedGroups = append(endedGroups, pid); return nil }
-	procs = func() (map[int]pane.Proc, error) { return nil, nil }
+	sys.killGroup = func(pid int) error { f.endedGroups = append(f.endedGroups, pid); return nil }
+	sys.procs = func() (map[int]pane.Proc, error) { return nil, nil }
 	// Every seat here reads alive, so none would exit on the hangup.
-	hangupWait = 0
-	t.Cleanup(func() {
-		probe, execve, identWait, killGroup, procs = pane.Probe, realExec, 10*time.Second, realKillGroup, pane.Procs
-		hangupWait = realHangupWait
-	})
+	sys.hangupWait = 0
 	return f
 }
 
-var realExec, realKillGroup, realHangupWait = execve, killGroup, hangupWait
+// setenv sets k=v in the env munsu reads; the last entry for a key wins.
+func (f *fixture) setenv(k, v string) {
+	f.e.Environ = slices.Concat(f.e.Environ, []string{k + "=" + v})
+}
 
-// endedGroups are the pids the fixture's killGroup was asked to end.
-var endedGroups []int
+// once makes hook run fn on its next call only.
+func once(hook *func(), fn func()) {
+	*hook = func() { *hook = func() {}; fn() }
+}
 
 // leadless drops the harness from duo's roles, so they run the lead's.
 func (f *fixture) leadless() {
@@ -371,11 +375,8 @@ func (f *fixture) fakePlugin(name, manifest string, outs map[string]string) stri
 // load sets max_load and makes the host read perCPU per CPU, or fail with err.
 func (f *fixture) load(max, perCPU float64, err error) {
 	f.e.Config.MaxLoad = max
-	loadAvg = func() (float64, error) { return perCPU * float64(runtime.NumCPU()), err }
-	f.t.Cleanup(func() { loadAvg = realLoad })
+	f.e.Sys.loadAvg = func() (float64, error) { return perCPU * float64(runtime.NumCPU()), err }
 }
-
-var realLoad = loadAvg
 
 func want(t *testing.T, err error, sub string) {
 	t.Helper()
@@ -427,6 +428,7 @@ func TestCheckID(t *testing.T) {
 
 // TestStartRefusals holds one blocking row and its nearest valid row per start refusal.
 func TestStartRefusals(t *testing.T) {
+	t.Parallel()
 	otherCommand := strings.Replace(fakeHarness, "command: [fakeagent]", "command: [otherbin]", 1)
 	otherVersionCmd := strings.Replace(fakeHarness, `version_cmd: [echo, "1.0"]`, `version_cmd: [echo, "fake 1.0"]`, 1)
 	for _, tc := range []struct {
@@ -576,6 +578,7 @@ func TestStartRefusals(t *testing.T) {
 		}, "t1", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tc.setup(f)
 			// The start runs on the home its dry run left.
@@ -611,6 +614,7 @@ func TestStartRefusals(t *testing.T) {
 // TestStartWaitsForCreate: a start of an id whose dir a create holds waits for that create;
 // a finished one resumes, and a dir still without task.yaml is then a stray.
 func TestStartWaitsForCreate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name     string
 		finished bool
@@ -620,6 +624,7 @@ func TestStartWaitsForCreate(t *testing.T) {
 		{"create leaves no task.yaml", false, "tasks/t1 is not a task, so task t1 cannot start there; munsu doctor names the step"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			yml := filepath.Join(tk.dir, "task.yaml")
@@ -649,6 +654,7 @@ func TestStartWaitsForCreate(t *testing.T) {
 // and a create adopts before its task exists. A restart's spawn, under the same task flock, never
 // reads it.
 func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	var got []string
 	f.host.spawning = func(tag string) { got = append(got, fmt.Sprint(tag, " ", Spawning(f.e.Home, "t1"))) }
@@ -671,13 +677,15 @@ func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 // TestSeatHerdrSocket: the seat env carries <tmp>/herdr.sock whatever the spawner's
 // HERDR_SOCKET_PATH is, even when the adapter passes it through or sets another.
 func TestSeatHerdrSocket(t *testing.T) {
+	t.Parallel()
 	for _, c := range []struct{ name, spawner string }{
 		{"spawner socket set", "/spawner/herdr/herdr.sock"},
 		{"spawner socket unset", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
-			t.Setenv("HERDR_SOCKET_PATH", c.spawner)
+			f.setenv("HERDR_SOCKET_PATH", c.spawner)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"),
 				[]byte(strings.Replace(fakeHarness, "env: {", "env_pass: [HERDR_SOCKET_PATH]\nenv: {HERDR_SOCKET_PATH: /adapter/herdr.sock, ", 1)), 0o600)
 			tk := f.mustStart("t1")
@@ -692,11 +700,13 @@ func TestSeatHerdrSocket(t *testing.T) {
 // TestStartBriefProtocol: a brief that starts with the protocol, as a council's recorded
 // brief.md does, gets it once; any other brief is kept whole after it.
 func TestStartBriefProtocol(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, brief, want string }{
 		{"starts with the protocol", protocol + "do it", protocol + "do it\n"},
 		{"does not start with it", " " + protocol + "do it", protocol + " " + protocol + "do it\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: tc.brief, Project: f.project})
 			if err != nil {
@@ -710,13 +720,14 @@ func TestStartBriefProtocol(t *testing.T) {
 }
 
 func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.fakePlugin("data", "hooks: [start]", nil)
 	// A relative entry and a seat-writable entry holding a planted harness binary.
 	planted := f.e.Home.Path("trees", "planted")
 	os.MkdirAll(planted, 0o700)
 	os.WriteFile(filepath.Join(planted, "fakeagent"), []byte("#!/bin/sh\n"), 0o700)
-	t.Setenv("PATH", ".:"+planted+":"+os.Getenv("PATH"))
+	f.setenv("PATH", ".:"+planted+":"+f.e.getenv("PATH"))
 	tk := f.mustStart("t1")
 	got, err := Load(f.e, "t1")
 	if err != nil {
@@ -743,7 +754,7 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	}
 	for k, v := range map[string]string{"CLAUDECODE": "", "FOO_TOKEN": "", "FAKE_ENV": "1", "MUNSU_TASK": "t1", "MUNSU_GEN": "1",
 		"MUNSU_BUSY": tk.seatDir("soldier-1", "rw", "busy"), "MUNSU_BRIEF": filepath.Join(tk.dir, "brief.md"), "TMPDIR": s.Tmp, "TMUX_TMPDIR": s.Tmp,
-		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.seatDir("soldier-1", "gitconfig"), "HOME": os.Getenv("HOME")} {
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": tk.seatDir("soldier-1", "gitconfig"), "HOME": f.e.getenv("HOME")} {
 		if x.env[k] != v {
 			t.Errorf("env %s = %q, want %q", k, x.env[k], v)
 		}
@@ -759,16 +770,24 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 }
 
 func TestExecSeatRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture)
 		err   string
 	}{
 		{"harness command installed", func(f *fixture) {}, ""},
+		{"harness command given by a path off PATH", func(f *fixture) {
+			bin := filepath.Join(filepath.Dir(f.primary), "off", "fakeagent")
+			os.MkdirAll(filepath.Dir(bin), 0o700)
+			os.Rename(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent"), bin)
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, "[fakeagent]", "["+bin+"]", 1)), 0o600)
+		}, ""},
 		{"harness command not installed", func(f *fixture) { os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "fakeagent")) },
 			"seat t1/soldier-1 cannot run fakeagent, which is not an executable on the filtered PATH; install it, then run munsu restart t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.mustStart("t1")
 			tc.setup(f)
@@ -788,6 +807,7 @@ func TestExecSeatRefusals(t *testing.T) {
 // panePoll until identWait ends; an ident found is checked against a fresh ask, so an earlier
 // host error does not fail a seat that runs.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name         string
 		pid          int
@@ -802,15 +822,16 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		{"live pane that writes no ident", os.Getpid(), false, true, 0, "seat t1/soldier-1 wrote no ident within 1.1s; look with munsu attach t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.host.pid, f.host.silent, f.host.flaky = tc.pid, tc.silent, tc.flaky
 			if tc.silent {
-				identWait = 1100 * time.Millisecond
+				f.e.Sys.identWait = 1100 * time.Millisecond
 			}
 			if tc.gone {
-				exec := execve
-				execve = func(bin string, argv, env []string) error {
-					probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+				exec := f.e.Sys.execve
+				f.e.Sys.execve = func(bin string, argv, env []string) error {
+					f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
 					return exec(bin, argv, env)
 				}
 			}
@@ -824,6 +845,7 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 }
 
 func TestReviewRounds(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	s, _ := tk.seat("soldier-1")
@@ -861,6 +883,7 @@ func TestReviewRounds(t *testing.T) {
 // refusal says how its task ends: a council when the lead reads its notice. A hand-in head still
 // at the base sha opens nothing; one commit past it opens a round before any done.
 func TestReviewRefusals(t *testing.T) {
+	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name, layout string
@@ -873,6 +896,7 @@ func TestReviewRefusals(t *testing.T) {
 		{"hand-in head committed before done", duo, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
@@ -894,6 +918,7 @@ func TestReviewRefusals(t *testing.T) {
 }
 
 func TestResume(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	f.work(tk)
@@ -973,6 +998,7 @@ func withSessionDir(harness, file string) func(f *fixture, tk *Task) {
 // TestResumeRefusals holds one blocking row and its nearest valid row per resume refusal. A
 // refusal spawns nothing.
 func TestResumeRefusals(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture, tk *Task)
@@ -1007,6 +1033,7 @@ func TestResumeRefusals(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if strings.HasPrefix(tc.name, "direct") {
 				f.e.Config.Defaults.Worktree = ""
@@ -1027,11 +1054,13 @@ func TestResumeRefusals(t *testing.T) {
 // TestSeatInboxTaskID: a seat's inbox loads its task, so a seat left from an earlier harness
 // verify neither reads nor acks the next run's same-named seat inbox.
 func TestSeatInboxTaskID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, id, err string }{
 		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
 		{"task.yaml holds the id", "verify-00000001", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			dir := f.e.Home.Path("verify", "task")
 			in := filepath.Join(dir, "seats", "soldier-1", "inbox")
@@ -1061,6 +1090,7 @@ roles:
 // TestDone holds one blocking row and its nearest valid row per munsu done refusal: the
 // hand-in seat at the base sha, and a read seat's second verdict.
 func TestDone(t *testing.T) {
+	t.Parallel()
 	commit := func(t *testing.T, _ *fixture, tree string) {
 		os.WriteFile(filepath.Join(tree, "b.txt"), nil, 0o644)
 		git(t, tree, "add", "b.txt")
@@ -1094,7 +1124,7 @@ func TestDone(t *testing.T) {
 		{"body at the cap", "soldier-1", "", MaxBody, commit, ""},
 		{"writer tree without git", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.Remove(filepath.Join(tree, ".git")) },
 			"is not a git checkout (git rev-parse --git-dir: fatal: not a git repository (or any of the parent directories): .git), so there is nothing to hand in; tell the lead with munsu send lead TEXT"},
-		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, _ *fixture, _ string) { t.Setenv("PATH", t.TempDir()) },
+		{"writer without git on the filtered PATH", "soldier-1", "", 10, func(t *testing.T, f *fixture, _ string) { f.setenv("PATH", t.TempDir()) },
 			"git not found on the filtered PATH, so munsu cannot read your tree's commit; put git on PATH outside the seat's writable dirs, or tell the lead with munsu send lead TEXT"},
 		{"writer tree gone", "soldier-1", "", 10, func(_ *testing.T, _ *fixture, tree string) { os.RemoveAll(tree) },
 			"/soldier-1 no longer exists, so there is nothing to hand in; tell the lead with munsu send lead TEXT"},
@@ -1133,6 +1163,7 @@ func TestDone(t *testing.T) {
 			"seat reviewer-1.r1 was recorded absent for round 1 (superseded by round 2), so a verdict now is ignored; tell the lead with munsu send lead TEXT"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			var tk *Task
 			var err error
@@ -1176,6 +1207,7 @@ func TestDone(t *testing.T) {
 }
 
 func TestRounds(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	os.WriteFile(filepath.Join(tk.dir, "round"), []byte("1 aa open\n1 aa FAIL\n1 aa PASS\n3 cc open\n2 bb open\n2 bb STALLED\n3 cc open\n"), 0o600)
@@ -1196,6 +1228,7 @@ func TestRounds(t *testing.T) {
 // is saved as the seat's last.txt. A pane that closed with exec-seat, as on herdr, says munsu
 // could not read why, and leaves no earlier run's screen.
 func TestSpawnFailureResumes(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, layout, seat, cause string
 		closes, restart           bool
@@ -1213,6 +1246,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 			"seat t1/reviewer-1.r1 exited before it wrote its ident, and its pane closed with it, so munsu could not read why", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
@@ -1288,6 +1322,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 }
 
 func TestResumeIdent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		ident func(path string)
@@ -1298,6 +1333,7 @@ func TestResumeIdent(t *testing.T) {
 		{"no ident", func(p string) { os.Remove(p) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			tc.ident(tk.seatDir("soldier-1", "ident"))
@@ -1312,6 +1348,7 @@ func TestResumeIdent(t *testing.T) {
 }
 
 func TestReviewCloneWriter(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	p := f.e.Config.Projects["p"]
 	p.Worktree = "clone"
@@ -1331,6 +1368,7 @@ func TestReviewCloneWriter(t *testing.T) {
 }
 
 func TestVerifyWarnsOnOtherVersion(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: 4938677602d0}\n- {harness: fake, version: \"0.9\", provider: clone, args: 4938677602d0}\n"), 0o600)
 	f.mustStart("t1")
@@ -1342,6 +1380,7 @@ func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 // TestStartWithoutBrief: an id with no task needs a brief, an existing task resumes, and a
 // dry run on it only loads.
 func TestStartWithoutBrief(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, err := Start(f.e, StartOpts{ID: "t1", Project: "p"})
 	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
@@ -1369,6 +1408,7 @@ func TestStartWithoutBrief(t *testing.T) {
 }
 
 func TestResumeKeepsParent(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	tk.Parent, tk.Lead = "t0/captain-1", ""
@@ -1383,6 +1423,7 @@ func TestResumeKeepsParent(t *testing.T) {
 }
 
 func TestHarnessCycles(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: fake2", 1)), 0o600)
 	os.WriteFile(f.e.Home.Path("verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: clone, args: 4938677602d0}\n- {harness: fake2, version: \"1.0\", provider: git-worktree, args: 4938677602d0}\n"), 0o600)
@@ -1404,6 +1445,7 @@ func TestHarnessCycles(t *testing.T) {
 // Human's pick, and layout.yaml records it. Each row sets its source and every later one; a
 // --harness that no role takes warns that it changes nothing, naming where the roles' harness is set.
 func TestLeadResolution(t *testing.T) {
+	t.Parallel()
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
 	type source struct {
 		name string
@@ -1434,6 +1476,7 @@ func TestLeadResolution(t *testing.T) {
 	}
 	for i, src := range sources {
 		t.Run(src.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			rows := "rows:\n"
 			for n := range sources {
@@ -1479,6 +1522,7 @@ func TestLeadResolution(t *testing.T) {
 // role that took the harness from a fallback also names it, its source and the fix, and a role
 // with its own harness names neither.
 func TestMissingHarnessNamesRole(t *testing.T) {
+	t.Parallel()
 	const one = "name: one\nstanding: true\nroles:\n  captain: {count: 1, access: none, prompt: soldier.md}\n"
 	for _, tc := range []struct {
 		name   string
@@ -1502,6 +1546,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 			"role captain: nosuchbin-t3 --version: ", "has no harness"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "ghost.yaml"), []byte(strings.NewReplacer("name: fake", "name: ghost", "fakeagent", "ghostagent", `[echo, "1.0"]`, "[nosuchbin-t3, --version]").Replace(fakeHarness)), 0o600)
 			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(tc.layout), 0o600)
@@ -1518,6 +1563,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 
 // TestCaptainRestartLine: a can_start seat's restart line tells it to run munsu ls first.
 func TestCaptainRestartLine(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "stand.yaml"), []byte(strings.Replace(stand, "prompt: soldier.md", "prompt: soldier.md, can_start: true", 1)), 0o600)
 	if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
@@ -1533,9 +1579,10 @@ func TestCaptainRestartLine(t *testing.T) {
 }
 
 func TestCacheEnv(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	t.Setenv("GOMODCACHE", "/mc")
-	t.Setenv("GOPROXY", "https://proxy.example")
+	f.setenv("GOMODCACHE", "/mc")
+	f.setenv("GOPROXY", "https://proxy.example")
 	p := f.e.Config.Projects["p"]
 	p.CacheEnv = []string{"GOMODCACHE"}
 	f.e.Config.Projects["p"] = p
@@ -1561,6 +1608,7 @@ council: true
 // TestCouncilStart: a council opens round 1 on the base sha at start and spawns only the
 // advisors.
 func TestCouncilStart(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 	var dry []string
@@ -1589,6 +1637,7 @@ func TestCouncilStart(t *testing.T) {
 // TestCouncilResume: resume opens a council's round once, after a crash before its line,
 // and respawns no reader of its ended round.
 func TestCouncilResume(t *testing.T) {
+	t.Parallel()
 	advisors := []string{"t1/advisor-1.r1", "t1/advisor-2.r1"}
 	for _, tc := range []struct {
 		name    string
@@ -1608,6 +1657,7 @@ func TestCouncilResume(t *testing.T) {
 		}, nil, "PASS", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
@@ -1648,6 +1698,7 @@ func conclude(t *testing.T, f *fixture, tk *Task) {
 // which becomes the task's base, under its own committer identity; a reader keeps its own tree,
 // and neither a resume nor a fresh restart touches the primary.
 func TestDirectTask(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.e.Config.Defaults.Worktree = ""
 	p := f.e.Config.Projects["p"]
@@ -1691,6 +1742,7 @@ func TestDirectTask(t *testing.T) {
 // TestDirectStartRace: the shared check runs again once the task is written, so a direct task
 // that appears on the primary while start runs its hooks still refuses it, and its dir goes.
 func TestDirectStartRace(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, worktree, err string
 	}{
@@ -1698,6 +1750,7 @@ func TestDirectStartRace(t *testing.T) {
 		{"git-worktree task appears", "git-worktree", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.e.Config.Defaults.Worktree = tc.worktree
 			f.mustStart("t2")
@@ -1726,8 +1779,10 @@ func TestDirectStartRace(t *testing.T) {
 // existing task, not as a write error. A child sees it under its parent's flock, so its start
 // hooks do not run.
 func TestStartDirRace(t *testing.T) {
+	t.Parallel()
 	for _, child := range []bool{false, true} {
 		t.Run(fmt.Sprint("child=", child), func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			o := StartOpts{ID: "t1", Brief: "do it", Project: f.project, Gate: func(*Task) error {
 				return os.MkdirAll(f.e.Home.Path("tasks", "t1"), 0o700)
@@ -1751,9 +1806,9 @@ func TestStartDirRace(t *testing.T) {
 
 // TestStartLockFails: a create whose start.lock cannot be taken leaves no task dir.
 func TestStartLockFails(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
-	beforeStartLock = func() { os.Mkdir(f.e.Home.Path("tasks", "t1", "start.lock"), 0o700) }
-	t.Cleanup(func() { beforeStartLock = func() {} })
+	f.e.Sys.beforeStartLock = func() { os.Mkdir(f.e.Home.Path("tasks", "t1", "start.lock"), 0o700) }
 	_, err := f.start("t1")
 	want(t, err, "start.lock")
 	if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); !os.IsNotExist(err) {
@@ -1776,7 +1831,7 @@ func TestStartInterrupted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c)
+		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ)
 		if by := os.Getenv("MUNSU_TEST_START_BY"); by != "" {
 			_, err = Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
 		} else {
@@ -1951,6 +2006,7 @@ func TestStartInterrupted(t *testing.T) {
 // TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume
 // before it writes or spawns; the nearest valid case, a Gate that accepts, goes through.
 func TestStartGate(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		resume bool
@@ -1962,6 +2018,7 @@ func TestStartGate(t *testing.T) {
 		{"resume accepted", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if tc.resume {
 				f.mustStart("t1")

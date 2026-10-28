@@ -39,9 +39,6 @@ var builtins = map[string]struct {
 	main     func(args []string, in io.Reader, out io.Writer) error
 }{"notify": {notify.Manifest, notify.Main}}
 
-// self is the munsu binary, which runs a built-in as munsu plugin-run <name>.
-var self = os.Executable
-
 // CoreCommands are munsu's top-level commands, cobra's help and completion included.
 var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "status", "review", "restart",
 	"stop", "ls", "dashboard", "attach", "watch", "layout", "harness", "plugin", "doctor", "check", "gc",
@@ -71,16 +68,21 @@ type Manifest struct {
 }
 
 type Host struct {
-	h     store.Home
-	c     *store.Config
-	path  string
+	h    store.Home
+	c    *store.Config
+	path string
+	// environ is the env munsu started with, which a hook's env comes from.
+	environ []string
+	// self is the munsu binary, which runs a built-in as munsu plugin-run <name>.
+	self  func() (string, error)
 	mu    sync.Mutex
 	cache map[[5]int64]string
 }
 
-func Open(h store.Home, c *store.Config) *Host {
+func Open(h store.Home, c *store.Config, environ []string) *Host {
 	roots := []string{h.Path("tasks"), h.Path("trees"), h.Path("t"), h.Path("cache"), h.Path("verify")}
-	return &Host{h: h, c: c, path: store.FilteredPATH(os.Getenv("PATH"), roots), cache: map[[5]int64]string{}}
+	path, _ := store.LookupEnv(environ, "PATH")
+	return &Host{h: h, c: c, path: store.FilteredPATH(path, roots), environ: environ, self: os.Executable, cache: map[[5]int64]string{}}
 }
 
 // ErrNotInstalled matches the error for a plugin with no plugin.yaml.
@@ -118,7 +120,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 			return nil, err
 		}
 		var err error
-		m.exec, err = self()
+		m.exec, err = p.self()
 		return m, err
 	}
 	dir := p.h.Path("plugins", name)
@@ -738,7 +740,7 @@ func timeout(m *Manifest, name string, command bool) time.Duration {
 
 func (p *Host) env() []string {
 	env := []string{"PATH=" + p.path}
-	for _, kv := range os.Environ() {
+	for _, kv := range p.environ {
 		k, _, _ := strings.Cut(kv, "=")
 		if slices.Contains([]string{"HOME", "USER", "LANG", "TZ", "TMPDIR"}, k) || strings.HasPrefix(k, "MUNSU_") {
 			env = append(env, kv)

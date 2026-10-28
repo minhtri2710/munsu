@@ -198,6 +198,9 @@ func TestLockTasksRootBeforeLeafAndBlocks(t *testing.T) {
 		t.Fatal("second LockTasks holder acquired leaf")
 	case <-time.After(100 * time.Millisecond):
 	}
+	// A child forked while l is held keeps root's fd until its exec; Unlock frees root regardless.
+	dup, _ := syscall.Dup(int(l.fds[0].Fd()))
+	defer syscall.Close(dup)
 	l.Unlock()
 	(<-second).Unlock()
 	for _, id := range []string{"root", "leaf"} {
@@ -319,10 +322,12 @@ func TestFilteredPATH(t *testing.T) {
 }
 
 func TestPath(t *testing.T) {
-	t.Setenv("HOME", "/x")
-	h, err := Open()
+	h, err := Open([]string{"HOME=/y", "HOME=/x"})
 	if err != nil || h.Path("tasks", "a") != "/x/.munsu/tasks/a" {
 		t.Fatalf("%+v %v", h, err)
+	}
+	if _, err := Open([]string{"HOME="}); err == nil {
+		t.Fatal("an empty HOME opened a home")
 	}
 }
 

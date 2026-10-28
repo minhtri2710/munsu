@@ -52,7 +52,7 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &env{t, h, c, Open(h, c)}
+	return &env{t, h, c, Open(h, c, os.Environ())}
 }
 
 func (e *env) file(name, f string) string { return e.h.Path("plugins", name, f) }
@@ -390,10 +390,10 @@ func TestQuarantineCompareAndSet(t *testing.T) {
 			}
 			var rs []Result
 			if command {
-				r, _ := Open(e.h, stale).Command(context.Background(), Call{Hook: tc.hook})
+				r, _ := Open(e.h, stale, os.Environ()).Command(context.Background(), Call{Hook: tc.hook})
 				rs = []Result{r}
 			} else {
-				rs = Open(e.h, stale).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
+				rs = Open(e.h, stale, os.Environ()).Run(context.Background(), []string{"a"}, Call{Hook: tc.hook})
 			}
 			after, _ := os.ReadFile(e.h.Path("config.yaml"))
 			if len(rs) != 1 || rs[0].OK || (rs[0].Refuse != "") != tc.refuse || rs[0].Retry != tc.retry {
@@ -449,7 +449,7 @@ func TestQuarantineConfirmed(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := Open(e.h, disk).Enable("a", ""); err != nil {
+				if err := Open(e.h, disk, os.Environ()).Enable("a", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -493,8 +493,7 @@ func TestBuiltin(t *testing.T) {
 	e := newEnv(t)
 	bin := filepath.Join(t.TempDir(), "run")
 	os.WriteFile(bin, []byte(fakeScript), 0o700)
-	self = func() (string, error) { return bin, nil }
-	t.Cleanup(func() { self = os.Executable })
+	e.p.self = func() (string, error) { return bin, nil }
 	os.WriteFile(bin+".out", []byte(`{"ok":true}`), 0o600)
 	e.enable("notify", "")
 	if _, pinned := e.c.Plugins.Pins["notify"]; pinned || !slices.Equal(e.p.Active(""), []string{"notify"}) {
@@ -751,12 +750,8 @@ func TestListInstalled(t *testing.T) {
 func TestInvocationEnvCwdAndEnvelope(t *testing.T) {
 	e := newEnv(t)
 	seatBin := e.h.Path("tasks", "x", "seats", "s", "rw")
-	t.Setenv("PATH", "rel/bin:"+seatBin+":"+os.Getenv("PATH"))
-	t.Setenv("GIT_DIR", "/evil")
-	t.Setenv("FOO", "bar")
-	t.Setenv("MUNSU_SEAT", "soldier-1")
-	t.Setenv("TZ", "UTC")
-	e.p = Open(e.h, e.c)
+	e.p = Open(e.h, e.c, slices.Concat(os.Environ(), []string{"PATH=rel/bin:" + seatBin + ":" + os.Getenv("PATH"), "GIT_DIR=/evil", "FOO=bar",
+		"MUNSU_SEAT=soldier-1", "TZ=UTC"}))
 	e.c.Projects["p"] = store.Project{PluginKeys: map[string]map[string]any{"a": {"repo": "o/r"}}}
 	e.install("a", "hooks: [start]")
 	e.enable("a", "")

@@ -322,8 +322,8 @@ func (a *app) fail(c *cobra.Command, err error) {
 // Set with -ldflags -X where the build carries no VCS stamp (-buildvcs=false, a source tarball).
 var buildVersion, buildCommit string
 
-func version() string {
-	v, rev, dirty := buildVersion, buildCommit, false
+func version(v, rev string) string {
+	dirty := false
 	if bi, ok := debug.ReadBuildInfo(); ok {
 		if bi.Main.Version != "" && bi.Main.Version != "(devel)" {
 			v = bi.Main.Version

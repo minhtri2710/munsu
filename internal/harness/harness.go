@@ -213,19 +213,19 @@ func (a *Adapter) Takes(key string) bool {
 	return key == "model" && len(a.Model) > 0 || key == "effort" && len(a.Effort) > 0
 }
 
-// Env returns the adapter's env, env_pass from this process, and isolate env.
-func (a *Adapter) Env(s Spawn) (map[string]string, error) {
+// Env returns the adapter's env, env_pass from environ, and isolate env.
+func (a *Adapter) Env(s Spawn, environ []string) (map[string]string, error) {
 	x := &expander{a: a, s: s}
-	return x.env(), x.err
+	return x.env(environ), x.err
 }
 
-func (x *expander) env() map[string]string {
+func (x *expander) env(environ []string) map[string]string {
 	env := map[string]string{}
 	for k, v := range x.a.EnvVars {
 		env[k] = x.expand(v)
 	}
 	for _, k := range x.a.EnvPass {
-		if v, ok := os.LookupEnv(k); ok {
+		if v, ok := store.LookupEnv(environ, k); ok {
 			env[k] = v
 		}
 	}

@@ -405,7 +405,7 @@ func Inbox(e Env, id string, all bool) ([]Message, error) {
 	if err != nil {
 		return nil, err
 	}
-	return readInbox(boxes, all)
+	return readInbox(e, boxes, all)
 }
 
 // CheckInbox returns the error WaitInbox would give for id and uuid before it reads a box: a
@@ -467,7 +467,7 @@ func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, en
 			claim = claim || err != nil
 		}
 		if claim {
-			msgs, err := readInbox(boxes, all)
+			msgs, err := readInbox(e, boxes, all)
 			msgs = append(kept, msgs...)
 			if err != nil || slices.ContainsFunc(msgs, func(m Message) bool { return !m.Acked && (!skip || !m.plugin) }) {
 				return msgs, err
@@ -510,9 +510,6 @@ func ends(boxes []inboxDir, held map[string]bool) (bool, error) {
 	return false, nil
 }
 
-// beforeClaim lets tests ack a message between its read and its claim.
-var beforeClaim = func() {}
-
 // SendOrder lists a mail dir oldest first: a message's mtime is its send time, which the link
 // and renames that move it from an outbox to held/, released/ and an inbox keep. Ties go by
 // name; an entry gone before its stat is left out.
@@ -533,7 +530,7 @@ func SendOrder(dir string) ([]os.DirEntry, error) {
 // readInbox claims each unacked message with an exclusive ack after reading it, so a concurrent
 // reader that lost the claim skips it (--all lists it acked). It returns every message it
 // claimed, even with an error, so a caller shows what it acked.
-func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
+func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
 		ents, err := SendOrder(b.in)
@@ -553,7 +550,7 @@ func readInbox(boxes []inboxDir, all bool) ([]Message, error) {
 				if err := os.MkdirAll(b.ack, 0o700); err != nil {
 					return msgs, err
 				}
-				beforeClaim()
+				e.Sys.beforeClaim()
 				err := store.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
 				if errors.Is(err, fs.ErrExist) {
 					if !all {

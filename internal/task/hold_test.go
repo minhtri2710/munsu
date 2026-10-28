@@ -4,6 +4,7 @@ import "testing"
 
 // TestLeadOnly holds the blocking and nearest valid rows of the lead-only commands.
 func TestLeadOnly(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, seat, err string
 		run             func(e Env) error
@@ -20,6 +21,7 @@ func TestLeadOnly(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.mustStart("t1")
 			e := f.e

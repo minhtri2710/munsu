@@ -15,6 +15,7 @@ import (
 // what munsu done accepts, is recorded late and told to its seat; once the round has ended, the
 // seat is not posted to.
 func TestLateVerdictNotice(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name                 string
 		again, ended, absent bool
@@ -26,6 +27,7 @@ func TestLateVerdictNotice(t *testing.T) {
 		{"second verdict after the round ended", true, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			seat := "reviewer-1.r1"
 			f.start("t1", "")
@@ -64,6 +66,7 @@ func TestLateVerdictNotice(t *testing.T) {
 // TestDoneDuplicateRace: two hand-ins of one sha whose done hook asks to retry both come due in
 // one pass, and only the first opens a round; the other is a duplicate.
 func TestDoneDuplicateRace(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	dir := f.plugin("forge", "done", map[string]string{"done": `{"retry":true}`})
 	f.start("t1", "")

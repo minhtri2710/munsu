@@ -45,7 +45,7 @@ func held(path string, flag int) bool {
 	if err != nil {
 		return false
 	}
-	defer f.Close()
+	defer store.Unflock(f)
 	return errors.Is(syscall.Flock(int(f.Fd()), syscall.LOCK_SH|syscall.LOCK_NB), syscall.EWOULDBLOCK)
 }
 

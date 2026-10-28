@@ -10,7 +10,6 @@ import (
 	"io/fs"
 	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -31,14 +30,8 @@ const (
 	startLine   = " Run munsu ls first."
 )
 
-var (
-	probe     = pane.Probe
-	procs     = pane.Procs
-	execve    = syscall.Exec
-	identWait = 10 * time.Second
-	// panePoll is how often awaitIdent asks the host about the pane.
-	panePoll = 500 * time.Millisecond
-)
+// panePoll is how often awaitIdent asks the host about the pane.
+const panePoll = 500 * time.Millisecond
 
 // Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
@@ -281,13 +274,13 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		if err != nil {
 			return err
 		}
-		defer lf.Close()
+		defer store.Unflock(lf)
 		return host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
 	}()
 	if err != nil {
 		return err
 	}
-	return t.awaitIdent(host, name)
+	return t.awaitIdent(e, host, name)
 }
 
 // lockSpawn takes the home-wide spawn.lock; closing the file releases it.
@@ -345,7 +338,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		if err != nil {
 			return err
 		}
-		return clearLocks(gitDir)
+		return clearLocks(e, gitDir)
 	}
 	spec := worktree.Spec{Primary: proj.Path, Dest: dest, Branch: "munsu/" + t.ID + "-" + name, Base: t.BaseSha}
 	if r.Access == "read" {
@@ -391,8 +384,8 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 }
 
 // clearLocks removes the tree's git lock files older than boot (§5 Recovery 4).
-func clearLocks(gitDir string) error {
-	boot, err := probe(1)
+func clearLocks(e Env, gitDir string) error {
+	boot, err := e.Sys.probe(1)
 	if err != nil {
 		return err
 	}
@@ -428,7 +421,7 @@ var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LAN
 // pane opens, and exec-seat execs with it.
 func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
 	env := map[string]string{}
-	for _, kv := range os.Environ() {
+	for _, kv := range e.Environ {
 		if k, v, _ := strings.Cut(kv, "="); slices.Contains(envAllow, k) || strings.HasPrefix(k, "LC_") {
 			env[k] = v
 		}
@@ -441,12 +434,11 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 		}
 	}
 	if slices.Contains(proj.CacheEnv, "GOMODCACHE") {
-		home, _ := os.UserHomeDir()
-		mc := cmp.Or(os.Getenv("GOMODCACHE"), filepath.Join(cmp.Or(os.Getenv("GOPATH"), filepath.Join(home, "go")), "pkg", "mod"))
-		env["GOPROXY"] = "file://" + mc + "/cache/download," + cmp.Or(os.Getenv("GOPROXY"), "https://proxy.golang.org,direct")
+		mc := cmp.Or(e.getenv("GOMODCACHE"), filepath.Join(cmp.Or(e.getenv("GOPATH"), filepath.Join(e.getenv("HOME"), "go")), "pkg", "mod"))
+		env["GOPROXY"] = "file://" + mc + "/cache/download," + cmp.Or(e.getenv("GOPROXY"), "https://proxy.golang.org,direct")
 		env["GOFLAGS"] = "-modcacherw"
 	}
-	ae, err := a.Env(sp)
+	ae, err := a.Env(sp, e.Environ)
 	for k, v := range ae {
 		env[k] = v
 	}
@@ -551,10 +543,10 @@ func Unspawned(err error) []error {
 // screen ls reads. The pane, asked at most every panePoll, is read before the ident, so a seat
 // that wrote one and then exited is not taken for one that never ran; an ident found is
 // checked against a fresh ask.
-func (t *Task) awaitIdent(host pane.Host, name string) error {
+func (t *Task) awaitIdent(e Env, host pane.Host, name string) error {
 	var died bool
 	var asked time.Time
-	for end := time.Now().Add(identWait); ; time.Sleep(50 * time.Millisecond) {
+	for end := time.Now().Add(e.Sys.identWait); ; time.Sleep(50 * time.Millisecond) {
 		if time.Since(asked) >= panePoll {
 			pid, err := host.PanePID(t.tag(name))
 			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
@@ -565,7 +557,7 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
 			if err != nil {
-				if _, perr := probe(id.PID); errors.Is(perr, pane.ErrNoProcess) {
+				if _, perr := e.Sys.probe(id.PID); errors.Is(perr, pane.ErrNoProcess) {
 					return nil
 				}
 			}
@@ -588,7 +580,7 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 			return fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, identWait, t.ID, name)
+			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, e.Sys.identWait, t.ID, name)
 		}
 	}
 }
@@ -596,7 +588,6 @@ func (t *Task) awaitIdent(host pane.Host, name string) error {
 // ExecSeat is the hidden exec-seat (§6): build the allowlisted env, write ident, then exec the
 // harness.
 func ExecSeat(e Env, id, name string) error {
-	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), e.Roots()))
 	t, err := Load(e, id)
 	if err != nil {
 		return err
@@ -618,11 +609,11 @@ func ExecSeat(e Env, id, name string) error {
 	if err != nil {
 		return err
 	}
-	bin, err := exec.LookPath(argv[0])
+	bin, err := store.LookPath(argv[0], env["PATH"])
 	if err != nil {
 		return fmt.Errorf("seat %s/%s cannot run %s, which is not an executable on the filtered PATH; install it, then run munsu restart %s/%s", t.ID, name, argv[0], t.ID, name)
 	}
-	me, err := probe(os.Getpid())
+	me, err := e.Sys.probe(os.Getpid())
 	if err != nil {
 		return err
 	}
@@ -634,7 +625,7 @@ func ExecSeat(e Env, id, name string) error {
 	for k, v := range env {
 		list = append(list, k+"="+v)
 	}
-	return execve(bin, argv, list)
+	return e.Sys.execve(bin, argv, list)
 }
 
 // Kill closes the seat's pane, then ends what the seat started (kill).
@@ -653,7 +644,7 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 	var gs []*ending
 	var err error
 	for _, name := range names {
-		group, gerr := t.group(name)
+		group, gerr := t.group(e, name)
 		if gerr != nil {
 			err = fmt.Errorf("seat %s: %w", t.tag(name), gerr)
 			break
@@ -663,7 +654,7 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 		}
 		gs = append(gs, &ending{name: name, group: group})
 	}
-	unended, gerr := t.endGroups(gs)
+	unended, gerr := t.endGroups(e, gs)
 	return len(gs), unended, cmp.Or(gerr, err)
 }
 
@@ -701,7 +692,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string) error {
 }
 
 // killGroup ends every process of the process group led by pid.
-var killGroup = func(pid int) error {
+func killGroup(pid int) error {
 	if err := syscall.Kill(-pid, syscall.SIGKILL); !errors.Is(err, syscall.ESRCH) {
 		return err
 	}
@@ -710,21 +701,21 @@ var killGroup = func(pid int) error {
 
 // proven reads the seat's ident and reports whether it proves the seat's pid is still the
 // seat's process; a pid that is gone or held by another process proves nothing about its group.
-func (t *Task) proven(name string) (pane.Ident, bool, error) {
+func (t *Task) proven(e Env, name string) (pane.Ident, bool, error) {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return id, false, nil
 	}
-	return id, err == nil && pane.Running(id, probe) == pane.Alive, err
+	return id, err == nil && pane.Running(id, e.Sys.probe) == pane.Alive, err
 }
 
 // group snapshots the members of the seat's process group while its identity proves its pid.
-func (t *Task) group(name string) ([]pane.Ident, error) {
-	id, ok, err := t.proven(name)
+func (t *Task) group(e Env, name string) ([]pane.Ident, error) {
+	id, ok, err := t.proven(e, name)
 	if !ok || err != nil {
 		return nil, err
 	}
-	ps, err := procs()
+	ps, err := e.Sys.procs()
 	var g []pane.Ident
 	for _, p := range ps {
 		if p.PGID == id.PID {
@@ -733,9 +724,6 @@ func (t *Task) group(name string) ([]pane.Ident, error) {
 	}
 	return g, err
 }
-
-// hangupWait bounds how long closed seats' groups get to exit on the hangup.
-var hangupWait = 3 * time.Second
 
 // ending is a closed seat's group, snapshotted before the close, and what the last read of it
 // found: whether its identity still proves its pid, whether a member is still in its group, and
@@ -757,9 +745,9 @@ type ending struct {
 // no member. It returns the seats of gs it did not end, with the first failure. A failed read
 // leaves its seat unended, ends the seats before it on their last read, and gives the seats
 // after it a wait of their own, so a closed seat is left unended only by a failure of its own.
-func (t *Task) endGroups(gs []*ending) ([]string, error) {
+func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 	n := len(gs)
-	err := waitFor(hangupWait, 50*time.Millisecond, func() (bool, error) {
+	err := waitFor(e.Sys.hangupWait, 50*time.Millisecond, func() (bool, error) {
 		var ps map[int]pane.Proc
 		read, all := false, true
 		for i, g := range gs {
@@ -767,8 +755,8 @@ func (t *Task) endGroups(gs []*ending) ([]string, error) {
 				continue
 			}
 			var err error
-			if g.id, g.ok, err = t.proven(g.name); err == nil && len(g.group) > 0 && !read {
-				ps, err = procs()
+			if g.id, g.ok, err = t.proven(e, g.name); err == nil && len(g.group) > 0 && !read {
+				ps, err = e.Sys.procs()
 				read = true
 			}
 			if err != nil {
@@ -795,21 +783,21 @@ func (t *Task) endGroups(gs []*ending) ([]string, error) {
 	var unended []string
 	var first error
 	for _, g := range gs[:n] {
-		if kerr := g.end(); kerr != nil {
+		if kerr := g.end(e); kerr != nil {
 			unended, first = append(unended, g.name), cmp.Or(first, fmt.Errorf("seat %s: %w", t.tag(g.name), kerr))
 		}
 	}
 	if err != nil && !errors.Is(err, errNotWithin) {
-		rest, rerr := t.endGroups(gs[n+1:])
+		rest, rerr := t.endGroups(e, gs[n+1:])
 		return slices.Concat(unended, []string{gs[n].name}, rest), cmp.Or(first, err, rerr)
 	}
 	return unended, first
 }
 
 // end ends what is left of g on its last read.
-func (g *ending) end() error {
+func (g *ending) end(e Env) error {
 	if g.ok || g.held {
-		if err := killGroup(g.id.PID); err != nil {
+		if err := e.Sys.killGroup(g.id.PID); err != nil {
 			return err
 		}
 	}

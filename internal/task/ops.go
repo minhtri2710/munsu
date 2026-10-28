@@ -23,7 +23,7 @@ import (
 )
 
 // loadAvg reads the 1-minute load average: /proc/loadavg on linux, vm.loadavg on darwin.
-var loadAvg = func() (float64, error) {
+func loadAvg() (float64, error) {
 	var b []byte
 	var err error
 	if runtime.GOOS == "linux" {
@@ -45,7 +45,7 @@ func (e Env) headroom(next string) error {
 	if e.Config.MaxLoad == 0 {
 		return nil
 	}
-	l, err := loadAvg()
+	l, err := e.Sys.loadAvg()
 	if err != nil {
 		return &refusal{fmt.Sprintf("host_busy: the load average is unreadable (%v) and max_load is %g", err, e.Config.MaxLoad), "fix it or unset max_load in config.yaml, then run " + next}
 	}
@@ -163,27 +163,28 @@ func records(names []string) []string {
 // CheckFiles validates every user file in the home offline: config.yaml and its prompts entries,
 // user layouts with their prompt files and harnesses, adapter files, verified.yaml and plugin
 // manifests. It runs no harness, host or plugin (§10 check).
-func CheckFiles(h store.Home) (errs, warns []string) {
-	c, err := store.LoadConfig(h)
-	return checkFiles(h, c, err, nil)
+func CheckFiles(e Env) (errs, warns []string) {
+	c, err := store.LoadConfig(e.Home)
+	return checkFiles(e, c, err, nil)
 }
 
 // CheckConfig is CheckFiles with data as the content of config.yaml, so a config can be
 // validated before it is written.
-func CheckConfig(h store.Home, data []byte) (errs, warns []string) {
-	c, err := store.ParseConfig(h, data)
-	return checkFiles(h, c, err, nil)
+func CheckConfig(e Env, data []byte) (errs, warns []string) {
+	c, err := store.ParseConfig(e.Home, data)
+	return checkFiles(e, c, err, nil)
 }
 
 // CheckLayout is CheckFiles with data as the content of the user layout name, so a layout can
 // be validated before it is written.
-func CheckLayout(h store.Home, name string, data []byte) (errs, warns []string) {
-	c, err := store.LoadConfig(h)
-	return checkFiles(h, c, err, map[string][]byte{name: data})
+func CheckLayout(e Env, name string, data []byte) (errs, warns []string) {
+	c, err := store.LoadConfig(e.Home)
+	return checkFiles(e, c, err, map[string][]byte{name: data})
 }
 
 // checkFiles checks the home, reading each user layout in over from there instead of its file.
-func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byte) (errs, warns []string) {
+func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (errs, warns []string) {
+	h := e.Home
 	bad := func(at string, err error) {
 		for _, l := range strings.Split(err.Error(), "\n") {
 			errs = append(errs, at+": "+l)
@@ -206,8 +207,9 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 		named(h.Path("verified.yaml"), err)
 		v = &harness.Verified{}
 	}
-	host := plugin.Open(h, c)
-	e, ldir, hdir := Env{Home: h, Config: c, Plugins: host}, h.Path("layouts"), h.Path("harnesses")
+	host := plugin.Open(h, c, e.Environ)
+	e.Config, e.Plugins = c, host
+	ldir, hdir := h.Path("layouts"), h.Path("harnesses")
 	roles, harnesses, loaded, broken := map[string]bool{}, map[string]bool{}, map[string]*layout.Layout{}, map[string]*layout.Layout{}
 	names := layout.List(ldir)
 	for n := range over {
@@ -591,7 +593,7 @@ func Diagnose(e Env) ([]Finding, error) {
 	for i, t := range ts {
 		ids[i] = t.ID
 	}
-	w, live := Watcher(e.Home), map[string]bool{}
+	w, live := Watcher(e), map[string]bool{}
 	watching := w != pane.Dead
 	if b, err := ReadBeat(e.Home); w == pane.Alive && err == nil && b.Version != BinaryVersion() && len(ids) > 0 {
 		add("watcher_version", WakeStep(ids), "the watcher (pid %d) runs munsu version %s and this munsu is version %s", b.Ident.PID, b.Version, BinaryVersion())
@@ -727,14 +729,14 @@ func WakeStep(ids []string) string {
 
 // Watcher checks the watch.beat ident with the §5 identity rule and takes no lock: a missing
 // beat or a process that is gone or another reads as dead, an unreadable one as unknown.
-func Watcher(h store.Home) pane.State {
-	b, err := ReadBeat(h)
+func Watcher(e Env) pane.State {
+	b, err := ReadBeat(e.Home)
 	if errors.Is(err, fs.ErrNotExist) {
 		return pane.Dead
 	} else if err != nil {
 		return pane.Unknown
 	}
-	got, err := probe(b.Ident.PID)
+	got, err := e.Sys.probe(b.Ident.PID)
 	switch {
 	case errors.Is(err, pane.ErrNoProcess):
 		return pane.Dead

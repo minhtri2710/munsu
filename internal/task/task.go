@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -31,12 +33,50 @@ type Env struct {
 	Host    func(name string) (pane.Host, error)
 	// Task and Seat are the caller's MUNSU_TASK and MUNSU_SEAT; both are empty for the lead.
 	Task, Seat string
-	Warn       func(string)
+	// Cwd is the caller's working directory, whose repo names the project of a command without one.
+	Cwd string
+	// Environ is the env munsu started with, its PATH filtered (§8); every child env munsu builds
+	// comes from it.
+	Environ []string
+	Warn    func(string)
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
 	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
 	Ancestry func() ([]string, error)
+	Sys      *Sys
+}
+
+// Sys is what munsu reaches past its home, the process table, signals, exec and the host's
+// load, with the waits that bound them, and the hooks tests run inside a race window.
+type Sys struct {
+	probe     func(pid int) (pane.Ident, error)
+	procs     func() (map[int]pane.Proc, error)
+	execve    func(bin string, argv, env []string) error
+	killGroup func(pid int) error
+	loadAvg   func() (float64, error)
+	// identWait bounds a spawn's wait for its ident, hangupWait how long closed seats' groups get
+	// to exit on the hangup, cwdWait how long killed seats get to leave their trees, and
+	// verifyWait and verifyTick a verify's checks.
+	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
+	// beforeLock runs between lockFor's first walk and its flocks, beforeStart between Child's
+	// existence check and Start's, beforeStartLock after a create's task flock and before its
+	// start.lock, beforeStopLock between a stop's first load and its flocks, and beforeClaim
+	// between an inbox read and its claim.
+	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim func()
+}
+
+// OS is the real Sys.
+func OS() *Sys {
+	nop := func() {}
+	return &Sys{probe: pane.Probe, procs: pane.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
+		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
+		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop}
+}
+
+func (e Env) getenv(k string) string {
+	v, _ := store.LookupEnv(e.Environ, k)
+	return v
 }
 
 func (e Env) warn(s string) {
@@ -101,7 +141,7 @@ func configHost(err error) error {
 }
 
 func (e Env) Git(dir string, strip []string) worktree.Git {
-	return worktree.Git{Dir: dir, PATH: os.Getenv("PATH"), Strip: strip, Roots: e.Roots()}
+	return worktree.Git{Dir: dir, Env: e.Environ, Strip: strip, Roots: e.Roots()}
 }
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
@@ -402,9 +442,6 @@ func (t *Task) ancestors(e Env, top string) ([]*Task, error) {
 	return nil, fmt.Errorf("task %s: the parent chain is over 32 links", chain[0].ID)
 }
 
-// beforeLock lets tests change a task between lockFor's first walk and its flocks.
-var beforeLock = func() {}
-
 // ErrNotDescendant matches lockFor's refusal of an id that, under the flocks, is not a live
 // task descending from the seat.
 var ErrNotDescendant = errors.New("not a live descendant")
@@ -451,7 +488,7 @@ func lockFor(e Env, id, by, rec string) (*store.Lock, error) {
 	if held == nil {
 		held = []string{pid}
 	}
-	beforeLock()
+	e.Sys.beforeLock()
 	lk, err := store.LockTasks(e.Home, held)
 	if err != nil {
 		return nil, err

@@ -44,9 +44,9 @@ func (a *app) configCmd() *cobra.Command {
 			if !editor && file == "" {
 				return a.open()
 			}
-			h, err := store.Open()
-			a.e = task.Env{Home: h}
-			return cmp.Or(err, os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots())))
+			h, err := store.Open(a.environ)
+			a.e = task.Env{Home: h, Environ: a.environ, Sys: a.sys}
+			return err
 		},
 		RunE: func(*cobra.Command, []string) error {
 			if editor || file != "" {
@@ -413,7 +413,7 @@ func (a *app) configFile(project, file string) error {
 	var argv []string
 	if file == "" {
 		var err error
-		if argv, err = editorArgv("munsu config edit"); err != nil {
+		if argv, err = a.editorArgv("munsu config edit"); err != nil {
 			return err
 		}
 	}
@@ -436,12 +436,12 @@ func (a *app) configFile(project, file string) error {
 }
 
 func (a *app) checkConfig(data []byte) (errs, warns []string) {
-	return task.CheckConfig(a.e.Home, data)
+	return task.CheckConfig(a.e, data)
 }
 
 // editorArgv is $VISUAL or $EDITOR split into words; cmd is the edit command.
-func editorArgv(cmd string) ([]string, error) {
-	argv := strings.Fields(cmp.Or(os.Getenv("VISUAL"), os.Getenv("EDITOR")))
+func (a *app) editorArgv(cmd string) ([]string, error) {
+	argv := strings.Fields(cmp.Or(a.getenv("VISUAL"), a.getenv("EDITOR")))
 	if len(argv) == 0 {
 		return nil, fmt.Errorf("--editor opens $VISUAL or $EDITOR and neither is set; set one, or run %s --file PATH with the whole new file, or %s on a terminal", cmd, cmd)
 	}
@@ -611,7 +611,7 @@ func readFile(path string) ([]byte, error) {
 // passesCheck refuses data as path when check, munsu check with data in its place, reports an
 // error munsu check does not report with the current file.
 func (a *app) passesCheck(path string, check func([]byte) (errs, warns []string), data []byte, next string) error {
-	old, _ := task.CheckFiles(a.e.Home)
+	old, _ := task.CheckFiles(a.e)
 	errs, _ := check(data)
 	errs = slices.DeleteFunc(errs, func(e string) bool { return slices.Contains(old, e) })
 	if len(errs) == 0 {

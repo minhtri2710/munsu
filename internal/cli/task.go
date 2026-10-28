@@ -170,7 +170,7 @@ func (a *app) startCmd() *cobra.Command {
 					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
 				}
 			}
-			fresh, err := waitInbox(a.e, t.ID, t.UUID, false, timeout, inboxPoll, nil, true, pass)
+			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, false, timeout, a.inboxPoll, nil, true, pass)
 			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(fresh) == 0 {
@@ -391,12 +391,6 @@ type exitError struct {
 
 func (e exitError) Unwrap() error { return e.error }
 
-// inboxPoll is how often inbox --wait reads the inbox dirs.
-var inboxPoll = time.Second
-
-// waitInbox is start's wait.
-var waitInbox = task.WaitInbox
-
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool
 	var timeout time.Duration
@@ -420,7 +414,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, inboxPoll, a.ensureLead, false, nil)
+				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, a.ensureLead, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
@@ -806,7 +800,7 @@ func (a *app) execSeatCmd() *cobra.Command {
 // the target, and pick it with target (E4).
 func (a *app) pickArgs(lo, hi int) cobra.PositionalArgs {
 	return func(c *cobra.Command, as []string) error {
-		if len(as) == lo-1 && a.prompt && os.Getenv("MUNSU_SEAT") == "" {
+		if len(as) == lo-1 && a.prompt && a.getenv("MUNSU_SEAT") == "" {
 			return nil
 		}
 		return args(lo, hi)(c, as)

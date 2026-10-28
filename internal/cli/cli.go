@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"charm.land/lipgloss/v2"
 	"github.com/minhtri2710/munsu/internal/pane"
@@ -40,6 +41,13 @@ type app struct {
 	width  int
 	host   func(name, home string) (pane.Host, error)
 	ensure func(task.Env) error
+	sys    *task.Sys
+	// cwd is the working directory munsu started in, environ the env, its PATH filtered.
+	cwd     string
+	environ []string
+	// inboxPoll is how often inbox --wait reads the inbox dirs; waitInbox is start's wait.
+	inboxPoll time.Duration
+	waitInbox func(e task.Env, id, uuid string, all bool, timeout, poll time.Duration, ensure func() error, skip bool, pass func([]task.Message)) ([]task.Message, error)
 	// models is what each harness's models_cmd listed, run once per command.
 	models map[string][]string
 	// draw is set while a spinner runs and held while it draws a frame; a form under it holds it.
@@ -50,11 +58,18 @@ type app struct {
 }
 
 func Execute() int {
+	// The one PATH filter (§8), before any lookup: every binary munsu resolves, and every child's
+	// PATH, comes from it. A home that does not open drops only relative entries; the command
+	// then fails on it.
+	sys := task.OS()
+	cwd, _ := os.Getwd()
+	h, _ := store.Open(os.Environ())
+	os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), task.Env{Home: h, Sys: sys}.Roots()))
 	tty := term.IsTerminal(int(os.Stdout.Fd()))
 	w, _, _ := term.GetSize(int(os.Stdout.Fd()))
 	stdin := term.IsTerminal(int(os.Stdin.Fd()))
 	a := &app{out: os.Stdout, err: os.Stderr, in: os.Stdin, tty: tty, prompt: tty && stdin, terminal: stdin,
-		width: w, host: pane.New, ensure: watch.Ensure}
+		width: w, host: pane.New, ensure: watch.Ensure, inboxPoll: time.Second, waitInbox: task.WaitInbox, sys: sys, cwd: cwd, environ: os.Environ()}
 	if tty {
 		ui.Terminal(os.Stdin, os.Stdout)
 	}
@@ -107,7 +122,7 @@ func (a *app) run(args []string) int {
 func (a *app) root() *cobra.Command {
 	root := &cobra.Command{Use: "munsu", Short: "Drive coding-agent harnesses in terminal panes",
 		Long:    "Drive coding-agent harnesses in terminal panes. Plugin commands run as munsu <name> <id>; munsu plugin list names them.",
-		Version: version(), SilenceErrors: true, SilenceUsage: true,
+		Version: version(buildVersion, buildCommit), SilenceErrors: true, SilenceUsage: true,
 		PersistentPreRunE: func(c *cobra.Command, _ []string) error {
 			if how, ok := c.Annotations[configOptional]; ok {
 				return a.openOptional(how)
@@ -140,29 +155,30 @@ const (
 	configReports  = "report"
 )
 
-// open builds the env and filters PATH before any host, ps or git lookup (§8).
+// open builds the env.
 func (a *app) open() error {
-	h, err := store.Open()
+	h, err := store.Open(a.environ)
 	if err != nil {
 		return err
 	}
 	c, err := store.LoadConfig(h)
 	switch {
-	case err != nil && os.Getenv("MUNSU_SEAT") != "":
-		e := task.Env{Home: h, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT")}
+	case err != nil && a.getenv("MUNSU_SEAT") != "":
+		e := task.Env{Home: h, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Environ: a.environ, Sys: a.sys}
 		return errors.New("config.yaml does not load, so munsu takes no request now; " + task.Step(e.Up(), "tell %s"))
 	case errors.Is(err, store.ErrNextStep):
 		return err
 	case err != nil:
 		return fmt.Errorf("%w; %s", err, configFix(err))
 	}
-	return a.env(h, c)
+	a.env(h, c)
+	return nil
 }
 
 // openOptional is open for a config-optional command: a config.yaml that does not load is
 // kept in cfgErr and the command runs with no config and no plugin host (§10).
 func (a *app) openOptional(how string) error {
-	h, err := store.Open()
+	h, err := store.Open(a.environ)
 	if err != nil {
 		return err
 	}
@@ -170,9 +186,7 @@ func (a *app) openOptional(how string) error {
 	if err != nil {
 		a.cfgErr, c = err, nil
 	}
-	if err := a.env(h, c); err != nil {
-		return err
-	}
+	a.env(h, c)
 	if a.cfgErr != nil && how == configWarns {
 		if a.e.Seat != "" {
 			a.warn("config.yaml does not load, so munsu delivers and consumes nothing until the lead fixes it; what you wrote waits until then")
@@ -203,10 +217,10 @@ func (a *app) configStep() string {
 	return configFix(a.cfgErr)
 }
 
-func (a *app) env(h store.Home, c *store.Config) error {
-	a.e = task.Env{Home: h, Config: c, Task: os.Getenv("MUNSU_TASK"), Seat: os.Getenv("MUNSU_SEAT"), Warn: a.warn}
+func (a *app) env(h store.Home, c *store.Config) {
+	a.e = task.Env{Home: h, Config: c, Task: a.getenv("MUNSU_TASK"), Seat: a.getenv("MUNSU_SEAT"), Cwd: a.cwd, Environ: a.environ, Warn: a.warn, Sys: a.sys}
 	if c != nil {
-		a.e.Plugins = plugin.Open(h, c)
+		a.e.Plugins = plugin.Open(h, c, a.environ)
 	}
 	a.e.Host = func(name string) (pane.Host, error) {
 		if a.e.Seat != "" {
@@ -214,7 +228,11 @@ func (a *app) env(h store.Home, c *store.Config) error {
 		}
 		return a.host(name, h.Root)
 	}
-	return os.Setenv("PATH", store.FilteredPATH(os.Getenv("PATH"), a.e.Roots()))
+}
+
+func (a *app) getenv(k string) string {
+	v, _ := store.LookupEnv(a.environ, k)
+	return v
 }
 
 func (a *app) warn(s string) {

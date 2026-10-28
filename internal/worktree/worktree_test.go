@@ -72,7 +72,7 @@ func hostGit(t *testing.T) (Git, string) {
 			}
 		}
 	})
-	return Git{PATH: dir + ":" + os.Getenv("PATH")}, log
+	return Git{Env: slices.Concat(os.Environ(), []string{"PATH=" + dir + ":" + os.Getenv("PATH")})}, log
 }
 
 func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
@@ -89,7 +89,7 @@ func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
 	t.Setenv("GOMODCACHE", "/human/modcache")
 	t.Setenv("GOCACHE", "/human/gocache")
 
-	g := Git{Dir: cwd, PATH: seat + ":.::" + good, Roots: []string{seat}, Strip: []string{"GOMODCACHE"}}
+	g := Git{Dir: cwd, Env: slices.Concat(os.Environ(), []string{"PATH=" + seat + ":.::" + good}), Roots: []string{seat}, Strip: []string{"GOMODCACHE"}}
 	if _, err := g.Run(context.Background(), "status", "--porcelain"); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestRunLookGit(t *testing.T) {
 			if err := tt.make(filepath.Join(dir, "git")); err != nil {
 				t.Fatal(err)
 			}
-			g := Git{PATH: dir}
+			g := Git{Env: []string{"PATH=" + dir}}
 			if tt.seat {
 				g.Roots = []string{dir}
 			}

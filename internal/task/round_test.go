@@ -49,6 +49,7 @@ func TestTally(t *testing.T) {
 // readers absent, in the one write that opens the next round; a round already ended gets no
 // second outcome line.
 func TestReviewSupersedes(t *testing.T) {
+	t.Parallel()
 	const tri = "name: tri\nroles:\n  soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 3, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name     string
@@ -67,6 +68,7 @@ func TestReviewSupersedes(t *testing.T) {
 		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "tri.yaml"), []byte(tri), 0o600)
 			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})

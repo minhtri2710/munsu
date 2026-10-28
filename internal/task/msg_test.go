@@ -64,6 +64,7 @@ func stopT3(f *fixture, _ *Task) {
 // TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
 // child of t1/soldier-1, so soldier-1 is its lead. Only a send into the sender's own inbox warns.
 func TestSendRoutes(t *testing.T) {
+	t.Parallel()
 	warns := map[string]string{"lead to its own lead": "you lead task t1, so t1/lead is your own inbox: the message comes back to you"}
 	for _, tc := range []struct {
 		name, task, seat, to string
@@ -121,6 +122,7 @@ func TestSendRoutes(t *testing.T) {
 		{"lead by bare name to a reader of an ended round", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", endRound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			f.work(tk)
@@ -176,6 +178,7 @@ func TestSendRoutes(t *testing.T) {
 }
 
 func TestInbox(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	in := tk.seatDir("lead", "inbox")
@@ -228,6 +231,7 @@ func TestInbox(t *testing.T) {
 // TestInboxPreviewTrailingNewlines: the preview drops the newlines that end a body, so no blank
 // line sits before the whole-text line, while the stored message keeps them and an inner blank line stays.
 func TestInboxPreviewTrailingNewlines(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, body, preview string }{
 		{"trailing newline", "hi\n", "hi"},
 		{"several trailing newlines", "hi\n\n\n", "hi"},
@@ -235,6 +239,7 @@ func TestInboxPreviewTrailingNewlines(t *testing.T) {
 		{"inner blank line", "a\n\nb\n", "a\n\nb"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			msg := "from: lead\nto: t1/lead\n\n" + tc.body
@@ -256,6 +261,7 @@ func TestInboxPreviewTrailingNewlines(t *testing.T) {
 // TestInboxRefusesNonRegular is the §2 pair: an inbox entry that is a link is refused, a
 // regular file is read.
 func TestInboxRefusesNonRegular(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		make func(path string)
@@ -266,6 +272,7 @@ func TestInboxRefusesNonRegular(t *testing.T) {
 		{"regular file", func(p string) { os.WriteFile(p, []byte("from: lead\n\nhi"), 0o600) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			tc.make(tk.seatDir("lead", "inbox", "m1"))
@@ -279,6 +286,7 @@ func TestInboxRefusesNonRegular(t *testing.T) {
 }
 
 func TestResolve(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, seat, addr, id, err string
 		tasks                     []string
@@ -292,6 +300,7 @@ func TestResolve(t *testing.T) {
 		{"full address with a bad id", "", "T2/soldier-1", "", "task id \"T2\" is not valid", []string{"t1"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			// A stopped task under tasks/.done is not live.
 			os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700)
@@ -314,6 +323,7 @@ func TestResolve(t *testing.T) {
 // TestWaitInbox: the wait returns at once on an unacked message, returns when one lands, counts
 // no acked message, and ends on timeout or when the task goes.
 func TestWaitInbox(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, seat, id string
 		all            bool
@@ -333,6 +343,7 @@ func TestWaitInbox(t *testing.T) {
 		{"task stopped", "", "t1", false, 0, 0, false, true, 0, "stopped waiting: task t1 stopped; its lead mail is in ", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			e := f.e
@@ -389,6 +400,7 @@ func TestWaitInbox(t *testing.T) {
 // would end it, which a rival reader claims first; the claimed notice is returned whether the
 // task then stops or the time runs out.
 func TestWaitInboxHeldRival(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		stop bool
@@ -398,6 +410,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 		{"then the deadline", false, ErrNoMessage.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
@@ -408,7 +421,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 			old := time.Now().Add(-time.Minute)
 			os.Chtimes(p, old, old)
 			claims := 0
-			beforeClaim = func() {
+			f.e.Sys.beforeClaim = func() {
 				if claims++; claims != 2 {
 					return
 				}
@@ -422,7 +435,6 @@ func TestWaitInboxHeldRival(t *testing.T) {
 				os.MkdirAll(ack, 0o700)
 				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 			}
-			t.Cleanup(func() { beforeClaim = func() {} })
 			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, nil, true, nil)
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
 			if len(msgs) != 1 || msgs[0].Path != p {
@@ -436,6 +448,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 // takes the message, and the loser skips it, or with --all lists it acked. Each row ends with
 // one ack file and one acked:false copy across both calls.
 func TestInboxClaim(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, seat string
 		all, wait  bool
@@ -451,6 +464,7 @@ func TestInboxClaim(t *testing.T) {
 		{"lead: no rival", "", false, false, false, 1, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			e := f.e
@@ -462,13 +476,11 @@ func TestInboxClaim(t *testing.T) {
 			os.MkdirAll(in, 0o700)
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: t1/x\n\nhi"), 0o600)
 			var rivalMsgs []Message
-			beforeClaim = func() {
-				beforeClaim = func() {}
+			once(&f.e.Sys.beforeClaim, func() {
 				if tc.rival {
 					rivalMsgs, _ = Inbox(e, "t1", false)
 				}
-			}
-			t.Cleanup(func() { beforeClaim = func() {} })
+			})
 			var msgs []Message
 			var err error
 			if tc.wait {
@@ -499,6 +511,7 @@ func TestInboxClaim(t *testing.T) {
 // task stopped, with its why, and where its lead mail is; an id with no record keeps the
 // no-task text. A wait says the same, and a seat's own read is unchanged.
 func TestInboxStoppedTask(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
 		record, wait bool
@@ -511,6 +524,7 @@ func TestInboxStoppedTask(t *testing.T) {
 		{"no record, wait", "", false, true, "stopped waiting: no task t1; list the tasks with munsu ls"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			if tc.record {
@@ -540,6 +554,7 @@ func TestInboxStoppedTask(t *testing.T) {
 // later task takes its id, between polls or while ensure runs, the wait ends as a stopped task's
 // does, names the later task, and leaves its mail unclaimed; while it runs, its mail ends the wait.
 func TestWaitInboxReplaced(t *testing.T) {
+	t.Parallel()
 	stopped := "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"
 	for _, tc := range []struct {
 		name, in string
@@ -551,6 +566,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 		{"the same task's mail ends the wait", "pass", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			in := tk.seatDir("lead", "inbox")
@@ -609,6 +625,7 @@ func TestWaitInboxReplaced(t *testing.T) {
 
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	_, err := WaitInbox(f.e, "", "", false, time.Second, time.Millisecond, nil, false, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
@@ -617,6 +634,7 @@ func TestWaitInboxNoTasks(t *testing.T) {
 // TestWaitInboxEnsure: ensure runs once however many polls follow, before any ack, and its
 // error ends the wait with nothing acked.
 func TestWaitInboxEnsure(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		unacked int
@@ -629,6 +647,7 @@ func TestWaitInboxEnsure(t *testing.T) {
 		{"ensure fails", 1, true, 1, "no watcher"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			in, ack := tk.seatDir("lead", "inbox"), tk.seatDir("lead", "ack")
