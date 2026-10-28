@@ -22,7 +22,7 @@ func TestLateVerdictNotice(t *testing.T) {
 	}{
 		{"first verdict", false, false, false, ""},
 		{"second verdict in the open round", true, false, false, "later verdict FAIL for round 1 was ignored"},
-		{"verdict from a reader recorded absent", true, false, true, "recorded absent (review_timeout)"},
+		{"verdict from a reader recorded absent", true, false, true, "verdict FAIL for round 1 was ignored: you were recorded absent (review_timeout)"},
 		{"second verdict after the round ended", true, true, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
