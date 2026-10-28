@@ -41,6 +41,7 @@ func read(p string) string {
 func TestLocalLoop(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		out := r.must("start", "loop1", "-m", strings.Join([]string{
+			`soldier: until [ -e "$FAKE_DIR/release" ]; do sleep 0.2; done`,
 			"soldier: printf 'hello\\n' > hello.txt && git add hello.txt && git commit -qm hello && munsu done -m hello",
 			`reviewer: [ "$(cat hello.txt)" = hello ] && munsu done PASS -m "hello.txt says hello" || munsu done FAIL -m "hello.txt is wrong"`,
 		}, "\n"))
@@ -55,10 +56,23 @@ func TestLocalLoop(t *testing.T) {
 		if started.Messages != nil {
 			t.Fatalf("a solo start waited: %s", out)
 		}
-		// A watcher that stops mid-task, as on a service stop, leaves the seats running.
-		seat, err := readIdent(r.path("h", ".munsu", "tasks", "loop1", "seats", "soldier-1", "ident"))
-		if err != nil {
-			t.Fatal(err)
+		// A watcher that stops mid-task, as on a service stop, leaves the seats running: soldier-1
+		// waits in step 1 for release, so it is alive on both sides of the stop.
+		r.waitFor("soldier-1 in step 1", time.Minute, func() bool { return strings.Contains(read(r.fake("loop1", "soldier-1", "log")), " step 1 begin") })
+		seatIdent := func() pane.Ident {
+			var id pane.Ident
+			data, err := os.ReadFile(r.path("h", ".munsu", "tasks", "loop1", "seats", "soldier-1", "ident"))
+			if err == nil {
+				err = yaml.Unmarshal(data, &id)
+			}
+			if err != nil || id.PID <= 0 || id.Start.IsZero() {
+				t.Fatalf("soldier-1's ident %q: %v", data, err)
+			}
+			return id
+		}
+		seat := seatIdent()
+		if state(seat) != pane.Alive {
+			t.Fatalf("soldier-1 pid %d is not alive before the stop\n%s", seat.PID, r.evidence())
 		}
 		first, err := watcher(r.home)
 		if err == nil {
@@ -68,8 +82,11 @@ func TestLocalLoop(t *testing.T) {
 			t.Fatal(err)
 		}
 		r.ready(first.PID)
-		if state(seat) != pane.Alive {
-			t.Fatalf("stopping watcher pid %d ended soldier-1 pid %d\n%s", first.PID, seat.PID, r.evidence())
+		if now := seatIdent(); now != seat || state(seat) != pane.Alive {
+			t.Fatalf("stopping watcher pid %d ended soldier-1 pid %d (ident now %+v)\n%s", first.PID, seat.PID, now, r.evidence())
+		}
+		if err := os.WriteFile(r.fake("loop1", "soldier-1", "release"), nil, 0o600); err != nil {
+			t.Fatal(err)
 		}
 		r.waitFor("round 1 outcome", 2*time.Minute, func() bool { o, _ := r.outcome("loop1", 1); return o != "" })
 		const branch = "munsu/loop1-soldier-1"
