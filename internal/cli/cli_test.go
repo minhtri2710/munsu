@@ -331,6 +331,9 @@ func TestRefusals(t *testing.T) {
 			if c.refusal == "" && code != 0 || c.refusal != "" && !strings.Contains(got, c.refusal) {
 				t.Errorf("exit %d, want refusal %q, got %s", code, c.refusal, got)
 			}
+			if c.name == "unknown subcommand of a group" && code != 1 {
+				t.Errorf("exit %d, want 1", code)
+			}
 		})
 	}
 }
