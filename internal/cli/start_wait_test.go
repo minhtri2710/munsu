@@ -2,7 +2,10 @@ package cli
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -119,6 +122,25 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 	}()
 }
 
+// failWait makes start's wait claim what the lead inbox holds, then fail, as a rival's claim or a
+// stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
+func (r *rig) failWait(t *testing.T, how string) {
+	t.Helper()
+	waitInbox = func(e task.Env, id string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
+		msgs, err := task.Inbox(e, id, false)
+		if err != nil || how == "read" {
+			return msgs, cmp.Or(err, errors.New("read failed"))
+		}
+		done := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".1700000000")
+		os.MkdirAll(filepath.Dir(done), 0o700)
+		if err := os.Rename(filepath.Join(r.home, ".munsu", "tasks", id), done); err != nil {
+			return msgs, err
+		}
+		return msgs, fmt.Errorf("stopped waiting: %w", task.CheckInbox(e, id))
+	}
+	t.Cleanup(func() { waitInbox = task.WaitInbox })
+}
+
 func (r *rig) acked(id, name string) bool {
 	_, err := os.Lstat(filepath.Join(r.home, ".munsu", "tasks", id, "seats", "lead", "ack", name))
 	return err == nil
@@ -140,7 +162,8 @@ func TestStartWait(t *testing.T) {
 		empty    bool   // no message waits
 		plugin   string // a plugin notice waits: "held" lands the council notice once it is acked, "with" keeps both
 		vanish   bool
-		unborn   bool // sc1's round 1 is open and its reader cannot start
+		unborn   bool   // sc1's round 1 is open and its reader cannot start
+		failed   string // the wait claims the plugin notice, then fails: "stop" moves sc1 to its record first, "read" keeps it live
 		code     int
 		msgs     int
 		next     bool
@@ -167,6 +190,8 @@ func TestStartWait(t *testing.T) {
 			err: "no message arrived within 60ms; run munsu inbox sc1 --wait"},
 		{name: "task gone mid-wait", id: "sc1", empty: true, vanish: true, code: 1, err: "stopped waiting: task sc1 stopped"},
 		{name: "a council seat that does not start keeps the start result", id: "sc1", unborn: true, code: 1, err: "seat sc1/scout-1.r1"},
+		{name: "a wait that claimed a notice before the task stopped names the record", id: "sc1", empty: true, plugin: "with", failed: "stop", code: 1, msgs: 1, next: true, err: "stopped waiting: task sc1 stopped"},
+		{name: "a wait that claimed a notice before a read failed keeps next", id: "sc1", empty: true, plugin: "with", failed: "read", code: 1, msgs: 1, next: true, ackName: probe, err: "read failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -193,6 +218,9 @@ func TestStartWait(t *testing.T) {
 				// start ensures the watcher after its last write and just before it waits.
 				r.a.ensure = func(task.Env) error { return os.Rename(filepath.Join(r.home, ".munsu", "tasks", tc.id), done) }
 			}
+			if tc.failed != "" {
+				r.failWait(t, tc.failed)
+			}
 			if code := r.run(append([]string{"start", tc.id, "--json"}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())
 			}
@@ -212,6 +240,9 @@ func TestStartWait(t *testing.T) {
 				t.Fatalf("stdout %q: %v", r.out.String(), err)
 			}
 			waited := tc.msgs > 0 || tc.empty
+			if wantNext := map[bool]string{false: "munsu inbox " + tc.id + " --wait --timeout 5m", true: "munsu ls " + tc.id}[tc.failed == "stop"]; tc.next && res.Next != wantNext {
+				t.Fatalf("next %q, want %q", res.Next, wantNext)
+			}
 			if res.Task != tc.id || res.State != "resumed" || res.Seats == nil || (res.Next != "") != tc.next || res.ResultTo != tc.resultTo || (res.Messages != nil) != waited || (waited && len(*res.Messages) != tc.msgs) {
 				t.Fatalf("result %s", r.out.String())
 			}
@@ -242,6 +273,7 @@ func TestStartWaitText(t *testing.T) {
 		outcome  string // so1's m1 is replaced by rounds with these outcomes and their notices
 		plugin   bool   // a plugin notice waits and the council notice lands once it is acked
 		unborn   bool
+		failed   string // as TestStartWait's
 		code     int
 		wants    []string
 		nots     []string
@@ -266,6 +298,10 @@ func TestStartWaitText(t *testing.T) {
 		{name: "a parented council names its result's inbox", id: "pc1", wants: []string{"pc1 resumed", "boss/captain"}, nots: []string{"munsu inbox pc1 --wait", "council_pc1_u-pc1_1"}},
 		{name: "a council seat that does not start keeps the start line", id: "sc1", unborn: true, code: 1,
 			wants: []string{"sc1 resumed"}, nots: []string{"council_sc1_u-sc1_1", "munsu inbox sc1 --wait"}, err: "seat sc1/scout-1.r1"},
+		{name: "a wait that read a message before the task stopped names the record", id: "so1", args: []string{"--wait"}, failed: "stop", code: 1,
+			wants: []string{"so1 resumed", "m1", "see its record with munsu ls so1"}, nots: []string{"munsu inbox so1 --wait"}, err: "stopped waiting: task so1 stopped"},
+		{name: "a wait that read a message before a read failed keeps next", id: "so1", args: []string{"--wait"}, failed: "read", code: 1,
+			wants: []string{"so1 resumed", "m1", "munsu inbox so1 --wait --timeout 5m"}, nots: []string{"see its record"}, err: "read failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, true)
@@ -281,6 +317,9 @@ func TestStartWaitText(t *testing.T) {
 			}
 			if tc.unborn {
 				r.unborn(t)
+			}
+			if tc.failed != "" {
+				r.failWait(t, tc.failed)
 			}
 			if code := r.run(append([]string{"start", tc.id}, tc.args...)...); code != tc.code {
 				t.Fatalf("exit %d, want %d: %s%s", code, tc.code, r.out.String(), r.err.String())
