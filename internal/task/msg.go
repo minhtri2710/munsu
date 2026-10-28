@@ -217,8 +217,9 @@ type Routed struct {
 	Seat, Key, Text, Refused string
 }
 
-// Route sends plugin notices, framed and capped by the plugin host, to t's lead or its live
-// seats: its layout's seats and the dynamic seats not retired, never a reader (§9 Plugin rules).
+// Route sends plugin notices, framed and capped by the plugin host, to t's lead or its seats:
+// its layout's seats, spawned or not, and the dynamic seats not retired, never a reader (§9
+// Plugin rules).
 // A lead that does not load gets none. They are not core notices, so they run no notice hook.
 func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	var out []Routed
@@ -230,7 +231,7 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 			continue
 		}
 		if to != "lead" && !t.live(to) {
-			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is neither a seat of layout %s nor a live spawned seat of task %s; notices reach only the task's live seats or its lead", n.Plugin, plugin.Strip(to), t.Layout.Name, t.ID)})
+			out = append(out, Routed{Refused: fmt.Sprintf("plugin %s notice to %s refused: %[2]s is neither a seat of layout %s nor a spawned seat of task %s that is not retired; notices reach only the task's layout seats, its spawned seats not retired, or its lead", n.Plugin, plugin.Strip(to), t.Layout.Name, t.ID)})
 			continue
 		}
 		box, seat := t, to
@@ -245,8 +246,8 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	return out
 }
 
-// live reports whether seat is one of t's layout seats, open round readers or dynamic seats, and
-// not retired.
+// live reports whether seat is one of t's layout seats, spawned or not, open round readers or
+// dynamic seats, and not retired.
 func (t *Task) live(seat string) bool {
 	if !slices.Contains(t.seats(), seat) {
 		return false

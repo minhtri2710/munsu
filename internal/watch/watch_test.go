@@ -2343,15 +2343,15 @@ func TestGC(t *testing.T) {
 	}
 }
 
-// TestPluginNotices: a hook's notice reaches a live seat of its task or the lead, never a reader
-// or a name that is no live seat of the task, whether the watcher ran the hook or a command did,
-// under the task's flock (spawn_wrap) or outside it (start). A hook with no task to deliver to,
+// TestPluginNotices: a hook's notice reaches a layout seat of its task, a spawned seat not
+// retired, or the lead, never a reader or any other name, whether the watcher ran the hook or
+// a command did, under the task's flock (spawn_wrap) or outside it (start). A hook with no task to deliver to,
 // as a refused start has, gives it to whoever ran the command, never to a reader: printed to a
 // lead, or, for a seat's start request, posted to that seat.
 func TestPluginNotices(t *testing.T) {
 	const reader = "refused: notices reach only the task's seats or its lead, never a reader"
 	noSeat := func(seat, layout string) string {
-		return "refused: " + seat + " is neither a seat of layout " + layout + " nor a live spawned seat of task t1; notices reach only the task's live seats or its lead"
+		return "refused: " + seat + " is neither a seat of layout " + layout + " nor a spawned seat of task t1 that is not retired; notices reach only the task's layout seats, its spawned seats not retired, or its lead"
 	}
 	for _, tc := range []struct {
 		row, hook, verdict, to, caller, inbox string // inbox is empty for a printed notice, <task>/<seat> outside t1
@@ -2360,7 +2360,7 @@ func TestPluginNotices(t *testing.T) {
 	}{
 		{"watcher hook to a reader", "", "", "reviewer-1.r1", "", "reviewer-1.r1", false, "plugin forge notice to reviewer-1.r1 " + reader},
 		{"watcher hook to no role of the layout", "", "", "scout-1", "", "scout-1", false, "plugin forge notice to scout-1 " + noSeat("scout-1", "duo")},
-		{"watcher hook to a seat never spawned", "", "", "soldier-5", "", "soldier-5", false, "plugin forge notice to soldier-5 " + noSeat("soldier-5", "duo")},
+		{"watcher hook to an index past the role's count", "", "", "soldier-5", "", "soldier-5", false, "plugin forge notice to soldier-5 " + noSeat("soldier-5", "duo")},
 		{"watcher hook to the hand-in seat", "", "", "soldier-1", "", "soldier-1", true, ""},
 		{"watcher hook to a retired spawned seat", "spawned", "retired", "captain-2", "", "captain-2", false, "plugin forge notice to captain-2 " + noSeat("captain-2", "stand")},
 		{"watcher hook to a live spawned seat", "spawned", "", "captain-2", "", "captain-2", true, ""},

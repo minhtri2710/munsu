@@ -288,10 +288,10 @@ you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a
 Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
 the notice in the inbox. When a live task holds the hook, munsu puts each in the inbox of the
 task's seat its `to` names, or, when `to` is empty, of the task's lead (yours for a root task,
-the parent seat for a child). A `to` naming a reader, or no live seat of the task (a seat never
-spawned, or one retired), is refused: the notice is dropped, never moved to the lead, and the
-refusal is printed to whoever ran the command, or logged once per plugin, task and `to` in
-`watch.log`. A hook with no live task, as for `doctor`, `stop`, a refused `start` or a seat's
+the parent seat for a child). A `to` that names a reader, names neither a seat of the task's
+layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused: the
+notice is dropped, never moved to the lead, and the refusal is printed to whoever ran the
+command, or logged once per plugin, task and `to` in `watch.log`. A hook with no live task, as for `doctor`, `stop`, a refused `start` or a seat's
 refused `start` request, gives every notice to whoever ran or asked for it, whatever its `to`:
 printed to you, or put in the inbox of the seat that asked. A seat's `stop` request is run by
 the watcher, so its notices go to `watch.log`, not to the seat that asked.
