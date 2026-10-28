@@ -577,6 +577,7 @@ func (a *app) stopCmd() *cobra.Command {
 				return a.request(req)
 			}
 			r, err := task.Stop(a.e, as[0], o)
+			a.e.PrintNotices(r.Notices)
 			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
 				for _, k := range kids {
@@ -614,7 +615,7 @@ func (a *app) stopCmd() *cobra.Command {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
 					}
 					for _, u := range r.Unread {
-						fmt.Fprintln(w, ui.Warn(fmt.Sprintf("%s would never read, in %s/: %s", u.Seat, u.Inbox, u.Mail)))
+						fmt.Fprintln(w, ui.Warn(u.Would()))
 					}
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with"), o.Typed(as[0]))
 					return

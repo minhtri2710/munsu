@@ -39,8 +39,9 @@ type fakeHost struct {
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
-	// killErr fails every Kill, as a host command that errs.
+	// killErr fails every Kill, as a host command that errs, or with killAt only that pane's.
 	killErr error
+	killAt  string
 	// hup is a pid whose group a Kill of its pane hangs up, as closing a real pane does.
 	hup int
 	// silent spawns seats that never run exec-seat; asked counts PanePID calls; flaky fails
@@ -137,7 +138,7 @@ func (f *fakeHost) ReportNeeds(string) error             { return nil }
 func (f *fakeHost) Attach(string) error                  { return nil }
 func (f *fakeHost) AttachCmd(tag string) (string, error) { return "fake-attach " + tag, nil }
 func (f *fakeHost) Kill(tag string, id pane.Ident) error {
-	if f.killErr != nil {
+	if f.killErr != nil && (f.killAt == "" || f.killAt == tag) {
 		return f.killErr
 	}
 	// As the real hosts: no pane is a no-op, and an empty ident never matches a live process.

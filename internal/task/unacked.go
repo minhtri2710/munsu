@@ -69,6 +69,11 @@ func (u Unread) String() string {
 	return fmt.Sprintf("%s never read, in %s/: %s", u.Seat, u.Inbox, u.Mail)
 }
 
+// Would is String for a dry run: the mail the stop would leave unread.
+func (u Unread) Would() string {
+	return fmt.Sprintf("%s would never read, in %s/: %s", u.Seat, u.Inbox, u.Mail)
+}
+
 // neverRead is the unread mail of each seat of ss that a whole-task stop ends. A retired seat
 // and a reader of an ended round are left out: the watcher named their mail when they ended (§6).
 func (t *Task) neverRead(ss map[string]*Seat) []Unread {
