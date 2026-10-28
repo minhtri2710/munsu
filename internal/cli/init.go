@@ -272,13 +272,15 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 					cs = append(cs, check{Name: "host", Detail: "no pane host is set", Fix: "run munsu init", group: "Hosts", label: "not set"})
 				} else {
 					_, err := a.host(host, a.e.Home.Root)
+					set := "set host with " + task.EditConfig
+					fix := set
 					if errors.Is(err, pane.ErrNotInstalled) {
-						refusal = fmt.Errorf("%w, or set host with %s, then run munsu doctor", err, task.EditConfig)
-					} else if err != nil {
-						refusal = fmt.Errorf("pane host %s is missing: %v; install it or set host in config.yaml, then run munsu doctor", host, err)
+						fix = "install " + host + ", or " + set
 					}
-					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err),
-						Fix: "install " + host + ", or set host with " + task.EditConfig, group: "Hosts", label: host})
+					if err != nil {
+						refusal = fmt.Errorf("%w, or %s, then run munsu doctor", err, set)
+					}
+					cs = append(cs, check{Name: "host " + host, OK: err == nil, Detail: errText(err), Fix: fix, group: "Hosts", label: host})
 				}
 			}
 			_, ok := worktree.Core(wt, worktree.Git{})

@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -96,7 +97,8 @@ func (n NotInstalled) Error() string {
 
 func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
-// New opens host name. home is the munsu home, where herdr keeps its workspace record.
+// New opens host name. home is the munsu home, which holds the tmux seat server's socket and
+// herdr's workspace record.
 func New(name, home string) (Host, error) {
 	if name != "tmux" && name != "herdr" {
 		return nil, fmt.Errorf("unknown pane host %q; use tmux or herdr", name)
@@ -110,7 +112,12 @@ func New(name, home string) (Host, error) {
 	}
 	d := deps{execRun, Probe, os.Getenv}
 	if name == "tmux" {
-		return &tmux{d, bin}, nil
+		sock := filepath.Join(home, "tmux.sock")
+		// sun_path holds the path and its terminating NUL.
+		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
+			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
+		}
+		return &tmux{d, bin, sock}, nil
 	}
 	return &herdr{d, filepath.Join(home, "herdr.yaml")}, nil
 }
@@ -310,7 +317,7 @@ func killable(panePID int, id Ident, probe func(int) (Ident, error)) error {
 func shellLine(cmds [][]string, err error) (string, error) {
 	var l []string
 	for _, c := range cmds {
-		l = append(l, strings.Join(c, " "))
+		l = append(l, shellJoin(c))
 	}
 	return strings.Join(l, " && "), err
 }

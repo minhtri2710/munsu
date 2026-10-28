@@ -429,8 +429,8 @@ func endTmux(root string) error {
 	tmux := filepath.Join(root, "bin", "tmux")
 	_, noTmux := os.Lstat(tmux)
 	for sock, name := range map[string]string{
-		filepath.Join(root, "tmux", "lead"):                                       leadSession(root),
-		filepath.Join(root, "tmux", fmt.Sprintf("tmux-%d", os.Getuid()), "munsu"): "munsu",
+		filepath.Join(root, "tmux", "lead"): leadSession(root),
+		filepath.Join(root, seatRel):        "munsu",
 	} {
 		if _, err := os.Lstat(sock); err != nil {
 			continue
@@ -452,6 +452,9 @@ func endTmux(root string) error {
 }
 
 func leadSession(root string) string { return "munsu-e2e-" + filepath.Base(root) }
+
+// seatRel is munsu's seat server socket, in the root's munsu home.
+const seatRel = "h/.munsu/tmux.sock"
 
 // hosts runs f once per pane host on a fresh rig.
 func hosts(t *testing.T, f func(*testing.T, *rig)) {
@@ -565,7 +568,7 @@ func hostRig(t *testing.T, host string) *rig {
 }
 
 // tmuxLead starts a lead pane on a private tmux server, in a session named after the root.
-// TMUX_TMPDIR puts munsu's own seat server (tmux -L munsu) in the root too.
+// TMUX_TMPDIR keeps a tmux call that names no socket in the root too.
 func (r *rig) tmuxLead() {
 	if err := os.MkdirAll(r.path("tmux"), 0o700); err != nil {
 		r.t.Fatal(err)
@@ -577,6 +580,12 @@ func (r *rig) tmuxLead() {
 		r.t.Fatalf("tmux lead pane %q", f)
 	}
 	r.env = append(r.env, "TMUX="+sock+","+f[1]+","+strings.TrimPrefix(f[2], "$"), "TMUX_PANE="+f[0])
+}
+
+// seats runs the rig's tmux on munsu's seat server.
+func (r *rig) seats(args ...string) string {
+	r.t.Helper()
+	return r.tmux(append([]string{"-S", r.path(seatRel)}, args...)...)
 }
 
 func (r *rig) tmux(args ...string) string {
@@ -647,7 +656,7 @@ func (r *rig) call(v any, args ...string) error {
 func (r *rig) paneOf(tag string) string {
 	r.t.Helper()
 	if r.host == "tmux" {
-		c := exec.Command(r.path("bin", "tmux"), "-L", "munsu", "list-panes", "-a", "-F", "#{pane_id} #{@munsu_seat}")
+		c := exec.Command(r.path("bin", "tmux"), "-S", r.path(seatRel), "list-panes", "-a", "-F", "#{pane_id} #{@munsu_seat}")
 		c.Env = r.env
 		out, _ := c.Output()
 		for _, l := range strings.Split(string(out), "\n") {
@@ -680,7 +689,7 @@ func (r *rig) closePane(tag string) {
 		r.t.Fatalf("no pane labelled %s\n%s", tag, r.evidence())
 	}
 	if r.host == "tmux" {
-		r.tmux("-L", "munsu", "kill-pane", "-t", p)
+		r.seats("kill-pane", "-t", p)
 	} else {
 		r.herdr(nil, "pane", "close", p)
 	}
