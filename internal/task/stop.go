@@ -116,13 +116,16 @@ type Deleted struct {
 }
 
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
-// task it Stopped, and each it Reparented, with the root task's lead it went to, all also when a
-// later step fails; and Already, when the task or seat was stopped before.
+// task it Stopped, each it Reparented, with the root task's lead it went to, and the mail each
+// seat a whole-task stop ended never read, Unread, all also when a later step fails; Already,
+// when the task or seat was stopped before; and Record, the task as its tasks/.done record holds it.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
 	Stopped    []string
 	Reparented map[string]string
+	Unread     []Unread
+	Record     *Task
 }
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
@@ -409,8 +412,11 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		if err := t.planned(e); err != nil {
 			return err
 		}
-		tg, err := t.teardown(e, p.host, ss, o, p.again)
+		tg, err := t.teardown(e, p.host, ss, o, p.again, t.deliver(e))
 		r.Deleted = append(r.Deleted, tg...)
+		if err == nil && o.Seat == "" {
+			r.Unread = append(r.Unread, t.neverRead(ss)...)
+		}
 		return err
 	}
 	lk, err := lockFor(e, t.ID, o.Requester, "")
@@ -430,7 +436,18 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err := p.childless(e); err != nil {
 		return err
 	}
-	tg, err := t.teardown(e, p.host, ss, o, p.again)
+	// A whole stop of a root task moves its lead inbox into the record, where nobody reads it,
+	// so release's notices are printed once the task is gone; until then they are delivered.
+	notices, held, gone := t.deliver(e), []plugin.Notice(nil), false
+	if o.Seat == "" && t.Parent == "" {
+		notices = func(ns []plugin.Notice) { held = append(held, ns...) }
+		defer func() {
+			if !gone {
+				t.notices(e, held)
+			}
+		}()
+	}
+	tg, err := t.teardown(e, p.host, ss, o, p.again, notices)
 	if r.Deleted = append(r.Deleted, tg...); err != nil {
 		return err
 	}
@@ -456,6 +473,11 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err != nil {
 		return err
 	}
+	rec := *t
+	rec.dir = done
+	r.Unread, r.Record = append(r.Unread, rec.neverRead(ss)...), &rec
+	gone = true
+	e.PrintNotices(held)
 	lk.Unlock()
 	err = apply(e, t, done, pa)
 	if direct {
@@ -574,7 +596,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 // stops and deletes nothing. A dry run stops after the proofs and returns the branches the
 // stop would delete. Without o.Discard, clean runs again after the kills: a writer's edit since
 // the plan keeps every tree, with the seats already stopped.
-func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, again string) ([]Deleted, error) {
+func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, again string, notices func([]plugin.Notice)) ([]Deleted, error) {
 	primary, err := t.primary(e)
 	if err != nil {
 		return nil, err
@@ -605,24 +627,23 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 			trees = append(trees, p)
 		}
 	}
+	// A refusal after the kills leads with what they did, which a seat's request result, cut
+	// at its first "; ", keeps.
+	kept := "the seats of " + t.ID + " are stopped and every tree is kept"
+	if o.Seat != "" {
+		kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
+	}
 	if err := cwdFree(trees, again); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", kept, err)
 	}
 	if !o.Discard {
 		if err := t.clean(e, ss, o, again); err != nil {
-			kept := "the seats of " + t.ID + " are stopped and every tree is kept"
-			if o.Seat != "" {
-				kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
-			}
-			if r := (*refusal)(nil); errors.As(err, &r) {
-				r.why += "; " + kept
-			}
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", kept, err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
-		if err := t.release(e, name, s); err != nil {
+		if err := t.release(e, name, s, notices); err != nil {
 			return gone, err
 		}
 		if tip, ok := doomed(ctx, g, s); ok {
@@ -776,13 +797,14 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 	return p, nil
 }
 
-// release proves the seat's paths, then hands the proven tree back to its provider. A seat
-// that never got a tree, or whose tree is gone, has nothing to release.
-func (t *Task) release(e Env, name string, s *Seat) error {
+// release proves the seat's paths, then hands the proven tree back to its provider, whose
+// notices go to notices. A seat that never got a tree, or whose tree is gone, has nothing to
+// release.
+func (t *Task) release(e Env, name string, s *Seat, notices func([]plugin.Notice)) error {
 	if s.Tree.Path == "" {
 		return nil
 	}
-	_, p, err := t.provider(e, s.Provider, name)
+	_, p, err := t.provider(e, s.Provider, name, notices)
 	var tree worktree.Tree
 	if err == nil {
 		tree, err = t.owned(e, name, s)
@@ -836,6 +858,7 @@ func apply(e Env, t *Task, done string, p pendingApply) error {
 	var failed []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
+		e.PrintNotices(r.Notices)
 		if !r.OK {
 			failed = append(failed, r.Plugin)
 		}

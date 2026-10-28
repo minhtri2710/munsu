@@ -273,12 +273,8 @@ func (w *watcher) rootLead(t *task.Task) (box, error) {
 		if t.Parent == "" {
 			return box{t, "lead"}, nil
 		}
-		id, _, ok := t.ParentSeat()
-		if !ok {
-			return box{}, badParent(t)
-		}
 		var err error
-		if t, err = task.Load(w.e, id); err != nil {
+		if t, _, err = t.LeadBox(w.e); err != nil {
 			return box{}, err
 		}
 	}
@@ -547,7 +543,7 @@ func (w *watcher) done(id, s, req string, h task.Handin) {
 		for _, r := range w.e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
 			Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 				"primary": proj.Path, "seat_text": map[string]string{"summary": w.seatPath(t, s, "files", req+".md")}}}) {
-			w.pluginNotices(t, r)
+			w.pluginNotices(t, r.Notices)
 			if r.Refuse != "" {
 				refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 			}
@@ -910,6 +906,15 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 			return nil, data, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
+			// A read council at the id is stopped first, and its lead told what went unread; a
+			// refused stop refuses the start.
+			if k, err := task.Load(w.e, q.ID); err == nil {
+				r, err := k.Retire(w.e)
+				w.stopUnread(k, r)
+				if err != nil {
+					return "started", "", err
+				}
+			}
 			c, err := task.Child(w.e, t.ID+"/"+s, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 			if c != nil && err != nil {
 				// The child is recorded and its seats respawn on resume.
@@ -992,7 +997,11 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		}
 		return "restart of " + id + "/" + seat, err
 	case "stop":
+		k, kerr := task.Load(w.e, id)
 		r, err := task.Stop(w.e, id, task.StopOpts{Seat: m.Seat, Requester: req})
+		if kerr == nil {
+			w.stopUnread(k, r)
+		}
 		what := id
 		if m.Seat != "" {
 			what += "/" + m.Seat
@@ -1006,6 +1015,31 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		return "stop of " + what, err
 	}
 	return "", fmt.Errorf("verb %s is not review, restart or stop", m.Verb)
+}
+
+// stopUnread tells the lead of task t, which a stop the watcher ran or relayed ended, the mail
+// each seat the stop ended never read, as an ended seat's undelivered notice does. A root
+// task's lead inbox moved with it into its record, so the notice goes there, and the ring names
+// it: munsu inbox reads live tasks only.
+func (w *watcher) stopUnread(t *task.Task, r task.StopResult) {
+	if len(r.Unread) == 0 {
+		return
+	}
+	lb, err := w.leadBox(t)
+	if err != nil {
+		w.log(fmt.Sprintf("task %s stopped with unread mail, and no lead is told: %v", t.ID, err))
+		return
+	}
+	if t.Parent == "" {
+		lb = box{r.Record, "lead"}
+	}
+	for _, u := range r.Unread {
+		_, s, _ := strings.Cut(u.Seat, "/")
+		w.notice(lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, in %s/: %s.", u.Seat, t.ID, u.Inbox, u.Mail))
+	}
+	if host, err := w.e.Host(t.Host); err == nil && t.Parent == "" && t.Lead != "" {
+		host.Notify(t.Lead, "munsu: unread messages for stopped task "+t.ID+"; read them in "+r.Record.Inbox("lead")+"/")
+	}
 }
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal

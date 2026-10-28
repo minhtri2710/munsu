@@ -158,9 +158,11 @@ func concluded(t *task.Task) string {
 // retire stops a council once its council notice is acked. A refused stop is logged once and
 // tried again on the next pass.
 func (w *watcher) retire(t *task.Task) {
-	if err := t.Retire(w.e); err != nil {
+	r, err := t.Retire(w.e)
+	if err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
+	w.stopUnread(t, r)
 }
 
 func (w *watcher) kill(t *task.Task, seats ...string) {

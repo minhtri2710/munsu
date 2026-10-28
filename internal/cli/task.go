@@ -588,6 +588,9 @@ func (a *app) stopCmd() *cobra.Command {
 				for _, k := range slices.Sorted(maps.Keys(r.Reparented)) {
 					a.warn(k + " handed to " + r.Reparented[k])
 				}
+				for _, u := range r.Unread {
+					a.warn(u.String())
+				}
 				return err
 			}
 			what := as[0]
@@ -597,7 +600,7 @@ func (a *app) stopCmd() *cobra.Command {
 			reparented := map[string]string{}
 			maps.Copy(reparented, r.Reparented)
 			res := map[string]any{"stopped": what, "already_stopped": r.Already, "stopped_children": append([]string{}, kids...),
-				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "dry_run": o.DryRun}
+				"deleted": append([]task.Deleted{}, r.Deleted...), "reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
@@ -609,6 +612,9 @@ func (a *app) stopCmd() *cobra.Command {
 					}
 					for _, k := range slices.Sorted(maps.Keys(reparented)) {
 						fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("would be handed to "+reparented[k]))
+					}
+					for _, u := range r.Unread {
+						fmt.Fprintln(w, ui.Warn(fmt.Sprintf("%s would never read, in %s/: %s", u.Seat, u.Inbox, u.Mail)))
 					}
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("dry run: nothing stopped, deleted or handed off, and the cwd check runs only on the real stop; run it with"), o.Typed(as[0]))
 					return
@@ -627,6 +633,9 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				for _, k := range slices.Sorted(maps.Keys(reparented)) {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))
+				}
+				for _, u := range r.Unread {
+					fmt.Fprintln(w, ui.Warn(u.String()))
 				}
 			})
 			return nil

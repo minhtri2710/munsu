@@ -251,7 +251,7 @@ func TestWrapRefusals(t *testing.T) {
 					plugins = append(plugins, n)
 				}
 			}
-			_, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", plugins, IsolationContext{Level: tc.level, Env: tc.core})
+			_, _, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", plugins, IsolationContext{Level: tc.level, Env: tc.core})
 			contains(t, err, tc.refuse)
 			for _, n := range plugins {
 				if q := e.c.Plugins.Pins[n].Quarantine; (q != "") != (n == tc.quarantine) {
@@ -307,7 +307,7 @@ func TestQuarantinePair(t *testing.T) {
 				}
 				return
 			}
-			w, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", e.p.Active("p"), IsolationContext{Level: "strict"})
+			w, _, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.1", e.p.Active("p"), IsolationContext{Level: "strict"})
 			contains(t, err, tc.refuse)
 			if tc.refuse == "" && (w.Fenced != tc.fenced || (w.Prefix != nil) != tc.fenced || slices.Contains(e.p.Active("p"), "f") != tc.fenced) {
 				t.Fatalf("wrap %+v, want fenced %v", w, tc.fenced)
@@ -994,7 +994,7 @@ func TestWrapComposition(t *testing.T) {
 	ic := IsolationContext{Seat: "soldier-1", Primary: link, WriteRoots: []string{filepath.Join(link, "missing", "rw")},
 		Trees: []worktree.Tree{{Path: filepath.Join(link, "tree"), GitDir: filepath.Join(link, "tree", ".git"), CommonDir: filepath.Join(link, ".git")}},
 		Env:   map[string]string{"MUNSU_SEAT": "soldier-1"}, Level: "strict"}
-	w, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.3", []string{"f", "a", "b"}, ic)
+	w, _, err := e.p.Wrap(context.Background(), "p", "U/spawn_wrap/soldier-1.3", []string{"f", "a", "b"}, ic)
 	if calls, _ := os.ReadFile(e.h.Path("plugins", "calls")); string(calls) != "a\nf\n" {
 		t.Fatalf("spawn_wrap calls %q, want a then the isolation plugin once", calls)
 	}
@@ -1052,10 +1052,10 @@ func TestProvider(t *testing.T) {
 	e := newEnv(t)
 	e.install("tree", "hooks: [worktree]")
 	e.enable("tree", "")
-	if _, ok := e.p.Provider("tree", "p", "U/worktree/soldier-1", nil); ok {
+	if _, ok := e.p.Provider("tree", "p", "U/worktree/soldier-1", nil, nil); ok {
 		t.Fatal("provider outside the snapshot")
 	}
-	v, ok := e.p.Provider("tree", "p", "U/worktree/soldier-1", []string{"tree"})
+	v, ok := e.p.Provider("tree", "p", "U/worktree/soldier-1", []string{"tree"}, func([]Notice) {})
 	e.out("tree", `{"ok":true,"path":"/t","git_dir":"/t/.git","common_dir":"/p/.git"}`)
 	got, err := v.Acquire(context.Background(), worktree.Spec{Primary: "/p", Branch: "munsu/x-soldier-1"})
 	if !ok || err != nil || got != (worktree.Tree{Path: "/t", GitDir: "/t/.git", CommonDir: "/p/.git"}) {
@@ -1081,7 +1081,7 @@ func TestProvider(t *testing.T) {
 	}
 	e.install("bare", "hooks: [start]")
 	e.enable("bare", "")
-	if _, ok := e.p.Provider("bare", "p", "U/worktree/soldier-1", []string{"bare"}); ok {
+	if _, ok := e.p.Provider("bare", "p", "U/worktree/soldier-1", []string{"bare"}, nil); ok {
 		t.Fatal("a plugin without a worktree hook is a provider")
 	}
 }

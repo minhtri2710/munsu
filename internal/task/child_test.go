@@ -320,7 +320,7 @@ func TestStopChildren(t *testing.T) {
 		{"a child's teardown fails in --children stop", func(f *fixture) (string, StopOpts) {
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
 			return "boss", StopOpts{Children: "stop"}
-		}, "lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		}, "the seats of kid are stopped and every tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"a child's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
 			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			for _, id := range []string{"boss", "kid"} {

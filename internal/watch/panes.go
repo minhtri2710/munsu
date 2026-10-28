@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -306,37 +305,19 @@ func (w *watcher) tick(t *task.Task) {
 				os.MkdirAll(w.path(t, "status"), 0o700)
 				store.WriteFile(w.path(t, "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
 			}
-			w.pluginNotices(t, r)
+			w.pluginNotices(t, r.Notices)
 		}
 	})
 }
 
-// pluginNotices delivers a hook's notices, framed and capped by the plugin host, to the
-// task's seats or its lead, never to a reader (§9 Plugin rules). They are not core notices,
-// so they run no notice hook.
-func (w *watcher) pluginNotices(t *task.Task, r plugin.Result) {
-	for _, n := range r.Notices {
-		to := cmp.Or(n.To, "lead")
-		sum := sha256.Sum256([]byte(r.Plugin + "\x00" + n.Kind + "\x00" + to + "\x00" + n.Text))
-		id := hex.EncodeToString(sum[:6])
-		role, err := t.Layout.SeatRole(to)
-		if err != nil || t.Layout.Roles[role].Access == "read" {
-			w.once("notice "+id, fmt.Sprintf("plugin %s notice to %s refused: notices reach only the task's seats or its lead, never a reader", r.Plugin, to))
-			continue
+// pluginNotices delivers a hook's notices as task.Route sends them, logging each refusal once.
+func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
+	for _, n := range t.Route(w.e, ns) {
+		if n.Refused != "" {
+			w.once("notice "+n.Key, n.Refused)
+		} else {
+			w.post(box{n.To, n.Seat}, n.Key, n.Text)
 		}
-		b := box{t, to}
-		if to == "lead" {
-			if b, err = w.leadBox(t); err != nil {
-				continue
-			}
-		}
-		kind := strings.Map(func(c rune) rune {
-			if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
-				return c
-			}
-			return -1
-		}, n.Kind)
-		w.post(b, t.NoticeKey(cmp.Or(kind, "notice"), id), task.Defang(n.Text))
 	}
 }
 
@@ -485,19 +466,6 @@ func (w *watcher) waits(b box) string {
 	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
 }
 
-// unread names the sent mail, named by a uuid, and counts munsu's notices, whose keys may carry
-// a seat's text.
-func unread(mail []string) string {
-	names := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return !task.UUIDName.MatchString(m) })
-	switch n := len(mail) - len(names); {
-	case n == 1:
-		names = append(names, "1 notice from munsu")
-	case n > 1:
-		names = append(names, fmt.Sprintf("%d notices from munsu", n))
-	}
-	return strings.Join(names, ", ")
-}
-
 // held reports a seat on hold whose pane is neither dead nor retired; those still escalate
 // at once (§6).
 func (w *watcher) held(b box) bool {
@@ -581,7 +549,7 @@ func (w *watcher) undelivered(b box, why string, live, end bool) {
 	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
 	if end {
-		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), unread(mail))
+		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(mail))
 	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()

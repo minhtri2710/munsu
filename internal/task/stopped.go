@@ -161,24 +161,15 @@ func (t *Task) noticeRead(e Env) bool {
 // must reach the lead before the task moves to tasks/.done (§4 council). The watcher's pass calls
 // it, and a start of t's id first, so a rerun right after the read never meets the old council.
 // The stop is for t alone: once a rerun holds the id, it stops nothing and says nothing.
-func (t *Task) Retire(e Env) error {
+func (t *Task) Retire(e Env) (StopResult, error) {
 	k, err := Load(e, t.ID)
 	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
-		return nil
+		return StopResult{}, nil
 	}
-	_, err = Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
-	return err
+	return Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
 }
 
 // CouncilRerun is how council t runs again: it has no round to review again.
 func (t *Task) CouncilRerun() string {
 	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
-}
-
-// retireRead runs Retire on task id when it is live.
-func retireRead(e Env, id string) error {
-	if t, err := Load(e, id); err == nil {
-		return t.Retire(e)
-	}
-	return nil
 }

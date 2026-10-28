@@ -79,8 +79,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		retire = true
 		if o.DryRun {
 			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
-		} else if err := k.Retire(e); err != nil {
+		} else if r, err := k.Retire(e); err != nil {
 			return nil, err
+		} else {
+			for _, u := range r.Unread {
+				e.warn(u.String())
+			}
 		}
 		if o.Brief == "" {
 			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
@@ -189,7 +193,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.Access == "write" {
-			if _, _, err := t.provider(e, "", s); err != nil {
+			if _, _, err := t.provider(e, "", s, t.deliver(e)); err != nil {
 				return nil, err
 			}
 		}
@@ -249,14 +253,28 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, taskExists(e, o.ID)
 		}
 	}
+	// The start hooks' notices go to the task once it is written; a start that writes none
+	// prints them.
+	var ns []plugin.Notice
+	var refused error
+	written := false
+	defer func() {
+		if !written {
+			e.PrintNotices(ns)
+		}
+	}()
 	for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "start", Event: t.UUID + "/start/create", Project: t.Project,
 		Context: map[string]any{"task": t.ID, "project": t.Project, "primary": proj.Path, "base_branch": t.BaseBranch, "base_sha": t.BaseSha, "layout": t.Layout.Name}}) {
-		if !r.OK {
-			return nil, fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
+		ns = append(ns, r.Notices...)
+		if !r.OK && refused == nil {
+			refused = fmt.Errorf("plugin %s refused start: %s", r.Plugin, r.Refuse)
 		}
 		if r.PluginData != nil {
 			t.PluginData[r.Plugin] = r.PluginData
 		}
+	}
+	if refused != nil {
+		return nil, refused
 	}
 	if err := os.MkdirAll(e.Home.Path("tasks"), 0o700); err != nil {
 		return nil, err
@@ -280,6 +298,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
+	written = true
+	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
@@ -411,12 +431,10 @@ var beforeStart = func() {}
 // beforeStartLock lets tests block a create's start.lock after its task flock.
 var beforeStartLock = func() {}
 
-// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
+// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child). The
+// caller has stopped a council at the id whose notice was read (Retire).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
-		return nil, err
-	}
-	if err := retireRead(e, o.ID); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {
@@ -583,8 +601,9 @@ func adopt(host pane.Host) (string, error) {
 }
 
 // provider returns a seat's worktree provider: the recorded one, else the role's, the
-// project's or the default, from the core or the task's plugin snapshot.
-func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, error) {
+// project's or the default, from the core or the task's plugin snapshot. A plugin provider
+// hands each call's notices to notices.
+func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice)) (string, worktree.Provider, error) {
 	proj := e.Config.Projects[t.Project]
 	if name == "" {
 		role, _, _ := t.role(seat)
@@ -593,7 +612,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
 		return name, p, nil
 	}
-	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins); ok {
+	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, notices); ok {
 		return name, p, nil
 	}
 	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}

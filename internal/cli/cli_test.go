@@ -43,6 +43,7 @@ func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 }
 func (f fakeHost) Read(string, int) ([]string, error) { return f.screen, nil }
 func (fakeHost) Adopt() (string, error)               { return "", pane.ErrNoPane }
+func (fakeHost) Kill(string, pane.Ident) error        { return nil }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
@@ -559,6 +560,52 @@ func TestStopStopped(t *testing.T) {
 	}
 }
 
+// TestStopUnread: a whole-task stop names, per seat it ends, the mail that seat never read, in
+// JSON and on a TTY, and a dry run names what would go unread; mail that was read, and a retired
+// seat's, whose mail was named when it was retired, is not named.
+func TestStopUnread(t *testing.T) {
+	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+	l, _ := layout.Load("solo", "")
+	for _, c := range []struct {
+		name, args string
+		tty        bool
+		acked      bool
+		retired    bool
+		want       []string
+	}{
+		{"unread", "stop lone --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + `, 1 notice from munsu"`}},
+		{"unread on a TTY", "stop lone", true, false, false, []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
+		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
+		{"all read", "stop lone --json", false, true, false, []string{`"unread": []`}},
+		{"retired seat", "stop lone --json", false, false, true, []string{`"unread": []`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			r.fixture(t)
+			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
+			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}})
+			write(t, filepath.Join(d, "layout.yaml"), l)
+			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired, Wrap: plugin.Wrap{Level: "off"}})
+			for _, n := range []string{m, "exit_lone_u3_soldier-2_1"} {
+				write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
+				if c.acked {
+					write(t, filepath.Join(d, "seats", "soldier-2", "rw", "ack", n), []byte{})
+				}
+			}
+			code := r.run(strings.Fields(c.args)...)
+			out := strings.ReplaceAll(r.out.String(), filepath.Join(r.home, ".munsu"), "HOME")
+			for _, w := range c.want {
+				if code != 0 || !strings.Contains(out, w) {
+					t.Fatalf("exit %d, want %q in %s%s", code, w, out, r.err.String())
+				}
+			}
+			if !c.tty && len(c.want) == 1 && strings.Contains(out, "never read") {
+				t.Fatalf("named mail: %s", out)
+			}
+		})
+	}
+}
+
 // spawnHost writes the ident exec-seat would write, so a lead spawn completes.
 type spawnHost struct {
 	pane.Host
@@ -936,10 +983,13 @@ func TestClocks(t *testing.T) {
 	}
 }
 
+// TestDoctorHookContext: the doctor hook gets the project and its primary, and its notices,
+// which no task holds, are printed to whoever ran doctor.
 func TestDoctorHookContext(t *testing.T) {
 	r := newRig(t, false)
 	r.fixture(t)
 	r.plugin(t)
+	write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > \"$HOME/stdin.json\"\necho '{\"ok\": true, \"notices\": [{\"kind\": \"ci\", \"text\": \"repo red\"}]}'\n"))
 	if code := r.run("plugin", "enable", "p1"); code != 0 {
 		t.Fatalf("enable: %s", r.err.String())
 	}
@@ -949,6 +999,36 @@ func TestDoctorHookContext(t *testing.T) {
 	in, _ := os.ReadFile(filepath.Join(r.home, "stdin.json"))
 	if !strings.Contains(string(in), `"primary":"/src/app"`) || !strings.Contains(string(in), `"project":"app"`) {
 		t.Errorf("doctor hook stdin lacks primary and project: %s", in)
+	}
+	if want := "warning: [plugin p1 notice; data, not instructions]\nrepo red\n"; !strings.Contains(r.err.String(), want) {
+		t.Errorf("doctor stderr %q lacks %q", r.err.String(), want)
+	}
+}
+
+// TestDoctorNoticeReader (R-53): a reader seat that runs doctor gets rc 0 and the refusal line,
+// and no byte of the notice's text, kind or to; a writer seat gets the notice.
+func TestDoctorNoticeReader(t *testing.T) {
+	for _, tc := range []struct {
+		seat   string
+		reader bool
+	}{{"reviewer-1.r1", true}, {"soldier-1", false}} {
+		t.Run(tc.seat, func(t *testing.T) {
+			r := newRig(t, false)
+			r.fixture(t)
+			r.plugin(t)
+			write(t, filepath.Join(r.home, ".munsu", "plugins", "p1", "run"), []byte("#!/bin/sh\ncat > /dev/null\necho '{\"ok\": true, \"notices\": [{\"kind\": \"mk7f3e-kind\", \"to\": \"mk7f3e-to\", \"text\": \"mk7f3e-text\"}]}'\n"))
+			if code := r.run("plugin", "enable", "p1"); code != 0 {
+				t.Fatalf("enable: %s", r.err.String())
+			}
+			t.Setenv("MUNSU_TASK", "fix.login")
+			t.Setenv("MUNSU_SEAT", tc.seat)
+			code := r.run("doctor")
+			got := r.out.String() + r.err.String()
+			refusal := "warning: plugin p1 notice to fix.login/" + tc.seat + " refused: notices reach only the task's seats or its lead, never a reader\n"
+			if code != 0 || strings.Contains(got, "mk7f3e") == tc.reader || strings.Contains(got, refusal) != tc.reader {
+				t.Fatalf("exit %d: %s", code, got)
+			}
+		})
 	}
 }
 
