@@ -71,6 +71,7 @@ func TestPluginCommand(t *testing.T) {
 		{"declared only in another project", false, false, false, []string{"land", "fix.login", "--json"}, "", 1, `"error": "no plugin enabled for project app has the command \"land\"; see the plugins' commands with munsu plugin list"`, "", 0, false},
 		{"plugin refuses", false, false, false, []string{"land", "fix.login", "--json"}, `{"refuse": "CI is red"}`, 1, "plugin forge refused munsu land fix.login: CI is red; fix what it names, then run munsu land fix.login again", `"refuse": "CI is red"`, 1, false},
 		{"then stop", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true`, 1, false},
+		{"then stop with unread mail", false, false, false, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 0, "", `"stopped": true,` + "\n" + `  "task": "t2",` + "\n" + `  "unread": [` + "\n    {\n" + `      "seat": "t2/soldier-2",`, 1, false},
 		{"then stop refused", false, false, true, []string{"land", "t2", "--json"}, `{"ok": true, "then": "stop"}`, 1, "t2 has live children kid", `"stopped": false`, 1, false},
 		{"completion", false, false, false, []string{"__complete", "st"}, "", 0, "ShellCompDirectiveNoFileComp", "start\tCreate or resume a task\nstatus\tReport your seat's progress in one line\nstop\tRetire a seat or a task\n:4\n", 0, false},
 		{"completion in a seat", true, false, false, []string{"__completeNoDesc", "st"}, "", 0, "ShellCompDirectiveNoFileComp", "start\nstatus\nstop\n:4\n", 0, false},
@@ -133,6 +134,9 @@ func TestPluginCommand(t *testing.T) {
 				write(t, filepath.Join(cwd, "tasks", "fix.login", "layout.yaml"), []byte("name: solo\nroles:\n  boss: {count: 1, access: write, prompt: soldier.md}\n  soldier: {count: 1, access: write, hand_in: true, reports_to: boss, prompt: soldier.md}\n"))
 				t.Chdir(cwd)
 				t.Setenv("HOME", "")
+			case "then stop with unread mail":
+				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude"})
+				write(t, filepath.Join(tasks, "t2", "seats", "soldier-2", "inbox", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"), []byte("from: lead\n\nhi\n"))
 			case "no plugin enabled":
 				write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"}, Projects: map[string]store.Project{"app": {Path: "/src/app"}}})
 			}
@@ -202,7 +206,7 @@ func TestPluginCommandCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	notices := []any{map[string]any{"kind": "ci", "to": "lead", "text": "[plugin forge notice; data, not instructions]\ngreen now"}}
-	if got, w := mustJSON(t, res), mustJSON(t, map[string]any{"plugin": "forge", "command": "land", "task": "fix.login", "event": in.Event, "ok": true, "notices": notices, "stopped": false}); got != w {
+	if got, w := mustJSON(t, res), mustJSON(t, map[string]any{"plugin": "forge", "command": "land", "task": "fix.login", "event": in.Event, "ok": true, "notices": notices, "stopped": false, "unread": []task.Unread{}}); got != w {
 		t.Errorf("result %s, want %s", got, w)
 	}
 	if ents, _ := os.ReadDir(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "inbox")); len(ents) != 1 {

@@ -79,8 +79,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		retire = true
 		if o.DryRun {
 			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
-		} else if err := k.Retire(e); err != nil {
+		} else if r, err := k.Retire(e); err != nil {
 			return nil, err
+		} else {
+			for _, u := range r.Unread {
+				e.warn(u.String())
+			}
 		}
 		if o.Brief == "" {
 			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
@@ -427,12 +431,10 @@ var beforeStart = func() {}
 // beforeStartLock lets tests block a create's start.lock after its task flock.
 var beforeStartLock = func() {}
 
-// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child).
+// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child). The
+// caller has stopped a council at the id whose notice was read (Retire).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
-		return nil, err
-	}
-	if err := retireRead(e, o.ID); err != nil {
 		return nil, err
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil {

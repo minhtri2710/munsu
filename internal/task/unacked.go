@@ -1,6 +1,8 @@
 package task
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -40,4 +42,44 @@ func (t *Task) UnackedMail(seat string) []string {
 	}
 	slices.Sort(names)
 	return names
+}
+
+// UnreadMail names the sent mail, named by a uuid, and counts munsu's notices, whose keys may
+// carry a seat's text.
+func UnreadMail(mail []string) string {
+	names := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return !UUIDName.MatchString(m) })
+	switch n := len(mail) - len(names); {
+	case n == 1:
+		names = append(names, "1 notice from munsu")
+	case n > 1:
+		names = append(names, fmt.Sprintf("%d notices from munsu", n))
+	}
+	return strings.Join(names, ", ")
+}
+
+// Unread is the mail seat Seat, "<task>/<seat>", never read, as UnreadMail names it, and the
+// Inbox it waits in.
+type Unread struct {
+	Seat  string `json:"seat"`
+	Inbox string `json:"inbox"`
+	Mail  string `json:"mail"`
+}
+
+func (u Unread) String() string {
+	return fmt.Sprintf("%s never read, in %s/: %s", u.Seat, u.Inbox, u.Mail)
+}
+
+// neverRead is the unread mail of each seat of ss that a whole-task stop ends. A retired seat
+// and a reader of an ended round are left out: the watcher named their mail when they ended (§6).
+func (t *Task) neverRead(ss map[string]*Seat) []Unread {
+	var us []Unread
+	for _, name := range slices.Sorted(maps.Keys(ss)) {
+		if _, ended := t.EndedRound(name); ended || ss[name].Retired {
+			continue
+		}
+		if mail := t.UnackedMail(name); len(mail) > 0 {
+			us = append(us, Unread{Seat: t.tag(name), Inbox: t.seatDir(name, "inbox"), Mail: UnreadMail(mail)})
+		}
+	}
+	return us
 }

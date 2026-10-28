@@ -169,7 +169,7 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 // kept past *last, which it advances, so an inbox, read in mtime order, keeps the order notices
 // were posted in where the kernel stamps files coarser than the posts, as Linux does by the tick.
 func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
-	in := t.seatDir(seat, "inbox")
+	in := t.Inbox(seat)
 	err = os.MkdirAll(in, 0o700)
 	var f *os.File
 	if err == nil {
@@ -193,6 +193,9 @@ func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linke
 	}
 	return linked, err
 }
+
+// Inbox is seat's inbox dir of t, where Post writes.
+func (t *Task) Inbox(seat string) string { return t.seatDir(seat, "inbox") }
 
 // LeadBox is t's lead's inbox: seat lead of a root task, or the parent seat of a child.
 func (t *Task) LeadBox(e Env) (*Task, string, error) {

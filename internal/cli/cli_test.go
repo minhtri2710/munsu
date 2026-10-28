@@ -43,6 +43,7 @@ func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 }
 func (f fakeHost) Read(string, int) ([]string, error) { return f.screen, nil }
 func (fakeHost) Adopt() (string, error)               { return "", pane.ErrNoPane }
+func (fakeHost) Kill(string, pane.Ident) error        { return nil }
 
 // failReader fails the test if init reads stdin.
 type failReader struct{ t *testing.T }
@@ -556,6 +557,52 @@ func TestStopStopped(t *testing.T) {
 		if code := r.run(strings.Fields(c.args)...); code != c.code || !strings.Contains(r.out.String(), c.out) || !strings.Contains(r.err.String(), c.err) {
 			t.Errorf("%s: exit %d, out %q, err %q", c.args, code, r.out.String(), r.err.String())
 		}
+	}
+}
+
+// TestStopUnread: a whole-task stop names, per seat it ends, the mail that seat never read, in
+// JSON and on a TTY, and a dry run names what would go unread; mail that was read, and a retired
+// seat's, whose mail was named when it was retired, is not named.
+func TestStopUnread(t *testing.T) {
+	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+	l, _ := layout.Load("solo", "")
+	for _, c := range []struct {
+		name, args string
+		tty        bool
+		acked      bool
+		retired    bool
+		want       []string
+	}{
+		{"unread", "stop lone --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + `, 1 notice from munsu"`}},
+		{"unread on a TTY", "stop lone", true, false, false, []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
+		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
+		{"all read", "stop lone --json", false, true, false, []string{`"unread": []`}},
+		{"retired seat", "stop lone --json", false, false, true, []string{`"unread": []`}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, c.tty)
+			r.fixture(t)
+			d := filepath.Join(r.home, ".munsu", "tasks", "lone")
+			write(t, filepath.Join(d, "task.yaml"), task.Task{ID: "lone", UUID: "u3", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1", Dynamic: map[string]int{"soldier-2": 1}})
+			write(t, filepath.Join(d, "layout.yaml"), l)
+			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), task.Seat{Role: "soldier", Harness: "claude", Retired: c.retired, Wrap: plugin.Wrap{Level: "off"}})
+			for _, n := range []string{m, "exit_lone_u3_soldier-2_1"} {
+				write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
+				if c.acked {
+					write(t, filepath.Join(d, "seats", "soldier-2", "rw", "ack", n), []byte{})
+				}
+			}
+			code := r.run(strings.Fields(c.args)...)
+			out := strings.ReplaceAll(r.out.String(), filepath.Join(r.home, ".munsu"), "HOME")
+			for _, w := range c.want {
+				if code != 0 || !strings.Contains(out, w) {
+					t.Fatalf("exit %d, want %q in %s%s", code, w, out, r.err.String())
+				}
+			}
+			if !c.tty && len(c.want) == 1 && strings.Contains(out, "never read") {
+				t.Fatalf("named mail: %s", out)
+			}
+		})
 	}
 }
 

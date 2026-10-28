@@ -116,13 +116,16 @@ type Deleted struct {
 }
 
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
-// task it Stopped, and each it Reparented, with the root task's lead it went to, all also when a
-// later step fails; and Already, when the task or seat was stopped before.
+// task it Stopped, each it Reparented, with the root task's lead it went to, and the mail each
+// seat a whole-task stop ended never read, Unread, all also when a later step fails; Already,
+// when the task or seat was stopped before; and Record, the task as its tasks/.done record holds it.
 type StopResult struct {
 	Deleted    []Deleted
 	Already    bool
 	Stopped    []string
 	Reparented map[string]string
+	Unread     []Unread
+	Record     *Task
 }
 
 // Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
@@ -411,6 +414,9 @@ func (p *stopping) run(e Env, r *StopResult) error {
 		}
 		tg, err := t.teardown(e, p.host, ss, o, p.again, t.deliver(e))
 		r.Deleted = append(r.Deleted, tg...)
+		if err == nil && o.Seat == "" {
+			r.Unread = append(r.Unread, t.neverRead(ss)...)
+		}
 		return err
 	}
 	lk, err := lockFor(e, t.ID, o.Requester, "")
@@ -467,6 +473,9 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	if err != nil {
 		return err
 	}
+	rec := *t
+	rec.dir = done
+	r.Unread, r.Record = append(r.Unread, rec.neverRead(ss)...), &rec
 	gone = true
 	e.PrintNotices(held)
 	lk.Unlock()
@@ -618,19 +627,18 @@ func (t *Task) teardown(e Env, host pane.Host, ss map[string]*Seat, o StopOpts, 
 			trees = append(trees, p)
 		}
 	}
+	// A refusal after the kills leads with what they did, which a seat's request result, cut
+	// at its first "; ", keeps.
+	kept := "the seats of " + t.ID + " are stopped and every tree is kept"
+	if o.Seat != "" {
+		kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
+	}
 	if err := cwdFree(trees, again); err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%s: %w", kept, err)
 	}
 	if !o.Discard {
 		if err := t.clean(e, ss, o, again); err != nil {
-			kept := "the seats of " + t.ID + " are stopped and every tree is kept"
-			if o.Seat != "" {
-				kept = "seat " + t.tag(o.Seat) + " is stopped and its tree is kept"
-			}
-			if r := (*refusal)(nil); errors.As(err, &r) {
-				r.why += "; " + kept
-			}
-			return nil, err
+			return nil, fmt.Errorf("%s: %w", kept, err)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
