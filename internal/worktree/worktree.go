@@ -67,12 +67,13 @@ func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	return t, nil
 }
 
-// Git runs git in Dir with the §8 prefix, PATH filtered of relative entries and of entries
-// under Roots (the seat-writable roots), and the Strip variables (cache_env names) removed.
+// Git runs git in Dir with the §8 prefix and Env, its PATH filtered of relative entries and of
+// entries under Roots (the seat-writable roots), and the Strip variables (cache_env names) removed.
 type Git struct {
-	Dir, PATH string
-	Roots     []string
-	Strip     []string
+	Dir   string
+	Env   []string
+	Roots []string
+	Strip []string
 }
 
 func GitArgv() []string {
@@ -80,10 +81,11 @@ func GitArgv() []string {
 }
 
 func (g Git) Run(ctx context.Context, args ...string) (string, error) {
-	path := store.FilteredPATH(g.PATH, g.Roots)
-	bin, err := lookGit(path)
+	path, _ := store.LookupEnv(g.Env, "PATH")
+	path = store.FilteredPATH(path, g.Roots)
+	bin, err := store.LookPath("git", path)
 	if err != nil {
-		return "", err
+		return "", ErrNoGit
 	}
 	if _, err := os.Stat(g.Dir); g.Dir != "" && errors.Is(err, fs.ErrNotExist) {
 		return "", noDir(g.Dir)
@@ -116,23 +118,13 @@ func (noDir) Is(target error) bool { return target == ErrNoDir }
 
 func (g Git) env() []string {
 	var env []string
-	for _, kv := range os.Environ() {
+	for _, kv := range g.Env {
 		name, _, _ := strings.Cut(kv, "=")
 		if name != "PATH" && !slices.Contains(g.Strip, name) {
 			env = append(env, kv)
 		}
 	}
 	return env
-}
-
-func lookGit(path string) (string, error) {
-	for _, dir := range filepath.SplitList(path) {
-		p := filepath.Join(dir, "git")
-		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
-			return p, nil
-		}
-	}
-	return "", ErrNoGit
 }
 
 type core struct{ g Git }

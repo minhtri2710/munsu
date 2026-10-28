@@ -9,6 +9,7 @@ import (
 // TestSendText holds one blocking row and its nearest valid row per send text refusal: empty
 // after TrimSpace and over the cap. A dry run explains the route of an empty text.
 func TestSendText(t *testing.T) {
+	t.Parallel()
 	const empty = "the message to t1/soldier-1 is empty; give a text, or pipe one with munsu send t1/soldier-1 -"
 	over := "the message is over the 256 KiB cap; shorten it, or write it to a file in your tree and send its path"
 	for _, tc := range []struct {
@@ -25,6 +26,7 @@ func TestSendText(t *testing.T) {
 		{"text at the cap", strings.Repeat("x", MaxBody), false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			_, err := Send(f.e, "t1/soldier-1", []byte(tc.body), tc.dry)
@@ -41,6 +43,7 @@ func TestSendText(t *testing.T) {
 // empty after TrimSpace: for an id with no task it is refused with the empty-brief wording and
 // writes no task, and for an existing task it resumes.
 func TestStartBrief(t *testing.T) {
+	t.Parallel()
 	const empty = "the brief for task t1 is empty; give it text with munsu start t1 -m TEXT"
 	for _, tc := range []struct {
 		name, brief string
@@ -53,6 +56,7 @@ func TestStartBrief(t *testing.T) {
 		{"blank brief for an existing task", " \n", true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if tc.existing {
 				f.mustStart("t1")

@@ -16,8 +16,6 @@ import (
 // timeout exits with its own code and the JSON error object. --timeout without --wait is
 // refused before anything is read or acked.
 func TestInboxWait(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name  string
 		drain bool
@@ -93,8 +91,6 @@ func TestInboxWait(t *testing.T) {
 // none, and a failed start ends the wait with nothing acked. With no live task, --timeout
 // without --wait names no --wait step, since that wait refuses.
 func TestInboxWaitEnsure(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name        string
 		args        []string

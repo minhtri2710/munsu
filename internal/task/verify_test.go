@@ -195,10 +195,10 @@ func TestVerify(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFixture(t)
-			gc, _ := os.ReadFile(os.Getenv("GIT_CONFIG_GLOBAL"))
+			gc, _ := os.ReadFile(f.e.getenv("GIT_CONFIG_GLOBAL"))
 			ignore := filepath.Join(t.TempDir(), "ignore")
 			os.WriteFile(ignore, []byte(".mcp.json\n.claude/\n"), 0o600)
-			os.WriteFile(os.Getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
+			os.WriteFile(f.e.getenv("GIT_CONFIG_GLOBAL"), fmt.Appendf(gc, "[core]\n\texcludesFile = %s\n[commit]\n\tgpgsign = true\n", ignore), 0o600)
 			ran := filepath.Join(t.TempDir(), "version-ran")
 			adapter := strings.Replace(plantHarness, `[echo, "1.0"]`, `[sh, -c, 'touch "$0" && echo 1.0', `+ran+`]`, 1)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
@@ -214,8 +214,7 @@ func TestVerify(t *testing.T) {
 			if strings.Contains(tc.why, "not within") {
 				wait = 500 * time.Millisecond
 			}
-			verifyWait, verifyTick = wait, 5*time.Millisecond
-			t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
+			f.e.Sys.verifyWait, f.e.Sys.verifyTick = wait, 5*time.Millisecond
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
 			sawTasks, end := tc.sim.start(f.e, h)
@@ -295,12 +294,11 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, worktree: clone", 1)), 0o600)
 	os.Remove(f.e.Home.Path("verified.yaml"))
 	f.e.Config.Projects["p"] = store.Project{Path: filepath.Join(t.TempDir(), "no-primary"), Worktree: worktree}
-	verifyWait, verifyTick = 1500*time.Millisecond, 5*time.Millisecond
-	t.Cleanup(func() { verifyWait, verifyTick = 3*time.Minute, 500*time.Millisecond })
+	f.e.Sys.verifyWait, f.e.Sys.verifyTick = 1500*time.Millisecond, 5*time.Millisecond
 	h := &simHost{fakeHost: f.host, reads: map[string]int{}}
 	// A seat's process runs the harness command, as exec-seat records it in ident.
-	read := probe
-	probe = func(pid int) (pane.Ident, error) {
+	read := f.e.Sys.probe
+	f.e.Sys.probe = func(pid int) (pane.Ident, error) {
 		id, err := read(pid)
 		id.Program = "fakeagent"
 		return id, err
@@ -379,9 +377,9 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 			f := newFixture(t)
 			crashRun(t, f)
 			if tc.now != nil {
-				live, n := probe, 0
+				live, n := f.e.Sys.probe, 0
 				// Kill reads the earlier run's seat twice: before its pane closes and after.
-				probe = func(pid int) (pane.Ident, error) {
+				f.e.Sys.probe = func(pid int) (pane.Ident, error) {
 					if n++; n <= 2 {
 						return tc.now(pid)
 					}
@@ -389,7 +387,7 @@ func TestVerifyEndsSeatGroups(t *testing.T) {
 				}
 			}
 			verifyRun(t, f, "git-worktree")
-			if got := endedGroups; len(got) != tc.pids || slices.ContainsFunc(got, func(pid int) bool { return pid != f.host.pid }) {
+			if got := f.endedGroups; len(got) != tc.pids || slices.ContainsFunc(got, func(pid int) bool { return pid != f.host.pid }) {
 				t.Fatalf("ended groups %v, want %d of pid %d", got, tc.pids, f.host.pid)
 			}
 		})
@@ -439,8 +437,7 @@ func TestVerifyRefusals(t *testing.T) {
 		}, "an earlier harness verify in HOME/verify: seat OLD (pid PID) cannot be checked; end pid PID, then run munsu harness verify fake --project p", false},
 		{"a process has its cwd in an earlier verify's tree", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
-			cwdWait = 300 * time.Millisecond
-			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			f.e.Sys.cwdWait = 300 * time.Millisecond
 			f.sleepIn(f.e.Home.Path("verify", "trees", "soldier-1"))
 		}, "an earlier harness verify in HOME/verify: the seats of VID are stopped and every tree is kept: a process has its cwd in a tree (pid ", false},
 		{"an earlier verify left a live seat", func(t *testing.T, f *fixture, _ string) {
@@ -479,12 +476,12 @@ func TestVerifyRefusals(t *testing.T) {
 		{"an earlier verify's seat process is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-			probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
 		}, "layout.yaml: no such file or directory; rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's seat process cannot be read", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
 			os.Remove(f.e.Home.Path("verify", "task", "layout.yaml"))
-			probe = func(int) (pane.Ident, error) { return pane.Ident{}, errors.New("ps failed") }
+			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, errors.New("ps failed") }
 		}, "layout.yaml: no such file or directory; end its seats if they still run (pids PID), then rm -r HOME/verify, then run munsu harness verify fake --project p", true},
 		{"an earlier verify's repo is gone", func(t *testing.T, f *fixture, _ string) {
 			crashRun(t, f)
@@ -543,11 +540,13 @@ func TestVerifyRefusals(t *testing.T) {
 // TestLoadTaskID: a task dir holding another task's task.yaml is refused, as a seat of an
 // earlier harness verify finds the next one's task in verify/task.
 func TestLoadTaskID(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, id, err string }{
 		{"task.yaml holds another id", "verify-00000002", "no task verify-00000002: HOME/verify/task holds task verify-00000001; the seat that asked outlived its task, so end it"},
 		{"task.yaml holds the id", "verify-00000001", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			dir := f.e.Home.Path("verify", "task")
 			os.MkdirAll(dir, 0o700)
@@ -560,6 +559,7 @@ func TestLoadTaskID(t *testing.T) {
 }
 
 func TestNeedsLayoutMissing(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, layout, suffix string
 	}{
@@ -567,6 +567,7 @@ func TestNeedsLayoutMissing(t *testing.T) {
 		{"project layout present", "duo", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			p := f.e.Config.Projects["p"]
 			p.Layout = tc.layout
@@ -586,6 +587,7 @@ func TestNeedsLayoutMissing(t *testing.T) {
 // TestNeeds: a role that lists the harness, or lists none, needs a pass at its key, args
 // included; a role that lists another harness needs none.
 func TestNeeds(t *testing.T) {
+	t.Parallel()
 	need := func(provider string, args ...string) Need {
 		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, args...)}}
 	}
@@ -600,6 +602,7 @@ func TestNeeds(t *testing.T) {
 		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(tc.layout), 0o600)
 			h := "fake"

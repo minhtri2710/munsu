@@ -12,6 +12,7 @@ import (
 // TestDeadStep: for a seat with no live pane the helper names the command that is runnable, the
 // same state rules Restart applies; a restartable seat is the nearest valid row.
 func TestDeadStep(t *testing.T) {
+	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	reviewed := func(f *fixture, tk *Task) {
 		if rs, _ := tk.Rounds(); len(rs) == 0 {
@@ -71,6 +72,7 @@ func TestDeadStep(t *testing.T) {
 		}, "its state cannot be read (%v); check it with munsu ls t1/soldier-1", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if tc.layout != "" {
 				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)

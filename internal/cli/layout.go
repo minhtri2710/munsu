@@ -81,7 +81,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 			var argv []string
 			if editor {
 				var err error
-				if argv, err = editorArgv(cmd); err != nil {
+				if argv, err = a.editorArgv(cmd); err != nil {
 					return err
 				}
 			}
@@ -154,7 +154,7 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 func (a *app) layoutPath(name string) string { return a.e.Home.Path("layouts", name+".yaml") }
 
 func (a *app) checkLayout(name string) func([]byte) (errs, warns []string) {
-	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e.Home, name, data) }
+	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e, name, data) }
 }
 
 // layoutDoc decodes data, read with err, as a YAML document whose root is a mapping.

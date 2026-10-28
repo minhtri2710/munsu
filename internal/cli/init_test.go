@@ -14,9 +14,9 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// cwd moves the test into a new git repository, or into a directory outside any repository,
+// cwd starts r's commands in a new git repository, or in a directory outside any repository,
 // and returns it.
-func cwd(t *testing.T, git bool) string {
+func (r *rig) cwd(t *testing.T, git bool) string {
 	t.Helper()
 	d, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
@@ -27,7 +27,7 @@ func cwd(t *testing.T, git bool) string {
 			t.Fatalf("%s %v", out, err)
 		}
 	}
-	t.Chdir(d)
+	r.a.cwd = d
 	return d
 }
 
@@ -79,7 +79,7 @@ func TestInitProjectRefusals(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.typed != "")
-			repo := cwd(t, c.git)
+			repo := r.cwd(t, c.git)
 			dir := func(s string) string { return strings.ReplaceAll(s, "$dir", filepath.Base(repo)) }
 			cfg := store.Config{Projects: map[string]store.Project{}}
 			if c.recorded != "" {
@@ -115,7 +115,7 @@ func TestInitProjectRefusals(t *testing.T) {
 // counts when init enables its --plugin values, so a plugin whose command collides with it is refused.
 func TestInitEnableSeesConfigWrittenDuringForm(t *testing.T) {
 	r := newRig(t, true)
-	cwd(t, true)
+	r.cwd(t, true)
 	r.installPlugin(t, "forge", "commands: [pr]\n")
 	r.installPlugin(t, "forge2", "commands: [pr]\n")
 	path := filepath.Join(r.home, ".munsu", "config.yaml")
@@ -182,7 +182,7 @@ func TestInitProjectFlags(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			repo := cwd(t, c.git)
+			repo := r.cwd(t, c.git)
 			cfg := store.Config{Projects: map[string]store.Project{"app": {Path: "/src/app"}}}
 			if c.recorded != "" {
 				cfg.Projects[c.recorded] = store.Project{Path: repo}
@@ -221,7 +221,7 @@ func TestInitProjectFlags(t *testing.T) {
 // TestInitProjectNeverAsks: with --project the form asks neither the name nor the defaults.
 func TestInitProjectNeverAsks(t *testing.T) {
 	r := newRig(t, true)
-	cwd(t, true)
+	r.cwd(t, true)
 	r.a.prompt = true
 	if code := r.run("init", "--project", "web", "--layout", "fleet"); code != 0 {
 		t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())

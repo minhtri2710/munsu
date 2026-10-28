@@ -39,10 +39,9 @@ type StartOpts struct {
 
 // noProject refuses a project config.yaml does not record; an empty name means the cwd's
 // repo is no project's.
-func noProject(name string) error {
+func noProject(e Env, name string) error {
 	if name == "" {
-		cwd, _ := os.Getwd()
-		return &refusal{fmt.Sprintf("cwd %s is not inside any project", cwd), "run munsu init there or pass --project"}
+		return &refusal{fmt.Sprintf("cwd %s is not inside any project", e.Cwd), "run munsu init there or pass --project"}
 	}
 	return &refusal{fmt.Sprintf("no project %q in config.yaml", name), "pass --project with a project munsu init recorded"}
 }
@@ -136,7 +135,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	proj, ok := e.Config.Projects[o.Project]
 	if !ok || proj.Path == "" {
-		return nil, noProject(o.Project)
+		return nil, noProject(e, o.Project)
 	}
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project), dir: e.Home.Path("tasks", o.ID)}
@@ -288,13 +287,13 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	defer lk.Unlock()
-	beforeStartLock()
+	e.Sys.beforeStartLock()
 	sl, err := lockFile(filepath.Join(t.dir, "start.lock"))
 	if err != nil {
 		os.RemoveAll(t.dir)
 		return nil, err
 	}
-	defer sl.Close()
+	defer store.Unflock(sl)
 	if err := t.written(e, direct, o.Brief, ly, prompts); err != nil {
 		return nil, err
 	}
@@ -345,7 +344,7 @@ func (t *Task) written(e Env, direct bool, b string, ly []byte, prompts map[stri
 		os.RemoveAll(t.dir)
 	}
 	if lf != nil {
-		lf.Close()
+		store.Unflock(lf)
 	}
 	return err
 }
@@ -395,7 +394,7 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 			err = t.save()
 		}
 		if err != nil {
-			sl.Close()
+			store.Unflock(sl)
 			return nil, err
 		}
 	}
@@ -404,7 +403,7 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 		errs = append(errs, spawnErr(s, t.spawn(e, host, s, true)))
 	}
 	err = errors.Join(append(errs, t.convene(e))...)
-	sl.Close()
+	store.Unflock(sl)
 	if err != nil {
 		errs = []error{t.unstarted(err)}
 	} else {
@@ -434,12 +433,6 @@ func ResumeChild(e Env, by, id string) (*Task, error) {
 	}
 	return resume(e, id, by, nil)
 }
-
-// beforeStart lets tests create a task between Child's existence check and Start's.
-var beforeStart = func() {}
-
-// beforeStartLock lets tests block a create's start.lock after its task flock.
-var beforeStartLock = func() {}
 
 // Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child). The
 // caller has stopped a council at the id whose notice was read (Retire).
@@ -503,7 +496,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	o.parent, o.seatHarness = by, s.Harness
-	beforeStart()
+	e.Sys.beforeStart()
 	return Start(e, o)
 }
 

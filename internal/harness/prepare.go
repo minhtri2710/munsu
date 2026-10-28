@@ -34,7 +34,7 @@ func (a *Adapter) Resumable(s Spawn) error {
 func (a *Adapter) Prepare(s Spawn) error {
 	x := &expander{a: a, s: s}
 	x.argv()
-	x.env()
+	x.env(nil) // an env_pass value names no asset
 	if err := cmp.Or(x.err, a.Resumable(s)); err != nil {
 		return err
 	}

@@ -62,6 +62,7 @@ func (f *fixture) live() []string {
 // TestChildRefusals holds one blocking row and its nearest valid row per §4 Starting a child
 // check. A refusal creates no task. A started child records the requesting seat as parent.
 func TestChildRefusals(t *testing.T) {
+	t.Parallel()
 	const both = "children: {layouts: [duo, post], depth: 2}\n"
 	for _, tc := range []struct {
 		name, children string
@@ -121,6 +122,7 @@ func TestChildRefusals(t *testing.T) {
 		}, "", StartOpts{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.e.Config.Projects["q"] = f.e.Config.Projects["p"]
 			f.boss(tc.children)
@@ -155,6 +157,7 @@ func TestChildRefusals(t *testing.T) {
 // reparent hands the child to the root task's lead and names that lead. Each row first runs the stop dry, which changes nothing and refuses or
 // reports as the stop does.
 func TestStopChildren(t *testing.T) {
+	t.Parallel()
 	const kids = "children: {layouts: [duo, post], depth: 2, projects: [p, q]}\n"
 	for _, tc := range []struct {
 		name  string
@@ -353,6 +356,7 @@ func TestStopChildren(t *testing.T) {
 		}, "", []string{"boss2", "k9"}, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.boss(kids)
 			f.kid("boss/captain-1", "kid", "duo")
@@ -407,11 +411,7 @@ func must[T any](v T, _ error) T { return v }
 // before its flock refuses before it touches the task; in a child's stop the step also names the
 // parent's rerun. A child start waits for its parent's flock.
 func TestStopRaces(t *testing.T) {
-	// first runs between a stop's first load and its flocks.
-	first := func(t *testing.T, fn func()) {
-		beforeStopLock = func() { beforeStopLock = func() {}; fn() }
-		t.Cleanup(func() { beforeStopLock = func() {} })
-	}
+	t.Parallel()
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
 	_, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
@@ -422,7 +422,7 @@ func TestStopRaces(t *testing.T) {
 	os.Remove(f.e.Home.Path("tasks", "gone"))
 
 	f.boss("children: {layouts: [duo]}\n")
-	first(t, func() { f.kid("boss/captain-1", "kid", "duo") })
+	once(&f.e.Sys.beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
 	_, err = Stop(f.e, "boss", StopOpts{})
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
@@ -432,7 +432,7 @@ func TestStopRaces(t *testing.T) {
 	g := newFixture(t)
 	g.boss("children: {layouts: [duo, post], depth: 2}\n")
 	g.kid("boss/captain-1", "k1", "post")
-	first(t, func() { g.kid("k1/captain-1", "gk", "duo") })
+	once(&g.e.Sys.beforeStopLock, func() { g.kid("k1/captain-1", "gk", "duo") })
 	const raced = "k1 has live children gk; stop them too with munsu stop k1 --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop k1 --children reparent; then run munsu stop boss --children stop again"
 	if _, err = Stop(g.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != raced {
 		t.Fatalf("err %v, want %q", err, raced)
@@ -465,6 +465,7 @@ func TestStopRaces(t *testing.T) {
 // done, and never touches the task now at the id, a rerun or a create still in flight. A stop
 // pinned to x's uuid, as a council's retire is, leaves the rerun alone too.
 func TestStopPlanMoved(t *testing.T) {
+	t.Parallel()
 	// moved starts x and runs between before the next stop's flocks.
 	moved := func(t *testing.T, between func(h *fixture)) (*fixture, *Task) {
 		h := newFixture(t)
@@ -472,11 +473,11 @@ func TestStopPlanMoved(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		beforeStopLock = func() { beforeStopLock = func() {}; between(h) }
-		t.Cleanup(func() { beforeStopLock = func() {} })
+		once(&h.e.Sys.beforeStopLock, func() { between(h) })
 		return h, old
 	}
 	t.Run("a rerun holds the id", func(t *testing.T) {
+		t.Parallel()
 		var rerun *Task
 		h, old := moved(t, func(h *fixture) {
 			if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
@@ -499,6 +500,7 @@ func TestStopPlanMoved(t *testing.T) {
 		git(t, h.primary, "rev-parse", "--verify", "refs/heads/munsu/x-soldier-1")
 	})
 	t.Run("a create in flight holds the id", func(t *testing.T) {
+		t.Parallel()
 		h, _ := moved(t, func(h *fixture) {
 			os.MkdirAll(h.e.Home.Path("tasks", ".done"), 0o700)
 			if err := os.Rename(h.e.Home.Path("tasks", "x"), h.e.Home.Path("tasks", ".done", "x.1700000000")); err != nil {
@@ -520,6 +522,7 @@ func TestStopPlanMoved(t *testing.T) {
 // flocks every task from the requester's down to the target, so a grandchild's restart waits
 // for its parent's flock.
 func TestManageLock(t *testing.T) {
+	t.Parallel()
 	kidYAML := func(f *fixture) string { return f.e.Home.Path("tasks", "kid", "task.yaml") }
 	for _, tc := range []struct {
 		name string
@@ -542,13 +545,13 @@ func TestManageLock(t *testing.T) {
 		}, nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
 			f.kid("boss/captain-1", "kid", "duo")
 			tc.setup(f)
 			if tc.between != nil {
-				beforeLock = func() { beforeLock = func() {}; tc.between(f) }
-				t.Cleanup(func() { beforeLock = func() {} })
+				once(&f.e.Sys.beforeLock, func() { tc.between(f) })
 			}
 			n := len(f.host.spawned)
 			err := Restart(f.e, "kid", "soldier-1", false, "", "boss/captain-1")
@@ -574,6 +577,7 @@ func TestManageLock(t *testing.T) {
 		{"a child's retired seat, its requester live", "captain-2", false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			forge := ""
 			if tc.apply {
@@ -631,6 +635,7 @@ func TestManageLock(t *testing.T) {
 		{"a start request with no text that loses the create race to the lead's task", "root", false, "task kid does not descend from boss/captain-2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
 			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
@@ -657,19 +662,16 @@ func TestManageLock(t *testing.T) {
 			if tc.race == "" {
 				create()
 				if tc.retire {
-					beforeLock = func() { beforeLock = func() {}; retire() }
-					t.Cleanup(func() { beforeLock = func() {} })
+					once(&f.e.Sys.beforeLock, retire)
 				}
 			} else {
 				brief = ""
-				beforeStart = func() {
-					beforeStart = func() {}
+				once(&f.e.Sys.beforeStart, func() {
 					create()
 					if tc.retire {
 						retire()
 					}
-				}
-				t.Cleanup(func() { beforeStart = func() {} })
+				})
 			}
 			_, err := Child(f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: brief, Layout: "duo"})
 			want(t, err, tc.err)
@@ -679,6 +681,7 @@ func TestManageLock(t *testing.T) {
 		})
 	}
 	t.Run("a grandchild waits for its parent's flock", func(t *testing.T) {
+		t.Parallel()
 		f := newFixture(t)
 		f.boss("children: {layouts: [duo, post], depth: 2}\n")
 		f.kid("boss/captain-1", "kid", "post")
@@ -705,6 +708,7 @@ func TestManageLock(t *testing.T) {
 // STALLED or once the hand-in head moved past the last round's sha; at the base sha it meets
 // Review's own refusal; the lead's review may re-roll any round.
 func TestManagedReview(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name    string
 		setup   func(f *fixture, tk *Task, tree string)
@@ -725,6 +729,7 @@ func TestManagedReview(t *testing.T) {
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
 			tk := f.kid("boss/captain-1", "t1", "duo")
@@ -757,6 +762,7 @@ func (f *fixture) round(tk *Task, sha, outcome string) {
 // TestResumeFleet: resuming a standing task resumes its own seats, then its live descendants
 // depth-first; a task outside its tree is left alone.
 func TestResumeFleet(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.boss("children: {layouts: [duo, post], depth: 2}\n")
 	f.kid("boss/captain-1", "k1", "post")
@@ -778,6 +784,7 @@ func TestResumeFleet(t *testing.T) {
 // TestCouncilChild: a council child convenes on resume like a root council, and --children
 // stop releases its ended round's trees with the rest.
 func TestCouncilChild(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 	f.boss("children: {layouts: [board]}\n")
@@ -808,11 +815,13 @@ func TestCouncilChild(t *testing.T) {
 // TestChildLeadHarness: a child's role with no harness runs the requesting seat's harness, not
 // the ancestor process's, unless the request names one with --harness.
 func TestChildLeadHarness(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, flag, want string }{
 		{"the requesting seat's harness", "", "fake"},
 		{"--harness over the seat's", "fake2", "fake2"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			fake2 := strings.NewReplacer("name: fake", "name: fake2", "fakeagent", "fake2agent").Replace(fakeHarness)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake2.yaml"), []byte(fake2), 0o600)

@@ -37,6 +37,7 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 // another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
 // It names each record by its task id, with its stop time where two records share one.
 func TestGC(t *testing.T) {
+	t.Parallel()
 	now := strconv.FormatInt(time.Now().Unix(), 10)
 	for _, tc := range []struct {
 		name  string
@@ -56,6 +57,7 @@ func TestGC(t *testing.T) {
 		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, nil, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt")
 			if tc.dup {
@@ -123,7 +125,7 @@ func beat(f *fixture, st pane.State) {
 	if st != pane.Dead {
 		store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": BinaryVersion(), "time": time.Now()})
 	}
-	probe = func(int) (pane.Ident, error) {
+	f.e.Sys.probe = func(int) (pane.Ident, error) {
 		return id, map[bool]error{true: errors.New("ps failed")}[st == pane.Unknown]
 	}
 }
@@ -131,6 +133,7 @@ func beat(f *fixture, st pane.State) {
 // TestWatcherState: doctor reads the watcher from watch.beat by process identity, without
 // watch.lock.
 func TestWatcherState(t *testing.T) {
+	t.Parallel()
 	id := pane.Ident{PID: 7, Start: time.Unix(1700000000, 0).UTC(), Program: "munsu watch"}
 	for _, tc := range []struct {
 		name  string
@@ -148,14 +151,15 @@ func TestWatcherState(t *testing.T) {
 		{"beat unreadable", "ident: [\n", id, nil, pane.Unknown},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			if tc.beat == "ok" {
 				store.WriteYAML(f.e.Home.Path("watch.beat"), map[string]any{"ident": id, "version": "v", "time": time.Now()})
 			} else if tc.beat != "" {
 				os.WriteFile(f.e.Home.Path("watch.beat"), []byte(tc.beat), 0o600)
 			}
-			probe = func(int) (pane.Ident, error) { return tc.got, tc.err }
-			if got := Watcher(f.e.Home); got != tc.state {
+			f.e.Sys.probe = func(int) (pane.Ident, error) { return tc.got, tc.err }
+			if got := Watcher(f.e); got != tc.state {
 				t.Fatalf("state %v, want %v", got, tc.state)
 			}
 			if _, err := os.Lstat(f.e.Home.Path("watch.lock")); err == nil {
@@ -167,6 +171,7 @@ func TestWatcherState(t *testing.T) {
 
 // TestDiagnose holds each stuck state doctor reports and the nearest state it does not.
 func TestDiagnose(t *testing.T) {
+	t.Parallel()
 	sha := "1111111111111111111111111111111111111111"
 	// A request with a result was answered, and a crash left it in req/ beside its answer.
 	req := func(result string) func(f *fixture) {
@@ -314,6 +319,7 @@ func TestDiagnose(t *testing.T) {
 		{"round within review_timeout", pane.Dead, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu inbox t1 --wait"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.mustStart("t1")
 			beat(f, tc.watcher)
@@ -358,6 +364,7 @@ func TestLoadAvgReadsHost(t *testing.T) {
 }
 
 func TestRolePrompt(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		make func(path string)
@@ -369,6 +376,7 @@ func TestRolePrompt(t *testing.T) {
 		{"prompts file present", func(p string) { os.WriteFile(p, []byte("rules"), 0o600) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.e.Config.Prompts = []store.Prompt{{File: "rules.md", Roles: []string{"reviewer"}}}
 			dir := f.e.Home.Path("prompts")
@@ -389,6 +397,7 @@ const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n
 // harness the role resolves to, the layout's or the config's, has no key for it: start refuses
 // it, but a write that adds it must not fail.
 func TestCheckConfigRoleKeys(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, config, err string
 		keys              string
@@ -401,9 +410,10 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
-			errs, warns := CheckConfig(f.e.Home, []byte(tc.config))
+			errs, warns := CheckConfig(f.e, []byte(tc.config))
 			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
 			if len(errs) != 0 || tc.err == "" && len(warns) != 0 || tc.err != "" && !slices.Equal(warns, want) {
 				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
@@ -415,6 +425,7 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 // TestCheckConfigRoles: a config roles entry is an error when a harness is no adapter or its
 // model or effort is not a token, and a warning when no layout has the role.
 func TestCheckConfigRoles(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, config, err, warn string
 	}{
@@ -428,9 +439,10 @@ func TestCheckConfigRoles(t *testing.T) {
 		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+keyed), 0o600)
-			errs, warns := CheckConfig(f.e.Home, []byte(tc.config))
+			errs, warns := CheckConfig(f.e, []byte(tc.config))
 			at := f.e.Home.Path("config.yaml") + ": "
 			for _, c := range []struct {
 				got  []string
@@ -447,6 +459,7 @@ func TestCheckConfigRoles(t *testing.T) {
 // TestCheckLayoutSpawnRoom: a role with can_spawn in a layout whose max_seats leaves no seat
 // past its own is a warning, never an error.
 func TestCheckLayoutSpawnRoom(t *testing.T) {
+	t.Parallel()
 	const step = "; raise limits.max_seats with munsu layout edit crew --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it"
 	for _, tc := range []struct{ name, limits, warn string }{
 		{"max_seats unset", "", "role worker can spawn, but max_seats 0 leaves no seat past the layout's own 3" + step},
@@ -454,9 +467,10 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 		{"max_seats past the layout's own seats", "limits: {max_seats: 4}\n", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			path := f.e.Home.Path("layouts", "crew.yaml")
-			errs, warns := CheckLayout(f.e.Home, "crew", []byte(crew+tc.limits))
+			errs, warns := CheckLayout(f.e, "crew", []byte(crew+tc.limits))
 			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.HasPrefix(w, path+": ") })
 			var want []string
 			if tc.warn != "" {
@@ -472,6 +486,7 @@ func TestCheckLayoutSpawnRoom(t *testing.T) {
 // TestLayoutVerifiesPerKey: layout next names one verify for projects whose passes share their
 // keys, and one per project when a project's provider gives another key.
 func TestLayoutVerifiesPerKey(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, worktree string
 		want           []string
@@ -480,6 +495,7 @@ func TestLayoutVerifiesPerKey(t *testing.T) {
 		{"another provider", "clone", []string{"munsu harness verify fake --layout duo --project p", "munsu harness verify fake --layout duo --project q"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
 			q := f.e.Config.Projects["p"]
@@ -496,6 +512,7 @@ func TestLayoutVerifiesPerKey(t *testing.T) {
 // layout with errors, which gets no verify: check names it as the layout that uses the harness
 // instead.
 func TestCheckVerifyStep(t *testing.T) {
+	t.Parallel()
 	const chk = "name: chk\nroles:\n  soldier: {harness: h2, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  checker: {harness: h2, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name   string
@@ -507,6 +524,7 @@ func TestCheckVerifyStep(t *testing.T) {
 		{"a layout with errors", "harness h2 has no live pass; layout chk uses it and has errors; fix it, then run munsu check", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "h2.yaml"), []byte(strings.Replace(fakeHarness, "name: fake", "name: h2", 1)), 0o600)
 			l := chk
@@ -522,7 +540,7 @@ func TestCheckVerifyStep(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			_, warns := CheckFiles(f.e.Home)
+			_, warns := CheckFiles(f.e)
 			if !slices.Contains(warns, tc.verify) {
 				t.Fatalf("warnings %q, want %q", warns, tc.verify)
 			}
@@ -533,15 +551,17 @@ func TestCheckVerifyStep(t *testing.T) {
 // TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
 // file and the role.
 func TestCheckLayoutHarness(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct{ name, harness, err string }{
 		{"role names no adapter", "nope", `role soldier: unknown harness "nope"; list adapters with munsu harness list`},
 		{"role names an adapter", "fake", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			path := f.e.Home.Path("layouts", "board.yaml")
 			os.WriteFile(path, []byte(strings.NewReplacer("name: duo", "name: board", "soldier:  {harness: fake", "soldier:  {harness: "+tc.harness).Replace(duo)), 0o600)
-			errs, _ := CheckFiles(f.e.Home)
+			errs, _ := CheckFiles(f.e)
 			var want []string
 			if tc.err != "" {
 				want = []string{path + ": " + tc.err}

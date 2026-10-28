@@ -68,6 +68,10 @@ func newRig(t *testing.T, tty bool) *rig {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
 	r := &rig{home: home}
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
@@ -82,13 +86,16 @@ func newRig(t *testing.T, tty bool) *rig {
 			}
 			return host, nil
 		},
-		ensure: func(task.Env) error { r.ensured++; return nil }}
+		ensure: func(task.Env) error { r.ensured++; return nil }, inboxPoll: 5 * time.Millisecond, waitInbox: task.WaitInbox, sys: task.OS(), cwd: cwd, environ: os.Environ()}
 	return r
 }
 
+// run runs munsu with the test process's env as it is now: cli tests set it with t.Setenv, and
+// the app reads the copy newRig and each run take.
 func (r *rig) run(args ...string) int {
 	r.out.Reset()
 	r.err.Reset()
+	r.a.environ = os.Environ()
 	return r.a.run(args)
 }
 
@@ -235,7 +242,7 @@ func TestInitPrompting(t *testing.T) {
 			if out, err := exec.Command("git", "init", "-q", repo).CombinedOutput(); err != nil {
 				t.Fatalf("%s %v", out, err)
 			}
-			t.Chdir(repo)
+			r.a.cwd = repo
 			if c.in != nil {
 				r.a.in, r.a.prompt, r.a.accessible = c.in, true, true
 			} else {
@@ -818,7 +825,7 @@ func TestStartDefaultProject(t *testing.T) {
 			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux"},
 				Projects: map[string]store.Project{"app": {Path: strings.TrimSpace(string(top))}}})
 			if c.outside {
-				t.Chdir(t.TempDir())
+				r.a.cwd = t.TempDir()
 			}
 			for _, args := range [][]string{{"start", "t1", "-m", "hi", "--dry-run"}, {"harness", "verify", "nope"}} {
 				r.err.Reset()
@@ -1110,7 +1117,7 @@ func TestJSONErrorsOnTTY(t *testing.T) {
 func TestInitPluginIdempotent(t *testing.T) {
 	r := newRig(t, false)
 	r.plugin(t)
-	t.Chdir(t.TempDir())
+	r.a.cwd = t.TempDir()
 	if code := r.run("init", "--plugin", "p1"); code != 0 {
 		t.Fatalf("init: %s", r.err.String())
 	}

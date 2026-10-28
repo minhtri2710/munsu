@@ -49,6 +49,7 @@ func TestCouncilNoticeParent(t *testing.T) {
 // With live children it refuses with their --children stop step, which names no root to hand
 // them to, and that step ends the task and its children.
 func TestStopCorruptParent(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		parent string
 		kids   bool
@@ -66,6 +67,7 @@ func TestStopCorruptParent(t *testing.T) {
 			name += " with live children" + strings.TrimSuffix(", --children "+tc.o.Children, ", --children ")
 		}
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			id := "t1"
 			tk := f.mustStart(id)

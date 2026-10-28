@@ -68,7 +68,7 @@ func (w *watcher) panes() {
 // young checks a seat spawned less than 30s ago on every 1s pass, so the lead gets an exit
 // within 30s at once.
 func (w *watcher) young(t *task.Task, s string) {
-	if _, id, err := w.seat(t, s); err == nil && now().Sub(id.Start) < quick {
+	if _, id, err := w.seat(t, s); err == nil && w.sys.now().Sub(id.Start) < quick {
 		w.poll(t, s, false)
 	}
 }
@@ -97,7 +97,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	tag, k := t.ID+"/"+s, fmt.Sprintf("%s/%s.%d", t.ID, s, st.Gen)
 	sn := w.seen[k]
 	if sn == nil {
-		sn = &seen{since: now()}
+		sn = &seen{since: w.sys.now()}
 		w.seen[k] = sn
 	}
 	if state := host.Alive(tag, id); state != pane.Alive {
@@ -125,7 +125,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		return
 	}
 	if h := sha256.Sum256([]byte(strings.Join(screen, "\n"))); h != sn.hash {
-		sn.hash, sn.since = h, now()
+		sn.hash, sn.since = h, w.sys.now()
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 	}
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
@@ -140,7 +140,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	case ok:
 		w.attention(t, s, st, code, screen, "")
 	case reader && w.lapsed(t, s, "review_timeout"):
-	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && now().Sub(sn.since) >= silentAfter(t):
+	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}
 }
@@ -156,7 +156,7 @@ func timesOut(t *task.Task, round os.FileInfo) time.Time {
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	fi, err := os.Stat(w.path(t, "round"))
-	if err != nil || now().Before(timesOut(t, fi)) {
+	if err != nil || w.sys.now().Before(timesOut(t, fi)) {
 		return false
 	}
 	w.absent(t, s, why)
@@ -300,7 +300,7 @@ func (w *watcher) tick(t *task.Task) {
 	if len(t.Plugins) == 0 {
 		return
 	}
-	plugins, c := w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
+	plugins, c := w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, w.sys.now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
 	w.job(t.UUID, "tick "+t.UUID, func() {
 		var rs []plugin.Result
 		w.off(func() { rs = plugins.Run(context.Background(), t.Plugins, c) })
@@ -372,7 +372,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		if bl == nil || st.Gen != bl.gen || slices.ContainsFunc(mail, func(m string) bool { return !slices.Contains(bl.mail, m) }) {
-			bl = &bell{first: now(), gen: st.Gen}
+			bl = &bell{first: w.sys.now(), gen: st.Gen}
 			w.bells[b.addr()] = bl
 		}
 		bl.mail = mail
@@ -383,7 +383,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			}
 			continue
 		}
-		if now().Before(bl.next) || bl.rings > rings {
+		if w.sys.now().Before(bl.next) || bl.rings > rings {
 			continue
 		}
 		if bl.rings == rings {
@@ -395,7 +395,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		switch w.ring(b) {
 		case rang:
 			bl.rings++
-			bl.next = now().Add(reRing)
+			bl.next = w.sys.now().Add(reRing)
 		case dead:
 			if b.seat != "lead" {
 				why, ok := w.gone(b, st.Gen)
@@ -406,14 +406,14 @@ func (w *watcher) doorbells(t *task.Task) {
 			}
 			bl.rings = rings + 1
 		case busy:
-			if now().Sub(bl.first) >= silentAfter(t) {
+			if w.sys.now().Sub(bl.first) >= silentAfter(t) {
 				w.undelivered(b, "it stayed busy for "+silentAfter(t).String(), true, false)
 				bl.rings = rings + 1
 				continue
 			}
 			fallthrough
 		default:
-			bl.next = now().Add(panePoll)
+			bl.next = w.sys.now().Add(panePoll)
 		}
 	}
 }
@@ -551,14 +551,14 @@ func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.State) {
 // naming the mail it never read, under its own key, so an earlier escalation of the same mail
 // does not hide it.
 func (w *watcher) undelivered(b box, why string, live, end bool) {
-	if last, ok := w.undel[b.addr()]; b.seat == "lead" || !end && ok && now().Sub(last) < time.Hour {
+	if last, ok := w.undel[b.addr()]; b.seat == "lead" || !end && ok && w.sys.now().Sub(last) < time.Hour {
 		return
 	}
 	lb, err := w.leadBox(b.t)
 	if err != nil || lb.addr() == b.addr() {
 		return
 	}
-	w.undel[b.addr()] = now()
+	w.undel[b.addr()] = w.sys.now()
 	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
 	if end {

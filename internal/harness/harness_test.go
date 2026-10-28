@@ -502,7 +502,7 @@ func TestPrepare(t *testing.T) {
 			if ents, _ := os.ReadDir(home); len(ents) != 0 {
 				t.Fatalf("wrote into HOME: %v", ents)
 			}
-			if env, err := a.Env(s); err != nil || !maps.Equal(env, tc.env) {
+			if env, err := a.Env(s, os.Environ()); err != nil || !maps.Equal(env, tc.env) {
 				t.Fatalf("env = %v, %v; want %v", env, err, tc.env)
 			}
 		})
@@ -510,9 +510,6 @@ func TestPrepare(t *testing.T) {
 }
 
 func TestEnvPassAndIsolate(t *testing.T) {
-	t.Setenv("FAKE_PASS", "human")
-	t.Setenv("FAKE_UNSET", "")
-	os.Unsetenv("FAKE_UNSET")
 	a, err := userAdapter(t, "fake", `name: fake
 version_cmd: [fake]
 command: [fake]
@@ -530,7 +527,7 @@ isolate: {env: {FAKE_ISO: "{cwd}/iso"}}
 		{true, map[string]string{"FAKE_ENV": "/tree", "FAKE_PASS": "human", "FAKE_ISO": "/tree/iso"}},
 		{false, map[string]string{"FAKE_ENV": "/tree", "FAKE_PASS": "human"}},
 	} {
-		got, err := a.Env(Spawn{Cwd: "/tree", Isolate: tt.isolate})
+		got, err := a.Env(Spawn{Cwd: "/tree", Isolate: tt.isolate}, []string{"FAKE_PASS=human"})
 		if err != nil || !maps.Equal(got, tt.want) {
 			t.Errorf("isolate=%v: env %v (%v), want %v", tt.isolate, got, err, tt.want)
 		}

@@ -108,7 +108,7 @@ func New(name, home string) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun, Probe, os.Getenv}
+	d := deps{execRun(callWait), Probe, os.Getenv}
 	if name == "tmux" {
 		return &tmux{d, bin}, nil
 	}
@@ -123,33 +123,36 @@ func Detect() string {
 }
 
 // callWait bounds every host call but the terminal hand-over (§8).
-var callWait = 10 * time.Second
+const callWait = 10 * time.Second
 
-func execRun(tty bool, args ...string) ([]byte, error) {
-	if tty {
-		c := exec.Command(args[0], args[1:]...)
-		c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
-		for _, kv := range os.Environ() {
-			if !strings.HasPrefix(kv, "TMUX=") {
-				c.Env = append(c.Env, kv)
+// execRun is the runner whose host calls answer within wait.
+func execRun(wait time.Duration) runner {
+	return func(tty bool, args ...string) ([]byte, error) {
+		if tty {
+			c := exec.Command(args[0], args[1:]...)
+			c.Stdin, c.Stdout, c.Stderr = os.Stdin, os.Stdout, os.Stderr
+			for _, kv := range os.Environ() {
+				if !strings.HasPrefix(kv, "TMUX=") {
+					c.Env = append(c.Env, kv)
+				}
 			}
+			return nil, c.Run()
 		}
-		return nil, c.Run()
+		ctx, cancel := context.WithTimeout(context.Background(), wait)
+		defer cancel()
+		c := exec.CommandContext(ctx, args[0], args[1:]...)
+		c.WaitDelay = time.Second
+		var stderr bytes.Buffer
+		c.Stderr = &stderr
+		out, err := c.Output()
+		if ctx.Err() != nil {
+			return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), wait)
+		}
+		if err != nil {
+			return out, fmt.Errorf("%s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, bytes.TrimSpace(stderr.Bytes()))
+		}
+		return out, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), callWait)
-	defer cancel()
-	c := exec.CommandContext(ctx, args[0], args[1:]...)
-	c.WaitDelay = time.Second
-	var stderr bytes.Buffer
-	c.Stderr = &stderr
-	out, err := c.Output()
-	if ctx.Err() != nil {
-		return out, fmt.Errorf("%s did not answer within %s", strings.Join(args[:min(4, len(args))], " "), callWait)
-	}
-	if err != nil {
-		return out, fmt.Errorf("%s: %w: %s", strings.Join(args[:min(2, len(args))], " "), err, bytes.TrimSpace(stderr.Bytes()))
-	}
-	return out, nil
 }
 
 // Probe reads pid's start time and command line. ps reports the start time to the second,

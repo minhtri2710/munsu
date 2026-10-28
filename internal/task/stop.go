@@ -107,8 +107,6 @@ type pendingApply struct {
 	Event   string   `yaml:"event"`
 }
 
-var cwdWait = 5 * time.Second
-
 // Deleted is a branch a stop deleted in the primary Repo, and the commit Sha it pointed at.
 type Deleted struct {
 	Branch string `json:"branch"`
@@ -231,9 +229,6 @@ func checkStop(e Env, id string, o StopOpts) (*stopping, error) {
 	return p, err
 }
 
-// beforeStopLock lets tests change a task between a stop's first load and its flocks.
-var beforeStopLock = func() {}
-
 // lockStop flocks task id for a stop by requester (lockFor) and loads it under the flocks. A
 // flock may land on the dir of a task another stop moved meanwhile, so only the path is
 // trusted: the task stopped is the one at the id with uuid want, or, with want "", the one
@@ -248,7 +243,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 		}
 		want = t.UUID
 	}
-	beforeStopLock()
+	e.Sys.beforeStopLock()
 	lk, err := lockFor(e, id, requester, "")
 	if nt := new(store.NoTask); errors.As(err, &nt) && nt.ID == id {
 		return nil, nil, nil
@@ -1058,7 +1053,7 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 			trees = append(trees, path)
 		}
 	}
-	if err := cwdFree(trees, again); err != nil {
+	if err := cwdFree(e, trees, again); err != nil {
 		return nil, nil, t.after(o, ss, 0, false, err)
 	}
 	if !o.Discard {
@@ -1363,12 +1358,16 @@ func (s stepped) Unwrap() error { return s.error }
 
 // cwdFree refuses while a process has its cwd in one of the trees, giving killed seats
 // cwdWait to exit.
-func cwdFree(trees []string, again string) error {
+func cwdFree(e Env, trees []string, again string) error {
 	if len(trees) == 0 {
 		return nil
 	}
-	for end := time.Now().Add(cwdWait); ; time.Sleep(100 * time.Millisecond) {
-		out, err := exec.Command("lsof", "-n", "-d", "cwd", "-Fpn").Output()
+	for end := time.Now().Add(e.Sys.cwdWait); ; time.Sleep(100 * time.Millisecond) {
+		bin, err := store.LookPath("lsof", e.getenv("PATH"))
+		var out []byte
+		if err == nil {
+			out, err = exec.Command(bin, "-n", "-d", "cwd", "-Fpn").Output()
+		}
 		if err != nil && len(out) == 0 {
 			return stepped{fmt.Errorf("lsof could not list process cwds (%v), so no tree is proven free; install or fix lsof, then run %s again", err, again)}
 		}

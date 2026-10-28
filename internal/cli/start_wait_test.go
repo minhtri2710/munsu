@@ -125,7 +125,7 @@ func (r *rig) pluginNotice(t *testing.T, held bool) {
 // stop mid-read leaves it: how "stop" moves the task to its record first, "read" keeps it live.
 func (r *rig) failWait(t *testing.T, how string) {
 	t.Helper()
-	waitInbox = func(e task.Env, id, uuid string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
+	r.a.waitInbox = func(e task.Env, id, uuid string, _ bool, _, _ time.Duration, _ func() error, _ bool, _ func([]task.Message)) ([]task.Message, error) {
 		msgs, err := task.Inbox(e, id, false)
 		if err != nil || how == "read" {
 			return msgs, cmp.Or(err, errors.New("read failed"))
@@ -137,7 +137,6 @@ func (r *rig) failWait(t *testing.T, how string) {
 		}
 		return msgs, fmt.Errorf("stopped waiting: %w", task.CheckInbox(e, id, uuid))
 	}
-	t.Cleanup(func() { waitInbox = task.WaitInbox })
 }
 
 func (r *rig) acked(id, name string) bool {
@@ -151,8 +150,6 @@ func (r *rig) acked(id, name string) bool {
 // out; a timeout exits 3 with the start result still on stdout; the notice of a PASS or STALLED
 // round drops next, a FAIL's keeps it.
 func TestStartWait(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name, id string
 		args     []string
@@ -263,8 +260,6 @@ func TestStartWait(t *testing.T) {
 // after a PASS or STALLED round notice, else keeps the next step, a timeout included. A parented
 // task names where its result goes and waits on nothing.
 func TestStartWaitText(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name, id string
 		args     []string
@@ -361,8 +356,6 @@ func (s *startSignal) Write(p []byte) (int, error) {
 // TestStartWaitNoticeSurvivesStop: the watcher stops a council once its notice is read, so the
 // task's round can be gone when the wait ends; start still says the council concluded.
 func TestStartWaitNoticeSurvivesStop(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	r := newRig(t, true)
 	r.waiters(t)
 	d := filepath.Join(r.home, ".munsu", "tasks", "sc1")
@@ -408,8 +401,6 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 // TestStartWaitRefusals: each refusal comes before anything is written or resumed, and its
 // nearest valid case goes through.
 func TestStartWaitRefusals(t *testing.T) {
-	inboxPoll = 5 * time.Millisecond
-	t.Cleanup(func() { inboxPoll = time.Second })
 	for _, tc := range []struct {
 		name string
 		seat bool

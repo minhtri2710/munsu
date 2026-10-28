@@ -42,6 +42,7 @@ func TestWithout(t *testing.T) {
 }
 
 func TestStatus(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, seat string
 		gone       bool
@@ -52,6 +53,7 @@ func TestStatus(t *testing.T) {
 		{"live seat", "soldier-1", false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			if tc.gone {

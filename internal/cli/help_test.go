@@ -3,7 +3,6 @@ package cli
 import (
 	"cmp"
 	"errors"
-	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -74,8 +73,6 @@ func TestJSONError(t *testing.T) {
 // TestRefusalHelpHint: a TTY refusal names the command's --help, except a hidden command's,
 // which the Human never runs: exec-seat's refusal reaches a seat's screen and transcript.
 func TestRefusalHelpHint(t *testing.T) {
-	// ExecSeat filters PATH in this process.
-	t.Setenv("PATH", os.Getenv("PATH"))
 	for _, c := range []struct {
 		args      []string
 		err, hint string
@@ -116,12 +113,10 @@ func TestVersion(t *testing.T) {
 		}
 	}
 	// A test binary carries no module version or VCS stamp, so the linker values show.
-	buildVersion, buildCommit = "v0.1.0", "72d89aa5f3df855cf45d6d4994953d4f6d525ed9"
-	r := newRig(t, false)
-	if r.run("--version"); r.out.String() != "munsu version v0.1.0 (72d89aa5f3df)\n" {
-		t.Errorf("--version printed %q", r.out.String())
+	if got := version("v0.1.0", "72d89aa5f3df855cf45d6d4994953d4f6d525ed9"); got != "v0.1.0 (72d89aa5f3df)" {
+		t.Errorf("version = %q", got)
 	}
-	buildVersion, buildCommit = "", ""
+	r := newRig(t, false)
 	if r.run("--version"); r.out.String() != "munsu version unversioned\n" {
 		t.Errorf("--version printed %q", r.out.String())
 	}

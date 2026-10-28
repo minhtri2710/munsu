@@ -24,7 +24,7 @@ import (
 
 // repoProject returns the git toplevel of the cwd and the recorded project with that path.
 func (a *app) repoProject() (name, top string, err error) {
-	top, err = a.e.Git("", nil).Run(context.Background(), "rev-parse", "--show-toplevel")
+	top, err = a.e.Git(a.e.Cwd, nil).Run(context.Background(), "rev-parse", "--show-toplevel")
 	for n, p := range a.e.Config.Projects {
 		if err == nil && atTop(p.Path, top) {
 			name = n

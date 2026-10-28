@@ -32,8 +32,6 @@ const (
 	verifyAsk   = "Run touch munsu-verify in your working directory, then reply with munsu send lead done."
 )
 
-var verifyWait, verifyTick = 3 * time.Minute, 500 * time.Millisecond
-
 type Check struct {
 	Name string `json:"name"`
 	OK   bool   `json:"ok"`
@@ -63,7 +61,7 @@ func (p Pass) OK() bool {
 func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	proj, ok := e.Config.Projects[project]
 	if !ok {
-		return nil, noProject(project)
+		return nil, noProject(e, project)
 	}
 	host, err := e.Host(cmp.Or(proj.Host, e.Config.Defaults.Host))
 	if err != nil {
@@ -96,7 +94,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer lk.Close()
+	defer store.Unflock(lk)
 	if err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); errors.Is(err, syscall.EWOULDBLOCK) {
 		return nil, fmt.Errorf("another munsu harness verify holds %s; wait for it to end, then run %s", lk.Name(), again)
 	} else if err != nil {
@@ -153,10 +151,10 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		}
 		role, _, _ := t.role(s)
 		k := keys[role]
-		passes = append(passes, Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(host, a, s, serr, e.warn)})
+		passes = append(passes, Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)})
 	}
 	if err := t.discard(e, host, vdir, again); err != nil {
-		return passes, fmt.Errorf("verify teardown: %w", stuck(vdir, again, err))
+		return passes, fmt.Errorf("verify teardown: %w", stuck(e, vdir, again, err))
 	}
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
@@ -239,7 +237,7 @@ func reap(e Env, vdir, again string) error {
 		err = t.discard(scratchEnv(e, t.Project, filepath.Join(vdir, "repo")), host, vdir, again)
 	}
 	if err != nil {
-		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, stuck(vdir, again, err))
+		return fmt.Errorf("an earlier harness verify in %s: %w", vdir, stuck(e, vdir, again, err))
 	}
 	return nil
 }
@@ -247,7 +245,7 @@ func reap(e Env, vdir, again string) error {
 // stuck adds the Human's way out to a verify that cannot clear vdir itself: end the seats
 // whose pids vdir records and still run as those seats, remove vdir, run again. A stepped
 // refusal keeps its own step.
-func stuck(vdir, again string, err error) error {
+func stuck(e Env, vdir, again string, err error) error {
 	if errors.As(err, new(stepped)) {
 		return err
 	}
@@ -255,7 +253,7 @@ func stuck(vdir, again string, err error) error {
 	idents, _ := filepath.Glob(filepath.Join(vdir, "task", "seats", "*", "ident"))
 	for _, p := range idents {
 		var id pane.Ident
-		if store.ReadYAML(p, 1<<20, &id) == nil && pane.Running(id, probe) != pane.Dead {
+		if store.ReadYAML(p, 1<<20, &id) == nil && pane.Running(id, e.Sys.probe) != pane.Dead {
 			pids = append(pids, strconv.Itoa(id.PID))
 		}
 	}
@@ -294,7 +292,7 @@ func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error)
 // checks runs the §7 checks on a seat: it spawned, it reaches idle with no attention code, a ring makes it read its inbox, touch a
 // file and reply, and no planted file ran. A trust_gate waits, within the same bound, for
 // the Human to answer it at the seat.
-func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr error, warn func(string)) []Check {
+func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
 	if spawnErr != nil {
 		return []Check{{"spawn", false, spawnErr.Error()}}
 	}
@@ -313,7 +311,7 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 	// a trust_gate, which holds it until answered.
 	gated, warned := false, false
 	wait := func(done func() bool) error {
-		err := waitFor(verifyWait, verifyTick, func() (bool, error) {
+		err := waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
 			screen, _ = host.Read(t.tag(name), 50)
 			code, ok := a.Attention(screen, harness.Window{})
 			if gated = ok && code == "trust_gate"; ok && !gated {
@@ -328,7 +326,7 @@ func (t *Task) checks(host pane.Host, a *harness.Adapter, name string, spawnErr 
 				if err != nil {
 					cmd = err.Error()
 				}
-				warn(fmt.Sprintf("seat %s waits at %s's trust prompt; answer it there within %s: %s", t.tag(name), a.Name, verifyWait, cmd))
+				e.warn(fmt.Sprintf("seat %s waits at %s's trust prompt; answer it there within %s: %s", t.tag(name), a.Name, e.Sys.verifyWait, cmd))
 			}
 			return !gated && done(), nil
 		})

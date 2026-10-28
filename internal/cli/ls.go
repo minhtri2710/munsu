@@ -75,7 +75,7 @@ func (a *app) lsCmd() *cobra.Command {
 // snapshot reads every live task, or one, and with seat that seat's screen. A stopped id is
 // read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
-	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e.Home)]}
+	s := dashboard.Snapshot{Tasks: []dashboard.Task{}, Watcher: map[pane.State]string{pane.Alive: "running", pane.Dead: "stopped"}[task.Watcher(a.e)]}
 	if s.Watcher == "" {
 		s.Watcher = "unknown"
 	}

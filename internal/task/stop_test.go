@@ -131,6 +131,7 @@ func (f *fixture) stopped(id string) []string {
 // the task to tasks/.done. A stop of a stopped task or a retired seat changes nothing. Each row
 // first runs the stop dry, which changes nothing and refuses or reports as the stop does.
 func TestStopRefusals(t *testing.T) {
+	t.Parallel()
 	stopFirst := func(f *fixture, o StopOpts) StopOpts {
 		if _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
 			f.t.Fatal(err)
@@ -496,9 +497,9 @@ func TestStopRefusals(t *testing.T) {
 		}, "task t1 is already stopped (stopped with munsu stop), so --children, --discard and --seat have nothing left to change; see its record with munsu ls t1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
-			cwdWait = 300 * time.Millisecond
-			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			f.e.Sys.cwdWait = 300 * time.Millisecond
 			clone := strings.HasPrefix(tc.name, "clone")
 			if clone {
 				p := f.e.Config.Projects["p"]
@@ -632,6 +633,7 @@ func TestStopRefusals(t *testing.T) {
 // refusal (§8 Containment). Stop proves every path seat.yaml names before it kills or deletes
 // anything; a refusal leaves the task, the seat and everything outside untouched.
 func TestStopContainment(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name, provider string
 		forge          func(f *fixture, w *Seat, out string)
@@ -693,6 +695,7 @@ func TestStopContainment(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			p := f.e.Config.Projects["p"]
 			p.Worktree = tc.provider
@@ -751,6 +754,7 @@ func (f *fixture) gitRepo(dir string) string {
 // the primary, whatever seat.yaml says. A worktree plugin's failed acquire refuses the spawn,
 // with no core provider in its place (§9 Hooks).
 func TestSpawnContainment(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name string
 		run  func(f *fixture, out string) error
@@ -871,6 +875,7 @@ func TestSpawnContainment(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			dir, _ := filepath.EvalSymlinks(t.TempDir())
 			out := filepath.Join(dir, "outside")
@@ -911,6 +916,7 @@ func (f *fixture) treePlugin(path string) {
 // posted; a child's go to the parent seat, which stays unless the same stop moves or retires
 // the parent seat too, or the watcher runs the stop, and then they are returned.
 func TestReleaseNotices(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		row, id, seat, children, inbox, requester string // inbox is the live one a delivered notice lands in
 	}{
@@ -921,6 +927,7 @@ func TestReleaseNotices(t *testing.T) {
 		{"--children stop of a parent seat", "boss", "captain-2", "stop", "", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			owner := "t1"
 			if tc.id != "t1" {
@@ -1042,6 +1049,7 @@ func (f *fixture) halfSpawn(seat string) {
 }
 
 func TestStopSeatRetires(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	f.crew("limits: {max_seats: 4, max_depth: 1}\n")
 	tk, _ := Load(f.e, "t1")
@@ -1082,6 +1090,7 @@ func TestStopSeatRetires(t *testing.T) {
 // TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
 // and stop <id> retries only the failed plugin's apply and names it.
 func TestStopApplyRetry(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	okDir := f.fakePlugin("tidy", "hooks: [stop]", nil)
 	badDir := f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
@@ -1137,6 +1146,7 @@ func TestStopApplyRetry(t *testing.T) {
 // TestStopReusedID: stops of one id in one second, a rerun's included, each move the task to a
 // record of its own, and the newest record is the last task stopped.
 func TestStopReusedID(t *testing.T) {
+	t.Parallel()
 	f := newFixture(t)
 	var last string
 	for i := range 2 {
@@ -1163,6 +1173,7 @@ func TestStopReusedID(t *testing.T) {
 // live task has no record. The parent seat gets a stopped notice naming who stopped t1, the
 // branches the stop deleted, DEL, and its record, except from its own request or a council's end.
 func TestStopped(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name   string
 		o      StopOpts
@@ -1180,6 +1191,7 @@ func TestStopped(t *testing.T) {
 		{"a record without the file", StopOpts{}, true, "", "task t1 was stopped by the lead with munsu stop t1; DEL; its record is REC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			parent := "boss/captain-1"
 			if strings.Contains(tc.name, "parent's parent") {
@@ -1232,6 +1244,7 @@ func TestStopped(t *testing.T) {
 
 // TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
 func TestRestartRefusals(t *testing.T) {
+	t.Parallel()
 	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
 	for _, tc := range []struct {
 		name, seat, harness string
@@ -1315,6 +1328,7 @@ func TestRestartRefusals(t *testing.T) {
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "plain.yaml"), []byte(plain), 0o600)
 			tk := f.mustStart("t1")
@@ -1367,6 +1381,7 @@ func TestRestartRefusals(t *testing.T) {
 // TestRestartSession: a restart resumes the session with the restart line and clears
 // attention; --fresh starts a new session, with no session file.
 func TestRestartSession(t *testing.T) {
+	t.Parallel()
 	for _, fresh := range []bool{false, true} {
 		f := newFixture(t)
 		tk := f.mustStart("t1")
@@ -1531,8 +1546,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 			}
 			tag := tk.ID + "/" + seat
-			live := probe
-			probe = func(p int) (pane.Ident, error) {
+			live := f.e.Sys.probe
+			f.e.Sys.probe = func(p int) (pane.Ident, error) {
 				if p == pid || twin != 0 && p == twin {
 					return pane.Probe(p)
 				}
@@ -1558,7 +1573,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			// program or group changed; a zombie reads as program <defunct>, so it never counts.
 			var snap map[int]pane.Proc
 			acted := false
-			procs = func() (map[int]pane.Proc, error) {
+			f.e.Sys.procs = func() (map[int]pane.Proc, error) {
 				if reads++; reads == tc.failRead {
 					return nil, errors.New("ps failed")
 				}
@@ -1577,19 +1592,19 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				return ps, nil
 			}
 			signalled := false
-			killGroup = func(p int) error {
+			f.e.Sys.killGroup = func(p int) error {
 				if twin != 0 && p == twin {
-					return realKillGroup(p)
+					return killGroup(p)
 				}
 				if p != pid {
 					return nil
 				}
 				signalled = true
-				return realKillGroup(p)
+				return killGroup(p)
 			}
-			hangupWait = 200 * time.Millisecond
+			f.e.Sys.hangupWait = 200 * time.Millisecond
 			if tc.cmd == hupSlow {
-				hangupWait = time.Second
+				f.e.Sys.hangupWait = time.Second
 			}
 			f.host.hup = pid
 			if tc.closeFails {
@@ -1636,6 +1651,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 // TestStopDirect: a direct task's stop keeps every commit, file and branch in the primary,
 // ignores a process there, and switches back to the home branch only when that is safe.
 func TestStopDirect(t *testing.T) {
+	t.Parallel()
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture) StopOpts
@@ -1693,9 +1709,9 @@ func TestStopDirect(t *testing.T) {
 		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
-			cwdWait = 300 * time.Millisecond
-			t.Cleanup(func() { cwdWait = 5 * time.Second })
+			f.e.Sys.cwdWait = 300 * time.Millisecond
 			f.e.Config.Defaults.Worktree = ""
 			git(t, f.primary, "switch", "-q", "-c", "feat")
 			tk := f.mustStart("t1")

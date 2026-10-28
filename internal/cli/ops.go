@@ -19,11 +19,11 @@ func (a *app) checkCmd() *cobra.Command {
 		// check reports a config.yaml that does not parse, so it skips open.
 		PersistentPreRunE: func(*cobra.Command, []string) error { return nil },
 		RunE: func(*cobra.Command, []string) error {
-			h, err := store.Open()
+			h, err := store.Open(a.environ)
 			if err != nil {
 				return err
 			}
-			errs, warns := task.CheckFiles(h)
+			errs, warns := task.CheckFiles(task.Env{Home: h, Environ: a.environ, Sys: a.sys})
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()
 				out := []string{r.Header("check", ui.Tilde(h.Path()), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}
