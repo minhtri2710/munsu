@@ -451,6 +451,7 @@ func WaitInbox(e Env, id, uuid string, all bool, timeout, poll time.Duration, en
 				return nil, err
 			}
 			ensure = nil
+			continue
 		}
 		last := !time.Now().Before(deadline)
 		claim := !skip || pass != nil || last
