@@ -79,9 +79,12 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		retire = true
 		if o.DryRun {
 			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
-			r, _ := Stop(e, o.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
+			r, err := Stop(e, o.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
 			for _, u := range r.Unread {
 				e.warn(u.Would())
+			}
+			if err != nil {
+				return nil, err
 			}
 		} else {
 			r, err := k.Retire(e)
@@ -370,7 +373,7 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		return err
 	}
 	return errors.Join(store.WriteFile(filepath.Join(t.dir, "layout.yaml"), ly, 0o600),
-		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+b+"\n"), 0o600), t.save())
+		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
 // resume is §5 Recovery 1-5 under the task flock, or lockFor's for by, the seat of a start

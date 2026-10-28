@@ -174,7 +174,8 @@ func (t *Task) Retire(e Env) (StopResult, error) {
 	return Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
 }
 
-// CouncilRerun is how council t runs again: it has no round to review again.
+// CouncilRerun is how council t runs again with the brief its record keeps: it has no round to
+// review again.
 func (t *Task) CouncilRerun() string {
-	return fmt.Sprintf("munsu start %s --layout %s --project %s -m BRIEF", t.ID, t.Layout.Name, t.Project)
+	return fmt.Sprintf("munsu start %s --layout %s --project %s --brief <record>/brief.md, <record> being the record path munsu ls %[1]s prints", t.ID, t.Layout.Name, t.Project)
 }

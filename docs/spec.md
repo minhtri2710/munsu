@@ -191,21 +191,23 @@ refused in every command that takes a bare seat (R-5, W-97).
   pane-led task rebinds its lead to the caller's pane; a task with `parent:` keeps its parent.
 - **Wait.** A lead `start` of a council layout waits once the task runs, on create and on resume;
   `--wait` makes any other layout wait, and `--wait=false` opts out. It polls the lead inbox as
-  `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message,
-  which it prints and acks; Ctrl-C acks nothing. It names the next step, but after a council notice
-  or the `decide` or `stalled` of a latest round that is PASS or STALLED it names the integrate or
-  review step, since waiting helps neither (W-97). It exits 0 once a message printed, 3 on timeout
-  with the start result still on stdout, and 1 when refused or when the task stops mid-wait.
-  `--dry-run` never waits, and a task with a `parent:` never waits, since its notices go to the
-  parent seat, which `start` names instead (W-95). Refused before anything is written or resumed:
-  `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout` when
-  `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council and
-  no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
+  `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message
+  that is not a plugin notice (§9), which it prints and acks; Ctrl-C acks nothing. A plugin notice
+  never ends it: on a TTY it is printed and acked as it lands, elsewhere it is acked only when the
+  wait ends and printed in its result. It names the next step, but after a council notice or the
+  `decide` or `stalled` of a latest round that is PASS or STALLED it names the integrate or review
+  step, since waiting helps neither (W-97). It exits 0 once that message printed, 3 on timeout with
+  the start result and any plugin notice still on stdout, and 1 when refused or when the task stops
+  mid-wait. `--dry-run` never waits, and a task with a `parent:` never waits, since its notices go
+  to the parent seat, which `start` names instead (W-95). Refused before anything is written or
+  resumed: `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout`
+  when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council
+  and no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
 
-**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief. In a
-direct task only the hand-in seat commits, and every other writer edits only the files it was
-assigned and runs no git command that writes; munsu enforces that only through the
-first-parent check of §3 Hand-in (W-63).
+**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief once, so a
+recorded brief given again keeps one copy. In a direct task only the hand-in seat commits, and every
+other writer edits only the files it was assigned and runs no git command that writes; munsu
+enforces that only through the first-parent check of §3 Hand-in (W-63).
 
 **Status.** `munsu status`, in a seat, replaces `rw/status` whole: one line of at most 200 bytes
 and a percent from 0 to 100; with neither it clears the status. It refuses outside a seat, a
@@ -338,9 +340,10 @@ hand-in seat (R-24); seat indices are never reused.
   reader of an ended round is left out: the watcher names its mail on its first pass after the
   seat ends, so a whole-task stop before that pass, or with no watcher running, names it nowhere.
   A stop the watcher runs or relays, a council's end or a managed stop, tells the stopped task's
-  lead in an `undelivered` notice; a root task's lead gets it, and its trees' release notices, in
-  the record's lead inbox, and one ring of its pane names that inbox. The lead's own stop of a
-  root task prints those release notices.
+  lead in an `undelivered` notice, and passes it the `stop` hooks' notices; a root task's lead
+  gets them, and its trees' release notices, in the record's lead inbox, and one ring of its pane
+  names that inbox. The lead's own stop of a root task prints those notices, and `--children
+  stop` prints a child's release notices, whose lead's seat moves or retires with the parent.
 - A failed apply leaves a pending-apply record in the `.done` dir, and `stop <id>` retries only
   the apply and names it. Otherwise `stop` is idempotent: on a stopped task, or with `--seat` on
   a seat already retired, it changes nothing and says it was already stopped. `--seat`, `--discard` and

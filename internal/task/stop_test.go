@@ -875,15 +875,16 @@ func (f *fixture) treePlugin(path string) {
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
 // worktree release's notices are returned for whoever stopped it to deliver, neither printed nor
-// posted; a child's go to the parent seat, which stays unless the same stop moves the parent
-// too, and then they are returned with the parent's.
+// posted; a child's go to the parent seat, which stays unless the same stop moves or retires
+// the parent seat too, and then they are returned with the parent's.
 func TestReleaseNotices(t *testing.T) {
 	for _, tc := range []struct {
-		row, id, children, inbox string // inbox is the live one a delivered notice lands in
+		row, id, seat, children, inbox string // inbox is the live one a delivered notice lands in
 	}{
-		{"whole stop of a root task", "t1", "", ""},
-		{"whole stop of a child task", "kid", "", "boss/captain-1"},
-		{"--children stop of a root parent", "boss", "stop", ""},
+		{"whole stop of a root task", "t1", "", "", ""},
+		{"whole stop of a child task", "kid", "", "", "boss/captain-1"},
+		{"--children stop of a root parent", "boss", "", "stop", ""},
+		{"--children stop of a parent seat", "boss", "captain-2", "stop", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -902,12 +903,19 @@ func TestReleaseNotices(t *testing.T) {
 			}
 			if owner == "kid" {
 				f.boss("children: {layouts: [duo]}\n")
-				f.kid("boss/captain-1", "kid", "duo")
+				parent := "boss/captain-1"
+				if tc.seat != "" {
+					if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+						t.Fatal(err)
+					}
+					parent = "boss/" + tc.seat
+				}
+				f.kid(parent, "kid", "duo")
 			} else {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Discard: true, Children: tc.children})
+			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: true, Children: tc.children})
 			if err != nil {
 				t.Fatal(err)
 			}

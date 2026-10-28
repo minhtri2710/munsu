@@ -160,9 +160,20 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				a.emit(res, line)
 			}
-			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil)
+			// On a TTY each plugin notice prints as it lands; elsewhere the wait claims it only
+			// when it ends, so a kill mid-wait acks nothing.
+			var notices []task.Message
+			var pass func([]task.Message)
+			if a.tty {
+				pass = func(ms []task.Message) {
+					notices = append(notices, ms...)
+					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
+				}
+			}
+			fresh, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, true, pass)
+			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
-			if err != nil && !timedOut && len(msgs) == 0 {
+			if err != nil && !timedOut && len(fresh) == 0 {
 				return err
 			}
 			if msgs == nil {
@@ -179,13 +190,13 @@ func (a *app) startCmd() *cobra.Command {
 				case timedOut:
 					nextLine(w)
 				case concluded:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
 				case held:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim(step))
 				default:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					nextLine(w)
 				}
 			})
@@ -398,7 +409,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}
@@ -580,9 +591,6 @@ func (a *app) stopCmd() *cobra.Command {
 			a.e.PrintNotices(r.Notices)
 			kids := slices.Sorted(slices.Values(r.Stopped))
 			if err != nil {
-				for _, k := range kids {
-					a.warn(k + " stopped with its parent")
-				}
 				for _, d := range r.Deleted {
 					a.warn(d.String())
 				}
