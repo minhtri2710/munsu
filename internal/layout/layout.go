@@ -158,7 +158,6 @@ func (noLayout) Is(target error) bool { return target == ErrNoLayout }
 
 // Facts are the harness and provider facts validation needs; the caller supplies them.
 type Facts interface {
-	Verified(harness string) bool
 	Isolates(harness string) bool
 	Takes(harness, key string) bool
 }
@@ -221,9 +220,6 @@ func (l *Layout) Validate(f Facts) error {
 			}
 		}
 		for _, h := range r.Harness {
-			if !f.Verified(h) {
-				bad("role %s: harness %s has no live pass; run munsu harness verify %s", name, h, h)
-			}
 			if (r.Access == "read" || r.Access == "none") && !f.Isolates(h) {
 				bad("role %s: harness %s cannot isolate, which access %s needs", name, h, r.Access)
 			}

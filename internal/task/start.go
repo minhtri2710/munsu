@@ -208,7 +208,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			}
 		}
 	}
-	if err := t.Layout.Validate(facts{e}); err != nil {
+	if err := t.Layout.Validate(&facts{e: e}); err != nil {
 		return nil, fmt.Errorf("layout %s does not validate\n%w", t.Layout.Name, err)
 	}
 	ly, err := yaml.Marshal(t.Layout)
@@ -719,22 +719,35 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 	return nil
 }
 
-// facts answers layout validation; verify then refuses every unverified harness.
-type facts struct{ e Env }
-
-func (facts) Verified(string) bool { return true }
-
-func (f facts) Isolates(h string) bool { return isolates(f.e, h) }
-
-// isolates is the §4 isolate rule for a harness name, shared by validation and restart.
-func isolates(e Env, h string) bool {
-	a, err := harness.Load(h, e.Home.Path("harnesses"))
-	return err == nil && len(a.Isolate.Argv) > 0
+// facts answers layout validation, loading each harness once; one that fails to load is nil.
+type facts struct {
+	e  Env
+	as map[string]*harness.Adapter
 }
 
-func (f facts) Takes(h, key string) bool {
-	a, err := harness.Load(h, f.e.Home.Path("harnesses"))
-	return err == nil && a.Takes(key)
+func (f *facts) load(h string) *harness.Adapter {
+	a, ok := f.as[h]
+	if !ok {
+		a, _ = harness.Load(h, f.e.Home.Path("harnesses"))
+		if f.as == nil {
+			f.as = map[string]*harness.Adapter{}
+		}
+		f.as[h] = a
+	}
+	return a
+}
+
+func (f *facts) Isolates(h string) bool {
+	a := f.load(h)
+	return a != nil && len(a.Isolate.Argv) > 0
+}
+
+// isolates is the §4 isolate rule for a harness name, shared by validation and restart.
+func isolates(e Env, h string) bool { return (&facts{e: e}).Isolates(h) }
+
+func (f *facts) Takes(h, key string) bool {
+	a := f.load(h)
+	return a != nil && a.Takes(key)
 }
 
 // pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, with pend set,
