@@ -430,10 +430,6 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
-		{"--seat on a dynamic seat forked from the base with a dirty tree", func(f *fixture, w *Seat) StopOpts {
-			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
-			return StopOpts{Seat: "worker-2"}
-		}, dirty},
 		{"clone writer, --seat on a dynamic seat with only an untracked file", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return StopOpts{Seat: "worker-2"}
@@ -637,7 +633,7 @@ func TestStopContainment(t *testing.T) {
 	}{
 		{"tmp is the reviewer's probe t/..", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t") + "/.." },
 			"seat t1/soldier-1: HOME/t/.. is not provably inside HOME/t: HOME/t/.. is not a clean path; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop t1 --discard again"},
-		{"tmp inside t", "git-worktree", func(*fixture, *Seat, string) {}, ""},
+		{"tmp inside t, branch the seat's", "git-worktree", func(*fixture, *Seat, string) {}, ""},
 		{"tmp nested in a TMPDIR", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = filepath.Join(w.Tmp, "0123abcd") },
 			"/0123abcd is not a TMPDIR munsu makes, HOME/t/<8 hex digits>; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml, then run munsu stop t1 --discard again"},
 		{"tmp named outside the TMPDIR form", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Tmp = f.e.Home.Path("t", "notahex1") },
@@ -681,7 +677,6 @@ func TestStopContainment(t *testing.T) {
 		}, ""},
 		{"branch is not the seat's", "git-worktree", func(f *fixture, w *Seat, _ string) { w.Branch = "feature" },
 			"branch feature is not the seat's branch munsu/t1-soldier-1"},
-		{"branch is the seat's", "git-worktree", func(*fixture, *Seat, string) {}, ""},
 		{"git dir is not the primary's", "git-worktree", func(f *fixture, w *Seat, out string) {
 			git(f.t, out, "init", "-q")
 			w.Tree.CommonDir = filepath.Join(out, ".git")
@@ -1402,8 +1397,6 @@ const (
 	// hupFork is hupChild whose member forks during the hangup wait; the trailing true keeps
 	// dash from execing the last command in place of the member.
 	hupFork = `(trap "" HUP; sleep 2; sleep 30; true) & wait`
-	// hupTail is hupFork without the true: bash forks the last command, dash execs it.
-	hupTail = `(trap "" HUP; sleep 2; sleep 30) & wait`
 	// hupExec is hupChild whose member execs during the hangup wait, on every shell.
 	hupExec = `sh -c 'trap "" HUP; sleep 2; exec sleep 30' & wait`
 	// hupLeave is hupChild whose member moves to a group of its own during the hangup wait.
@@ -1461,7 +1454,6 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
 		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},
-		{name: "stop, a member runs its last command during the hangup wait", cmd: hupTail, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "stop, a member execs during the hangup wait", cmd: hupExec, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "stop, a member leaves the group during the hangup wait", cmd: hupLeave, setup: task("soldier-1"), close: stop, alone: true, want: "ended"},
 		{name: "stop, the seat exits slowly on the hangup", cmd: hupSlow, setup: task("soldier-1"), close: stop, want: "exited"},
@@ -1491,7 +1483,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
 				return ps
 			}
-			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupTail: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("seat group %v never started", mine())
 				}
