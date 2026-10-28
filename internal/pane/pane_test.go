@@ -38,8 +38,8 @@ func (f *fake) last() []string {
 
 const seatTag = "t1/soldier-1"
 
-// seatSock is the seat server's socket in a munsu home whose path holds a space.
-const seatSock = "/h/my home/.munsu/tmux.sock"
+// seatSock is the seat server's socket in a munsu home whose path holds a space and a comma.
+const seatSock = "/h/my home,1/.munsu/tmux.sock"
 
 var start = time.Date(2026, 10, 19, 9, 0, 0, 0, time.Local)
 
@@ -284,7 +284,7 @@ func TestCommands(t *testing.T) {
 			tm("select-window", "-t", "%7"), tm("attach-session", "-t", "%7")}},
 		{"herdr", func(h Host) error { return h.Attach(seatTag) }, append(resolveH,
 			[]string{"herdr", "workspace", "focus", "w9"}, []string{"herdr", "pane", "zoom", "w9:p2", "--on"})},
-		{"tmux", attachCmd("tmux -S '/h/my home/.munsu/tmux.sock' select-window -t %7 && tmux -S '/h/my home/.munsu/tmux.sock' attach-session -t %7"), [][]string{resolveT}},
+		{"tmux", attachCmd("tmux -S '/h/my home,1/.munsu/tmux.sock' select-window -t %7 && tmux -S '/h/my home,1/.munsu/tmux.sock' attach-session -t %7"), [][]string{resolveT}},
 		{"herdr", attachCmd("herdr workspace focus w9 && herdr pane zoom w9:p2 --on"), resolveH},
 		{"tmux", func(h Host) error { _, err := h.PanePID(seatTag); return err }, [][]string{resolveT}},
 		{"herdr", func(h Host) error { _, err := h.PanePID(seatTag); return err }, append(resolveH,
@@ -375,8 +375,8 @@ func TestRead(t *testing.T) {
 // dead pane already under the tag is closed first, a live one is left alone.
 func TestSpawn(t *testing.T) {
 	argv := []string{"/opt/my bin/munsu", "exec-seat", "t1", "soldier-1"}
-	kept := append([]string{"/bin/sh", "-c", `"$0" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" pipe-pane -t "$TMUX_PANE" "$1" && shift && exec "$@"`,
-		"/opt/tmux bin/tmux", `exec /usr/bin/head -c 67108864 >> '/h/it'\''s ##1/transcript'`}, argv...)
+	kept := append([]string{"/bin/sh", "-c", `"$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit on && "$0" -S "$1" set-option -p -t "$TMUX_PANE" remain-on-exit-format "" && "$0" -S "$1" pipe-pane -t "$TMUX_PANE" "$2" && shift 2 && exec "$@"`,
+		"/opt/tmux bin/tmux", seatSock, `exec /usr/bin/head -c 67108864 >> '/h/it'\''s ##1/transcript'`}, argv...)
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
 	resolveT := tm("list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_seat}")
 	newWindow := tm(append([]string{"new-window", "-t", "munsu:", "-d", "-P", "-F", "#{pane_id}", "-c", "/w", "--"}, kept...)...)
@@ -415,15 +415,16 @@ func TestSpawn(t *testing.T) {
 	}
 }
 
-// TestTranscriptPipe runs the pane script with a stand-in tmux whose pipe-pane feeds the
-// command the seat's output: the quoted transcript path takes it, and the seat still execs.
+// TestTranscriptPipe runs the pane script with a stand-in tmux that fails a call not naming the
+// seat socket and whose pipe-pane feeds the command the seat's output: the quoted transcript
+// path takes it, and the seat still execs.
 func TestTranscriptPipe(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "it's a $HOME")
 	fake := filepath.Join(t.TempDir(), "tmux")
 	os.MkdirAll(dir, 0o700)
-	os.WriteFile(fake, []byte("#!/bin/sh\n[ \"$1\" = pipe-pane ] && printf 'seat output\\n' | /bin/sh -c \"$4\"\nexit 0\n"), 0o700)
+	os.WriteFile(fake, []byte("#!/bin/sh\n[ \"$1\" = -S ] && [ \"$2\" = '"+seatSock+"' ] || exit 1\n[ \"$3\" = pipe-pane ] && printf 'seat output\\n' | /bin/sh -c \"$6\"\nexit 0\n"), 0o700)
 	p := filepath.Join(dir, "transcript")
-	out, err := exec.Command("/bin/sh", "-c", keep, fake, pipeTo(p), "echo", "seat ran").CombinedOutput()
+	out, err := exec.Command("/bin/sh", "-c", keep, fake, seatSock, pipeTo(p), "echo", "seat ran").CombinedOutput()
 	if got, _ := os.ReadFile(p); err != nil || string(out) != "seat ran\n" || string(got) != "seat output\n" {
 		t.Fatalf("err %v, out %q, transcript %q", err, out, got)
 	}

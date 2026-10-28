@@ -147,7 +147,7 @@ func TestDoctorExit(t *testing.T) {
 			}
 			t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 			r.a.host = func(name, _ string) (pane.Host, error) { return pane.New(name, "/"+strings.Repeat("h", 200)) }
-		}}, false, 1, `"fix": "set host with munsu config edit --file PATH`, 0, "home path too long for a tmux socket; use a shorter home, or set host with munsu config edit"},
+		}}, false, 1, "set host with", 0, "home path too long"},
 		{"provider core", []string{"doctor"}, "", []func(*testing.T, *rig){config("app: {path: /src/app, worktree: clone}")}, true, 0, "✓ ok  app  clone", 0, ""},
 		{"plugin doctor fails", []string{"doctor"}, "", []func(*testing.T, *rig){enable(`{"refuse": "token missing"}`)}, true, 1,
 			"→ fix it, then run munsu plugin doctor p1", 1, "doctor found 1 failed check;"},

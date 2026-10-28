@@ -896,8 +896,8 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   shared socket (R-94).
 - **From a seat.** With `MUNSU_SEAT` set, munsu builds no pane host: a call that needs one refuses,
   `attach` and `harness verify` before any write; `ls` and `doctor`'s stuck-state checks read their
-  panes as unknown or skip them, and `doctor`'s install check, which only looks for the binary,
-  still runs (R-49).
+  panes as unknown or skip them, and `doctor`'s install check, which looks only for the binary
+  and at the tmux socket path's length and reaches no pane server, still runs (R-49).
 - **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
   `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml`, and puts seats only there. Anyone can label a
   workspace, so a workspace labelled `munsu` without the record is never used or touched. A
