@@ -162,7 +162,7 @@ func (w *watcher) retire(t *task.Task) {
 	if err != nil {
 		w.once("retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 	}
-	w.stopUnread(t, r)
+	w.afterStop(t, r)
 }
 
 func (w *watcher) kill(t *task.Task, seats ...string) {

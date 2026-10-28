@@ -312,7 +312,7 @@ func TestStopChildren(t *testing.T) {
 			b.Plugins = append(b.Plugins, "forge")
 			b.save()
 			return "boss", StopOpts{Children: "reparent"}
-		}, "stop apply failed for forge; retry it with munsu stop boss", []string{"kid"}, func(f *fixture, r StopResult) {
+		}, "task boss is stopped and its stop apply is pending in HOME/tasks/.done/boss.SECS/pending-apply.yaml, which munsu stop boss retries: stop apply failed for forge; retry it with munsu stop boss", []string{"kid"}, func(f *fixture, r StopResult) {
 			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
 				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
 			}
@@ -329,7 +329,7 @@ func TestStopChildren(t *testing.T) {
 				k.save()
 			}
 			return "boss", StopOpts{Children: "stop"}
-		}, "stop apply failed for forge; retry it with munsu stop kid; then run munsu stop boss --children stop again", []string{"boss"}, nil},
+		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; then run munsu stop boss --children stop again", []string{"boss"}, nil},
 		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")
@@ -367,7 +367,13 @@ func TestStopChildren(t *testing.T) {
 				t.Fatalf("dry run changed something: killed %v, files changed %v", f.host.killed, !maps.Equal(f.snapshot(), snap))
 			}
 			r, err := Stop(f.e, id, o)
-			if wantErr := strings.NewReplacer("HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
+			recs := []string{"HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)}
+			for _, k := range []string{"boss", "kid"} {
+				for _, d := range f.stopped(k) {
+					recs = append(recs, k+".SECS", filepath.Base(d))
+				}
+			}
+			if wantErr := strings.NewReplacer(recs...).Replace(tc.err); err == nil && tc.err != "" || err != nil && err.Error() != wantErr {
 				t.Fatalf("err %v, want %q", err, wantErr)
 			}
 			// The cwd check and the stop apply follow the kills, which a dry run never reaches.
@@ -855,8 +861,10 @@ func TestStopGrandchildApply(t *testing.T) {
 	}
 	k.Plugins = append(k.Plugins, "forge")
 	k.save()
-	const msg = "stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again"
-	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != msg {
+	_, err = Stop(f.e, "boss", StopOpts{Children: "stop"})
+	if recs := f.stopped("gk"); len(recs) != 1 {
+		t.Fatalf("gk records %v", recs)
+	} else if msg := "task gk is stopped and its stop apply is pending in " + filepath.Join(recs[0], "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again"; err == nil || err.Error() != msg {
 		t.Fatalf("err %v, want %q", err, msg)
 	}
 	if got := f.live(); !slices.Equal(got, []string{"boss", "k1"}) {
