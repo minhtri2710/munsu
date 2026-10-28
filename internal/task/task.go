@@ -137,6 +137,8 @@ type Seat struct {
 	Probe     []string      `yaml:"probe,omitempty"`
 	Attention string        `yaml:"attention,omitempty"`
 	Retired   bool          `yaml:"retired,omitempty"`
+	// Request is the uuid of the seat request that spawned it.
+	Request string `yaml:"request,omitempty"`
 }
 
 var (

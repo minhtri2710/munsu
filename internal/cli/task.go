@@ -303,7 +303,7 @@ func (a *app) spawnCmd() *cobra.Command {
 			}
 			var seat string
 			err := a.spin("spawning "+as[1]+" in "+as[0], func() (err error) {
-				seat, err = task.Spawn(a.e, as[0], as[1], msg, "lead")
+				seat, err = task.Spawn(a.e, as[0], as[1], msg, "lead", "")
 				return err
 			})
 			if seat != "" {

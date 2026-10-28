@@ -139,7 +139,7 @@ func TestStopRefusals(t *testing.T) {
 		return o
 	}
 	spawned := func(f *fixture) *Seat {
-		if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+		if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 			f.t.Fatal(err)
 		}
 		tk, _ := Load(f.e, "t1")
@@ -369,7 +369,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, "the seats of t1 are stopped and every tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 again"},
 		{"--seat while lsof cannot list cwds", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
@@ -388,20 +388,20 @@ func TestStopRefusals(t *testing.T) {
 		{"--seat on the lead", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "lead"} },
 			"seat lead is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a dynamic seat that forks from an unmerged hand-in tip", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			tk, _ := Load(f.e, "t1")
@@ -463,7 +463,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Seat: "worker-2", Discard: true}
 		}, ""},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
@@ -473,7 +473,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a retired dynamic seat with --children keep", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
@@ -937,7 +937,7 @@ func TestReleaseNotices(t *testing.T) {
 				f.boss("children: {layouts: [duo]}\n")
 				parent := "boss/captain-1"
 				if tc.seat != "" {
-					if _, err := Spawn(f.e, "boss", "captain", "", "lead"); err != nil {
+					if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
 						t.Fatal(err)
 					}
 					parent = "boss/" + tc.seat
@@ -1043,7 +1043,7 @@ func TestStopSeatRetires(t *testing.T) {
 	f := newFixture(t)
 	f.crew("limits: {max_seats: 4, max_depth: 1}\n")
 	tk, _ := Load(f.e, "t1")
-	if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil {
+	if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
@@ -1306,7 +1306,7 @@ func TestRestartRefusals(t *testing.T) {
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
 			git(f.t, f.primary, "branch", "munsu/t1-worker-2")
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err == nil {
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err == nil {
 				f.t.Fatal("worker-2 spawned onto a taken branch")
 			}
 			git(f.t, f.primary, "branch", "-D", "munsu/t1-worker-2")

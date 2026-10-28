@@ -37,7 +37,7 @@ func (f *fixture) crew(limits string) {
 func TestSpawnRefusals(t *testing.T) {
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
 	spawnAs := func(f *fixture, by string) {
-		if _, err := Spawn(f.e, "t1", "worker", "", by); err != nil {
+		if _, err := Spawn(f.e, "t1", "worker", "", by, ""); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -98,7 +98,7 @@ func TestSpawnRefusals(t *testing.T) {
 			if tc.by == "restart" {
 				err = Restart(f.e, "t1", tc.role, false, "", "")
 			} else {
-				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by)
+				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by, "")
 			}
 			want(t, err, tc.err)
 			after, _ := Load(f.e, "t1")
@@ -131,7 +131,7 @@ func TestSpawnedSeat(t *testing.T) {
 	git(t, hand.Tree.Path, "add", "h.txt")
 	git(t, hand.Tree.Path, "commit", "-q", "-m", "h")
 	tip := git(t, hand.Tree.Path, "rev-parse", "HEAD")
-	if _, err := Spawn(f.e, "t1", "worker", "take the parser", "lead"); err != nil {
+	if _, err := Spawn(f.e, "t1", "worker", "take the parser", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
@@ -148,7 +148,7 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
 	os.MkdirAll(tk.seatDir("worker-3", "seat.yaml"), 0o700)
-	if _, err := Spawn(f.e, "t1", "worker", "take the lexer", "lead"); err == nil {
+	if _, err := Spawn(f.e, "t1", "worker", "take the lexer", "lead", ""); err == nil {
 		t.Fatal("worker-3 spawned over a seat.yaml directory")
 	}
 	os.Remove(tk.seatDir("worker-3", "seat.yaml"))
@@ -162,7 +162,7 @@ func TestSpawnedSeat(t *testing.T) {
 	}
 	os.MkdirAll(tk.seatDir("worker-4"), 0o700)
 	os.WriteFile(tk.seatDir("worker-4", "brief.md"), []byte("stale\n"), 0o600)
-	if _, err := Spawn(f.e, "t1", "worker", "", "lead"); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
+	if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
 }
