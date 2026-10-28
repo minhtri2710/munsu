@@ -66,7 +66,9 @@ func (l launchd) start(label string) error {
 	return l.call(callWait, "launchctl", "kickstart", l.target(label))
 }
 
-func (l launchd) loaded(label string) bool { return l.run(callWait, "launchctl", "list", label) == nil }
+func (l launchd) loaded(label string) bool {
+	return l.run(callWait, "launchctl", "print", l.target(label)) == nil
+}
 
 // render is the plist. AbandonProcessGroup keeps launchd from killing what the watcher started
 // when it stops, the seats' pane server included; ExitTimeOut is the 90s stop bound.

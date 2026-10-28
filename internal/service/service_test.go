@@ -66,7 +66,7 @@ func (m *fake) run(_ time.Duration, argv ...string) error {
 		verb = argv[2]
 	}
 	switch {
-	case verb == "list" || verb == "is-active":
+	case verb == "print" || verb == "is-active":
 		if !m.loaded {
 			return errors.New("exit status 1")
 		}
@@ -378,9 +378,9 @@ func TestLifecycle(t *testing.T) {
 				}
 				return l
 			}
-			fresh := pick([]string{"launchctl list " + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+			fresh := pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
-			loaded := pick([]string{"launchctl list " + L}, []string{"systemctl --user is-active --quiet " + N})
+			loaded := pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-active --quiet " + N})
 			w := &watcher{t: t, e: e, label: L, exe: bin, now: s.now}
 			// restarted records bin as a watcher that started from it now does.
 			restarted := func() {
@@ -419,7 +419,7 @@ func TestLifecycle(t *testing.T) {
 				{"install", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
 				{"install unchanged", nil, func() (any, error) { return s.Install(e) }, first, loaded, first.PID, 0},
 				{"install after PATH moved", nil, func() (any, error) { e.Environ = append(e.Environ, "PATH=/usr/bin"); return s.Install(e) }, self,
-					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+					pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
 					self.PID, 0},
 				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
@@ -448,16 +448,16 @@ func TestLifecycle(t *testing.T) {
 						}
 					}
 				}, func() (any, error) { return s.Uninstall(e) }, self,
-					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+					pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
 				{"install again", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
 				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(e) }, self,
-					pick([]string{"launchctl list " + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
 				{"uninstall a file that never loaded", func() {
 					if err := os.WriteFile(P, nil, 0o600); err != nil {
 						t.Fatal(err)
 					}
 				}, func() (any, error) { return s.Uninstall(e) }, self,
-					pick([]string{"launchctl list " + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
+					pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-enabled --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload"}), 0, 0},
 			} {
 				if step.before != nil {
 					step.before()

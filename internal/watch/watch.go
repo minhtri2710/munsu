@@ -208,7 +208,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	defer store.Unflock(lk)
 	Stamp(s.log)
 	for waited := false; ; s.sleep(filePoll) {
-		err := syscall.Flock(int(lk.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		err := exclusive(lk)
 		if err == nil {
 			break
 		}
@@ -292,6 +292,24 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 			return Stopped, nil
 		}
 		s.sleep(filePoll)
+	}
+}
+
+// exclusive takes lk's flock without blocking. A LOCK_SH that holds beside a refused LOCK_EX
+// proves no watcher holds lk, only a readiness probe's transient LOCK_SH, so it tries again.
+func exclusive(lk *os.File) error {
+	fd := int(lk.Fd())
+	for {
+		err := syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB)
+		if !errors.Is(err, syscall.EWOULDBLOCK) {
+			return err
+		}
+		if err := syscall.Flock(fd, syscall.LOCK_SH|syscall.LOCK_NB); err != nil {
+			return err
+		}
+		if err := syscall.Flock(fd, syscall.LOCK_UN); err != nil {
+			return err
+		}
 	}
 }
 

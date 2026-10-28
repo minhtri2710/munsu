@@ -4045,11 +4045,12 @@ func TestRunBeatsFirst(t *testing.T) {
 
 // TestRunLockHeld: with once, Run reports Held and runs no pass while another holds watch.lock,
 // and leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the
-// unlock, also when it fails. Without once it waits for the lock, logging the holder once, and
-// runs once the holder frees it.
+// unlock, also when it fails. A readiness probe's LOCK_SH is no holder: a pass runs once it is
+// freed. Without once it waits for the lock, logging the holder once, and runs once the holder
+// frees it.
 func TestRunLockHeld(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ held, fail, wait bool }{{true, false, false}, {false, false, false}, {false, true, false}, {true, false, true}} {
+	for _, tc := range []struct{ held, fail, wait, probe bool }{{true, false, false, false}, {false, false, false, false}, {false, true, false, false}, {true, false, true, false}, {false, false, false, true}} {
 		held := tc.held
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
@@ -4068,6 +4069,16 @@ func TestRunLockHeld(t *testing.T) {
 				t.Fatal(err)
 			}
 			os.WriteFile(f.e.Home.Path("watch.pid"), []byte("1\n"), 0o600)
+		}
+		if tc.probe {
+			pr, err := os.OpenFile(f.e.Home.Path("watch.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := syscall.Flock(int(pr.Fd()), syscall.LOCK_SH); err != nil {
+				t.Fatal(err)
+			}
+			time.AfterFunc(50*time.Millisecond, func() { store.Unflock(pr) })
 		}
 		if tc.wait {
 			ctx, cancel := context.WithCancel(context.Background())
