@@ -3,6 +3,7 @@ package dashboard
 import (
 	"cmp"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -394,7 +395,7 @@ func Pills(s Snapshot, unconfined bool) []string {
 }
 
 // Steps are the next commands for what waits on the Human: a seat that needs it, a hold, held
-// mail and the leads' unacked messages.
+// mail and the leads' unacked messages, which a stopped task keeps in its record.
 func Steps(s Snapshot) []string {
 	messages := func(n int) string {
 		if n == 1 {
@@ -425,7 +426,11 @@ func Steps(s Snapshot) []string {
 		if t.AllDeadNext != "" {
 			out = append(out, t.AllDeadNext)
 		}
-		if t.Unacked > 0 {
+		switch {
+		case t.Unacked == 0:
+		case t.Stopped != nil:
+			out = append(out, fmt.Sprintf("%s has %s unacked: its lead mail is in %s/", t.ID, messages(t.Unacked), ui.Tilde(filepath.Join(t.Stopped.Path, "seats", "lead", "inbox"))))
+		default:
 			out = append(out, fmt.Sprintf("%s has %s unacked: munsu inbox %s", t.ID, messages(t.Unacked), t.ID))
 		}
 	}

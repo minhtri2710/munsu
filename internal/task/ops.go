@@ -456,13 +456,14 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 		return &Task{Project: p, Layout: &c}
 	}
 	own := func(p string) string { return cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout) }
-	// uses reports whether layout ln of ls, in project p, has a role that runs h, when it is p's
-	// own layout, or else one that lists h.
+	// wants reports whether role r of layout ln, in project p, runs h, when ln is p's own layout,
+	// or else lists h.
+	wants := func(p, ln string, r layout.Role) bool {
+		return ln == own(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
+	}
 	uses := func(ls map[string]*layout.Layout, p, ln string) bool {
 		t := applied(p, ls[ln])
-		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool {
-			return ln == own(p) && runs(e, r, h) || slices.Contains(r.Harness, h)
-		})
+		return t != nil && slices.ContainsFunc(slices.Collect(maps.Values(t.Layout.Roles)), func(r layout.Role) bool { return wants(p, ln, r) })
 	}
 	step := func(p, ln, verify string) string {
 		var flags []string
@@ -486,13 +487,16 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 	}
 	// uncovered is the first key, by role, that layout ln wants in project p and no pass covers.
 	uncovered := func(p, ln string) (harness.Key, bool) {
-		if !uses(loaded, p, ln) {
+		t := applied(p, loaded[ln])
+		if t == nil {
 			return harness.Key{}, false
 		}
-		keys := applied(p, loaded[ln]).verifyRoles(e, a)
-		for _, rn := range slices.Sorted(maps.Keys(keys)) {
-			if !v.Covers(h, keys[rn]) {
-				return keys[rn], true
+		for _, rn := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
+			if !wants(p, ln, t.Layout.Roles[rn]) {
+				continue
+			}
+			if k := t.passKey(e, a, rn); !v.Covers(h, k) {
+				return k, true
 			}
 		}
 		return harness.Key{}, false

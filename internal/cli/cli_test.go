@@ -513,7 +513,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := m.run("stop", "lone", "--children", "stop"); code != 0 || m.out.String() != "lone already stopped\nkid2 stopped with its parent\n" {
 		t.Errorf("stop lone --children stop, lone moved by another stop: exit %d, out %q, err %q", code, m.out.String(), m.err.String())
 	}
-	// The Human's stop prints its stop apply hook's notices.
+	// The Human's stop prints its stop apply hook's notices, once.
 	n := lone(false, "noter")
 	noter := filepath.Join(n.home, ".munsu", "plugins", "noter")
 	write(t, filepath.Join(noter, "plugin.yaml"), []byte("name: noter\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
@@ -524,7 +524,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	if code := n.run("plugin", "enable", "noter"); code != 0 {
 		t.Fatalf("enable noter: %s", n.err.String())
 	}
-	if code := n.run("stop", "lone", "--children", "stop"); code != 0 || !strings.Contains(n.err.String(), "MARK-apply") {
+	if code := n.run("stop", "lone", "--children", "stop"); code != 0 || strings.Count(n.err.String(), "MARK-apply") != 1 {
 		t.Errorf("stop lone --children stop with a stop hook notice: exit %d, err %q", code, n.err.String())
 	}
 	// A dry run that refuses in lone's teardown, after kid2's dry run passed, reports nothing done.
