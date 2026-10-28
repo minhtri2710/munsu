@@ -366,7 +366,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	if r.Access == "none" {
 		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
 	}
-	prov, p, err := t.provider(e, s.Provider, name)
+	prov, p, err := t.provider(e, s.Provider, name, t.deliver(e))
 	if err != nil {
 		return err
 	}
@@ -406,7 +406,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 			return fmt.Errorf("reader %s/%s is not in the open round", t.ID, name)
 		}
 		if s.Tree.Path != "" {
-			if err := t.release(e, name, s); err != nil {
+			if err := t.release(e, name, s, t.deliver(e)); err != nil {
 				return err
 			}
 		}

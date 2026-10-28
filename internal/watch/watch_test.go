@@ -2307,6 +2307,7 @@ func TestPluginNotices(t *testing.T) {
 		{"watcher hook to the lead", "", "", "", "", "lead", true},
 		{"start to a reader", "start", `"ok":true`, "reviewer-1.r1", "", "reviewer-1.r1", false},
 		{"start to the lead", "start", `"ok":true`, "", "", "lead", true},
+		{"spawn_wrap to a reader", "spawn_wrap", `"ok":true`, "reviewer-1.r1", "", "reviewer-1.r1", false},
 		{"spawn_wrap to the hand-in seat", "spawn_wrap", `"ok":true`, "soldier-1", "", "soldier-1", true},
 		{"refused start, printed to the lead who ran it", "start", `"refuse":"no repo"`, "soldier-1", "", "", true},
 		{"no task, printed to a reader that ran it", "", "", "", "reviewer-1.r1", "", false},

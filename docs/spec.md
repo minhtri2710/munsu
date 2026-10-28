@@ -1389,7 +1389,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusesMissingHost, TestRefusals | W-1 |
 | R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
-| R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices | W-1 |
+| R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices, TestDoctorNoticeReader | W-1 |
 | R-54 | a `spawn_wrap` env collision, a core key, `GIT_CONFIG_*`, `PATH` or `HOME` | §9 `spawn_wrap` composition | Human | TestWrapRefusals | W-1 |
 | R-55 | a second isolation plugin for a project, or one without `seat_probe` | §9 Isolation contract | Human | TestEnableRefusals | W-1 |
 | R-56 | a `spawn_wrap` level that differs from the resolved level | §9 Levels | Human | TestWrapRefusals | W-1 |

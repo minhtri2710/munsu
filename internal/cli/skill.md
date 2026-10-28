@@ -278,8 +278,10 @@ munsu prints `to <seat>` above a notice only when `to` names a seat of the task'
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
 you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
 Every plugin hook but `notice` may return notices too: munsu puts each in the inbox of the
-task's seat its `to` names, or yours, never a reader's, and prints them to whoever ran the
-command when no live task holds the hook, as for `doctor`, `stop` or a refused `start`.
+task's seat its `to` names, or else of the task's lead (yours for a root task, the parent seat
+for a child), never a reader's. When no live task holds the hook, as for `doctor`, `stop` or a
+refused `start`, munsu prints them to whoever ran the command; a seat's `start` or `stop`
+request is run by the watcher, so its notices go to `watch.log`, not to the seat that asked.
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run

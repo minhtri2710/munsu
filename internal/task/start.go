@@ -189,7 +189,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	}
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.Access == "write" {
-			if _, _, err := t.provider(e, "", s); err != nil {
+			if _, _, err := t.provider(e, "", s, t.deliver(e)); err != nil {
 				return nil, err
 			}
 		}
@@ -598,8 +598,9 @@ func adopt(host pane.Host) (string, error) {
 }
 
 // provider returns a seat's worktree provider: the recorded one, else the role's, the
-// project's or the default, from the core or the task's plugin snapshot.
-func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, error) {
+// project's or the default, from the core or the task's plugin snapshot. A plugin provider
+// hands each call's notices to notices.
+func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice)) (string, worktree.Provider, error) {
 	proj := e.Config.Projects[t.Project]
 	if name == "" {
 		role, _, _ := t.role(seat)
@@ -608,7 +609,7 @@ func (t *Task) provider(e Env, name, seat string) (string, worktree.Provider, er
 	if p, ok := worktree.Core(name, e.Git("", proj.CacheEnv)); ok {
 		return name, p, nil
 	}
-	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, func(ns []plugin.Notice) { t.notices(e, ns) }); ok {
+	if p, ok := e.Plugins.Provider(name, t.Project, t.UUID+"/worktree/"+seat, t.Plugins, notices); ok {
 		return name, p, nil
 	}
 	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}

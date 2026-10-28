@@ -267,6 +267,11 @@ func (t *Task) notices(e Env, ns []plugin.Notice) {
 	}
 }
 
+// deliver is notices for t as a func.
+func (t *Task) deliver(e Env) func([]plugin.Notice) {
+	return func(ns []plugin.Notice) { t.notices(e, ns) }
+}
+
 // PrintNotices prints plugin notices, framed and stripped by the plugin host, to whoever ran the
 // command, for a hook with no task to deliver them to (§9 Plugin rules). A reader that ran it,
 // or a seat whose task does not load, gets none.
