@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
@@ -827,6 +828,44 @@ func TestDoneHooks(t *testing.T) {
 			t.Fatalf("redelivery: results %v", rs)
 		}
 	})
+}
+
+// TestDoneNoticeRace: a done hook's notices are recorded under the flock after the task-exists
+// re-check, so a done that lost to a stop posts nothing and leaves no tasks/<id> behind.
+func TestDoneNoticeRace(t *testing.T) {
+	for _, tc := range []struct {
+		row, verdict string
+		stop         bool
+	}{
+		{"done lost to stop", `"ok":true`, true},
+		{"done with no racing stop", `"ok":true`, false},
+		{"retry lost to stop", `"retry":true`, true},
+		{"retry with no racing stop", `"retry":true`, false},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.plugin("forge", "done", map[string]string{"done": `{` + tc.verdict + `,"notices":[{"kind":"ci","text":"MARK-done"}]}`})
+			if tc.stop {
+				os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/t1" "$HOME/.munsu/tasks/.done/t1.1700000000"`+"\n"), 0o600)
+			}
+			f.start("t1", "")
+			f.handIn("t1")
+			f.w.files()
+			var posted []string
+			for _, glob := range []string{"t1/seats/*/inbox/*", ".done/t1.*/seats/*/inbox/*"} {
+				files, _ := filepath.Glob(f.path(glob))
+				for _, p := range files {
+					if b, _ := os.ReadFile(p); strings.Contains(string(b), "MARK-done") {
+						posted = append(posted, p)
+					}
+				}
+			}
+			_, err := os.Lstat(f.path("t1"))
+			if tc.stop && (len(posted) != 0 || !errors.Is(err, fs.ErrNotExist)) || !tc.stop && (len(posted) != 1 || filepath.Dir(posted[0]) != f.path("t1", "seats", "lead", "inbox")) {
+				t.Fatalf("posted %v, tasks/t1: %v", posted, err)
+			}
+		})
+	}
 }
 
 // TestDoneHookFailureLog: each failed attempt of a done hook that retries is logged with its

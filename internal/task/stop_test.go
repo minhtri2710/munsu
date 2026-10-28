@@ -806,39 +806,46 @@ func (f *fixture) treePlugin(path string) {
 
 // TestReleaseNotices: a whole stop of a root task moves its lead inbox into the record, so the
 // worktree release's notices are returned for whoever stopped it to deliver, neither printed nor
-// posted; a child's go to the parent seat, which stays.
+// posted; a child's go to the parent seat, which stays unless the same stop moves the parent
+// too, and then they are returned with the parent's.
 func TestReleaseNotices(t *testing.T) {
 	for _, tc := range []struct {
-		row, id, inbox string // inbox is the live one a delivered notice lands in
+		row, id, children, inbox string // inbox is the live one a delivered notice lands in
 	}{
-		{"whole stop of a root task", "t1", ""},
-		{"whole stop of a child task", "kid", "boss/captain-1"},
+		{"whole stop of a root task", "t1", "", ""},
+		{"whole stop of a child task", "kid", "", "boss/captain-1"},
+		{"--children stop of a root parent", "boss", "stop", ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
-			tree := f.e.Home.Path("trees", tc.id, "soldier-1")
-			os.MkdirAll(tree, 0o700)
+			owner := "t1"
+			if tc.id != "t1" {
+				owner = "kid"
+			}
+			// --discard never reaches a child, so its tree is a clean worktree.
+			tree := f.e.Home.Path("trees", owner, "soldier-1")
+			git(t, f.primary, "worktree", "add", "-q", "--detach", tree)
 			f.treePlugin(tree)
 			os.WriteFile(f.e.Home.Path("plugins", "tree", "run"), []byte("#!/bin/sh\nop=$(sed -n 's/.*\"op\":\"\\([a-z]*\\)\".*/\\1/p')\n"+
 				"echo '{\"ok\":true,\"path\":\""+tree+"\",\"notices\":[{\"kind\":\"wt\",\"text\":\"MARK-'$op'\"}]}'\n"), 0o700)
 			if err := f.e.Plugins.Enable("tree", ""); err != nil {
 				t.Fatal(err)
 			}
-			if tc.id == "kid" {
+			if owner == "kid" {
 				f.boss("children: {layouts: [duo]}\n")
 				f.kid("boss/captain-1", "kid", "duo")
 			} else {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Discard: true})
+			r, err := Stop(f.e, tc.id, StopOpts{Discard: true, Children: tc.children})
 			if err != nil {
 				t.Fatal(err)
 			}
 			printed := slices.ContainsFunc(f.warns, func(s string) bool { return strings.Contains(s, "MARK-release") })
 			held := slices.ContainsFunc(r.Notices, func(n plugin.Notice) bool { return strings.HasSuffix(n.Text, "\nMARK-release") })
 			var posted []string
-			for _, glob := range []string{"tasks/.done/*/seats/lead/inbox/*", "tasks/*/seats/*/inbox/*"} {
+			for _, glob := range []string{"tasks/.done/*/seats/*/inbox/*", "tasks/*/seats/*/inbox/*"} {
 				files, _ := filepath.Glob(f.e.Home.Path(glob))
 				for _, p := range files {
 					if b, _ := os.ReadFile(p); strings.Contains(string(b), "MARK-release") {
