@@ -4046,11 +4046,11 @@ func TestRunBeatsFirst(t *testing.T) {
 // TestRunLockHeld: with once, Run reports Held and runs no pass while another holds watch.lock,
 // and leaves the holder's watch.pid; a pass that took the lock removes its watch.pid before the
 // unlock, also when it fails. A readiness probe's LOCK_SH is no holder: a pass runs once it is
-// freed. Without once it waits for the lock, logging the holder once, and runs once the holder
+// freed, and one never freed leaves Run to its ctx. Without once it waits for the lock, logging the holder once, and runs once the holder
 // frees it.
 func TestRunLockHeld(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ held, fail, wait, probe bool }{{true, false, false, false}, {false, false, false, false}, {false, true, false, false}, {true, false, true, false}, {false, false, false, true}} {
+	for _, tc := range []struct{ held, fail, wait, probe bool }{{true, false, false, false}, {false, false, false, false}, {false, true, false, false}, {true, false, true, false}, {false, false, false, true}, {false, false, true, true}} {
 		held := tc.held
 		f := newFixture(t)
 		os.MkdirAll(f.e.Home.Root, 0o700)
@@ -4078,7 +4078,33 @@ func TestRunLockHeld(t *testing.T) {
 			if err := syscall.Flock(int(pr.Fd()), syscall.LOCK_SH); err != nil {
 				t.Fatal(err)
 			}
-			time.AfterFunc(50*time.Millisecond, func() { store.Unflock(pr) })
+			if tc.wait {
+				defer store.Unflock(pr)
+			} else {
+				time.AfterFunc(50*time.Millisecond, func() { store.Unflock(pr) })
+			}
+		}
+		if tc.wait && tc.probe {
+			ctx, cancel := context.WithCancel(context.Background())
+			f.sys.sleep = func(time.Duration) { cancel() }
+			var logs strings.Builder
+			f.sys.log.SetOutput(&logs)
+			done := make(chan error, 1)
+			var end End
+			go func() {
+				var err error
+				end, err = run(ctx, f.e, f.sys, false)
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if end != Held || err != nil || strings.Contains(logs.String(), "another watcher") {
+					t.Fatalf("stuck probe: end %v, err %v, log %q", end, err, logs.String())
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("a probe's LOCK_SH never freed kept Run from its ctx")
+			}
+			continue
 		}
 		if tc.wait {
 			ctx, cancel := context.WithCancel(context.Background())
