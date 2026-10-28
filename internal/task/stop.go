@@ -310,7 +310,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 		}
 		if err == nil || !errors.As(err, new(stepped)) {
 			if err := t.merged(e, p.ss, o, again); err != nil {
-				blocks = append(blocks, err)
+				blocks = append(blocks, joined(err)...)
 			}
 		}
 	}
@@ -615,7 +615,8 @@ func (t *Task) leave(e Env, discard bool) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
-// merged refuses while a writer's work is not in the base branch. Its --discard step reruns o.
+// merged refuses while a writer's work is not in the base branch, or not proven to be, and names
+// every such branch and tree. Its --discard step reruns o.
 // Its merge step names only a sha a round passed that holds every tip of a branch, since a
 // round covers nothing else; a branch no such sha holds gets the --discard step alone. A --seat
 // stop keeps the hand-in seat's branch, so a tip with no commit off that branch and the base
@@ -624,6 +625,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var open []string
+	var bad []error
 	tipsOf := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
@@ -632,7 +634,8 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		}
 		tree, err := t.owned(e, name, s)
 		if err != nil {
-			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+			bad = append(bad, stepped{fmt.Errorf("%w, then run %s again", err, again)})
+			continue
 		}
 		// The tree's HEAD and the branch teardown deletes can differ, as in a detached tree.
 		var tips []string
@@ -640,7 +643,8 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 			head, err := e.Git(tree.Path, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "HEAD")
 			if err != nil {
 				// clean read this tree, so git runs there and its release works too.
-				return t.unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, o, again, true)
+				bad = append(bad, t.unread(fmt.Sprintf("%s/%s's tree %s", t.ID, name, tree.Path), "commits are not proven merged", err, o, again, true))
+				continue
 			}
 			tips = append(tips, head)
 		}
@@ -669,7 +673,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		tipsOf[s.Branch] = tips
 	}
 	if len(open) == 0 {
-		return nil
+		return errors.Join(bad...)
 	}
 	o.Discard = true
 	rs, _ := t.Rounds()
@@ -747,7 +751,7 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 		}
 		steps = append(steps, step)
 	}
-	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch), strings.Join(steps, "; ")}
+	return errors.Join(append([]error{&refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch), strings.Join(steps, "; ")}}, bad...)...)
 }
 
 // plural is one when xs holds one item, else many.

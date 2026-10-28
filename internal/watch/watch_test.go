@@ -890,6 +890,39 @@ func TestDoneNoticeRace(t *testing.T) {
 	}
 }
 
+// TestRequestActRace: a request queued behind an earlier one whose hook stops its task and a
+// later task takes the id acts on nothing, so the later task gets no child it never asked for.
+func TestRequestActRace(t *testing.T) {
+	const later = `mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/boss" "$HOME/.munsu/tasks/.done/boss.1700000000" && cp -R "$HOME/.munsu/tasks/.done/boss.1700000000" "$HOME/.munsu/tasks/boss" && grep -v '^uuid:' "$HOME/.munsu/tasks/.done/boss.1700000000/task.yaml" > "$HOME/.munsu/tasks/boss/task.yaml" && echo 'uuid: 22222222-2222-4222-8222-222222222222' >> "$HOME/.munsu/tasks/boss/task.yaml"`
+	for _, tc := range []struct {
+		row  string
+		hook string
+	}{
+		{"start after an earlier request's hook stops and a later start", later},
+		{"start after an earlier request with no racing stop", ""},
+	} {
+		t.Run(tc.row, func(t *testing.T) {
+			f := newFixture(t)
+			dir := f.plugin("forge", "stop", nil)
+			os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(tc.hook+"\n"), 0o600)
+			f.child()
+			rq := f.path("boss", "seats", "captain-1", "rw", "req")
+			now := time.Now()
+			for i, body := range []string{"kind: manage\nverb: stop\ntarget: gk\n", "kind: start\nid: c2\nlayout: duo\ntext: go\n"} {
+				p := filepath.Join(rq, fmt.Sprintf("%db0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml", i))
+				os.WriteFile(p, []byte(body), 0o600)
+				os.Chtimes(p, now.Add(time.Duration(i-2)*time.Second), now.Add(time.Duration(i-2)*time.Second))
+			}
+			f.w.files()
+			c2, err := task.Load(f.e, "c2")
+			_, lerr := os.Lstat(f.path("c2"))
+			if tc.hook != "" && !errors.Is(lerr, fs.ErrNotExist) || tc.hook == "" && (err != nil || c2.Parent != "boss/captain-1") {
+				t.Fatalf("c2 %+v: %v, %v", c2, err, lerr)
+			}
+		})
+	}
+}
+
 // TestDoneHookFailureLog: each failed attempt of a done hook that retries is logged with its
 // plugin, seat, exit status, a bounded stderr tail and the time of the next try; the retry
 // timing is the same as for a hook that asks to retry.
@@ -4466,7 +4499,7 @@ func TestStopUnread(t *testing.T) {
 					again := "1b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 					os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", again+".yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
 					f.w.files()
-					if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", again+".yaml"), 1<<20, &c); c.Result != "managed stop of gk: already stopped" || mark != "" && !has(mark) || has("MARK-to") {
+					if store.ReadYAML(f.path("boss", "seats", "captain-1", "req", again+".yaml"), 1<<20, &c); c.Result != "managed stop of gk: already stopped; the pending stop apply of forge ran" || mark != "" && !has(mark) || has("MARK-to") {
 						t.Fatalf("retry result %q, stop hook notice in %s: %v; logs %q", c.Result, inbox, has(mark), f.logs)
 					}
 				}

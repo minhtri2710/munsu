@@ -170,7 +170,7 @@ func (a *app) startCmd() *cobra.Command {
 					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
 				}
 			}
-			fresh, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, true, pass)
+			fresh, err := waitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, true, pass)
 			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
 			if err != nil && !timedOut && len(fresh) == 0 {
@@ -182,6 +182,11 @@ func (a *app) startCmd() *cobra.Command {
 			concluded := ok && slices.ContainsFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == notice })
 			res["messages"] = msgs
 			step, held := outcomeStep(t, msgs)
+			// A wait that ended in an error on a task no longer live has no inbox left to wait on.
+			gone := err != nil && !timedOut && task.CheckInbox(a.e, t.ID) != nil
+			if gone {
+				next = "munsu ls " + t.ID
+			}
 			if !concluded && !held {
 				res["next"] = next
 			}
@@ -195,6 +200,9 @@ func (a *app) startCmd() *cobra.Command {
 				case held:
 					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim(step))
+				case gone:
+					a.inboxView(w, fresh)
+					fmt.Fprintf(w, "%s\n", ui.Dim("see its record with "+next))
 				default:
 					a.inboxView(w, fresh)
 					nextLine(w)
@@ -385,6 +393,9 @@ func (e exitError) Unwrap() error { return e.error }
 
 // inboxPoll is how often inbox --wait reads the inbox dirs.
 var inboxPoll = time.Second
+
+// waitInbox is start's wait.
+var waitInbox = task.WaitInbox
 
 func (a *app) inboxCmd() *cobra.Command {
 	var all, wait bool

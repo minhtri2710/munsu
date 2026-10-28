@@ -758,6 +758,10 @@ func (w *watcher) requests(t *task.Task, s string) {
 			continue
 		}
 		w.later = append(w.later, func() {
+			// An earlier closure's hook may have stopped t and let a later task take the id.
+			if k, err := task.Load(w.e, t.ID); err != nil || k.UUID != t.UUID {
+				return
+			}
 			result, detail, err := act()
 			w.locked(t, func(t *task.Task) {
 				var st task.Seat
@@ -1020,7 +1024,11 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 			what += "/" + m.Seat
 		}
 		if r.Already {
-			return "stop of " + what + ": already stopped", err
+			did := "stop of " + what + ": already stopped"
+			if len(r.Applied) > 0 {
+				did += "; the pending stop apply of " + strings.Join(r.Applied, ", ") + " ran"
+			}
+			return did, err
 		}
 		if m.Seat != "" && err == nil {
 			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))

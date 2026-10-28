@@ -206,6 +206,11 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(w1.Tree.Path, ".git"), []byte("gitdir: nowhere\n"), 0o644)
 			return StopOpts{}
 		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\ngit cannot read t1/worker-1's tree <trees>/worker-1 ("},
+		{"unmerged work beside a worker's tree whose HEAD git cannot read", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			f.unborn(spawned(f).Tree.Path)
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first\ngit cannot read t1/worker-2's tree <trees>/worker-2 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop t1 --discard, or fix git in that tree, then run munsu stop t1 again"},
 		{"uncommitted changes beside unmerged work", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
