@@ -715,8 +715,9 @@ terminal (W-58).
   run off the pass, at most four at once, each task's in the order they were queued, its notice
   hooks apart. The pass never waits on a task's flock: it routes and rings a task whose flock
   another holds and leaves the rest of it to a pass that finds the flock free (§5 Recovery 6),
-  logging a task held through a pane poll once, so no slow act stalls another task's routing.
-  A task's `tick` hooks are skipped while its last call runs.
+  logging a task held through a pane poll once. So a request's action, a council's retire, a
+  hook or git stalls no other task's routing; opening and ending a round, which spawn and kill
+  its readers, still do. A task's `tick` hooks are skipped while its last call runs.
 - A detached watcher moves `watch.log` to `watch.log.1` once it holds 1 MiB at a beat,
   replacing the one before.
 - Each pass first reads `config.yaml`. When its bytes differ from the ones the watcher's view

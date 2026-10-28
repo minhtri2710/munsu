@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -334,9 +335,10 @@ func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 }
 
 type bell struct {
-	n, rings, gen int
-	ended         bool // the lead was told which mail the ended seat never read
-	first, next   time.Time
+	mail        []string // the unacked mail it rings for
+	rings, gen  int
+	ended       bool // the lead was told which mail the ended seat never read
+	first, next time.Time
 }
 
 type ringState int
@@ -361,18 +363,19 @@ func (w *watcher) doorbells(t *task.Task) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
-		n := len(b.t.UnackedMail(b.seat))
+		mail := b.t.UnackedMail(b.seat)
 		bl := w.bells[b.addr()]
-		if n == 0 || w.held(b) {
+		if len(mail) == 0 || w.held(b) {
 			delete(w.bells, b.addr())
 			continue
 		}
 		st, _, _ := w.seat(b.t, b.seat)
-		if bl == nil || n > bl.n || st.Gen != bl.gen {
+		// New mail starts the ladder over, also when an ack since the last pass kept the count.
+		if bl == nil || st.Gen != bl.gen || slices.ContainsFunc(mail, func(m string) bool { return !slices.Contains(bl.mail, m) }) {
 			bl = &bell{first: now(), gen: st.Gen}
 			w.bells[b.addr()] = bl
 		}
-		bl.n = n
+		bl.mail = mail
 		if why := ended(b, st); why != "" {
 			if !bl.ended {
 				w.undelivered(b, why, false, true)
