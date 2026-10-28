@@ -226,7 +226,7 @@ func checkFiles(h store.Home, c *store.Config, cerr error, over map[string][]byt
 			}
 		}
 		if err == nil && uerr == nil {
-			err = l.Validate(facts{e})
+			err = l.Validate(&facts{e: e})
 		}
 		if err != nil && uerr == nil {
 			bad(path, err)
@@ -543,7 +543,7 @@ func roleProblems(e Env, l *layout.Layout) (errs []error, harnesses []string) {
 // LayoutErrors are the errors munsu check reports for the user layout l, one per line and
 // without the layout's path.
 func LayoutErrors(e Env, l *layout.Layout) []string {
-	errs := []error{l.Validate(facts{e})}
+	errs := []error{l.Validate(&facts{e: e})}
 	perrs, _ := roleProblems(e, l)
 	var out []string
 	for _, err := range append(errs, perrs...) {

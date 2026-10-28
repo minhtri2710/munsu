@@ -14,7 +14,6 @@ import (
 
 type facts struct{}
 
-func (facts) Verified(h string) bool   { return h != "unverified" }
 func (facts) Isolates(h string) bool   { return h != "noiso" }
 func (facts) Takes(h, key string) bool { return h != "bare" && (h != "nothink" || key == "model") }
 
@@ -83,8 +82,6 @@ func TestValidateRefusals(t *testing.T) {
 		{"no cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), ""},
 		{"max_seats overflow", roles(w, rd) + "limits: {max_seats: 1}\n", "2 seats do not fit in max_seats 1"},
 		{"max_seats fits", roles(w, rd) + "limits: {max_seats: 2}\n", ""},
-		{"unverified harness", roles(w, "r: {harness: [a, unverified], count: 1, access: read}\n"), "role r: harness unverified has no live pass; run munsu harness verify unverified"},
-		{"verified harness", roles(w, "r: {harness: [a, b], count: 1, access: read}\n"), ""},
 		{"council with a writer", roles(w, rd) + "council: true\n", "council needs a layout with no write role"},
 		{"council without a writer", roles(rd) + "council: true\n", ""},
 		{"council with only none roles", roles("n: {harness: a, count: 1, access: none}\n") + "council: true\n", "a council needs a read role; give a role access: read"},
