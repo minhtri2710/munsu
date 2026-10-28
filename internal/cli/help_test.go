@@ -2,6 +2,7 @@ package cli
 
 import (
 	"cmp"
+	"errors"
 	"os"
 	"slices"
 	"strings"
@@ -86,6 +87,16 @@ func TestRefusalHelpHint(t *testing.T) {
 		if code := r.run(c.args...); code != 1 || !strings.Contains(r.err.String(), c.err) || strings.Contains(r.err.String(), "--help") != (c.hint != "") || !strings.Contains(r.err.String(), c.hint) {
 			t.Errorf("%v: exit %d, want 1 and hint %q in %s", c.args, code, c.hint, r.err.String())
 		}
+	}
+}
+
+// TestTTYErrorIndent: on a TTY every line of a refusal that names several blockers keeps the
+// indent of the first.
+func TestTTYErrorIndent(t *testing.T) {
+	r := newRig(t, true)
+	r.a.fail(nil, errors.New("first blocker; its step\nsecond blocker; its step"))
+	if got := r.err.String(); !strings.Contains(got, "\n  first blocker; its step\n  second blocker; its step\n") {
+		t.Errorf("TTY error %q", got)
 	}
 }
 

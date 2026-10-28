@@ -41,7 +41,8 @@ type StopOpts struct {
 }
 
 // whyFile is the file in a tasks/.done record that names what stopped the task; its text is
-// council, parent, request (a managed stop), ByPlugin's text, discard or stop.
+// council, parent, request and the requesting seat (a managed stop), ByPlugin's text, discard or
+// stop.
 const whyFile = "stop-reason"
 
 // pluginWhy is the whyFile text of a stop by plugin's command.
@@ -55,7 +56,7 @@ func (o StopOpts) why() string {
 	case o.By != "":
 		return o.By
 	case o.Requester != "":
-		return "request"
+		return "request " + o.Requester
 	case o.Discard:
 		return "discard"
 	}
@@ -113,6 +114,11 @@ type Deleted struct {
 	Branch string `json:"branch"`
 	Sha    string `json:"sha"`
 	Repo   string `json:"repo"`
+}
+
+// String names the deleted branch and the command that restores it.
+func (d Deleted) String() string {
+	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
 }
 
 // StopResult is what a stop did, or with DryRun would do: the branches it Deleted, each child
@@ -253,6 +259,10 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, id)
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}, again: again}
+	// blocks are the refusals of the checks below, which one refusal names together; a check
+	// that cannot run returns at once, and the merged check runs only once every tree is proven
+	// and read by clean.
+	var blocks, kids []error
 	for _, name := range seats {
 		if p.ss[name], err = t.seat(name); err != nil {
 			return nil, err
@@ -265,7 +275,7 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 			err = errors.New("identity unknown")
 		}
 		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return nil, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)}
+			blocks = append(blocks, &refusal{fmt.Sprintf("seat %s/%s: %v; nothing stopped or deleted", t.ID, name, err), fmt.Sprintf("check it with munsu attach %s/%s", t.ID, name)})
 		}
 	}
 	if p.kids, err = t.kids(e, o.Seat); err != nil {
@@ -274,14 +284,17 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 	switch o.Children {
 	case "":
 		if err := p.childless(e); err != nil {
-			return nil, err
+			blocks = append(blocks, err)
 		}
 	case "stop":
 		// --discard never propagates.
 		for _, k := range p.kids {
 			kp, err := planStop(e, k.ID, StopOpts{Children: "stop", By: "parent", DryRun: o.DryRun}, again)
 			if err != nil {
-				return nil, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)}
+				for _, err := range joined(err) {
+					kids = append(kids, childRefusal{fmt.Errorf("child task %s refuses the stop, so nothing stopped: %w", k.ID, err)})
+				}
+				continue
 			}
 			p.stops = append(p.stops, kp)
 		}
@@ -291,22 +304,31 @@ func planStop(e Env, id string, o StopOpts, again string) (*stopping, error) {
 		}
 	}
 	if !o.Discard {
-		if err := t.clean(e, p.ss, o, again); err != nil {
-			return nil, err
+		err := t.clean(e, p.ss, o, again)
+		if err != nil {
+			blocks = append(blocks, joined(err)...)
 		}
-		if err := t.merged(e, p.ss, o, again); err != nil {
-			return nil, err
+		if err == nil || !errors.As(err, new(stepped)) {
+			if err := t.merged(e, p.ss, o, again); err != nil {
+				blocks = append(blocks, err)
+			}
 		}
+	}
+	// A child's refusal comes last, so Stop's rerun step follows it.
+	if err := errors.Join(append(blocks, kids...)...); err != nil {
+		return nil, err
 	}
 	return p, nil
 }
 
 // clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
-// untracked files included; a git error refuses too. A direct writer's tree is the primary,
+// untracked files included; a tree it cannot prove or a git error refuses too, and it names
+// every such tree. A direct writer's tree is the primary,
 // which the stop keeps, and a reader's is a fresh checkout every spawn, so neither counts.
 func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	var dirty []string
+	var bad []error
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		role, r, _ := t.role(name)
@@ -315,7 +337,8 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		}
 		tree, err := t.owned(e, name, s)
 		if err != nil {
-			return stepped{fmt.Errorf("%w, then run %s again", err, again)}
+			bad = append(bad, stepped{fmt.Errorf("%w, then run %s again", err, again)})
+			continue
 		}
 		if _, err := os.Lstat(tree.Path); tree.Path == "" || err != nil {
 			continue
@@ -325,17 +348,26 @@ func (t *Task) clean(e Env, ss map[string]*Seat, o StopOpts, again string) error
 		if err != nil {
 			// A clone's release removes its dir without git; a git-worktree's runs git there.
 			clone := cmp.Or(s.Provider, t.defaultProvider(e, role)) == "clone"
-			return t.unread(at, "changes are not proven committed", err, o, again, clone)
+			bad = append(bad, t.unread(at, "changes are not proven committed", err, o, again, clone))
+			continue
 		}
 		if out != "" {
 			dirty = append(dirty, at)
 		}
 	}
-	if len(dirty) == 0 {
-		return nil
+	if len(dirty) > 0 {
+		o.Discard = true
+		bad = append([]error{&refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}}, bad...)
 	}
-	o.Discard = true
-	return &refusal{"uncommitted changes in " + strings.Join(dirty, ", "), "commit them there, or drop them with " + o.cmd(t.ID)}
+	return errors.Join(bad...)
+}
+
+// joined is the errors an errors.Join holds, or err alone.
+func joined(err error) []error {
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		return j.Unwrap()
+	}
+	return []error{err}
 }
 
 // unread refuses when git cannot read a seat's tree. Its step names o with --discard only when
@@ -496,12 +528,45 @@ func (p *stopping) run(e Env, r *StopResult) error {
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
+	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
+		t.toParent(e, o, done)
+	}
 	_, err = apply(e, t, done, pa, r)
 	if direct {
 		t.leave(e, o.Discard)
 	}
 	return err
 }
+
+// toParent posts a stopped notice to the parent seat of child t, which stop o moved to record
+// done, naming who stopped it, under the parent's flock: a parent that is no longer live gets
+// none (§6).
+func (t *Task) toParent(e Env, o StopOpts, done string) {
+	pid, _, ok := t.ParentSeat()
+	if !ok {
+		return
+	}
+	lk, err := store.LockTasks(e.Home, []string{pid})
+	if err != nil {
+		return
+	}
+	defer lk.Unlock()
+	p, seat, err := t.LeadBox(e)
+	if err != nil {
+		return
+	}
+	how := "by the lead with " + o.Typed(t.ID)
+	if o.By != "" || o.Requester != "" {
+		how = strings.TrimPrefix(whyText(o.why(), t.Parent), "stopped ")
+	}
+	var last time.Time
+	if _, err := p.Post(seat, t.NoticeKey("stopped"), fmt.Sprintf("task %s was stopped %s; its record is %s", t.ID, how, done), time.Now(), &last); err != nil {
+		e.warn(fmt.Sprintf("notice of the stop of %s to %s: %v", t.ID, t.Parent, err))
+	}
+}
+
+// Dir is t's dir: tasks/<id>, or the tasks/.done record a stop moved it to.
+func (t *Task) Dir() string { return t.dir }
 
 // toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
 // no record of the id holds, so each stop of a reused id keeps its own record.
@@ -550,13 +615,16 @@ func (t *Task) leave(e Env, discard bool) {
 	e.warn(fmt.Sprintf("the primary stays off %s: %v; %s", home, why, step))
 }
 
-// merged refuses while a writer's work is not in the base branch. Its --discard step reruns o,
-// and its other step again. A --seat stop keeps the hand-in seat's branch, so a tip with no
-// commit off that branch and the base holds no work of its own.
+// merged refuses while a writer's work is not in the base branch. Its --discard step reruns o.
+// Its merge step names only a sha a round passed that holds every tip of a branch, since a
+// round covers nothing else; a branch no such sha holds gets the --discard step alone. A --seat
+// stop keeps the hand-in seat's branch, so a tip with no commit off that branch and the base
+// holds no work of its own.
 func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var open []string
+	tipsOf := map[string][]string{}
 	for _, name := range slices.Sorted(maps.Keys(ss)) {
 		s := ss[name]
 		if s.Branch == "" || s.Provider == "direct" {
@@ -598,13 +666,96 @@ func (t *Task) merged(e Env, ss map[string]*Seat, o StopOpts, again string) erro
 			}
 		}
 		open = append(open, s.Branch)
+		tipsOf[s.Branch] = tips
 	}
 	if len(open) == 0 {
 		return nil
 	}
 	o.Discard = true
-	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch),
-		fmt.Sprintf("merge it in the primary %s, or, if it was squash-merged (a squash reads as unmerged), drop the branch with %s", proj.Path, o.cmd(t.ID))}
+	rs, _ := t.Rounds()
+	ancestor := func(a, b string) bool {
+		_, err := g.Run(ctx, "merge-base", "--is-ancestor", a, b)
+		return err == nil
+	}
+	// held are the rounds whose sha holds every tip of a branch, and past those whose sha a branch
+	// holds with commits beyond it: each with its branches, newest round first per branch.
+	var held, past []Round
+	heldBy, pastBy := map[int][]string{}, map[int][]string{}
+	var unpassed []string
+	for _, b := range open {
+		var in, under *Round
+		for _, c := range slices.Backward(rs) {
+			if Outcome(c.Outcome) != RoundPass {
+				continue
+			}
+			if !slices.ContainsFunc(tipsOf[b], func(tip string) bool { return !ancestor(tip, c.Sha) }) {
+				in = &c
+				break
+			}
+			if under == nil && slices.ContainsFunc(tipsOf[b], func(tip string) bool { return ancestor(c.Sha, tip) }) {
+				under = &c
+			}
+		}
+		switch {
+		case in != nil:
+			if heldBy[in.N] == nil {
+				held = append(held, *in)
+			}
+			heldBy[in.N] = append(heldBy[in.N], b)
+		case under != nil:
+			if pastBy[under.N] == nil {
+				past = append(past, *under)
+			}
+			pastBy[under.N] = append(pastBy[under.N], b)
+		default:
+			unpassed = append(unpassed, b)
+		}
+	}
+	round := ""
+	if t.HandinSeat() != "" {
+		round = ", or have a round pass them first"
+	}
+	merges := 0
+	var steps []string
+	for _, r := range held {
+		bs := heldBy[r.N]
+		merges++
+		steps = append(steps, fmt.Sprintf("round %d passed %s, which holds %s: merge that sha in the primary %s, or, if it was squash-merged (a squash reads as unmerged), drop %s with %s",
+			r.N, r.Sha, and(bs), proj.Path, plural(bs, "the branch", "the branches"), o.cmd(t.ID)))
+	}
+	for _, r := range past {
+		bs := pastBy[r.N]
+		has := plural(bs, "has", "have")
+		if ancestor(r.Sha, "refs/heads/"+t.BaseBranch) {
+			steps = append(steps, fmt.Sprintf("round %d passed %s, which %s already holds, and %s %s commits past it that no round passed: drop them with %s%s",
+				r.N, r.Sha, t.BaseBranch, and(bs), has, o.cmd(t.ID), round))
+			continue
+		}
+		merges++
+		steps = append(steps, fmt.Sprintf("round %d passed %s, and %s %s commits past it that no round passed: merge that sha in the primary %s, then drop the rest with %s%s",
+			r.N, r.Sha, and(bs), has, proj.Path, o.cmd(t.ID), round))
+	}
+	if len(unpassed) > 0 {
+		it := plural(unpassed, "it", "them")
+		after := map[bool]string{false: "", true: "after the merge, "}[merges == 1]
+		if merges > 1 {
+			after = "after the merges, "
+		}
+		step := fmt.Sprintf("no round passed %s: %sdrop %s with %s", and(unpassed), after, it, o.cmd(t.ID))
+		if round != "" {
+			step += ", or have a round pass " + it + " first"
+		}
+		steps = append(steps, step)
+	}
+	return &refusal{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch), strings.Join(steps, "; ")}
+}
+
+// plural is one when xs holds one item, else many.
+func plural(xs []string, one, many string) string {
+	if len(xs) == 1 {
+		return one
+	}
+	return many
 }
 
 // teardown is §3 Stop steps 1-5 and returns the branches it deleted, also when a later step
