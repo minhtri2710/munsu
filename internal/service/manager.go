@@ -49,8 +49,16 @@ func (l launchd) unload(label string) error {
 // reload has nothing to do: launchd reads a plist only at bootstrap.
 func (l launchd) reload() error { return nil }
 
+func (l launchd) bound(label string, _ bool) bool { return l.loaded(label) }
+
+// stop and kill signal the job; launchd bounds neither by ExitTimeOut, which only a bootout
+// applies, so restart escalates to kill itself.
 func (l launchd) stop(label string) error {
 	return l.call(callWait, "launchctl", "kill", "SIGTERM", l.target(label))
+}
+
+func (l launchd) kill(label string) error {
+	return l.call(callWait, "launchctl", "kill", "SIGKILL", l.target(label))
 }
 
 func (l launchd) start(label string) error {
@@ -133,7 +141,16 @@ func (d systemd) unload(label string) error {
 
 func (d systemd) reload() error { return d.call(callWait, "daemon-reload") }
 
+// bound is the registration, not is-active: an enabled unit that is not running still has its
+// wants link.
+func (d systemd) bound(_ string, registered bool) bool { return registered }
+
+// stop returns once the watcher exited, SIGKILLed by systemd after TimeoutStopSec.
 func (d systemd) stop(label string) error { return d.call(stopWait, "stop", d.unitName(label)) }
+
+func (d systemd) kill(label string) error {
+	return d.call(callWait, "kill", "--signal=SIGKILL", d.unitName(label))
+}
 
 func (d systemd) start(label string) error { return d.call(callWait, "start", d.unitName(label)) }
 

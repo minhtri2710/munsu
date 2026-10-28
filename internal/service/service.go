@@ -29,6 +29,8 @@ const (
 	readyWait = 30 * time.Second
 	// exitWait bounds the wait for a stopped watcher to exit: the manager's 90s stop and a beat.
 	exitWait = 95 * time.Second
+	// killWait bounds the wait for a watcher to exit after SIGKILL.
+	killWait = 10 * time.Second
 	poll     = 200 * time.Millisecond
 )
 
@@ -89,7 +91,11 @@ type manager interface {
 	unload(label string) error
 	// reload tells the manager a registration file is gone.
 	reload() error
+	// bound is whether uninstall must unload the job: loaded, or for systemd, registered.
+	bound(label string, registered bool) bool
+	// stop sends the watcher SIGTERM, kill SIGKILL.
 	stop(label string) error
+	kill(label string) error
 	start(label string) error
 	loaded(label string) bool
 }
@@ -156,7 +162,7 @@ type Installed struct {
 }
 
 // Install writes e's home's registration when it differs, loads it, reloading a changed one,
-// and waits for the service's watcher to be ready (R-96).
+// and waits for the service's watcher to be ready, a new one after a reload (R-96).
 func (s *Service) Install(e task.Env) (Installed, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -176,8 +182,11 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 			return in, err
 		}
 	}
-	loaded := s.m.loaded(u.Label)
+	loaded, prev := s.m.loaded(u.Label), 0
 	if loaded && in.Changed {
+		if _, b := task.Readiness(e, s.now()); b.Service == u.Label {
+			prev = b.Ident.PID
+		}
 		if err := s.m.unload(u.Label); err != nil {
 			return in, err
 		}
@@ -188,7 +197,7 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 			return in, err
 		}
 	}
-	b, err := s.ready(e, u.Label, 0)
+	b, err := s.ready(e, u.Label, prev)
 	in.PID = b.Ident.PID
 	return in, err
 }
@@ -200,8 +209,8 @@ type Restarted struct {
 	PreviousPID int    `json:"previous_pid"`
 }
 
-// Restart stops the service's watcher, waits for it to exit and starts the next, which must be
-// ready within 30s (R-96).
+// Restart stops the service's watcher, kills it through the manager when it has not exited within
+// 95s, and starts the next, which must be ready within 30s (R-96).
 func (s *Service) Restart(e task.Env) (Restarted, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -215,8 +224,14 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 	if err := s.m.stop(u.Label); err != nil {
 		return r, err
 	}
-	if err := s.wait(exitWait, func() bool { return s.gone(e, u.Label, r.PreviousPID) }); err != nil {
-		return r, fmt.Errorf("watcher pid %d of service %s did not exit within %s; see munsu service status", r.PreviousPID, u.Label, exitWait)
+	gone := func() bool { return s.gone(e, u.Label, r.PreviousPID) }
+	if s.wait(exitWait, gone) != nil {
+		if err := s.m.kill(u.Label); err != nil {
+			return r, err
+		}
+	}
+	if err := s.wait(killWait, gone); err != nil {
+		return r, fmt.Errorf("watcher pid %d of service %s did not exit within %s of SIGKILL; see munsu service status", r.PreviousPID, u.Label, killWait)
 	}
 	if err := s.m.start(u.Label); err != nil {
 		return r, err
@@ -241,7 +256,8 @@ func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
 		return Uninstalled{}, err
 	}
 	out := Uninstalled{Service: u.Label, Registration: s.m.path(u.Label)}
-	if s.m.loaded(u.Label) {
+	_, err = os.Lstat(out.Registration)
+	if s.m.bound(u.Label, err == nil) {
 		if err := s.m.unload(u.Label); err != nil {
 			return out, err
 		}
@@ -331,6 +347,9 @@ func (s *Service) ready(e task.Env, label string, old int) (task.Beat, error) {
 	})
 	if err == nil {
 		return b, nil
+	}
+	if old != 0 && b.Service == label && b.Ident.PID == old {
+		return b, fmt.Errorf("no new watcher of service %s was ready within %s: pid %d, the one before, still runs; see munsu service status", label, readyWait, old)
 	}
 	if b.Service != label && w != task.WatcherStopped && w != task.WatcherUnknown {
 		return b, fmt.Errorf("the watcher of service %s was not ready within %s: watcher pid %d, which no service runs, holds %s; stop it, then see munsu service status", label, readyWait, b.Ident.PID, e.Home.Path("watch.lock"))

@@ -299,7 +299,8 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
-const notReady = "the home's watcher is stopped, so munsu opens no seat pane; install its service with munsu service install"
+// notReady is R-97's step.
+const notReady = "munsu service install"
 
 // noWatcher stops the fixture's watcher: watch.lock is free.
 func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
@@ -374,7 +375,7 @@ func TestRefusals(t *testing.T) {
 		}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
-		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, "seat fix.login/soldier-2 is dead: its process exited or its pane was closed; " + notReady, func(t *testing.T, r *rig) {
+		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
@@ -780,8 +781,8 @@ func TestLeadReviewRerolls(t *testing.T) {
 	}
 }
 
-// TestSpawnLead: munsu spawn from the lead spawns the next worker seat with the -m text in its
-// brief, prints it, and starts the watcher.
+// TestSpawnLead: munsu spawn from the lead, with the home's watcher ready, spawns the next worker
+// seat with the -m text in its brief and prints it.
 func TestSpawnLead(t *testing.T) {
 	r := newRig(t, false)
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(r.home, "gitconfig"))

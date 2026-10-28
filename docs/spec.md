@@ -737,9 +737,11 @@ terminal (W-58).
   error. It never falls back to the old view (W-98), and it starts on such a file (§10 *A
   config.yaml that does not load*).
 - It never exits on an idle home and never checks its own binary: an upgrade is a new binary
-  and `munsu service restart`. SIGTERM or SIGINT stops it after its pass and its jobs, within the
-  manager's 90s stop bound. Stopping, restarting or removing the service never signals a seat,
-  its pane server or its process group, so the seats outlive it.
+  and `munsu service restart`. SIGTERM or SIGINT stops it after its pass and its jobs. A watcher
+  still running 90s after it was told to stop is killed: by systemd on every stop, by launchd on
+  a removal, and by `munsu service restart` through launchd when it has not exited within 95s.
+  Stopping, restarting or removing the service never signals a seat, its pane server or its
+  process group, so the seats outlive it.
 - It is ready once it holds `watch.lock`, its beat's identity proves it under §5 Process
   identity, its first pass on a loaded `config.yaml` has ended, and its last beat is at most 90s
   old. `ls` and `doctor` judge it so and run no manager.
@@ -1457,7 +1459,7 @@ they approve.
 | W-94 | Human, typed to Lead 530286a (paseo), 2026-10-24 | "Oki tìm hiểu rồi upgrade đi" | §3 Start, §10 `start` |
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
-| W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §6 Watcher, §10 CLI and testing |
+| W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §10 CLI and testing |
 | W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |

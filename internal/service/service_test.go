@@ -43,10 +43,12 @@ func home(t *testing.T) task.Env {
 }
 
 // fake records each call and keeps the one state a manager reports: whether the job is
-// loaded. up and down run where the manager would start or stop the watcher.
+// loaded. up and down run where the manager would start or stop the watcher; a stuck watcher
+// ignores launchd's SIGTERM, and systemd's stop kills it as TimeoutStopSec does.
 type fake struct {
 	calls    []string
 	loaded   bool
+	stuck    bool
 	fail     string
 	up, down func()
 }
@@ -72,6 +74,7 @@ func (m *fake) run(_ time.Duration, argv ...string) error {
 	case verb == "bootout" || verb == "disable":
 		m.loaded = false
 		m.down()
+	case verb == "kill" && argv[2] == "SIGTERM" && m.stuck:
 	case verb == "kill" || verb == "stop":
 		m.down()
 	case verb == "kickstart" || verb == "start":
@@ -86,6 +89,7 @@ type watcher struct {
 	t     *testing.T
 	e     task.Env
 	label string
+	now   func() time.Time
 	lk    *os.File
 }
 
@@ -95,7 +99,7 @@ func (w *watcher) up(id pane.Ident) func() {
 		if err == nil {
 			err = syscall.Flock(int(lk.Fd()), syscall.LOCK_EX)
 		}
-		now := time.Now()
+		now := w.now()
 		if err == nil {
 			err = store.WriteYAML(w.e.Home.Path("watch.beat"), task.Beat{Ident: id, Service: w.label, Ready: now, Time: now})
 		}
@@ -312,8 +316,10 @@ func words(t *testing.T, v string, exec bool) []string {
 	return out
 }
 
-// TestLifecycle: what each command asks of each manager, and that uninstall removes only its
-// own registration.
+// TestLifecycle: what each command asks of each manager, step by step: a restart kills a watcher
+// that ignores SIGTERM through the manager, uninstall unloads an enabled unit that is not
+// running, and it removes only its own registration, never a task, the config or another
+// home's.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -322,6 +328,8 @@ func TestLifecycle(t *testing.T) {
 			e, dir := home(t), t.TempDir()
 			m := &fake{}
 			s := New(goos, dir, uid, m.run)
+			clock := time.Now()
+			s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 			u, err := s.unit(e)
 			if err != nil {
 				t.Fatal(err)
@@ -332,36 +340,59 @@ func TestLifecycle(t *testing.T) {
 			}
 			first := child(t)
 			L, P, N := u.Label, s.m.path(u.Label), "munsu-watch-"+strings.TrimPrefix(u.Label, "munsu.watch.")+".service"
-			fresh := map[string][]string{
-				"darwin": {"launchctl list " + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
-				"linux":  {"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}}
-			unchanged := map[string][]string{"darwin": {"launchctl list " + L}, "linux": {"systemctl --user is-active --quiet " + N}}
-			changed := map[string][]string{
-				"darwin": {"launchctl list " + L, "launchctl bootout gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
-				"linux": {"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload",
-					"systemctl --user enable --now " + N}}
-			restart := map[string][]string{
-				"darwin": {"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L},
-				"linux":  {"systemctl --user stop " + N, "systemctl --user start " + N}}
-			uninstall := map[string][]string{
-				"darwin": {"launchctl list " + L, "launchctl bootout gui/501/" + L},
-				"linux":  {"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload"}}
-			w := &watcher{t: t, e: e, label: L}
+			darwin := goos == "darwin"
+			pick := func(d, l []string) []string {
+				if darwin {
+					return d
+				}
+				return l
+			}
+			fresh := pick([]string{"launchctl list " + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
+			loaded := pick([]string{"launchctl list " + L}, []string{"systemctl --user is-active --quiet " + N})
+			w := &watcher{t: t, e: e, label: L, now: s.now}
 			m.down = w.down
 			t.Cleanup(w.down)
+			other := s.m.path(Label(uid, "/elsewhere/.munsu"))
+			kept := []string{other, e.Home.Path("tasks", "t1", "task.yaml"), e.Home.Path("config.yaml")}
 			for _, step := range []struct {
-				name string
-				do   func() (any, error)
-				up   pane.Ident
-				want []string
+				name     string
+				before   func()
+				do       func() (any, error)
+				up       pane.Ident
+				want     []string
+				pid, was int
 			}{
-				{"install", func() (any, error) { return s.Install(e) }, first, fresh[goos]},
-				{"install unchanged", func() (any, error) { return s.Install(e) }, first, unchanged[goos]},
-				{"install after PATH moved", func() (any, error) { e.Environ = append(e.Environ, "PATH=/usr/bin"); return s.Install(e) }, first, changed[goos]},
-				{"restart", func() (any, error) { return s.Restart(e) }, self, restart[goos]},
-				{"status", func() (any, error) { return s.Status(e) }, self, unchanged[goos]},
-				{"uninstall", func() (any, error) { return s.Uninstall(e) }, self, uninstall[goos]},
+				{"install", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
+				{"install unchanged", nil, func() (any, error) { return s.Install(e) }, first, loaded, first.PID, 0},
+				{"install after PATH moved", nil, func() (any, error) { e.Environ = append(e.Environ, "PATH=/usr/bin"); return s.Install(e) }, self,
+					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
+					self.PID, 0},
+				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
+					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N}),
+					first.PID, self.PID},
+				{"restart a watcher that ignores SIGTERM", func() { m.stuck = true }, func() (any, error) { return s.Restart(e) }, self,
+					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
+						[]string{"systemctl --user stop " + N, "systemctl --user start " + N}),
+					self.PID, first.PID},
+				{"status", nil, func() (any, error) { return s.Status(e) }, self, loaded, self.PID, 0},
+				{"uninstall", func() {
+					for _, p := range kept[:2] {
+						os.MkdirAll(filepath.Dir(p), 0o700)
+						if err := os.WriteFile(p, nil, 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}, func() (any, error) { return s.Uninstall(e) }, self,
+					pick([]string{"launchctl list " + L, "launchctl bootout gui/501/" + L}, []string{"systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
+				{"install again", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
+				{"uninstall a unit that is not running", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Uninstall(e) }, self,
+					pick([]string{"launchctl list " + L}, []string{"systemctl --user disable --now " + N, "systemctl --user daemon-reload"}), 0, 0},
 			} {
+				if step.before != nil {
+					step.before()
+				}
 				m.calls, m.up = nil, w.up(step.up)
 				got, err := step.do()
 				if err != nil || !slices.Equal(m.calls, step.want) {
@@ -369,54 +400,33 @@ func TestLifecycle(t *testing.T) {
 				}
 				switch r := got.(type) {
 				case Installed:
-					if r.PID != first.PID || r.Changed != (step.name != "install unchanged") {
+					if r.PID != step.pid || r.Changed != (step.name != "install unchanged") {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Restarted:
-					if r.PreviousPID != first.PID || r.PID != self.PID {
+					if r.PID != step.pid || r.PreviousPID != step.was {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Status:
-					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != self.PID || r.Next != "" {
+					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != step.pid || r.Next != "" {
 						t.Errorf("%s: %+v", step.name, r)
 					}
+				case Uninstalled:
+					if _, err := os.Lstat(P); !r.Removed || err == nil {
+						t.Errorf("%s: %+v left %s", step.name, r, P)
+					}
+					for _, p := range kept {
+						if _, err := os.Lstat(p); err != nil {
+							t.Errorf("%s removed %s", step.name, p)
+						}
+					}
 				}
-			}
-			if _, err := os.Lstat(P); err == nil {
-				t.Error("uninstall left its registration")
 			}
 			st, err := s.Status(e)
 			if err != nil || st.State != "unregistered" || st.Next != "munsu service install" {
 				t.Errorf("after uninstall: %+v %v", st, err)
 			}
 		})
-	}
-}
-
-// TestUninstallKeepsTheRest: uninstall removes its own registration only, never a task, the
-// config or another home's.
-func TestUninstallKeepsTheRest(t *testing.T) {
-	t.Parallel()
-	e, dir := home(t), t.TempDir()
-	s := New("darwin", dir, uid, func(time.Duration, ...string) error { return nil })
-	u, err := s.unit(e)
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := s.m.path(Label(uid, "/elsewhere/.munsu"))
-	for _, p := range []string{s.m.path(u.Label), other, e.Home.Path("tasks", "t1", "task.yaml")} {
-		os.MkdirAll(filepath.Dir(p), 0o700)
-		if err := os.WriteFile(p, nil, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if r, err := s.Uninstall(e); err != nil || !r.Removed {
-		t.Fatalf("%+v %v", r, err)
-	}
-	for _, p := range []string{other, e.Home.Path("tasks", "t1", "task.yaml"), e.Home.Path("config.yaml")} {
-		if _, err := os.Lstat(p); err != nil {
-			t.Errorf("uninstall removed %s", p)
-		}
 	}
 }
 
@@ -430,13 +440,16 @@ func TestRefusals(t *testing.T) {
 			name, fail string
 			restart    bool
 			watcher    bool
-			want       string
+			// old is a loaded, changed registration whose ready watcher outlives its bootout.
+			old  bool
+			want string
 		}{
-			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, "failed: exit status 1; see munsu service status"},
-			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, "failed: exit status 1; see munsu service status"},
-			{"install: no ready watcher within 30s", "", false, false, "was not ready within 30s (it is stopped); see munsu service status"},
-			{"restart: no ready watcher within 30s", "", true, false, "was not ready within 30s (it is stopped); see munsu service status"},
-			{"install: the manager runs a watcher", "", false, true, ""},
+			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, "failed: exit status 1; see munsu service status"},
+			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, "failed: exit status 1; see munsu service status"},
+			{"install: no ready watcher within 30s", "", false, false, false, "was not ready within 30s (it is stopped); see munsu service status"},
+			{"restart: no ready watcher within 30s", "", true, false, false, "was not ready within 30s (it is stopped); see munsu service status"},
+			{"install: a changed registration's old watcher still runs", "", false, false, true, "the one before, still runs; see munsu service status"},
+			{"install: the manager runs a watcher", "", false, true, false, ""},
 		} {
 			t.Run(goos+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
@@ -450,6 +463,15 @@ func TestRefusals(t *testing.T) {
 				u, err := s.unit(e)
 				if err != nil {
 					t.Fatal(err)
+				}
+				if tc.old {
+					if err := os.WriteFile(s.m.path(u.Label), []byte("old"), 0o600); err != nil {
+						t.Fatal(err)
+					}
+					w := &watcher{t: t, e: e, label: u.Label, now: s.now}
+					w.up(child(t))()
+					t.Cleanup(w.down)
+					m.loaded = true
 				}
 				if tc.watcher {
 					ctx, cancel := context.WithCancel(context.Background())
