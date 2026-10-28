@@ -191,19 +191,21 @@ refused in every command that takes a bare seat (R-5, W-97).
   pane-led task rebinds its lead to the caller's pane; a task with `parent:` keeps its parent.
 - **Wait.** A lead `start` of a council layout waits once the task runs, on create and on resume;
   `--wait` makes any other layout wait, and `--wait=false` opts out. It polls the lead inbox as
-  `inbox --wait` does (§6 Doorbell and ack), holds no flock, and ends at the first unacked message,
+  `inbox --wait` does (§6 Doorbell and ack), holds no flock, prints and acks each plugin notice (§9)
+  as it lands without ending, and ends at the first unacked message that is not a plugin notice,
   which it prints and acks; Ctrl-C acks nothing. It names the next step, but after a council notice
   or the `decide` or `stalled` of a latest round that is PASS or STALLED it names the integrate or
-  review step, since waiting helps neither (W-97). It exits 0 once a message printed, 3 on timeout
-  with the start result still on stdout, and 1 when refused or when the task stops mid-wait.
-  `--dry-run` never waits, and a task with a `parent:` never waits, since its notices go to the
-  parent seat, which `start` names instead (W-95). Refused before anything is written or resumed:
-  `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout` when
-  `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council and
-  no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
+  review step, since waiting helps neither (W-97). It exits 0 once that message printed, 3 on
+  timeout with the start result and any plugin notice still on stdout, and 1 when refused or when
+  the task stops mid-wait. `--dry-run` never waits, and a task with a `parent:` never waits, since
+  its notices go to the parent seat, which `start` names instead (W-95). Refused before anything is
+  written or resumed: `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`;
+  `--timeout` when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not
+  a council and no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent
+  (R-16).
 
-**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief. In a
-direct task only the hand-in seat commits, and every other writer edits only the files it was
+**Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief once, so a
+recorded brief given again keeps one copy. In a direct task only the hand-in seat commits, and every other writer edits only the files it was
 assigned and runs no git command that writes; munsu enforces that only through the
 first-parent check of §3 Hand-in (W-63).
 

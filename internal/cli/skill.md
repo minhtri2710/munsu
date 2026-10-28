@@ -71,7 +71,8 @@ nothing reaches the remote or your session unless you act.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
    wait by default: it blocks until the task's first message lands, then prints and acks it,
-   and exits 3 when `--timeout` (default 5m) passes first. Run it in the foreground and set
+   and exits 3 when `--timeout` (default 5m) passes first. A plugin notice is printed and acked
+   as it lands but does not end that wait, though it does end `munsu inbox --wait`. Run it in the foreground and set
    `--timeout` below your shell tool's limit. Other layouts do not wait unless you pass
    `--wait`. To start several councils, give each `--wait=false`, then run `munsu inbox --wait`,
    whose `--timeout` defaults to 10m.
@@ -135,7 +136,8 @@ nothing reaches the remote or your session unless you act.
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
    dissent, and what would reopen it. Once you read that notice, munsu stops the council
    itself, whatever its outcome, so it needs no `munsu stop`; to run it again, start the same id
-   afresh with `munsu start <id> --layout <layout> --project <project>` and a brief.
+   afresh with `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`,
+   `<record>` being the record path `munsu ls <id>` prints.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -212,7 +214,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
   end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
   notice, which stops it once you read it; then start it again with
-  `munsu start <id> --layout <layout> --project <project> -m BRIEF`. A `clone` reader is its
+  `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`, `<record>`
+  being the record path `munsu ls <id>` prints. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
   `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
   after the edit get it; a running task's next round still gets a clone reader.

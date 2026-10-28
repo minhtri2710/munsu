@@ -160,9 +160,20 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				a.emit(res, line)
 			}
-			msgs, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil)
+			var notices []task.Message
+			fresh, err := task.WaitInbox(a.e, t.ID, false, timeout, inboxPoll, nil, func(ms []task.Message) {
+				notices = append(notices, ms...)
+				if a.tty {
+					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
+				}
+			})
+			msgs := append(notices, fresh...)
 			timedOut := errors.Is(err, task.ErrNoMessage)
-			if err != nil && !timedOut && len(msgs) == 0 {
+			if err != nil && !timedOut && len(fresh) == 0 {
+				if len(notices) > 0 && !a.tty {
+					res["messages"] = msgs
+					a.emit(res, nil)
+				}
 				return err
 			}
 			if msgs == nil {
@@ -179,13 +190,13 @@ func (a *app) startCmd() *cobra.Command {
 				case timedOut:
 					nextLine(w)
 				case concluded:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
 				case held:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					fmt.Fprintf(w, "%s\n", ui.Dim(step))
 				default:
-					a.inboxView(w, msgs)
+					a.inboxView(w, fresh)
 					nextLine(w)
 				}
 			})
@@ -398,7 +409,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
-				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead)
+				msgs, err = task.WaitInbox(a.e, id, all, timeout, inboxPoll, a.ensureLead, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
 				}

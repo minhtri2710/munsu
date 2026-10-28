@@ -376,7 +376,7 @@ func TestWaitInbox(t *testing.T) {
 			if tc.timesOut {
 				timeout = 60 * time.Millisecond
 			}
-			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond, nil)
+			msgs, err := WaitInbox(e, tc.id, tc.all, timeout, 5*time.Millisecond, nil, nil)
 			if tc.timesOut != errors.Is(err, ErrNoMessage) {
 				t.Fatalf("err %v, timesOut %v", err, tc.timesOut)
 			}
@@ -435,7 +435,7 @@ func TestInboxClaim(t *testing.T) {
 			var msgs []Message
 			var err error
 			if tc.wait {
-				msgs, err = WaitInbox(e, "t1", tc.all, 0, time.Millisecond, nil)
+				msgs, err = WaitInbox(e, "t1", tc.all, 0, time.Millisecond, nil, nil)
 			} else {
 				msgs, err = Inbox(e, "t1", tc.all)
 			}
@@ -490,7 +490,7 @@ func TestInboxStoppedTask(t *testing.T) {
 			}
 			var err error
 			if tc.wait {
-				_, err = WaitInbox(f.e, "t1", false, time.Second, time.Millisecond, nil)
+				_, err = WaitInbox(f.e, "t1", false, time.Second, time.Millisecond, nil, nil)
 			} else {
 				_, err = Inbox(f.e, "t1", false)
 			}
@@ -502,7 +502,7 @@ func TestInboxStoppedTask(t *testing.T) {
 // TestWaitInboxNoTasks: with no id and no live task there is nothing to wait on.
 func TestWaitInboxNoTasks(t *testing.T) {
 	f := newFixture(t)
-	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond, nil)
+	_, err := WaitInbox(f.e, "", false, time.Second, time.Millisecond, nil, nil)
 	want(t, err, "stopped waiting: no live task to wait on")
 }
 
@@ -539,7 +539,7 @@ func TestWaitInboxEnsure(t *testing.T) {
 				}
 				return nil
 			}
-			_, err := WaitInbox(f.e, "t1", false, 40*time.Millisecond, 5*time.Millisecond, ensure)
+			_, err := WaitInbox(f.e, "t1", false, 40*time.Millisecond, 5*time.Millisecond, ensure, nil)
 			want(t, err, tc.err)
 			if calls != tc.calls {
 				t.Fatalf("ensure ran %d times, want %d", calls, tc.calls)

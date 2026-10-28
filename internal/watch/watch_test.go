@@ -1811,9 +1811,9 @@ func TestChildOutcome(t *testing.T) {
 		{"a child's STALLED, its seat without can_manage review", "BLOCKED", "PASS", "stalled", false,
 			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, "", false},
 		{"a council child's STALLED", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, nil, "poll", false},
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, nil, "poll", false},
 		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
-			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p -m BRIEF.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
 		{"a council child's STALLED, its seat without can_start", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, ask the lead with munsu send lead TEXT.\n\n"}, nil, []string{"review", "restart", "stop"}, "poll", true},
 		{"a child's FAIL", "FAIL", "FAIL", "decide", false,
@@ -2998,8 +2998,8 @@ func TestPanes(t *testing.T) {
 		}
 		f.w.panes()
 		// Every advisor absent stalls the council, and its notice names the same re-run step.
-		f.notice("t1", f.key("council", "t1", "1"), []string{": STALLED.", "To run it again, run munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu review", "end this council"})
-		f.notice("t1", f.key("attention", "t1", "advisor-1.r1", "1"), []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p -m BRIEF."}, []string{"munsu restart", "munsu review"})
+		f.notice("t1", f.key("council", "t1", "1"), []string{": STALLED.", "To run it again, run munsu start t1 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints."}, []string{"munsu review", "end this council"})
+		f.notice("t1", f.key("attention", "t1", "advisor-1.r1", "1"), []string{"seat t1/advisor-1.r1 is blocked: fake shows trust_gate.", "advisor-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then end this council with munsu stop t1 and start it again with munsu start t1 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints."}, []string{"munsu restart", "munsu review"})
 		// The step runs: a council stops, and the same id starts again with its round open.
 		if _, err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
@@ -3012,7 +3012,7 @@ func TestPanes(t *testing.T) {
 	// keeps its layout, a council starts again under the edited one.
 	for _, tc := range []struct{ layout, seat, want string }{
 		{"cduo", "reviewer-1.r1", "; the edit reaches tasks started after it, and task t1 keeps the layout it started with."},
-		{"cpoll", "advisor-1.r1", ", then end this council with munsu stop t1 and start it again with munsu start t1 --layout cpoll --project p -m BRIEF."},
+		{"cpoll", "advisor-1.r1", ", then end this council with munsu stop t1 and start it again with munsu start t1 --layout cpoll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints."},
 	} {
 		t.Run("clone reader in "+tc.layout, func(t *testing.T) {
 			f := newFixture(t)
@@ -4322,7 +4322,7 @@ func TestCouncilRerun(t *testing.T) {
 					t.Fatalf("result %q", c.Result)
 				}
 			} else {
-				const step = "run it again with munsu start t1 --layout poll --project p -m BRIEF"
+				const step = "run it again with munsu start t1 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls t1 prints"
 				var warns []string
 				e := f.e
 				e.Warn = func(s string) { warns = append(warns, s) }
