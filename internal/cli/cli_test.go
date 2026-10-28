@@ -537,27 +537,30 @@ func TestStopChildrenFlag(t *testing.T) {
 }
 
 // TestStopStopped: the lead's munsu stop of a stopped task says it was already stopped and
-// writes no stopped receipt, and names the pending stop apply it ran; a flag refuses.
+// writes no stopped receipt, and names the plugins whose pending stop apply ran, gate having no
+// stop hook; a flag refuses.
 func TestStopStopped(t *testing.T) {
 	r := newRig(t, true)
 	r.fixture(t)
-	tidy := filepath.Join(r.home, ".munsu", "plugins", "tidy")
-	write(t, filepath.Join(tidy, "plugin.yaml"), []byte("name: tidy\nversion: 1\nexec: run\nhooks: [stop]\nplatforms: [darwin, linux]\n"))
-	write(t, filepath.Join(tidy, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true}'\n"))
-	if err := os.Chmod(filepath.Join(tidy, "run"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if code := r.run("plugin", "enable", "tidy"); code != 0 {
-		t.Fatalf("enable tidy: %s", r.err.String())
+	for name, hooks := range map[string]string{"tidy": "stop", "gate": "done"} {
+		d := filepath.Join(r.home, ".munsu", "plugins", name)
+		write(t, filepath.Join(d, "plugin.yaml"), []byte("name: "+name+"\nversion: 1\nexec: run\nhooks: ["+hooks+"]\nplatforms: [darwin, linux]\n"))
+		write(t, filepath.Join(d, "run"), []byte("#!/bin/sh\ncat >/dev/null\necho '{\"ok\": true}'\n"))
+		if err := os.Chmod(filepath.Join(d, "run"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if code := r.run("plugin", "enable", name); code != 0 {
+			t.Fatalf("enable %s: %s", name, r.err.String())
+		}
 	}
 	l, _ := layout.Load("solo", "")
 	for _, id := range []string{"old", "pend", "pendj"} {
 		d := filepath.Join(r.home, ".munsu", "tasks", ".done", id+".100")
-		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy"}})
+		write(t, filepath.Join(d, "task.yaml"), task.Task{ID: id, UUID: "u-" + id, Project: "app", Host: "tmux", Plugins: []string{"tidy", "gate"}})
 		write(t, filepath.Join(d, "layout.yaml"), l)
 		write(t, filepath.Join(d, "stop-reason"), []byte("stop\n"))
 		if id != "old" {
-			write(t, filepath.Join(d, "pending-apply.yaml"), []byte("plugins: [tidy]\nevent: u-"+id+"/stop/apply\n"))
+			write(t, filepath.Join(d, "pending-apply.yaml"), []byte("plugins: [tidy, gate]\nevent: u-"+id+"/stop/apply\n"))
 		}
 	}
 	for _, c := range []struct {

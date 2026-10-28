@@ -832,18 +832,23 @@ func TestDoneHooks(t *testing.T) {
 
 // TestDoneNoticeRace: a done hook's notices are recorded under the flock after re-checking that
 // the id still holds the task's uuid, so a done that lost to a stop posts nothing, leaves no
-// tasks/<id> behind, and posts nothing into a later task started at the id.
+// tasks/<id> behind, and posts nothing into or opens no round on a later task started at the
+// id, also when that start happens in an earlier queued hand-in's hook.
 func TestDoneNoticeRace(t *testing.T) {
 	const mv = `mkdir -p "$HOME/.munsu/tasks/.done" && mv "$HOME/.munsu/tasks/t1" "$HOME/.munsu/tasks/.done/t1.1700000000"`
 	const later = ` && cp -R "$HOME/.munsu/tasks/.done/t1.1700000000" "$HOME/.munsu/tasks/t1" && grep -v '^uuid:' "$HOME/.munsu/tasks/.done/t1.1700000000/task.yaml" > "$HOME/.munsu/tasks/t1/task.yaml" && echo 'uuid: 22222222-2222-4222-8222-222222222222' >> "$HOME/.munsu/tasks/t1/task.yaml"`
+	const first = `[ -e "$HOME/once" ] || { touch "$HOME/once" && ` + mv + later + `; }`
 	for _, tc := range []struct {
 		row, verdict, hook string
+		twice              bool
 	}{
-		{"done lost to stop", `"ok":true`, mv},
-		{"done lost to stop and a later start", `"ok":true`, mv + later},
-		{"done with no racing stop", `"ok":true`, ""},
-		{"retry lost to stop", `"retry":true`, mv},
-		{"retry with no racing stop", `"retry":true`, ""},
+		{"done lost to stop", `"ok":true`, mv, false},
+		{"done lost to stop and a later start", `"ok":true`, mv + later, false},
+		{"second hand-in after the first's hook stops and a later start", `"ok":true`, first, true},
+		{"second hand-in with no racing stop", `"ok":true`, "", true},
+		{"done with no racing stop", `"ok":true`, "", false},
+		{"retry lost to stop", `"retry":true`, mv, false},
+		{"retry with no racing stop", `"retry":true`, "", false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			f := newFixture(t)
@@ -854,6 +859,14 @@ func TestDoneNoticeRace(t *testing.T) {
 			}
 			f.start("t1", "")
 			f.handIn("t1")
+			if tc.twice {
+				data, err := os.ReadFile(f.path("t1", "seats", "soldier-1", "rw", "done"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				os.MkdirAll(f.path("t1", "seats", "soldier-1", "handin"), 0o700)
+				os.WriteFile(f.path("t1", "seats", "soldier-1", "handin", task.NewUUID()), data, 0o600)
+			}
 			f.w.files()
 			var posted []string
 			for _, glob := range []string{"t1/seats/*/inbox/*", ".done/t1.*/seats/*/inbox/*"} {
@@ -865,6 +878,11 @@ func TestDoneNoticeRace(t *testing.T) {
 				}
 			}
 			_, err := os.Lstat(f.path("t1"))
+			if restarted {
+				if rs, rerr := f.load("t1").Rounds(); len(rs) != 0 || rerr != nil {
+					t.Fatalf("the later task at t1 has rounds %v: %v", rs, rerr)
+				}
+			}
 			if stop && (len(posted) != 0 || restarted && err != nil || !restarted && !errors.Is(err, fs.ErrNotExist)) || !stop && (len(posted) != 1 || filepath.Dir(posted[0]) != f.path("t1", "seats", "lead", "inbox")) {
 				t.Fatalf("posted %v, tasks/t1: %v", posted, err)
 			}

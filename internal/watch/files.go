@@ -356,12 +356,12 @@ func (w *watcher) handins(t *task.Task, s string) {
 		} else if r.Access == "read" {
 			h.Result = w.mark(t, s, h.Verdict+" "+req)
 		} else if !r.HandIn {
-			w.later = append(w.later, func() { w.worker(t.ID, s, req, h.Handin) })
+			w.later = append(w.later, func() { w.worker(t, s, req, h.Handin) })
 			continue
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
 		} else {
-			w.later = append(w.later, func() { w.done(t.ID, s, req, h.Handin) })
+			w.later = append(w.later, func() { w.done(t, s, req, h.Handin) })
 			continue
 		}
 		if h.Result == "late" {
@@ -397,11 +397,11 @@ func (w *watcher) record(p string, v any) {
 	}
 }
 
-// worker checks a worker's hand-in outside the flock: its branch is fetched into the primary,
-// where the hand-in seat merges it, and must be at the handed-in sha.
-func (w *watcher) worker(id, s, req string, h task.Handin) {
-	t, err := task.Load(w.e, id)
-	if err != nil {
+// worker checks a worker's hand-in of task k outside the flock: its branch is fetched into the
+// primary, where the hand-in seat merges it, and must be at the handed-in sha.
+func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
+	t, err := task.Load(w.e, k.ID)
+	if err != nil || t.UUID != k.UUID {
 		return
 	}
 	tip, err := t.Tip(w.e, s)
@@ -520,14 +520,15 @@ func (w *watcher) remembers(t *task.Task, readers []string) string {
 	return out
 }
 
-// done runs the hand-in seat's hand-in: the tip check, the done hooks with their backoff,
-// then the next round. Hooks run outside the flock, and the result is recorded under it.
-func (w *watcher) done(id, s, req string, h task.Handin) {
+// done runs the hand-in seat's hand-in of task k: the tip check, the done hooks with their
+// backoff, then the next round. Hooks run outside the flock, and the result is recorded under it.
+func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	if b := w.backs[req]; b != nil && now().Before(b.next) {
 		return
 	}
+	id := k.ID
 	t, err := task.Load(w.e, id)
-	if err != nil {
+	if err != nil || t.UUID != k.UUID {
 		return
 	}
 	refusal, retry := "", false
