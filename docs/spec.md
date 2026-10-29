@@ -51,7 +51,7 @@ code that runs as the Human when the watcher or the lead runs them (§9).
 - munsu makes no pane host call from a seat (§8).
 - Process identity is checked before any signal.
 - Seat text and plugin notices are framed as data for every agent that reads them, and are
-  stripped of control bytes wherever munsu prints them: inbox, `ls` screens, notices. That
+  stripped of control bytes wherever munsu prints them: inbox, `ls` seat captures, notices. That
   includes the lead agent, and captains, which hold start and manage power. A seat acting as a
   child's lead never reaches that child's readers. Its mail to that child's writers is framed as
   their lead's direction, as its brief is their task, with any text it quotes still data (§6
@@ -528,8 +528,9 @@ naming it, and a host error reads as unknown.
   and name. A seat that exits within the grace is never signalled; a failed close or process
   table read signals nothing.
 
-**Screens.** Before any kill and on exit, the watcher saves up to 200 lines of scrollback and
-the screen below them to `last.txt`. A seat's screen is its pane's visible screen, never its
+**Screens.** The process that kills a seat (`stop`, `restart`, a round's close, the watcher)
+first saves up to 200 lines of its scrollback and the screen below them to `last.txt`, and the
+watcher does on exit. A seat's screen is its pane's visible screen, never its
 scrollback, where a harness's cleared screen goes: markers match it (§7), notices carry it, and
 the watcher keeps the last one it read in `screen.txt` for an exit whose pane is gone.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
@@ -1182,7 +1183,8 @@ an absent one (R-61).
 ### `ls`
 
 The lead's and the Human's view of every task: its seats, review rounds and their reasons, plugins
-and child tasks, and what waits on the Human; or one seat's screen or transcript (§5 Transcript).
+and child tasks, and what waits on the Human; or one seat's capture, up to 200 lines of
+scrollback and its screen as `last.txt` holds them (§5 Screens), or its transcript (§5 Transcript).
 It reads only and starts nothing, the watcher included, whose readiness it judges as `doctor` does;
 `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable

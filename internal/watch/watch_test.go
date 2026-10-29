@@ -3730,22 +3730,22 @@ func TestPanes(t *testing.T) {
 			}
 			spawned, tag := len(f.host.spawned), "t1/"+tc.seat
 			if tc.flagged {
-				f.host.screen[tag] = []string{"TRUST?"}
+				f.host.screen[tag] = []string{"TRUST?", tc.screen}
 				f.panes()
 			}
-			before := f.inbox("t1", "lead")
 			last, killed := tc.screen+"\n", []string{tag}
 			if tc.flagged {
-				// The flagged screen scrolled off, as scroll-on-clear leaves it.
+				// TRUST? scrolled off with the same lines, as a clear or a shrink leaves it.
 				f.host.scroll[tag], last = []string{"TRUST?"}, "TRUST?\n"+last
 			}
 			f.host.screen[tag] = []string{tc.screen}
-			f.host.state[tag] = pane.Dead
 			if tc.gone {
+				// The last live poll saves the screen a gone pane's exit matches.
+				f.panes()
 				f.host.gone = []string{tag}
-				os.WriteFile(f.path("t1", "seats", tc.seat, "last.txt"), []byte(last), 0o600)
-				os.WriteFile(f.path("t1", "seats", tc.seat, "screen.txt"), []byte(tc.screen+"\n"), 0o600)
 			}
+			before := f.inbox("t1", "lead")
+			f.host.state[tag] = pane.Dead
 			if tc.unwritable {
 				// The exit reason is not kept either, so the pane stays open for a later read.
 				last, killed = "", nil

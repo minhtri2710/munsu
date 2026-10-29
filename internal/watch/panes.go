@@ -125,7 +125,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		}
 		return
 	}
-	if h := sha256.Sum256([]byte(strings.Join(rd.Lines, "\n"))); h != sn.hash {
+	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(rd.Lines, "\n"))); h != sn.hash {
 		sn.hash, sn.since = h, w.sys.now()
 		w.save(t, s, rd)
 	}
@@ -580,7 +580,7 @@ func (w *watcher) ring(b box) ringState {
 		return busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
-	rd, rerr := host.Read(b.addr(), 200)
+	rd, rerr := host.Read(b.addr(), 0)
 	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
 		return wait
