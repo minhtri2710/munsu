@@ -7,13 +7,14 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/spf13/cobra"
 	"go.yaml.in/yaml/v3"
 )
 
 // TestSkill: the guide prints plain on and off a TTY, past a config.yaml that does not load,
-// as YAML frontmatter and a body under 500 lines that lists every command and names only live
-// commands and flags.
+// as YAML frontmatter and a body under 500 lines that lists every command and every attention
+// code and names only live commands and flags.
 func TestSkill(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
@@ -42,6 +43,11 @@ func TestSkill(t *testing.T) {
 		root := r.a.root()
 		if bad := unknownCommands(root, out); len(bad) > 0 {
 			t.Errorf("tty=%v: names no live command or flag: %q", tty, bad)
+		}
+		for _, code := range harness.Codes {
+			if !strings.Contains(out, "`"+code+"`") {
+				t.Errorf("tty=%v: attention code %s not listed", tty, code)
+			}
 		}
 		var walk func(*cobra.Command)
 		walk = func(c *cobra.Command) {

@@ -44,11 +44,19 @@ nothing reaches the remote or your session unless you act.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. Its
    `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
-   service started first has only the service's env, so its seats get none of them. No task
-   starts it until `munsu harness verify <name> --project P` passes. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
+   service started first has only the service's env, so its seats get none of them. The
+   adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
+   `hook_trust_gate`, `update_gate`, `login_required`, `mcp_gate`, `bypass_consent_gate`,
+   `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`); a marker matches only
+   in the bottom 12 lines of the screen, from spawn until the first hook state, ready match or
+   ack, and once more at exit, except `usage_limit`, which matches only after a turn's end. No
+   task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
+   the project's default layout runs no role on that harness. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
-   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command.
+   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command. The
+   `notice` hook runs on notices to you such as `attention` and `exit`, each kind named there, so
+   a plugin like notify reaches the Human away from the terminal.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
@@ -222,6 +230,13 @@ nothing reaches the remote or your session unless you act.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
+- When a writer's screen shows an attention code, such as a trust dialog or a login prompt, you
+  get an `attention` notice with its screen, and `munsu ls` shows `NEEDS YOU` and the code beside
+  the seat. The Human answers it in the pane: `munsu hold <id>/<seat>`, then
+  `munsu attach <id>/<seat>`, then `munsu hold --off <id>/<seat>`. Once the seat goes on, munsu
+  clears the flag and posts an `answered` notice that makes no sound. Restart only a seat that
+  exited or that you want relaunched; `session_not_found`, which its pane cannot answer, takes
+  `munsu restart <id>/<seat> --fresh`. A reader's code makes it absent.
 - A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
   the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
   end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
