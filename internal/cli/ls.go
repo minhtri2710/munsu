@@ -25,7 +25,7 @@ const configDoesNotLoad = "config.yaml does not load"
 
 func (a *app) lsCmd() *cobra.Command {
 	var tr bool
-	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds and a seat's screen or transcript", Args: args(0, 1), Annotations: map[string]string{configOptional: configReports},
+	c := &cobra.Command{Use: "ls [<id>[/<seat>]]", Short: "Show tasks, seats, rounds, a seat's scrollback and screen, or its transcript", Args: args(0, 1), Annotations: map[string]string{configOptional: configReports},
 		RunE: func(_ *cobra.Command, as []string) error {
 			id, seat, _ := strings.Cut(strings.Join(as, ""), "/")
 			if tr && seat == "" && a.prompt && a.e.Seat == "" {

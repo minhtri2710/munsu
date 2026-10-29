@@ -14,8 +14,8 @@
   TASKS
     dashboard [--flags]                 Live view of tasks and seats; keys run
                                         attach, send, review, restart and stop
-    ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds and a seat's
-                                        screen or transcript
+    ls [<id>[/<seat>]] [--flags]        Show tasks, seats, rounds, a seat's
+                                        scrollback and screen, or its transcript
     spawn <id> <role> [--flags]         Add a seat
     start <id> [--flags]                Create or resume a task
     stop <id> [--flags]                 Retire a seat or a task

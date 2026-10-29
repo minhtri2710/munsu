@@ -528,11 +528,15 @@ naming it, and a host error reads as unknown.
   and name. A seat that exits within the grace is never signalled; a failed close or process
   table read signals nothing.
 
-**Screens.** The process that kills a seat (`stop`, `restart`, a round's close, the watcher)
-first saves up to 200 lines of its scrollback and the screen below them to `last.txt`, and the
-watcher does on exit. A seat's screen is its pane's visible screen, never its
-scrollback, where a harness's cleared screen goes: markers match it (§7), notices carry it, and
-the watcher keeps the last one it read in `screen.txt` for an exit whose pane is gone.
+**Screens.** A seat's screen is its pane's visible screen, never its scrollback, where a
+harness's cleared screen goes: markers match it (§7), notices carry it, and the watcher keeps
+the last one it read in `screen.txt` for an exit whose pane is gone. A seat's capture is up to
+200 lines of its scrollback with the screen at the bottom, which `last.txt` keeps (§8 herdr
+screen). While the seat runs, the watcher rewrites both files whenever the pane changes, so
+they do not mean it exited; the process that kills a seat (`stop`, `restart`, a round's
+close, the watcher) first saves its capture to `last.txt`, and the watcher does on exit. Both
+belong to the run that wrote them: a respawn (`restart`, `start` resuming a dead seat) starts
+the seat with neither, and on tmux the earlier run's history stays in `transcript`.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
 watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
