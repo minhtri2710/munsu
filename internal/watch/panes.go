@@ -118,17 +118,18 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !full {
 		return
 	}
-	screen, err := host.Read(tag)
+	rd, err := host.Read(tag, 200)
 	if err != nil {
 		if reader {
 			w.lapsed(t, s, "review_timeout")
 		}
 		return
 	}
-	if h := sha256.Sum256([]byte(strings.Join(screen, "\n"))); h != sn.hash {
+	if h := sha256.Sum256([]byte(strings.Join(rd.Lines, "\n"))); h != sn.hash {
 		sn.hash, sn.since = h, w.sys.now()
-		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
+		w.save(t, s, rd)
 	}
+	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
 	fi, _ := os.Lstat(w.seatPath(t, s, "rw", "busy"))
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
@@ -197,7 +198,8 @@ func silentAfter(t *task.Task) time.Duration {
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
-	last, err := host.Read(t.ID + "/" + s)
+	rd, err := host.Read(t.ID+"/"+s, 200)
+	last := rd.Shown()
 	why, kept := t.ExitWhy(s, st.Gen), true
 	if why == "" {
 		why = whyFrom(err)
@@ -215,10 +217,10 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	if why == task.PaneGone {
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	}
-	if err == nil && len(last) > 0 {
-		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(last, "\n")+"\n"), 0o600)
+	if err == nil && len(rd.Lines) > 0 {
+		w.save(t, s, rd)
 	} else {
-		data, _ := store.ReadNoFollow(w.seatPath(t, s, "last.txt"), 1<<20)
+		data, _ := store.ReadNoFollow(w.seatPath(t, s, "screen.txt"), 1<<20)
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
@@ -239,6 +241,13 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		}
 	}
 	w.toLead(t, t.NoticeKey("exit", s, st.Gen), text)
+}
+
+// save keeps a read of seat s's pane: its lines in last.txt, and its screen, which the exit of
+// a pane that is gone matches, in screen.txt.
+func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
+	store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(rd.Lines, "\n")+"\n"), 0o600)
+	store.WriteFile(w.seatPath(t, s, "screen.txt"), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
 }
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
@@ -495,7 +504,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
-		_, err = host.Read(b.addr())
+		_, err = host.Read(b.addr(), 1)
 	}
 	why := whyFrom(err)
 	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
@@ -571,7 +580,8 @@ func (w *watcher) ring(b box) ringState {
 		return busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
-	screen, rerr := host.Read(b.addr())
+	rd, rerr := host.Read(b.addr(), 200)
+	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
 		return wait
 	}

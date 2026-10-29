@@ -67,16 +67,12 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 					seat = "%7 1  " + seatTag
 				}
 				return "%0 0 4242 \n%1 0 11 other\n" + seat + "\n", listErr
+			case "display-message":
+				// A 6-row screen below one scrolled line: trimming its blank rows first would
+				// count that line among the last 6.
+				return "6\nscrolled\na\nb\nc\nd\n\n\n", nil
 			case "capture-pane":
-				// A negative -S reads the history above the visible screen too.
-				hist := ""
-				if slices.Contains(a[4:], "-S") {
-					hist = "scrolled\n"
-				}
-				if a[len(a)-1] == "-J" {
-					return hist + "a\nb  \nc \nd\n\n\n", nil
-				}
-				return hist + "a\nb\nc\nd\n\n\n", nil
+				return "scrolled\na\nb  \nc \nd\n\n\n", nil
 			}
 			return "", nil
 		}
@@ -91,10 +87,7 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 		case "pane process-info":
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"w9:p2","shell_pid":%d}}}`, panePID), nil
 		case "pane read":
-			if slices.Contains(a, "recent") {
-				return "scrolled\na\nb\nc\nd\n\n\n", nil
-			}
-			return "a\nb\nc\nd\n\n\n", nil
+			return "a\nb\nc\nd\n", nil
 		}
 		return `{"id":"1","result":{}}`, nil
 	}
@@ -278,11 +271,11 @@ func TestCommands(t *testing.T) {
 			tm("send-keys", "-t", "%7", "-l", ": munsu message waiting, run munsu inbox"), tm("send-keys", "-t", "%7", "Enter")}},
 		{"herdr", func(h Host) error { return h.Ring(seatTag) }, append(resolveH,
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
-		{"tmux", func(h Host) error { _, err := h.Read(seatTag); return err }, [][]string{resolveT,
-			tm("capture-pane", "-p", "-t", "%7")}},
-		{"tmux", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag); return err }, [][]string{resolveT,
-			tm("capture-pane", "-p", "-t", "%7", "-J")}},
-		{"herdr", func(h Host) error { _, err := h.Read(seatTag); return err }, append(resolveH,
+		{"tmux", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, [][]string{resolveT,
+			tm("display-message", "-p", "-t", "%7", "#{pane_height}", ";", "capture-pane", "-p", "-t", "%7", "-S", "-3")}},
+		{"tmux", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, 3); return err }, [][]string{resolveT,
+			tm("capture-pane", "-p", "-t", "%7", "-S", "-3", "-J")}},
+		{"herdr", func(h Host) error { _, err := h.Read(seatTag, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "visible"})},
 		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,
 			tm("display-message", "-t", "%7", "50## done")}},
@@ -366,15 +359,17 @@ func TestSidebarOnlyHerdr(t *testing.T) {
 func TestRead(t *testing.T) {
 	for _, kind := range []string{"tmux", "herdr"} {
 		h, _ := fakeHost(t, kind, 1, nil, nil, nil)
-		got, err := h.Read(seatTag)
-		if err != nil || !reflect.DeepEqual(got, []string{"a", "b", "c", "d"}) {
-			t.Errorf("%s Read = %q, %v; want the visible screen without its blank tail or scrollback", kind, got, err)
+		// herdr reads only its viewport.
+		want := map[string][]string{"tmux": {"scrolled", "a", "b", "c", "d"}, "herdr": {"a", "b", "c", "d"}}[kind]
+		got, err := h.Read(seatTag, 3)
+		if err != nil || !reflect.DeepEqual(got.Lines, want) || !reflect.DeepEqual(got.Shown(), []string{"a", "b", "c", "d"}) {
+			t.Errorf("%s Read = %q shown %q, %v; want %q without the blank tail, shown without scrollback", kind, got.Lines, got.Shown(), err, want)
 		}
 	}
 	// -J keeps trailing spaces, which ReadJoined trims.
 	h, _ := fakeHost(t, "tmux", 1, nil, nil, nil)
-	if got, err := h.(JoinedReader).ReadJoined(seatTag); err != nil || !reflect.DeepEqual(got, []string{"a", "b", "c", "d"}) {
-		t.Errorf("tmux ReadJoined = %q, %v; want the visible screen without trailing spaces or scrollback", got, err)
+	if got, err := h.(JoinedReader).ReadJoined(seatTag, 3); err != nil || !reflect.DeepEqual(got, []string{"scrolled", "a", "b", "c", "d"}) {
+		t.Errorf("tmux ReadJoined = %q, %v; want the lines without trailing spaces", got, err)
 	}
 }
 

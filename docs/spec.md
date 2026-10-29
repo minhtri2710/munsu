@@ -496,9 +496,9 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/tmux.sock             the tmux seat server's socket (§8)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
-  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
-                               brief.md, verdict, handin/, req/, answered/, inbox/, files/, held/,
-                               released/
+  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, screen.txt, exit,
+                               transcript, hold, brief.md, verdict, handin/, req/, answered/,
+                               inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
@@ -528,9 +528,10 @@ naming it, and a host error reads as unknown.
   and name. A seat that exits within the grace is never signalled; a failed close or process
   table read signals nothing.
 
-**Screens.** A seat's screen is its pane's visible screen, never its scrollback, where a
-harness's cleared screen goes. munsu saves it to `last.txt` before any kill, on exit and when it
-changes.
+**Screens.** Before any kill and on exit, the watcher saves up to 200 lines of scrollback and
+the screen below them to `last.txt`. A seat's screen is its pane's visible screen, never its
+scrollback, where a harness's cleared screen goes: markers match it (§7), notices carry it, and
+the watcher keeps the last one it read in `screen.txt` for an exit whose pane is gone.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
 watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
@@ -932,8 +933,10 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   record is safe only while spawns stay serialized under that lock.
 - **herdr sidebar.** On herdr the watcher shows each seat's status or attention code beside
   its pane, and the count of seats that need the Human beside the workspace (W-54).
-- **herdr screen.** herdr reads the viewport a Human has scrolled, so while they are scrolled up
-  in a seat's herdr pane, its screen (§5 Screens) is what they see.
+- **herdr screen.** No herdr read gives scrollback with a known viewport boundary, so munsu reads
+  only the viewport, and a herdr seat's `last.txt` holds its screen alone. herdr reads the
+  viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
+  (§5 Screens) is what they see.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.

@@ -117,34 +117,41 @@ func (t *tmux) Alive(tag string, id Ident) State {
 	return check(p.pid, err, id, t.probe)
 }
 
-func (t *tmux) Read(tag string) ([]string, error) { return t.capture(tag, false) }
-
-// ReadJoined is Read with capture-pane -J, which joins wrapped lines and keeps trailing
-// spaces; those are trimmed.
-func (t *tmux) ReadJoined(tag string) ([]string, error) {
-	l, err := t.capture(tag, true)
-	for i := range l {
-		l[i] = strings.TrimRight(l[i], " ")
+// Read takes the pane's height and its capture in one tmux call, so no resize falls between
+// them. capture-pane prints every visible row, blank ones too, after the scrollback.
+func (t *tmux) Read(tag string, lines int) (Screen, error) {
+	p, err := t.resolve(tag)
+	if err != nil {
+		return Screen{}, err
 	}
-	return l, err
+	out, err := t.tm(p.srv, "display-message", "-p", "-t", p.id, "#{pane_height}", ";", "capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines))
+	if err != nil {
+		return Screen{}, err
+	}
+	h, text, _ := strings.Cut(string(out), "\n")
+	height, err := strconv.Atoi(h)
+	if err != nil {
+		return Screen{}, fmt.Errorf("tmux pane %s has height %q", p.id, h)
+	}
+	return split(text, height), nil
 }
 
-// capture reads the visible screen: with no -S, capture-pane starts at its top line, so a line
-// scroll-on-clear pushed into the history is not read.
-func (t *tmux) capture(tag string, join bool) ([]string, error) {
+// ReadJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;
+// those are trimmed.
+func (t *tmux) ReadJoined(tag string, lines int) ([]string, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"capture-pane", "-p", "-t", p.id}
-	if join {
-		args = append(args, "-J")
-	}
-	out, err := t.tm(p.srv, args...)
+	out, err := t.tm(p.srv, "capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines), "-J")
 	if err != nil {
 		return nil, err
 	}
-	return screenLines(string(out)), nil
+	l := screenLines(string(out))
+	for i := range l {
+		l[i] = strings.TrimRight(l[i], " ")
+	}
+	return l, nil
 }
 
 func (t *tmux) Ring(tag string) error {
