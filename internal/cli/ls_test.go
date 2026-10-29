@@ -135,7 +135,7 @@ func TestLsDeadStep(t *testing.T) {
 		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
 		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved capture: "},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false, "", ""},
 	} {
@@ -233,7 +233,7 @@ func TestLsSeatNotes(t *testing.T) {
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states:  map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead},
-			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"},
+			allDead: true, step: "restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1"},
 		{name: "one seat alive", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead}},

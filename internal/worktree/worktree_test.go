@@ -160,27 +160,47 @@ func TestAcquireInspectRelease(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
 		reader   bool
+		branch   string // the writer's branch before Acquire: "", "base", "commit" past it, or "held" by another worktree
 	}{
-		{"git-worktree", false},
-		{"git-worktree", true},
-		{"clone", false},
-		{"clone", true},
+		{"git-worktree", false, ""},
+		{"git-worktree", true, ""},
+		{"git-worktree", false, "base"},
+		{"git-worktree", false, "commit"},
+		{"git-worktree", false, "held"},
+		{"clone", false, ""},
+		{"clone", true, ""},
 	} {
 		prim, first, second := primary(t)
 		dest := filepath.Join(tempDir(t), "tree")
 		g, _ := hostGit(t)
 		p, _ := Core(tc.provider, g)
+		tip, held := second, filepath.Join(tempDir(t), "held")
+		switch tc.branch {
+		case "base":
+			git(t, prim, "branch", "munsu/fix-soldier-1", second)
+		case "commit":
+			tip = git(t, prim, "commit-tree", "-p", second, "-m", "c", second+"^{tree}")
+			git(t, prim, "branch", "munsu/fix-soldier-1", tip)
+		case "held":
+			git(t, prim, "worktree", "add", "-q", "-b", "munsu/fix-soldier-1", held, second)
+		}
 		tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: second, Sha: first, Reader: tc.reader})
+		if tc.branch == "held" {
+			if err == nil || !strings.Contains(err.Error(), "branch munsu/fix-soldier-1 is checked out in the worktree "+held) {
+				t.Errorf("held branch: err %v, want it named with %s", err, held)
+			}
+			continue
+		}
 		if err != nil {
-			t.Fatalf("%s reader=%v: %v", tc.provider, tc.reader, err)
+			t.Fatalf("%s reader=%v branch=%q: %v", tc.provider, tc.reader, tc.branch, err)
 		}
 
 		head, branch := git(t, dest, "rev-parse", "HEAD"), git(t, dest, "branch", "--show-current")
 		if tc.reader && (head != first || branch != "") {
 			t.Errorf("%s reader: HEAD %s on %q, want detached at the round sha %s", tc.provider, head, branch, first)
 		}
-		if !tc.reader && (head != second || branch != "munsu/fix-soldier-1") {
-			t.Errorf("%s writer: HEAD %s on %q, want munsu/fix-soldier-1 at %s", tc.provider, head, branch, second)
+		if !tc.reader && (head != tip || branch != "munsu/fix-soldier-1") {
+			t.Errorf("%s writer, branch %q: HEAD %s on %q, want munsu/fix-soldier-1 at %s", tc.provider, tc.branch, head, branch, tip)
 		}
 
 		want := Tree{Path: dest, GitDir: filepath.Join(dest, ".git"), CommonDir: filepath.Join(dest, ".git")}

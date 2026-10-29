@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -176,14 +177,14 @@ func TestStopChildren(t *testing.T) {
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop", Discard: true}
-		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1: drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1 (KID \"b.txt\"): drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --discard --children stop again", []string{"boss", "kid"}, nil},
 		{"a child's uncommitted changes beside its unmerged work refuse the whole stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return "boss", StopOpts{Children: "stop"}
-		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard\nchild task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1: drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
+		}, "child task kid refuses the stop, so nothing stopped: uncommitted changes in kid/soldier-1's tree HOME/trees/kid/soldier-1; commit them there, or drop them with munsu stop kid --discard\nchild task kid refuses the stop, so nothing stopped: munsu/kid-soldier-1 not merged into main; no round passed munsu/kid-soldier-1 (KID \"b.txt\"): drop it with munsu stop kid --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid"}, nil},
 		{"a child's unmerged work in another project's primary", func(f *fixture) (string, StopOpts) {
 			repo2 := filepath.Join(filepath.Dir(f.primary), "repo2")
 			if err := os.CopyFS(repo2, os.DirFS(repoTemplate)); err != nil {
@@ -196,7 +197,7 @@ func TestStopChildren(t *testing.T) {
 			}
 			f.commit(must(x.seat("soldier-1")).Tree.Path, "b.txt")
 			return "boss", StopOpts{Children: "stop"}
-		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; no round passed munsu/x3-soldier-1: drop it with munsu stop x3 --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
+		}, "child task x3 refuses the stop, so nothing stopped: munsu/x3-soldier-1 not merged into main; no round passed munsu/x3-soldier-1 (X3 \"b.txt\"): drop it with munsu stop x3 --discard, or have a round pass it first; then run munsu stop boss --children stop again", []string{"boss", "kid", "x3"}, nil},
 		{"a child's uncommitted changes refuse the whole stop", func(f *fixture) (string, StopOpts) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
@@ -370,6 +371,10 @@ func TestStopChildren(t *testing.T) {
 			}
 			r, err := Stop(f.e, id, o)
 			recs := []string{"HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)}
+			for k, repo := range map[string]string{"KID": f.primary, "X3": filepath.Join(filepath.Dir(f.primary), "repo2")} {
+				short, _ := exec.Command("git", "-C", repo, "rev-parse", "--short", "-q", "--verify", "munsu/"+strings.ToLower(k)+"-soldier-1").Output()
+				recs = append(recs, k, strings.TrimSpace(string(short)))
+			}
 			for _, k := range []string{"boss", "kid", "gk"} {
 				for _, d := range f.stopped(k) {
 					recs = append(recs, k+".SECS", filepath.Base(d))

@@ -877,6 +877,28 @@ func (p *stopping) merged(e Env) error {
 	if t.HandinSeat() != "" {
 		round = ", or have a round pass them first"
 	}
+	// commits names the commits of b that the base and not do not hold: the newest few, their
+	// subjects quoted, and how many more. It is "" when git cannot list them.
+	commits := func(b string, not ...string) string {
+		args := slices.Concat(tipsOf[b], []string{"^refs/heads/" + t.BaseBranch})
+		for _, n := range not {
+			args = append(args, "^"+n)
+		}
+		n, cerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
+		out, lerr := g.Run(ctx, slices.Concat([]string{"log", "-n3", "--format=%h %s"}, args, []string{"--"})...)
+		if cerr != nil || lerr != nil || out == "" {
+			return ""
+		}
+		var cs []string
+		for _, l := range strings.Split(out, "\n") {
+			h, subj, _ := strings.Cut(l, " ")
+			cs = append(cs, fmt.Sprintf("%s %q", h, subj))
+		}
+		if m, _ := strconv.Atoi(n); m > len(cs) {
+			cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))
+		}
+		return " (" + and(cs) + ")"
+	}
 	merges := 0
 	var steps []string
 	for _, r := range held {
@@ -888,14 +910,32 @@ func (p *stopping) merged(e Env) error {
 	for _, r := range past {
 		bs := pastBy[r.N]
 		has := plural(bs, "has", "have")
+		var named []string
+		for _, b := range bs {
+			named = append(named, b+commits(b, r.Sha))
+		}
 		if anc.ancestor(r.Sha, base) {
 			steps = append(steps, fmt.Sprintf("round %d passed %s, which %s already holds, and %s %s commits past it that no round passed: drop them with %s%s",
-				r.N, r.Sha, t.BaseBranch, and(bs), has, o.cmd(t.ID), round))
+				r.N, r.Sha, t.BaseBranch, and(named), has, o.cmd(t.ID), round))
 			continue
 		}
 		merges++
 		steps = append(steps, fmt.Sprintf("round %d passed %s, and %s %s commits past it that no round passed: merge that sha in the primary %s%s, then drop the rest with %s%s",
-			r.N, r.Sha, and(bs), has, proj.Path, pull(r.Sha), o.cmd(t.ID), round))
+			r.N, r.Sha, and(named), has, proj.Path, pull(r.Sha), o.cmd(t.ID), round))
+	}
+	var named []string
+	for _, b := range unpassed {
+		named = append(named, b+commits(b))
+		// A hand-in branch rewritten after its pass holds no passed sha, though the base may.
+		if hs := t.HandinSeat(); hs == "" || b != t.Branch(hs) {
+			continue
+		}
+		for _, r := range slices.Backward(passed) {
+			if anc.ancestor(r.Sha, base) {
+				steps = append(steps, fmt.Sprintf("round %d passed %s, which %s already holds, and %s no longer holds it", r.N, r.Sha, t.BaseBranch, b))
+				break
+			}
+		}
 	}
 	if len(unpassed) > 0 {
 		it := plural(unpassed, "it", "them")
@@ -903,7 +943,7 @@ func (p *stopping) merged(e Env) error {
 		if merges > 1 {
 			after = "after the merges, "
 		}
-		step := fmt.Sprintf("no round passed %s: %sdrop %s with %s", and(unpassed), after, it, o.cmd(t.ID))
+		step := fmt.Sprintf("no round passed %s: %sdrop %s with %s", and(named), after, it, o.cmd(t.ID))
 		if round != "" {
 			step += ", or have a round pass " + it + " first"
 		}

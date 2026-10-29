@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"strings"
 
@@ -24,11 +25,11 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	var r *refusal
 	switch {
 	case err == nil:
-		step := e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat))
-		if _, r, _ := t.role(seat); r.Access == "read" {
-			step += ", or " + t.roundStep()
+		// Restart refuses a reader outside the open round, so this one's round is open.
+		if rd, ok := t.readerRound(seat); ok && t.voted(seat) {
+			return fmt.Sprintf("its verdict counts in round %d, so it needs no restart", rd.N), false
 		}
-		return step, true
+		return e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)), true
 	case errors.As(err, &r):
 		// A retired seat refused only because max_seats is full: the step alone would not say so.
 		if s, _ := t.seat(seat); s.Retired {
@@ -40,26 +41,40 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 }
 
 // AllDeadStep is the lead's step once every seat of the task reads dead at once, as when the
-// pane server is gone: restart each dead writer, and give the readers a new round, since a reader
-// of an ended round does not come back.
+// pane server is gone: restart each dead writer and each reader of the open round that has not
+// voted, since a new round drops the votes in, and give a new round only for a reader that does
+// not come back.
 func (t *Task) AllDeadStep(dead []string) string {
-	var writers []string
-	readers := false
+	var writers, readers []string
+	gone := false
 	for _, s := range dead {
-		if _, r, err := t.role(s); err == nil && r.Access == "read" {
-			readers = true
-		} else {
-			writers = append(writers, fmt.Sprintf("munsu restart %s/%s", t.ID, s))
+		restart := fmt.Sprintf("munsu restart %s/%s", t.ID, s)
+		switch _, r, err := t.role(s); {
+		case err != nil || r.Access != "read":
+			writers = append(writers, restart)
+		case t.restartable(s) != nil:
+			gone = true
+		case !t.voted(s):
+			readers = append(readers, restart)
 		}
 	}
 	var steps []string
 	if len(writers) > 0 {
 		steps = append(steps, "restart the writers with "+strings.Join(writers, ", "))
 	}
-	if readers {
-		steps = append(steps, "for the readers, "+t.roundStep())
+	if len(readers) > 0 {
+		steps = append(steps, "restart the readers that have not voted with "+strings.Join(readers, ", "))
+	}
+	if gone {
+		steps = append(steps, "for the readers that cannot come back, "+t.roundStep())
 	}
 	return strings.Join(steps, "; ")
+}
+
+// voted reports whether the watcher recorded a verdict for reader seat.
+func (t *Task) voted(seat string) bool {
+	_, err := os.Lstat(t.seatDir(seat, "verdict"))
+	return err == nil
 }
 
 // ReaderEnded reports whether seat is a reader of a round that has an outcome.

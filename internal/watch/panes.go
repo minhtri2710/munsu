@@ -542,16 +542,11 @@ func (w *watcher) whyFrom(err error, id pane.Ident) string {
 }
 
 // waits says what becomes of dead seat b's mail: rung once the seat runs again when a restart
-// revives it, else named to the lead once the seat ends; then the step Restart's rules give. A
-// reader's new round, which that step may offer, never carries it.
+// revives it, else named to the lead once the seat ends; then the step Restart's rules give.
 func (w *watcher) waits(b box) string {
 	step, revives := w.e.DeadStep(b.t, b.seat)
 	if revives {
-		s := fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
-		if roundOf(b.seat) > 0 && b.t.HandinSeat() != "" {
-			s += "; a new round does not carry it, so send it again to that round's reader"
-		}
-		return s
+		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
 	}
 	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
 }

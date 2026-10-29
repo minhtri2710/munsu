@@ -97,7 +97,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		switch {
 		case direct:
 		case moved:
-			msg += fmt.Sprintf(", which names the commits on %s that no round passed; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
+			msg += fmt.Sprintf("; while %s holds commits no round passed, stop names them and needs --discard to drop them, or a round that passes the new head; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
 		default:
 			msg += fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)
 		}
