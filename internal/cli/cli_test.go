@@ -375,6 +375,8 @@ func TestRefusals(t *testing.T) {
 		}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
+		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
+		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},
 		{"attach to a dead seat with no ready watcher", "tmux", "", []string{"attach", "fix.login/soldier-2"}, notReady, func(t *testing.T, r *rig) {
 			noWatcher(t, r)
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
@@ -821,8 +823,9 @@ type failSpawnHost struct{ spawnHost }
 
 func (failSpawnHost) Spawn(string, string, string, []string) error { return errors.New("spawn failed") }
 
-// TestReviewSupersedes: munsu review over an open round prints the round it ended and, in JSON,
-// superseded, even when a reader then fails to spawn; over an ended round it prints neither.
+// TestReviewSupersedes: munsu review, with the home's watcher ready, over an open round prints
+// the round it ended and, in JSON, superseded, even when a reader then fails to spawn; over an
+// ended round it prints neither.
 func TestReviewSupersedes(t *testing.T) {
 	for _, tc := range []struct {
 		name, round string
@@ -866,6 +869,7 @@ func TestReviewSupersedes(t *testing.T) {
 			if tc.fail {
 				r.a.host = func(string, string) (pane.Host, error) { return failSpawnHost{spawnHost{home: r.home}}, nil }
 			}
+			r.watcher(t)
 			args := []string{"review", "t1"}
 			if !tc.tty {
 				args = append(args, "--json")
