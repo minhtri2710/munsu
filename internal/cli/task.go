@@ -294,26 +294,22 @@ func (a *app) request(req map[string]any) error {
 // ready (R-97).
 func (a *app) ready() error {
 	if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-		step, err := a.serviceStep(w)
-		if err != nil {
-			return err
-		}
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(step))
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w)))
 	}
 	return nil
 }
 
 // serviceStep is task.ServiceStep for a watcher in state w and this home's registration.
-func (a *app) serviceStep(w string) (string, error) {
-	reg, err := a.registered()
-	return task.ServiceStep(w, reg), err
+func (a *app) serviceStep(w string) string {
+	return task.ServiceStep(w, a.registered())
 }
 
 // registered is whether the file munsu service would own for this home exists. A home that does
-// not exist has none, and its root is not created to find out.
-func (a *app) registered() (bool, error) {
+// not exist has none, and its root is not created to find out. A service that cannot be resolved
+// has none either, so the step is install, which reports why.
+func (a *app) registered() bool {
 	if _, err := os.Lstat(a.e.Home.Root); errors.Is(err, fs.ErrNotExist) {
-		return false, nil
+		return false
 	}
 	s, err := a.svc()
 	var reg string
@@ -321,10 +317,10 @@ func (a *app) registered() (bool, error) {
 		reg, err = s.Registration(a.e)
 	}
 	if err != nil {
-		return false, err
+		return false
 	}
 	_, err = os.Lstat(reg)
-	return !errors.Is(err, fs.ErrNotExist), nil
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // stepClause names a munsu service step as a clause.
@@ -451,11 +447,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			if wait {
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
 					if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-						step, err := a.serviceStep(w)
-						if err != nil {
-							return err
-						}
-						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(step)))
+						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(a.serviceStep(w))))
 					}
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)

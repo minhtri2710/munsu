@@ -1336,7 +1336,8 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 }
 
 // release hands seat s's tree, as owned proved it, back to its provider, whose notices go to
-// notices. A seat that never got a tree, or whose tree is gone, has nothing to release.
+// notices, then clears the tree from seat.yaml; s keeps it for the caller's report. A seat that
+// never got a tree has nothing to release, and one whose tree is gone only has it cleared.
 func (t *Task) release(e Env, name string, s *Seat, tree worktree.Tree, notices func([]plugin.Notice)) error {
 	if s.Tree.Path == "" {
 		return nil
@@ -1345,10 +1346,14 @@ func (t *Task) release(e Env, name string, s *Seat, tree worktree.Tree, notices 
 	if err != nil {
 		return err
 	}
-	if _, err := os.Lstat(tree.Path); tree.Path == "" || err != nil {
-		return nil
+	if _, err := os.Lstat(tree.Path); tree.Path != "" && err == nil {
+		if err := p.Release(context.Background(), tree); err != nil {
+			return err
+		}
 	}
-	return p.Release(context.Background(), tree)
+	c := *s
+	c.Tree = worktree.Tree{}
+	return store.WriteYAML(t.seatDir(name, "seat.yaml"), &c)
 }
 
 // stepped is a refusal that already names the Human's next command.

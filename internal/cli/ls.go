@@ -154,9 +154,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.WatcherNote = "the watcher has not beaten for " + dur(task.StaleAfter) + ", so hand-ins and mail wait"
 	}
 	if s.WatcherNote != "" {
-		var err error
-		s.WatcherStep, err = a.serviceStep(s.Watcher)
-		return s, err
+		s.WatcherStep = a.serviceStep(s.Watcher)
 	}
 	return s, nil
 }

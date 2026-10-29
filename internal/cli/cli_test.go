@@ -316,6 +316,14 @@ func staleWatcher(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
 }
 
+// unresolvedService stops the fixture's watcher, with a user manager that cannot be resolved.
+func unresolvedService(t *testing.T, r *rig) {
+	noWatcher(t, r)
+	r.a.svc = func() (*service.Service, error) {
+		return nil, errors.New("the user database has no home for this user")
+	}
+}
+
 // registeredStale is staleWatcher beside the home's service registration file.
 func registeredStale(t *testing.T, r *rig) {
 	staleWatcher(t, r)

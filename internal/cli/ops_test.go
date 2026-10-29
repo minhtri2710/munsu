@@ -32,6 +32,7 @@ func TestDoctorStuckState(t *testing.T) {
 		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, beat))
 		}},
+		{name: "no watcher, the service unresolved", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: unresolvedService},
 		{name: "a stale watcher of a registered service", cmd: "doctor", kind: "no_watcher", next: "munsu service restart", setup: registeredStale},
 		{name: "no home", cmd: "doctor", gone: true, setup: func(t *testing.T, r *rig) {
 			os.RemoveAll(filepath.Join(r.home, ".munsu"))

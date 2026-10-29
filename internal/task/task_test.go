@@ -872,6 +872,9 @@ func TestReviewRounds(t *testing.T) {
 		if _, err := os.Stat(f.e.Home.Path("trees", "t1", r)); !os.IsNotExist(err) || strings.Contains(git(t, f.primary, "worktree", "list"), r) {
 			t.Fatalf("round 1 tree %s kept: %v", r, err)
 		}
+		if rd, err := tk.seat(r); err != nil || rd.Tree.Path != "" {
+			t.Fatalf("round 1 seat %s still records tree %+v: %v", r, rd.Tree, err)
+		}
 	}
 	rd, _ := tk.seat("reviewer-2.r2")
 	if git(t, rd.Tree.Path, "rev-parse", "HEAD") != sha || rd.Tree.CommonDir != s.Tree.CommonDir || rd.Provider != "git-worktree" {

@@ -339,8 +339,8 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.RestartNeeded = err != nil || x != b.Exe
 	}
 	switch {
-	case w != task.WatcherReady:
-		st.Next = task.ServiceStep(w, st.Registered)
+	case w != task.WatcherReady && (st.State != "running" || !st.Current):
+		st.Next = task.ServiceStep(w, st.Loaded && st.Current)
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = "munsu service install"
 	case st.RestartNeeded:
