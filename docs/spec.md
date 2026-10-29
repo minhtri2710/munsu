@@ -53,7 +53,9 @@ code that runs as the Human when the watcher or the lead runs them (§9).
 - Seat text and plugin notices are framed as data for every agent that reads them, and are
   stripped of control bytes wherever munsu prints them: inbox, `ls` screens, notices. That
   includes the lead agent, and captains, which hold start and manage power. A seat acting as a
-  child's lead never reaches that child's readers. A managed `review` cannot re-roll a FAIL.
+  child's lead never reaches that child's readers. Its mail to that child's writers is framed as
+  their lead's direction, as its brief is their task, with any text it quotes still data (§6
+  Doorbell and ack). A managed `review` cannot re-roll a FAIL.
 - **A seat never plants what munsu runs.** munsu runs git with hooks and fsmonitor off (§8),
   never execs from a seat-writable path, never runs a seat-written file, and passes seat text
   only as data. Every plugin must uphold the same rule (§9).
@@ -614,9 +616,10 @@ task with the same id.
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
 body.
 - `munsu inbox` prints the caller's messages and acks each one. A message is delivered only
-  once its ack exists. Each body a seat wrote is framed as seat-authored data. The lead's is
-  framed as its direction, with any text it quotes still data. A munsu notice carries munsu's
-  own frame. Every body is stripped of control bytes and capped at 2 KiB plus the file path.
+  once its ack exists. The lead's body, and a child's parent seat's in that child, is framed as
+  the reader's lead's direction, with any text it quotes still data. Every other body a seat
+  wrote is framed as seat-authored data. A munsu notice carries munsu's own frame. Every body is
+  stripped of control bytes and capped at 2 KiB plus the file path.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing

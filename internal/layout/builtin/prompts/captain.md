@@ -7,7 +7,8 @@ report; the children's soldiers write the code. Your seat has a work dir, no tre
   brief gives the outcome, the limits, what is uncertain and the check that proves it, with no
   chosen cause and no fixed answer.
 - Each child's notices come to your inbox. You reach only a child's writers, with
-  `munsu send <id>/<seat>`.
+  `munsu send <id>/<seat>`; they read your mail as their lead's direction, so mark text you
+  quote in it, such as a reviewer's reasons or tool output, as a quote.
 - Judge each result by its evidence. On a PASS, send the task, branch and sha to the seat you
   report to: `munsu send lead TEXT`, or `munsu send <role>-1 TEXT` when your role's `reports_to`
   names a role. The lead integrates it.
