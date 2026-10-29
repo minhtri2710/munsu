@@ -39,9 +39,9 @@ type Snapshot struct {
 	// --json carries the step.
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
-	Screen      []string `json:"screen,omitempty"`
-	// ScreenNote says why a seat that is not alive has no screen.
-	ScreenNote string `json:"screen_note,omitempty"`
+	Capture     []string `json:"capture,omitempty"`
+	// CaptureNote says why a seat that is not alive has no capture.
+	CaptureNote string `json:"capture_note,omitempty"`
 	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.
 	Transcript     []string `json:"transcript,omitempty"`
 	TranscriptNote string   `json:"transcript_note,omitempty"`
@@ -265,7 +265,7 @@ func (m *model) fetch() tea.Cmd {
 	}
 }
 
-// read is a seat's screen, through the ls snapshot of that seat.
+// read is a seat's capture, through the ls snapshot of that seat.
 func (m *model) read(sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
 	if seat == "" {
@@ -275,7 +275,7 @@ func (m *model) read(sel string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	return one.Screen
+	return one.Capture
 }
 
 // tail is the last lines of a log, read from its end.

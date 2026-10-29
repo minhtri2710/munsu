@@ -48,27 +48,27 @@ func (a *app) lsCmd() *cobra.Command {
 						dir = t.Stopped.Path
 					}
 					if slices.ContainsFunc(t.Seats, func(v dashboard.Seat) bool { return v.State == "alive" }) {
-						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its screen with munsu ls %[1]s", tag)
+						s.TranscriptNote = fmt.Sprintf("%s is alive, and its transcript lags its screen by up to a few KiB, as head buffers it; read its capture with munsu ls %[1]s", tag)
 					}
 				}
-				s.Screen, s.ScreenNote = nil, ""
+				s.Capture, s.CaptureNote = nil, ""
 				s.Transcript, err = transcript(filepath.Join(dir, "seats", seat), tag)
 			}
 			if err != nil {
 				return err
 			}
-			title := "Screen " + id + "/" + seat
+			title := "Capture " + id + "/" + seat
 			if tr {
 				title = "Transcript " + id + "/" + seat
 			}
 			a.emit(s, func(w io.Writer) { a.render(w, s, title) })
 			return nil
 		}}
-	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's whole transcript instead of its screen")
+	c.Flags().BoolVar(&tr, "transcript", false, "print the seat's transcript instead of its capture")
 	return c
 }
 
-// snapshot reads every live task, or one, and with seat that seat's screen. A stopped id is
+// snapshot reads every live task, or one, and with seat that seat's capture. A stopped id is
 // read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
@@ -88,7 +88,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 			}
 		}
 	}
-	// one keeps only the asked seat of v, whose seat dirs are under dir, and reads its screen.
+	// one keeps only the asked seat of v, whose seat dirs are under dir, and reads its capture.
 	one := func(v *dashboard.Task, dir string, host pane.Host) error {
 		i := slices.IndexFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.Name == seat })
 		if i < 0 {
@@ -96,15 +96,15 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		}
 		v.Seats = v.Seats[i : i+1]
 		tag, state := id+"/"+seat, v.Seats[0].State
-		s.Screen = screen(filepath.Join(dir, "seats", seat), tag, state, host)
+		s.Capture = screen(filepath.Join(dir, "seats", seat), tag, state, host)
 		switch {
-		case state == "alive" || state == "unknown" || shown(s.Screen):
+		case state == "alive" || state == "unknown" || shown(s.Capture):
 		case state == "starting":
-			s.ScreenNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no screen", tag)
+			s.CaptureNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no capture", tag)
 		case v.Seats[0].Exit != "":
-			s.ScreenNote = fmt.Sprintf("%s has no saved screen; it ran and stopped: %s", tag, v.Seats[0].Exit)
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, v.Seats[0].Exit)
 		default:
-			s.ScreenNote = fmt.Sprintf("%s has no saved screen: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
 		}
 		return nil
 	}
@@ -265,7 +265,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+d.Name(), id)]
 			asked[d.Name()] = true
 		}
-		// The watcher's silent rule (§6): a seat with access that is not idle and whose screen,
+		// The watcher's silent rule (§6): a seat with access that is not idle and whose capture,
 		// saved to last.txt on each change, has not changed for silent_after. The watcher skips a
 		// seat with attention and a reader that is done.
 		data, _ := store.ReadNoFollow(dir("seats", d.Name(), "rw", "busy"), 256)
@@ -422,7 +422,7 @@ func (a *app) quiet(args ...string) error {
 	return r.Execute()
 }
 
-// render draws the title bar, a panel per task tree, the seat's screen or transcript under
+// render draws the title bar, a panel per task tree, the seat's capture or transcript under
 // a rule named by title, then the notes and next steps.
 func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	r := a.r()
@@ -439,7 +439,7 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 	} else {
 		fmt.Fprintln(w, dashboard.Panels(a.label, s, r))
 	}
-	body := s.Screen
+	body := s.Capture
 	if s.Transcript != nil {
 		body = s.Transcript
 	}
@@ -449,7 +449,7 @@ func (a *app) render(w io.Writer, s dashboard.Snapshot, title string) {
 		fmt.Fprintln(w, strings.Join(body, "\n"))
 	}
 	var notes []string
-	for _, n := range []string{s.WatcherNote, s.ScreenNote, s.TranscriptNote} {
+	for _, n := range []string{s.WatcherNote, s.CaptureNote, s.TranscriptNote} {
 		if n != "" {
 			notes = append(notes, n)
 		}

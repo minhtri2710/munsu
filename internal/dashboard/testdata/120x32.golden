@@ -1,5 +1,5 @@
  munsu  dashboard   2 tasks · 3 unacked                                           ! NEEDS YOU 1   ✓ 2 ALIVE   ✕ 1 DEAD  
-╭─ Seats 1/3 ──────────────────────────────────────────────────────────╮╭─ Screen fix.login/soldier-1 ─────────────────╮
+╭─ Seats 1/3 ──────────────────────────────────────────────────────────╮╭─ Capture fix.login/soldier-1 ────────────────╮
 │   fix.login  solo · munsu · general lead:%1 · 1 unacked              ││ $ go test ./...                              │
 │   ├── seats                                                          ││ ok  fix.login/soldier-1                      │
 │ ▌ │   ├── ⠋ soldier-1  alive  soldier · claude  silent in 17m40s     ││                                              │
@@ -26,7 +26,7 @@
 │                                                                      ││                                              │
 │                                                                      ││                                              │
 ╰──────────────────────────────────────────────────────────────────────╯╰──────────────────────────────────────────────╯
-j/k       move             ⏎   attach       r review          / filter
-pgup/pgdn scroll screen    s   send         R restart         e events pane
-q         quit             1-9 send next    x stop spawned    n notices pane
+j/k       move              ⏎   attach       r review          / filter
+pgup/pgdn scroll capture    s   send         R restart         e events pane
+q         quit              1-9 send next    x stop spawned    n notices pane
 ?         less

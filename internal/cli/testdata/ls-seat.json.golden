@@ -53,7 +53,7 @@
     }
   ],
   "watcher": "ready",
-  "screen": [
+  "capture": [
     "working red",
     "done"
   ]

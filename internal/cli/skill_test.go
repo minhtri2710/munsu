@@ -49,7 +49,7 @@ func TestSkill(t *testing.T) {
 				t.Errorf("tty=%v: attention code %s not listed", tty, code)
 			}
 		}
-		for _, tok := range []string{"visible screen, never its scrollback", "200 lines of scrollback", "`ready:`", "`composer:`", "drops its saved capture", "take in turn"} {
+		for _, tok := range []string{"visible screen, never its scrollback", "200 lines of scrollback", "`ready:`", "`composer:`", "drops the seat's saved capture", "take in turn"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}

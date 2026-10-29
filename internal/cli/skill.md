@@ -50,9 +50,10 @@ nothing reaches the remote or your session unless you act.
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`); a marker matches only
    in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
-   only after a turn's end. Its `ready:` markers and `composer:` match there too: the watcher
-   rings no seat before its first hook state or ready match, nor while a `pending` marker shows
-   below the composer's last `border` line, since that is text waiting to be sent. No
+   only after a turn's end. The adapter's `ready:` markers and `composer:` match the visible
+   screen too: the watcher rings no seat before its first hook state or ready match, nor while a
+   `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
+   them, since that is text waiting to be sent. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
@@ -75,9 +76,10 @@ nothing reaches the remote or your session unless you act.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
-   built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a role, set `harness:` on it in a copy of the layout, or
-   set the role's in `config.yaml` with `munsu config edit`: one name, or a list the role's seats
-   take in turn (`soldier-1` the first, `soldier-2` the second), which `munsu restart --harness` picks from.
+   built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a
+   role, set `harness:` on it in a copy of the layout, or the role's in `config.yaml` with
+   `munsu config edit`; either takes one name, or a list the role's seats take in turn
+   (`soldier-1` the first, `soldier-2` the second), which `munsu restart --harness` picks from.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
@@ -130,8 +132,9 @@ nothing reaches the remote or your session unless you act.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
    prints a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom
-   (on herdr the screen alone). `munsu restart` respawns a stuck seat and drops its saved capture, so
-   read the seat first if you need what it showed; on tmux its `--transcript` keeps that run's output. On
+   (on herdr the screen alone). `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
+   resuming a dead seat, drops the seat's saved capture, so read the seat first if you need what
+   it showed; on tmux its `--transcript` keeps that run's output. On
    tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
    `munsu ls <id>/<seat>` and talk to it with `munsu send`, or have the Human run the same attach
    in a terminal. The seats live on the home's own tmux server,
