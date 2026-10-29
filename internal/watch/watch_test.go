@@ -2360,6 +2360,9 @@ func TestChildRoute(t *testing.T) {
 	if len(f.inbox("kid", "soldier-1")) != 1 || len(f.inbox("boss", "captain-1")) != 1 || len(f.inbox("other", "soldier-1")) != 0 {
 		t.Fatalf("kid %v boss %v other %v", f.inbox("kid", "soldier-1"), f.inbox("boss", "captain-1"), f.inbox("other", "soldier-1"))
 	}
+	if msgs, err := task.Inbox(f.seatEnv("kid", "soldier-1"), "", false); err != nil || len(msgs) != 1 || !strings.HasPrefix(msgs[0].Text, "[message from boss/captain-1, your lead; your lead's direction;") {
+		t.Fatalf("kid inbox %+v: %v", msgs, err)
+	}
 	logs := strings.Join(f.logs, "\n")
 	if !strings.Contains(logs, "reaches only that child's writers") || !strings.Contains(logs, "captain-1 does not lead task other") || !strings.Contains(logs, "kid/soldier-9 is not a spawned seat") {
 		t.Fatalf("logs %v", f.logs)
