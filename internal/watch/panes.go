@@ -213,12 +213,13 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 			w.once(t.ID, "close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
 		}
 	}()
-	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
+	head, next := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s), fmt.Sprintf("Restart it with munsu restart %s/%s", t.ID, s)
 	switch why {
 	case task.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	case task.RunsOther:
 		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(pane.Replaced(id, w.sys.probe), task.RunsOther), task.CommandRule)
+		next = w.leftOpen(t, t.ID+"/"+s, "munsu restart "+t.ID+"/"+s)
 	}
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
@@ -237,7 +238,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
 		return
 	}
-	text := fmt.Sprintf("%s%s\nRestart it with munsu restart %s/%s", head, task.Evidence(last), t.ID, s)
+	text := head + task.Evidence(last) + "\n" + next
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
 		if fi, err := os.Stat(w.path(t, "round")); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
@@ -277,6 +278,8 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	// A waiting doorbell rings once the flag clears; a hold keeps it out while the Human types.
 	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
 	switch {
+	case exited == task.RunsOther:
+		next = w.leftOpen(t, tag, restart) + "."
 	case exited != "":
 		next = "Run " + restart + "."
 	case code != "session_not_found" && recorded:
@@ -309,6 +312,20 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 		w.absent(t, s, "attention_required "+code)
 	}
 	return recorded
+}
+
+// leftOpen is the step to restart seat tag, whose process id runs another program: the watcher
+// does not close its pane, and a restart beside it would add a second pane under its tag.
+func (w *watcher) leftOpen(t *task.Task, tag, restart string) string {
+	host, err := w.e.Host(t.Host)
+	cmd := ""
+	if err == nil {
+		cmd, err = host.AttachCmd(tag)
+	}
+	if err != nil {
+		cmd = err.Error()
+	}
+	return fmt.Sprintf("Its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s, then run %s", cmd, restart)
 }
 
 // answered clears the flag of live writer s, which went on past its code (§7), and tells the

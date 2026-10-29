@@ -123,7 +123,11 @@ func (h *fakeHost) ReportNeeds(text string) error {
 func (h *fakeHost) Attach(string) error              { return nil }
 func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
-func (h *fakeHost) Kill(tag string, _ pane.Ident) error {
+func (h *fakeHost) Kill(tag string, id pane.Ident) error {
+	// As tmux does, a pane whose process id runs another program is not closed.
+	if pane.Replaced(id, h.f.sys.probe) != "" {
+		return pane.ErrMismatch
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
@@ -423,6 +427,18 @@ func (f *fixture) notice(id, name string, want, not []string) {
 		if strings.Contains(n, w) {
 			f.t.Fatalf("notice has %q: %q", w, n)
 		}
+	}
+}
+
+// execs leaves t1/seat's pid running with its start time, as another program.
+func execs(f *fixture, seat string) {
+	f.t.Helper()
+	var id pane.Ident
+	if err := store.ReadYAML(f.path("t1", "seats", seat, "ident"), 1<<20, &id); err != nil {
+		f.t.Fatal(err)
+	}
+	f.sys.probe = func(pid int) (pane.Ident, error) {
+		return pane.Ident{PID: pid, Start: id.Start, Program: "/bin/other --flag"}, nil
 	}
 }
 
@@ -3335,27 +3351,19 @@ func TestExitReason(t *testing.T) {
 	t.Parallel()
 	gone := func(f *fixture) { f.host.readFail, f.host.gone = "", []string{"t1/soldier-1"} }
 	unreadable := func(f *fixture) { f.host.readFail = "t1/soldier-1" }
-	// execs leaves the seat's pid running with its start time, as another program.
-	execs := func(f *fixture) {
-		var id pane.Ident
-		if err := store.ReadYAML(f.path("t1", "seats", "soldier-1", "ident"), 1<<20, &id); err != nil {
-			t.Fatal(err)
-		}
-		f.sys.probe = func(pid int) (pane.Ident, error) {
-			return pane.Ident{PID: pid, Start: id.Start, Program: "/bin/other --flag"}, nil
-		}
-	}
 	for _, tc := range []struct {
-		row, exit, why, not string
-		before, after       func(f *fixture)
-		open                bool
+		row           string
+		exit          []string
+		why, not      string
+		before, after func(f *fixture)
+		open          bool
 	}{
-		{"pane kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", nil, nil, false},
-		{"pane gone", "the pane of seat t1/soldier-1 is gone.", "its pane is gone", "exited", gone, nil, false},
-		{"pid runs another program", "now runs other, not ", "its process runs another program, not the adapter's command", "exited", execs, nil, false},
-		{"read fails, then the pane closes", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", unreadable, gone, false},
-		{"read fails on both", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", unreadable, nil, false},
-		{"reason cannot be kept", "seat t1/soldier-1 exited on its own.", "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.path("t1", "seats", "soldier-1", "exit"), 0o700) }, nil, true},
+		{"pane kept", []string{"seat t1/soldier-1 exited on its own.", "Restart it with munsu restart t1/soldier-1"}, "it exited on its own", "gone", nil, nil, false},
+		{"pane gone", []string{"the pane of seat t1/soldier-1 is gone."}, "its pane is gone", "exited", gone, nil, false},
+		{"pid runs another program, its pane left open", []string{"now runs other, not ", "left the pane open", "close it by hand", "then run munsu restart t1/soldier-1"}, task.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
+		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false},
+		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false},
+		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.path("t1", "seats", "soldier-1", "exit"), 0o700) }, nil, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3371,7 +3379,8 @@ func TestExitReason(t *testing.T) {
 				tc.after(f)
 			}
 			f.panes()
-			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || open && !slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") }) {
+			unkept := slices.ContainsFunc(f.logs, func(l string) bool { return strings.HasPrefix(l, "record why t1/soldier-1 stopped: ") })
+			if open := !slices.Contains(f.host.killed, "t1/soldier-1"); open != tc.open || unkept != (open && tc.why != task.RunsOther) {
 				t.Fatalf("pane open %v, logs %q", open, f.logs)
 			}
 			n := f.inbox("t1", "lead")
@@ -3379,7 +3388,7 @@ func TestExitReason(t *testing.T) {
 			if len(n) != 2 || undel < 0 || !slices.Contains(n, f.key("exit", "t1", "soldier-1", 1)) {
 				t.Fatalf("lead %v", n)
 			}
-			f.notice("t1", f.key("exit", "t1", "soldier-1", 1), []string{tc.exit}, []string{tc.not})
+			f.notice("t1", f.key("exit", "t1", "soldier-1", 1), tc.exit, []string{tc.not})
 			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: revive it with munsu restart t1/soldier-1."
 			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
 			f.w = newWatcher(f.e, f.sys)
@@ -3716,19 +3725,20 @@ func TestPanes(t *testing.T) {
 		row, seat, screen, attention, notice string
 		age                                  time.Duration
 		want                                 []string
-		gone, flagged, unwritable            bool // flagged: a live poll saw TRUST? first
+		gone, flagged, unwritable, execs     bool // flagged: a live poll saw TRUST? first
 	}{
-		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false},
-		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false},
-		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false, false, false},
-		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false, false},
-		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false, false},
-		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false, false},
-		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false},
-		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false},
-		{"a flagged seat that exits past its code", "soldier-1", "bye", "", "exit", time.Minute, nil, false, true, false},
-		{"a flagged seat whose pane is gone past its code", "soldier-1", "bye", "", "exit", time.Minute, []string{"the pane of seat t1/soldier-1 is gone."}, true, true, false},
-		{"attention at an exit with seat.yaml unwritable", "soldier-1", "TRUST?", "", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, true},
+		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false, false},
+		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false, false},
+		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false, false, false, false},
+		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false, false, false},
+		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false, false, false},
+		{"attention when the pid runs another program", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 no longer runs fake, which last showed trust_gate.", "left the pane open", "close it by hand", "then run munsu restart t1/soldier-1."}, false, false, false, true},
+		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false, false, false},
+		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false, false},
+		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false, false},
+		{"a flagged seat that exits past its code", "soldier-1", "bye", "", "exit", time.Minute, nil, false, true, false, false},
+		{"a flagged seat whose pane is gone past its code", "soldier-1", "bye", "", "exit", time.Minute, []string{"the pane of seat t1/soldier-1 is gone."}, true, true, false, false},
+		{"attention at an exit with seat.yaml unwritable", "soldier-1", "TRUST?", "", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, true, false},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3757,6 +3767,10 @@ func TestPanes(t *testing.T) {
 			}
 			before := f.inbox("t1", "lead")
 			f.host.state[tag] = pane.Dead
+			if tc.execs {
+				killed = nil
+				execs(f, tc.seat)
+			}
 			if tc.unwritable {
 				// The exit reason is not kept either, so the pane stays open for a later read.
 				last, killed = "", nil

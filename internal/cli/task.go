@@ -752,7 +752,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				why := "its process exited or its pane was closed"
 				var st task.Seat
-				if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "seat.yaml"), 1<<20, &st) == nil && t.ExitWhy(seat, st.Gen) == task.RunsOther {
+				if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "seat.yaml"), 1<<20, &st) == nil && a.e.DeadWhy(t, seat, st.Gen, ident) == task.RunsOther {
 					why = task.RunsOther
 				}
 				if err := a.ready(); err != nil {
@@ -760,7 +760,7 @@ func (a *app) attachCmd() *cobra.Command {
 				}
 				step, _ := t.DeadStep(seat)
 				ls := "munsu ls " + tag
-				if !strings.Contains(step, ls) && shown(screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil)) {
+				if lines, _ := screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls
 				}
 				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)

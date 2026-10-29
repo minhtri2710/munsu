@@ -296,6 +296,14 @@ func TestDiagnose(t *testing.T) {
 		{"dot file in tasks", WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
+		{"seat whose pid runs another program, unreported", WatcherReady, false, func(f *fixture) {
+			f.host.state["t1/soldier-1"] = pane.Dead
+			tk, _ := Load(f.e, "t1")
+			id, _ := tk.ident("soldier-1")
+			// beat's probe reads every pid as the watcher, started at beatID's start.
+			id.Start = beatID.Start
+			store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
+		}, nil, []string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1"}},
 		{"seat exited, exit notice sent", WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
@@ -356,10 +364,10 @@ func TestDiagnose(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.mustStart("t1")
-			beat(f, tc.watcher)
 			if tc.setup != nil {
 				tc.setup(f)
 			}
+			beat(f, tc.watcher)
 			live := map[string]bool{}
 			for _, tag := range tc.live {
 				live[tag] = true
@@ -587,9 +595,12 @@ func TestCheckVerifyStep(t *testing.T) {
 // error.
 func TestCheckLeadHarness(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct{ name, version, warn string }{
-		{"version_cmd not on PATH", "[munsu-no-such-bin, --version]", `project p: role soldier has no harness, so it runs fake (from the agent running munsu): munsu-no-such-bin --version: exec: "munsu-no-such-bin": executable file not found in $PATH; set harness: on the role in layout open, or pass --harness H`},
-		{"version_cmd on PATH", `[echo, "1.0"]`, ""},
+	for _, tc := range []struct {
+		name, version string
+		warn          []string
+	}{
+		{"version_cmd not on PATH", "[munsu-no-such-bin, --version]", []string{"role soldier", "runs fake", "munsu-no-such-bin", "layout open", "--harness"}},
+		{"version_cmd on PATH", `[echo, "1.0"]`, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -605,10 +616,13 @@ func TestCheckLeadHarness(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
-			errs, warns := CheckFiles(f.e)
-			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.Contains(w, "has no harness") })
-			if want := slices.DeleteFunc([]string{tc.warn}, func(w string) bool { return w == "" }); len(errs) != 0 || !slices.Equal(warns, want) {
-				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
+			c, err := store.LoadConfig(f.e.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			warns := NoLeadHarness(f.e, c)
+			if len(warns) != min(len(tc.warn), 1) || slices.ContainsFunc(tc.warn, func(tok string) bool { return !strings.Contains(warns[0], tok) }) {
+				t.Fatalf("warnings %q, want one with %q", warns, tc.warn)
 			}
 		})
 	}

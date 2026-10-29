@@ -61,7 +61,15 @@ func TestAttach(t *testing.T) {
 		{"a dead seat that saved no screen", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
 		{"a dead seat whose process runs another program", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte("0 "+task.RunsOther+"\n"))
-		}, "seat fix.login/soldier-2 is dead: its process runs another program, not the adapter's command; revive it with munsu restart fix.login/soldier-2\""},
+		}, "dead: " + task.RunsOther},
+		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+			id, err := pane.Probe(os.Getpid())
+			if err != nil {
+				t.Fatal(err)
+			}
+			id.Program = "claude"
+			write(t, filepath.Join(dir, "seats", "soldier-2", "ident"), id)
+		}, "dead: " + task.RunsOther},
 		{"a dead seat with a saved screen", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},

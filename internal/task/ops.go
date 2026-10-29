@@ -165,16 +165,13 @@ func records(names []string) []string {
 // manifests. It runs no harness, host or plugin (§10 check).
 func CheckFiles(e Env) (errs, warns []string) {
 	c, err := store.LoadConfig(e.Home)
-	errs, warns = checkFiles(e, c, err, nil)
-	if err == nil {
-		warns = append(warns, NoLeadHarness(e, c)...)
-	}
-	return errs, warns
+	return checkFiles(e, c, err, nil)
 }
 
 // NoLeadHarness warns, for each project, of each role of its own layout that sets no harness
 // when the harness that role would run here (§3 Start) has a version_cmd not on PATH, which a
-// start refuses; each names the step that refusal gives. It runs no harness.
+// start refuses; each names the step that refusal gives. It runs no harness, but reads the
+// process table, so only munsu check and munsu doctor ask it.
 func NoLeadHarness(e Env, c *store.Config) []string {
 	var warns []string
 	hdir := e.Home.Path("harnesses")
@@ -672,7 +669,8 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 				inbox = e.Home.Path("tasks", pid, "seats", ps, "inbox")
 			}
 		}
-		var dead, unreported []string
+		var dead []string
+		var unreported [][2]string
 		probed := 0
 		for _, s := range t.seats() {
 			st, err := t.seat(s)
@@ -694,7 +692,11 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 			}
 			dead = append(dead, s)
 			if st.Attention == "" && verr != nil && nerr != nil {
-				unreported = append(unreported, s)
+				what := "exited"
+				if e.DeadWhy(t, s, st.Gen, id) == RunsOther {
+					what = "runs another program, not the adapter's command,"
+				}
+				unreported = append(unreported, [2]string{s, what})
 			}
 		}
 		// The rule of ls: two or more probed seats that all read dead are one finding, reported
@@ -703,9 +705,9 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 			add("all_seats_dead", t.AllDeadStep(dead), "every seat of task %s reads dead at once, as when munsu's pane server is gone", t.ID)
 			continue
 		}
-		for _, s := range unreported {
-			step, _ := t.DeadStep(s)
-			add("dead_seat", step, "seat %s exited and was never reported", t.tag(s))
+		for _, u := range unreported {
+			step, _ := t.DeadStep(u[0])
+			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}
 	ents, _ := os.ReadDir(e.Home.Path("tasks", ".done"))

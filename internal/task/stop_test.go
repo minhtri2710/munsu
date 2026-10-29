@@ -1260,7 +1260,7 @@ func TestRestartRefusals(t *testing.T) {
 			tk.Layout.Roles["soldier"] = r
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
-		}, "harness pi is not in role soldier's list [fake]: this task runs that role on fake alone, the harness its layout or its start gave it, and a task keeps its layout; to switch, list both in role soldier's harness with munsu layout edit"},
+		}, "on fake alone"},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
 		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},

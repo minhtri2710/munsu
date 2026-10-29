@@ -228,6 +228,7 @@ func TestLsSeatNotes(t *testing.T) {
 		exit              string // soldier-1's exit file
 		why, note         string // soldier-1's exit reason and ls t1/soldier-1's screen note
 		kept              bool   // soldier-1's dead pane is still open, its capture not saved yet
+		blank             bool   // and that pane shows nothing
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
@@ -253,6 +254,9 @@ func TestLsSeatNotes(t *testing.T) {
 			why: "its pane is gone", note: "t1/soldier-1 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a writer that just exited, its pane still open", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, kept: true},
+		{name: "a writer that just exited, its pane still open and blank", lay: "solo", rounds: open,
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, kept: true, blank: true,
+			note: "t1/soldier-1 has no saved capture: its pane is still open but shows nothing"},
 		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]pane.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
@@ -291,6 +295,10 @@ func TestLsSeatNotes(t *testing.T) {
 				return
 			}
 			r.host.kept["t1/soldier-1"] = tc.kept
+			if tc.blank {
+				r.host.screen = []string{"", "  "}
+				r.a.host = func(string, string) (pane.Host, error) { return r.host, nil }
+			}
 			if tc.exit != "" {
 				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "exit"), []byte(tc.exit))
 			}
@@ -307,7 +315,7 @@ func TestLsSeatNotes(t *testing.T) {
 			if err := json.Unmarshal(r.out.Bytes(), &one); err != nil || len(one.Tasks) != 1 || len(one.Tasks[0].Seats) != 1 {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
-			if got := one.Tasks[0].Seats[0].Exit; got != tc.why || one.CaptureNote != tc.note || strings.Contains(r.out.String(), `"exit"`) != (tc.why != "") || len(one.Capture) > 0 != (tc.kept || tc.states["soldier-1"] == alive) {
+			if got := one.Tasks[0].Seats[0].Exit; got != tc.why || one.CaptureNote != tc.note || strings.Contains(r.out.String(), `"exit"`) != (tc.why != "") || len(one.Capture) > 0 != (tc.kept && !tc.blank || tc.states["soldier-1"] == alive) {
 				t.Errorf("exit %q note %q, want %q %q: %s", got, one.CaptureNote, tc.why, tc.note, r.out.String())
 			}
 			r.a.tty = true
