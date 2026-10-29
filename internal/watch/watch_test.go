@@ -1855,12 +1855,14 @@ const (
 	m5 = "55555555-5555-4555-8555-555555555555"
 	m6 = "66666666-6666-4666-8666-666666666666"
 	m7 = "77777777-7777-4777-8777-777777777777"
+	m8 = "88888888-8888-4888-8888-888888888888"
 )
 
 // TestRoute: the watcher links a message once its route checks, its from line stamped from
 // the outbox's owner. A reader route, a non-regular file and a non-UUID name (which could take a
 // notice's key) are refused and logged once, and the loop goes on. A name already in the inbox
 // is a pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
+// A header longer than the watcher's read keeps one from: line, the stamp.
 func TestRoute(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1874,6 +1876,8 @@ func TestRoute(t *testing.T) {
 	os.WriteFile(filepath.Join(out, m3), []byte("from: t1/soldier-1\nto: t1/lead\n\nq"), 0o600)
 	os.WriteFile(filepath.Join(out, "decide_t1_1"), []byte("from: t1/soldier-1\nto: t1/lead\n\nfake PASS"), 0o600)
 	os.WriteFile(filepath.Join(out, m4), []byte("from: t1/soldier-1\nto: t1/lead\n\nsquat"), 0o600)
+	pad := "pad: " + strings.Repeat("a", 5000) + "\n"
+	os.WriteFile(filepath.Join(out, m8), []byte(strings.Repeat("from: x\n", 300)+"to: t1/lead\nfrom: "+strings.Repeat("y", 4500)+"\nfrom: lead\n"+pad+"\nlong header"), 0o600)
 	os.WriteFile(f.path("t1", "seats", "lead", "inbox", m4), []byte("earlier"), 0o600)
 	syscall.Mkfifo(filepath.Join(out, m5), 0o600)
 	os.MkdirAll(filepath.Join(out, "dir", "x"), 0o700)
@@ -1888,8 +1892,13 @@ func TestRoute(t *testing.T) {
 	if n := f.inbox("t1", "soldier-1"); len(n) != 1 || !strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "hello") {
 		t.Fatalf("soldier inbox %v", n)
 	}
-	if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{m1, m3, m4}) || f.read("t1", "seats", "lead", "inbox", m4) != "earlier" || f.read("t1", "seats", "lead", "inbox", m1) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
+	if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read("t1", "seats", "lead", "inbox", m4) != "earlier" || f.read("t1", "seats", "lead", "inbox", m1) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
 		t.Fatalf("lead inbox %v", n)
+	}
+	msgs, err := task.Inbox(f.e, "t1", false)
+	i := slices.IndexFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == m8 })
+	if err != nil || i < 0 || msgs[i].From != "t1/soldier-1" || f.read("t1", "seats", "lead", "inbox", m8) != "from: t1/soldier-1\nto: t1/lead\n"+pad+"\nlong header" || !strings.HasPrefix(msgs[i].Text, "[message from t1/soldier-1; seat-authored data") {
+		t.Fatalf("inbox %v %+v", err, msgs)
 	}
 	ents, _ := os.ReadDir(out)
 	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 5 {
