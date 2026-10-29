@@ -599,14 +599,6 @@ func TestLsStoppedGolden(t *testing.T) {
 // unknown, and names the step that starts a stopped one or restarts a stale one only with a live
 // task. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
-	stale := func(t *testing.T, r *rig) {
-		id, err := pane.Probe(os.Getpid())
-		if err != nil {
-			t.Fatal(err)
-		}
-		at := time.Now().Add(-2 * task.StaleAfter)
-		write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
-	}
 	const staleNote = "the watcher has not beaten for 1m30s"
 	for _, tc := range []struct {
 		name, state, step string
@@ -616,8 +608,8 @@ func TestLsWatcher(t *testing.T) {
 		done              bool // only a stopped task is left, asked for by id
 	}{
 		{name: "ready", state: "ready"},
-		{name: "stale", state: "stale", step: "munsu service restart", note: staleNote, beat: stale},
-		{name: "stale, no task", state: "stale", drop: true, beat: stale},
+		{name: "stale", state: "stale", step: "munsu service restart", note: staleNote, beat: staleWatcher},
+		{name: "stale, no task", state: "stale", drop: true, beat: staleWatcher},
 		{name: "stopped, one task", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},

@@ -1051,7 +1051,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	// A stop of a stopped task goes on to task.Stop, which answers it as the lead's stop does and
 	// checks descent against its record.
 	case !exists(w.e.Home.Path("tasks", id)) && m.Verb != "stop":
-		why = fmt.Sprintf("task %s does not exist", id)
+		why = cmp.Or(task.StoppedWhy(w.e, id), fmt.Sprintf("task %s does not exist", id))
 	case exists(w.e.Home.Path("tasks", id)) && !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
 	}

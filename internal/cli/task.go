@@ -294,9 +294,15 @@ func (a *app) request(req map[string]any) error {
 // ready (R-97).
 func (a *app) ready() error {
 	if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; install its service with munsu service install", w)
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, serviceStep(w))
 	}
 	return nil
+}
+
+// serviceStep names task.ServiceStep for a watcher in state w as a clause.
+func serviceStep(w string) string {
+	step := task.ServiceStep(w)
+	return strings.TrimPrefix(step, "munsu service ") + " its service with " + step
 }
 
 func (a *app) spawnCmd() *cobra.Command {
@@ -416,6 +422,11 @@ func (a *app) inboxCmd() *cobra.Command {
 			var msgs []task.Message
 			var err error
 			if wait {
+				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
+					if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
+						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, serviceStep(w)))
+					}
+				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
 					return exitError{fmt.Errorf("no message arrived within %s; run %s --wait again to keep waiting", timeout, again), exitTimeout}
@@ -719,7 +730,7 @@ func (a *app) attachCmd() *cobra.Command {
 				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
 			}
 			if _, ok := h.(pane.TerminalAttacher); ok && !a.terminal {
-				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT", t.Host, id, seat)
+				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT, or run munsu attach %[2]s/%[3]s from a terminal", t.Host, id, seat)
 				if seat == "lead" {
 					noTerminal = fmt.Errorf("munsu attach on %s needs a terminal; run munsu attach %s/lead from one", t.Host, id)
 					// A lead pane that is gone keeps its message below.
@@ -750,6 +761,7 @@ func (a *app) attachCmd() *cobra.Command {
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
+		Long: "Run the home's watcher in the foreground until SIGTERM or Ctrl-C, logging to stderr. The service is the usual way to run it: munsu service install registers it with the real user's launchd or systemd --user, whatever HOME is, and its watcher logs to ~/.munsu/watch.log. Run munsu watch where no user manager should: CI, a container or a sandbox HOME. One watcher runs per home; another waits for watch.lock, and with --once runs no pass.",
 		RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))

@@ -749,8 +749,9 @@ terminal (W-58).
   watcher and starts the next. Each fails, naming `munsu service status`, when a manager call
   fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
 - `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
-  watcher is not ready, before any pane opens, naming `munsu service install`. Help, status,
-  config edits and mail still run, and mail waits for the watcher (R-97).
+  watcher is not ready, before any pane opens, naming `munsu service restart` for a stale one
+  and `munsu service install` for any other. Help, status, config edits and mail still run, and
+  mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 
@@ -1022,8 +1023,8 @@ through a shell.
   notice whose `to` names neither a seat of the task's layout nor a seat `munsu spawn` added,
   or names a spawned seat since retired, is refused, never moved to the lead (R-93). Each
   event delivers its notices once, and a `tick`, which repeats, its same text once per task; the
-  watcher logs a refusal once per plugin, task, hook, `to` and reason. A command's notices are
-  printed to the lead who ran it, never delivered to an inbox.
+  watcher logs a refusal once per plugin, task, hook (and a `worktree` hook's op), `to` and
+  reason. A command's notices are printed to the lead who ran it, never delivered to an inbox.
 
 **Hooks:**
 

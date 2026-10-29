@@ -14,9 +14,13 @@ nothing reaches the remote or your session unless you act.
 ## Workflow
 
 1. **Set up once.** `munsu init` writes `~/.munsu/config.yaml` and registers the project.
-   Then `munsu service install` registers the home's watcher with the OS user manager (launchd
-   or systemd `--user`) and waits until it is ready; no task starts, spawns or restarts a seat
-   until it is. After installing a new munsu binary, run `munsu service restart`.
+   Then `munsu service install` registers the home's watcher with the real user's launchd or
+   systemd `--user`, whatever `HOME` is, and waits until it is ready; no other command starts a
+   watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
+   manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
+   foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
+   under `munsu watch`. After you install a new munsu binary, `munsu service status` shows
+   `restart_needed` until `munsu service restart` moves the watcher to it.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
    any other before it writes.
@@ -96,7 +100,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. `start`, `send`, `spawn`, `review` and `restart` start a stopped watcher, and so does a lead's `inbox --wait`; `munsu ls` shows the watcher state and names that step when it is stopped; a council's `munsu start` has already done this for its first message. After you install a new munsu at the path the watcher started from, a watcher of this version or later moves to it by itself in about a minute; an older one is replaced by your next `start`, `send`, `spawn`, `review`, `restart` or `inbox --wait`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is not ready, and a lead's `inbox --wait` warns so once, then waits. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -105,7 +109,9 @@ nothing reaches the remote or your session unless you act.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
    respawns a stuck seat. On tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell
-   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`. A live
+   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`, or have the
+   Human run the same attach in a terminal. The seats live on the home's own tmux server,
+   `~/.munsu/tmux.sock` (`tmux -S ~/.munsu/tmux.sock ls`), which a plain `tmux attach` misses. A live
    seat's `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an
    attach with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat
    running; from inside tmux, press the prefix twice, then `d`. To type in
@@ -238,11 +244,18 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
   `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
+  A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with
+  unmerged work, uncommitted changes or live children of its own needs your `munsu stop`.
 - A refused request reaches the seat as its first clause only; the whole reason, with its
-  step, is the `request ... refused:` line in `~/.munsu/watch.log`.
+  step, is the `request ... refused:` line in the watcher's log.
 - A seat's request belongs to the task, by uuid, that queued it: if that task is stopped and a
-  new one takes its id first, the request is dropped, never acted on or answered, and
-  `~/.munsu/watch.log` names it.
+  new one takes its id first, the request is dropped, never acted on or answered, and the
+  watcher's log names it.
+- Seats cooperate; munsu does not fence them. A seat can write outside its tree, into your
+  checkout or another seat's tree, and `stop` names uncommitted changes as the tree owner's
+  whoever wrote them. A reader can commit in its tree, but stop keeps none of its commits and
+  names none. munsu still checks a seat's mail against `reports_to` and its requests against
+  its role's grants.
 
 ## Many tasks at once
 
@@ -290,8 +303,9 @@ task's seat its `to` names, or, when `to` is empty or `lead`, of the task's lead
 root task, the parent seat for a child). A `to` that names a reader, names neither a seat of the
 task's layout nor a seat `munsu spawn` added, or names a spawned seat since retired, is refused:
 the notice is dropped, never moved to the lead, and the refusal, naming the hook (for `worktree`
-also the seat and op), is printed to whoever ran the command, or logged in `watch.log` once per
-plugin, task, hook, `to` and reason. Each event delivers its notices once: the same text from
+also the seat and op), is printed to whoever ran the command, or logged in the watcher's log
+once per plugin, task, hook (and a `worktree` hook's op), `to` and reason. Each event delivers
+its notices once: the same text from
 another event (a second acquire, each seat's release, another hand-in) is delivered again, but a
 `tick` repeats, so its same text reaches a task once, even after you ack it. A hook with no live
 task, as for `doctor`, the `stop` hooks of your own `stop`, a refused `start` or a seat's refused

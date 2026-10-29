@@ -508,20 +508,25 @@ func TestInboxClaim(t *testing.T) {
 }
 
 // TestInboxStoppedTask: a lead read of an id with no live task but a tasks/.done record says the
-// task stopped, with its why, and where its lead mail is; an id with no record keeps the
-// no-task text. A wait says the same, and a seat's own read is unchanged.
+// task stopped, with its why, and where its lead mail is, and a review or restart says it is
+// stopped and how to read its record; an id with no record keeps the no-task text. A wait says
+// the same as a read, and a seat's own read is unchanged.
 func TestInboxStoppedTask(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, reason string
-		record, wait bool
+		record       bool
+		verb         string
 		err          string
 	}{
-		{"stopped task", "stop", true, false, "task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"stopped task, wait", "stop", true, true, "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"stopped task, no reason", "", true, false, "task t1 stopped; its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"no record", "", false, false, "no task t1; list the tasks with munsu ls"},
-		{"no record, wait", "", false, true, "stopped waiting: no task t1; list the tasks with munsu ls"},
+		{"stopped task", "stop", true, "inbox", "task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"stopped task, wait", "stop", true, "wait", "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"stopped task, no reason", "", true, "inbox", "task t1 stopped; its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
+		{"stopped task, review", "stop", true, "review", "task t1 is stopped: read its record with munsu ls t1"},
+		{"stopped task, restart", "stop", true, "restart", "task t1 is stopped: read its record with munsu ls t1"},
+		{"no record", "", false, "inbox", "no task t1; list the tasks with munsu ls"},
+		{"no record, wait", "", false, "wait", "stopped waiting: no task t1; list the tasks with munsu ls"},
+		{"no record, review", "", false, "review", "no task t1; list the tasks with munsu ls"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -540,9 +545,14 @@ func TestInboxStoppedTask(t *testing.T) {
 				os.RemoveAll(tk.dir)
 			}
 			var err error
-			if tc.wait {
+			switch tc.verb {
+			case "wait":
 				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond, false, nil)
-			} else {
+			case "review":
+				_, _, err = Review(f.e, "t1", "")
+			case "restart":
+				err = Restart(f.e, "t1", "soldier-1", false, "", "")
+			default:
 				_, err = Inbox(f.e, "t1", false)
 			}
 			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))

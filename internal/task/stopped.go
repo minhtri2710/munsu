@@ -129,6 +129,26 @@ func (r *Record) PendingApply() []string {
 // oneLine is s stripped for a terminal, with each run of spaces, tabs and newlines one space.
 func oneLine(s string) string { return strings.Join(strings.Fields(plugin.Strip(s)), " ") }
 
+// StoppedWhy is the refusal of a verb on id that only a live task takes, when id has stopped:
+// where its record is read. It is empty when id is live or has no record.
+func StoppedWhy(e Env, id string) string {
+	if r, _ := Stopped(e, id); r == nil {
+		return ""
+	}
+	return fmt.Sprintf("task %s is stopped: read its record with munsu ls %[1]s", id)
+}
+
+// stopped is err, or, when err is that id has no task dir and id has a record, StoppedWhy.
+func stopped(e Env, id string, err error) error {
+	if !errors.As(err, new(*store.NoTask)) {
+		return err
+	}
+	if why := StoppedWhy(e, id); why != "" {
+		return errors.New(why)
+	}
+	return err
+}
+
 // mailNotice is the refusal of a lead read of a stopped task: it is not live, and its lead mail
 // stays in the record.
 func (r *Record) mailNotice() error {

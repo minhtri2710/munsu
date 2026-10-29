@@ -330,7 +330,8 @@ func words(t *testing.T, v string, exec bool) []string {
 // once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
 // through systemd, and fails on one its stop leaves; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
-// and removes only its own registration, never a task, the config or another home's.
+// and removes only its own registration, never a task, the config or another home's; status
+// reports the watcher's readiness apart from the registration, a foreground watcher's too.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -477,7 +478,7 @@ func TestLifecycle(t *testing.T) {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Status:
-					if r.State != "ready" || !r.Current || !r.Loaded || r.PID != step.pid || r.Next != map[bool]string{true: "munsu service restart"}[r.RestartNeeded] {
+					if r.State != "ready" || r.Watcher != "ready" || !r.Current || !r.Loaded || r.PID != step.pid || r.Next != map[bool]string{true: "munsu service restart"}[r.RestartNeeded] {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Uninstalled:
@@ -492,8 +493,15 @@ func TestLifecycle(t *testing.T) {
 				}
 			}
 			st, err := s.Status(e)
-			if err != nil || st.State != "unregistered" || st.Next != "munsu service install" {
+			if err != nil || st.State != "unregistered" || st.Watcher != "stopped" || st.PID != 0 || st.Next != "munsu service install" {
 				t.Errorf("after uninstall: %+v %v", st, err)
+			}
+			fg := &watcher{t: t, e: e, exe: bin, now: s.now}
+			fg.up(self)()
+			t.Cleanup(fg.down)
+			st, err = s.Status(e)
+			if err != nil || st.State != "unregistered" || st.Watcher != "ready" || st.PID != self.PID || st.Beat.IsZero() || st.Next != "munsu service install" {
+				t.Errorf("a foreground watcher after uninstall: %+v %v", st, err)
 			}
 		})
 	}

@@ -67,7 +67,7 @@ func (a *app) serviceCmd() *cobra.Command {
 			}
 			a.emit(st, func(w io.Writer) {
 				rows := [][2]string{{"service", st.Service}, {"manager", st.Manager}, {"registration", st.Registration},
-					{"state", st.State}, {"current", strconv.FormatBool(st.Current)}, {"restart needed", strconv.FormatBool(st.RestartNeeded)}}
+					{"state", st.State}, {"watcher", st.Watcher}, {"current", strconv.FormatBool(st.Current)}, {"restart needed", strconv.FormatBool(st.RestartNeeded)}}
 				if st.PID != 0 {
 					rows = append(rows, [2]string{"pid", strconv.Itoa(st.PID)}, [2]string{"beat", st.Beat.UTC().Format(time.RFC3339)})
 				}

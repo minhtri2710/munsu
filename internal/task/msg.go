@@ -249,30 +249,35 @@ func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 
 // noticeKey is the key plugin notice n is posted under: its kind and a hash of the plugin, kind,
 // to, text and, but for a tick, which repeats, the event, so each event of a hook delivers its
-// notice once and a tick's same text is delivered once per task.
+// notice once and a tick's same text is delivered once per task. The key never starts with -,
+// so no command reads its file name as a flag.
 func (t *Task) noticeKey(n plugin.Notice) string {
 	event := n.Event
 	if n.Hook == "tick" {
 		event = ""
 	}
 	sum := sha256.Sum256([]byte(n.Plugin + "\x00" + n.Kind + "\x00" + cmp.Or(n.To, "lead") + "\x00" + n.Text + "\x00" + event))
-	kind := strings.Map(func(c rune) rune {
+	kind := strings.TrimLeft(strings.Map(func(c rune) rune {
 		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-' {
 			return c
 		}
 		return -1
-	}, n.Kind)
+	}, n.Kind), "-")
 	return t.NoticeKey(cmp.Or(kind, "notice"), hex.EncodeToString(sum[:6]))
 }
 
 const readerWhy = "notices reach only the task's seats or its lead, never a reader"
 
-// noticeRefusal is the refusal of notice n to to, naming the hook that returned it and, with
-// subject, a worktree call's seat and op.
+// noticeRefusal is the refusal of notice n to to, naming the hook that returned it and, for a
+// worktree call, its op and, with subject, its seat.
 func noticeRefusal(n plugin.Notice, subject bool, to, why string) string {
 	from := n.Hook
-	if subject && n.Hook == "worktree" {
-		from += " " + filepath.Base(n.Event)
+	if n.Hook == "worktree" {
+		call := filepath.Base(n.Event)
+		if !subject {
+			call = call[strings.LastIndex(call, ".")+1:]
+		}
+		from += " " + call
 	}
 	return fmt.Sprintf("plugin %s notice to %s refused: %s", strings.TrimSpace(n.Plugin+" "+from), plugin.Strip(to), why)
 }

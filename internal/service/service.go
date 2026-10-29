@@ -290,9 +290,12 @@ type Status struct {
 	Loaded       bool   `json:"loaded"`
 	// State is unregistered, registered (not loaded), failed (loaded, with no live watcher of
 	// its own), running (not ready yet), ready or stale.
-	State string    `json:"state"`
-	PID   int       `json:"pid,omitempty"`
-	Beat  time.Time `json:"beat,omitzero"`
+	State string `json:"state"`
+	// Watcher is the home's watcher's readiness, whatever runs it; PID and Beat are set while one
+	// runs.
+	Watcher string    `json:"watcher"`
+	PID     int       `json:"pid,omitempty"`
+	Beat    time.Time `json:"beat,omitzero"`
 	// Current is whether the registration is what install would write now.
 	Current bool `json:"current"`
 	// RestartNeeded is whether munsu's executable is another file than the one the watcher
@@ -316,6 +319,10 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	st.Registered, st.Current = err == nil, err == nil && bytes.Equal(data, s.m.render(u))
 	st.Loaded = st.Registered && s.m.loaded(u.Label)
 	w, b := task.Readiness(e, s.now())
+	st.Watcher = w
+	if w == task.WatcherStarting || w == task.WatcherReady || w == task.WatcherStale {
+		st.PID, st.Beat = b.Ident.PID, b.Time
+	}
 	switch {
 	case !st.Registered:
 	case !st.Loaded:
@@ -328,7 +335,6 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.State = w
 	}
 	if st.State == "running" || st.State == task.WatcherReady || st.State == task.WatcherStale {
-		st.PID, st.Beat = b.Ident.PID, b.Time
 		x, err := task.ExeOf(u.Argv[0])
 		st.RestartNeeded = err != nil || x != b.Exe
 	}
