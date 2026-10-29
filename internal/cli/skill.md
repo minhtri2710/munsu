@@ -48,8 +48,12 @@ nothing reaches the remote or your session unless you act.
    adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
    `hook_trust_gate`, `update_gate`, `login_required`, `mcp_gate`, `bypass_consent_gate`,
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`); a marker matches only
-   in the bottom 12 lines of the screen, from spawn until the first hook state, ready match or
-   ack, and once more at exit, except `usage_limit`, which matches only after a turn's end. No
+   in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
+   hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
+   only after a turn's end. The adapter's `ready:` markers and `composer:` match the visible
+   screen too: the watcher rings no seat before its first hook state or ready match, nor while a
+   `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
+   them, since that is text waiting to be sent. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
@@ -72,8 +76,10 @@ nothing reaches the remote or your session unless you act.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
    layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
-   built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a role, set `harness:` on it in a copy of the layout, or
-   set the role's in `config.yaml` with `munsu config edit`.
+   built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a
+   role, set `harness:` on it in a copy of the layout, or the role's in `config.yaml` with
+   `munsu config edit`; either takes one name, or a list the role's seats take in turn
+   (`soldier-1` the first, `soldier-2` the second), which `munsu restart --harness` picks from.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
@@ -94,12 +100,12 @@ nothing reaches the remote or your session unless you act.
    has not spawned yet as `starting`. When a seat fails to spawn, start still prints the task
    as started, then the error, and exits 1, and the task stays live: fix the cause, then
    respawn that seat with `munsu restart <id>/<seat>`, or every seat that did not start with
-   `munsu start <id>`. With no screen to show, `munsu ls <id>/<seat>` says why in a note: a
+   `munsu start <id>`. With no capture to show, `munsu ls <id>/<seat>` says why in a note: a
    `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
-   screen because its pane never opened or closed before munsu read it; why a seat did not
+   capture because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
    After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows why it exited, as
-   `exit` in the JSON and beside its state, and in place of that note when it has no screen.
+   `exit` in the JSON and beside its state, and in place of that note when it has no capture.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
    file or to its `review_timeout` apply only to tasks started afterwards.
    Where the work lands depends on the project's provider (`munsu config show`). With
@@ -124,10 +130,14 @@ nothing reaches the remote or your session unless you act.
    ```
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
-   so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu restart`
-   respawns a stuck seat. On tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell
-   tool read the seat with `munsu ls <id>/<seat>` and talk to it with `munsu send`, or have the
-   Human run the same attach in a terminal. The seats live on the home's own tmux server,
+   so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
+   prints a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom
+   (on herdr the screen alone). `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
+   resuming a dead seat, drops the seat's saved capture, so read the seat first if you need what
+   it showed; on tmux its `--transcript` keeps that run's output. On
+   tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
+   `munsu ls <id>/<seat>` and talk to it with `munsu send`, or have the Human run the same attach
+   in a terminal. The seats live on the home's own tmux server,
    `~/.munsu/tmux.sock` (`tmux -S ~/.munsu/tmux.sock ls`), which a plain `tmux attach` misses. A live
    seat's `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an
    attach with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat
@@ -198,7 +208,7 @@ nothing reaches the remote or your session unless you act.
    A dead reader can be restarted until its round's `review_timeout`.
    `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
    that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
-   that seat's saved screen or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
+   that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.
    `munsu start <id>` without a brief resumes the task, so `--project` is ignored.
    `munsu gc` removes the state of tasks stopped more than 720h ago, the default `--older`;
    `--older D` takes a Go duration, such as `720h` or `90m`; `d` and `w` are refused. Preview with

@@ -45,7 +45,7 @@ munsu stop fix.login --children stop --dry-run
 munsu stop fix.login --discard --children stop`},
 	"munsu ls": {"task", `munsu ls
 munsu ls fix.login
-# a seat's screen, or its whole transcript
+# a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom; or its transcript
 munsu ls fix.login/soldier-1
 munsu ls fix.login/soldier-1 --transcript
 munsu ls --json`},

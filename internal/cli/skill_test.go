@@ -14,7 +14,7 @@ import (
 
 // TestSkill: the guide prints plain on and off a TTY, past a config.yaml that does not load,
 // as YAML frontmatter and a body under 500 lines that lists every command and every attention
-// code and names only live commands and flags.
+// code, the screen and capture terms, and names only live commands and flags.
 func TestSkill(t *testing.T) {
 	for _, tty := range []bool{false, true} {
 		r := newRig(t, tty)
@@ -47,6 +47,11 @@ func TestSkill(t *testing.T) {
 		for _, code := range harness.Codes {
 			if !strings.Contains(out, "`"+code+"`") {
 				t.Errorf("tty=%v: attention code %s not listed", tty, code)
+			}
+		}
+		for _, tok := range []string{"visible screen, never its scrollback", "200 lines of scrollback", "`ready:`", "`composer:`", "drops the seat's saved capture", "take in turn"} {
+			if !strings.Contains(out, tok) {
+				t.Errorf("tty=%v: %q missing", tty, tok)
 			}
 		}
 		var walk func(*cobra.Command)

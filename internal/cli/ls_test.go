@@ -126,16 +126,16 @@ func TestLsDeadStep(t *testing.T) {
 		holder                   string
 		state, step, end         string
 		revives                  bool
-		last, note               string // last: the seat's saved screen; note: ls <id>/<seat>'s screen note
+		last, note               string // last: the seat's saved capture; note: ls <id>/<seat>'s capture note
 	}{
-		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
-		{"a dead writer whose spawn failed with a saved screen", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
+		{"a dead writer", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
+		{"a dead writer whose spawn failed with a saved capture", "soldier-1", "soldier", passed, false, false, "", "dead", "revive it with munsu restart t1/soldier-1", "", true, "cannot run ghostbin\n", ""},
 		{"a writer a start is still spawning", "soldier-1", "soldier", passed, false, false, "start", "starting", "", "", false, "", "t1/soldier-1 is starting: "},
-		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
-		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
-		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved screen: "},
-		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved screen: "},
-		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true, "", "t1/reviewer-1.r1 has no saved screen: "},
+		{"a writer whose spawn failed, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "other", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
+		{"a writer of a killed start, while another command holds the task's flock", "soldier-1", "soldier", passed, false, false, "killed", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
+		{"a writer whose spawn failed, while another reader probes its start.lock", "soldier-1", "soldier", passed, false, false, "probe", "dead", "revive it with munsu restart t1/soldier-1", "", true, "", "t1/soldier-1 has no saved capture: "},
+		{"a dead reader of an ended round", "reviewer-1.r1", "reviewer", passed, false, false, "", "ended", "", "open a new round with munsu review t1", false, "", "t1/reviewer-1.r1 has no saved capture: "},
+		{"a dead reader of the open round", "reviewer-1.r1", "reviewer", "1 " + sha + " open\n", false, true, "", "dead", "revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1", "", true, "", "t1/reviewer-1.r1 has no saved capture: "},
 		{"an unknown writer", "soldier-1", "soldier", passed, true, false, "", "unknown", "", "", false, "", ""},
 		{"an unknown reader of an ended round", "reviewer-1.r1", "reviewer", passed, true, false, "", "unknown", "", "", false, "", ""},
 	} {
@@ -187,8 +187,8 @@ func TestLsDeadStep(t *testing.T) {
 			if pills := strings.Join(dashboard.Pills(s), " "); strings.Contains(pills, "DEAD") != (tc.state == "dead") {
 				t.Errorf("pills %q for state %q", pills, tc.state)
 			}
-			if s, err = r.a.snapshot("t1", tc.seat); err != nil || !strings.HasPrefix(s.ScreenNote, tc.note) || tc.note == "" && s.ScreenNote != "" {
-				t.Errorf("screen %q note %q: %v, want note %q", s.Screen, s.ScreenNote, err, tc.note)
+			if s, err = r.a.snapshot("t1", tc.seat); err != nil || !strings.HasPrefix(s.CaptureNote, tc.note) || tc.note == "" && s.CaptureNote != "" {
+				t.Errorf("capture %q note %q: %v, want note %q", s.Capture, s.CaptureNote, err, tc.note)
 			}
 		})
 	}
@@ -246,10 +246,10 @@ func TestLsSeatNotes(t *testing.T) {
 			states: map[string]pane.State{"soldier-1": dead, "reviewer-1.r1": dead}},
 		{name: "a writer that exited on its own", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 it exited on its own\n",
-			why: "it exited on its own", note: "t1/soldier-1 has no saved screen; it ran and stopped: it exited on its own"},
+			why: "it exited on its own", note: "t1/soldier-1 has no saved capture; it ran and stopped: it exited on its own"},
 		{name: "a writer whose pane was killed", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": dead}, exit: "0 its pane is gone\n",
-			why: "its pane is gone", note: "t1/soldier-1 has no saved screen; it ran and stopped: its pane is gone"},
+			why: "its pane is gone", note: "t1/soldier-1 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]pane.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
@@ -295,13 +295,13 @@ func TestLsSeatNotes(t *testing.T) {
 				Tasks []struct {
 					Seats []struct{ Exit string }
 				}
-				ScreenNote string `json:"screen_note"`
+				CaptureNote string `json:"capture_note"`
 			}
 			if err := json.Unmarshal(r.out.Bytes(), &one); err != nil || len(one.Tasks) != 1 || len(one.Tasks[0].Seats) != 1 {
 				t.Fatalf("%v: %s", err, r.out.String())
 			}
-			if got := one.Tasks[0].Seats[0].Exit; got != tc.why || one.ScreenNote != tc.note || strings.Contains(r.out.String(), `"exit"`) != (tc.why != "") {
-				t.Errorf("exit %q note %q, want %q %q: %s", got, one.ScreenNote, tc.why, tc.note, r.out.String())
+			if got := one.Tasks[0].Seats[0].Exit; got != tc.why || one.CaptureNote != tc.note || strings.Contains(r.out.String(), `"exit"`) != (tc.why != "") {
+				t.Errorf("exit %q note %q, want %q %q: %s", got, one.CaptureNote, tc.why, tc.note, r.out.String())
 			}
 			r.a.tty = true
 			if code := r.run("ls", "t1/soldier-1"); code != 0 || strings.Contains(r.out.String(), "("+tc.why+")") != (tc.why != "") {
@@ -357,7 +357,7 @@ func TestLsNotice(t *testing.T) {
 }
 
 // TestLsStopped: ls <id> with no live task reads the newest tasks/.done record of exactly that id;
-// ls <id>/<seat> of a seat with no saved screen says why, in the JSON and on a TTY.
+// ls <id>/<seat> of a seat with no saved capture says why, in the JSON and on a TTY.
 func TestLsStopped(t *testing.T) {
 	passed := "1 " + sha + " open\n1 " + sha + " PASS\n"
 	type rec struct {
@@ -415,16 +415,16 @@ func TestLsStopped(t *testing.T) {
 			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a seat the record keeps", records: []rec{ran}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{soldier}, screen: []string{"saved screen"}},
-		{name: "a seat the record keeps with no saved screen", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen: its pane never opened"},
+		{name: "a seat the record keeps with no saved capture", records: []rec{ran}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}, screen: []string{""}, note: "gone/soldier-2 has no saved capture: its pane never opened"},
 		{name: "a record whose seat never read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "unread"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{{Name: "soldier-1", Role: "soldier", Harness: "claude", State: "stopped", Status: "tests red", Percent: new(40), Unacked: 1}, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose lead read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, leadRead: true}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
 			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
 		{name: "a record whose seat read its mail", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, mail: "read"}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{soldier, {Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped"}}},
-		{name: "a seat the record keeps that exited with no saved screen", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
-			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, screen: []string{""}, note: "gone/soldier-2 has no saved screen; it ran and stopped: its pane is gone"},
+		{name: "a seat the record keeps that exited with no saved capture", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, seats: ran.seats, exit: "0 its pane is gone\n"}}, args: []string{"ls", "gone/soldier-2"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
+			seats: []dashboard.Seat{{Name: "soldier-2", Role: "soldier", Harness: "claude", State: "stopped", Exit: "its pane is gone"}}, screen: []string{""}, note: "gone/soldier-2 has no saved capture; it ran and stopped: its pane is gone"},
 		{name: "a seat's transcript from the record", records: []rec{ran}, args: []string{"ls", "gone/soldier-1", "--transcript"}, at: time.Unix(100, 0), outcome: "PASS", unacked: 1,
 			seats: []dashboard.Seat{soldier}, transcript: []string{"typed"}},
 		{name: "a seat of a record with older ones", records: []rec{{name: "gone.300", lay: "solo", rounds: passed, seats: ran.seats}, solo("gone.100")}, args: []string{"ls", "gone/soldier-1"}, at: time.Unix(300, 0), outcome: "PASS", unacked: 1,
@@ -515,9 +515,9 @@ func TestLsStopped(t *testing.T) {
 			if got.Done != (len(seats) > 0) {
 				t.Errorf("done %v with seats %+v", got.Done, got.Seats)
 			}
-			if got.State != "stopped" || got.ID != id || got.Stopped == nil || !reflect.DeepEqual(*got.Stopped, want) || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
+			if got.State != "stopped" || got.ID != id || got.Stopped == nil || !reflect.DeepEqual(*got.Stopped, want) || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Capture, tc.screen) ||
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
-				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
+				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Capture, s.Transcript, s.TranscriptNote, want, older)
 			}
 			// munsu inbox refuses a stopped id, so the lead's mail is named by its record's inbox, in
 			// the JSON too, as a lead with no pane is never rung with it.
@@ -527,8 +527,8 @@ func TestLsStopped(t *testing.T) {
 				slices.ContainsFunc(steps, func(st string) bool { return strings.Contains(st, "munsu inbox") }) {
 				t.Errorf("lead unacked %d, want %d; steps %q", got.Unacked, tc.unacked, steps)
 			}
-			if strings.Contains(r.out.String(), `"screen_note"`) != (tc.note != "") || !strings.HasPrefix(s.ScreenNote, tc.note) {
-				t.Errorf("screen note %q, want %q: %s", s.ScreenNote, tc.note, r.out.String())
+			if strings.Contains(r.out.String(), `"capture_note"`) != (tc.note != "") || !strings.HasPrefix(s.CaptureNote, tc.note) {
+				t.Errorf("screen note %q, want %q: %s", s.CaptureNote, tc.note, r.out.String())
 			}
 			if tc.note != "" || tc.pending != nil {
 				r.a.tty = true

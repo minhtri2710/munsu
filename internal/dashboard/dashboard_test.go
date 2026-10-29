@@ -64,7 +64,7 @@ func newRig(t *testing.T, snap Snapshot) *rig {
 				return s, errors.New("no screen")
 			}
 			if seat != "" {
-				s.Screen = screenOf(id + "/" + seat)
+				s.Capture = screenOf(id + "/" + seat)
 			}
 			return s, nil
 		},

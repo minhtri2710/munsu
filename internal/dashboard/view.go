@@ -22,7 +22,7 @@ type keyMap struct {
 var keys = keyMap{
 	Up:       key.NewBinding(key.WithKeys("k", "up")),
 	Down:     key.NewBinding(key.WithKeys("j", "down"), key.WithHelp("j/k", "move")),
-	PageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup/pgdn", "scroll screen")),
+	PageUp:   key.NewBinding(key.WithKeys("pgup"), key.WithHelp("pgup/pgdn", "scroll capture")),
 	PageDown: key.NewBinding(key.WithKeys("pgdown")),
 	Attach:   key.NewBinding(key.WithKeys("enter"), key.WithHelp("⏎", "attach")),
 	Send:     key.NewBinding(key.WithKeys("s"), key.WithHelp("s", "send")),
@@ -502,7 +502,7 @@ func (m *model) render() string {
 	if q := m.find.Value(); q != "" {
 		title += " /" + q
 	}
-	name, typing := strings.TrimSpace("Screen "+m.sel), m.ta.Focused()
+	name, typing := strings.TrimSpace("Capture "+m.sel), m.ta.Focused()
 	lw, lh, sx, sy := w, avail/2, 0, hh+avail/2
 	if w >= 120 {
 		lw, lh, sx, sy = w*3/5, avail, w*3/5, hh
