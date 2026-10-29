@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -172,7 +173,11 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
-		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "HEAD"); err != nil {
+		// -q makes a detached HEAD alone exit with no message; any other failure prints one.
+		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
+			return nil, &refusal{fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path),
+				fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run munsu start again", proj.Path, o.Project, EditConfig)}
+		} else if err != nil {
 			return nil, t.gone(e, err)
 		}
 	}
@@ -184,9 +189,20 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		return nil, err
 	}
 	for _, ref := range strings.Fields(refs) {
-		if layout.SeatRE.MatchString(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")) {
-			return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", ref)
+		if !layout.SeatRE.MatchString(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")) {
+			continue
 		}
+		n, cerr := g.Run(ctx, "rev-list", "--count", "refs/heads/"+ref, "^"+t.BaseSha)
+		count := n + " commits"
+		switch {
+		case cerr == nil && n == "0":
+			return nil, fmt.Errorf("branch %s exists; delete it or pick another task id", ref)
+		case cerr != nil:
+			count = fmt.Sprintf("commits that git cannot count (%v)", cerr)
+		case n == "1":
+			count = "1 commit"
+		}
+		return nil, fmt.Errorf("branch %s exists and has %s past %s; pick another task id, or delete it, which drops that work", ref, count, t.BaseBranch)
 	}
 	t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {

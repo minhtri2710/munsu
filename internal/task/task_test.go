@@ -555,6 +555,22 @@ func TestStartRefusals(t *testing.T) {
 		{"direct on a detached HEAD", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
 			"has a detached HEAD, so a direct task has no branch to work on; check out one with git -C"},
 		{"direct on a branch", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; git(f.t, f.primary, "switch", "-q", "-c", "feat") }, "t1", ""},
+		{"git-worktree on a detached HEAD", func(f *fixture) { git(f.t, f.primary, "checkout", "-q", "--detach") }, "t1",
+			"is on a detached HEAD, so the task has no base branch; check out the branch tasks should base on with git -C"},
+		{"git-worktree on a detached HEAD with a base", func(f *fixture) {
+			git(f.t, f.primary, "checkout", "-q", "--detach")
+			p := f.e.Config.Projects["p"]
+			p.Base = "main"
+			f.e.Config.Projects["p"] = p
+		}, "t1", ""},
+		{"a seat branch at the base exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-scout-1") }, "t1",
+			"branch munsu/t1-scout-1 exists; delete it or pick another task id"},
+		{"a seat branch with work exists", func(f *fixture) {
+			git(f.t, f.primary, "switch", "-q", "-c", "munsu/t1-scout-1")
+			f.commit(f.primary, "mine.txt")
+			git(f.t, f.primary, "switch", "-q", "main")
+		}, "t1", "branch munsu/t1-scout-1 exists and has 1 commit past main; pick another task id, or delete it, which drops"},
+		{"a branch under the id that names no seat exists", func(f *fixture) { git(f.t, f.primary, "branch", "munsu/t1-notes") }, "t1", ""},
 		{"direct whose path is gone", func(f *fixture) { f.e.Config.Defaults.Worktree = ""; os.Rename(f.primary, f.primary+".gone") }, "t1",
 			"repo of project p does not exist; fix it with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor, then run the command again"},
 		{"direct on an untracked file", func(f *fixture) {

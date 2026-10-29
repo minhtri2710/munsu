@@ -184,6 +184,21 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			return StopOpts{}
 		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branch with munsu stop t1 --discard"},
+		{"unmerged work a round passed that the base's upstream holds", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			pass := f.commit(w.Tree.Path, "b.txt")
+			f.round(tk, pass, "PASS")
+			git(f.t, f.primary, "branch", "forge", pass)
+			git(f.t, f.primary, "branch", "-q", "-u", "forge", "main")
+			return StopOpts{}
+		}, "merge that sha in the primary <primary>, or pull main there, whose upstream already holds it, or, if it was squash-merged"},
+		{"unmerged work a round passed that the base's upstream does not hold", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
+			git(f.t, f.primary, "branch", "forge")
+			git(f.t, f.primary, "branch", "-q", "-u", "forge", "main")
+			return StopOpts{}
+		}, "merge that sha in the primary <primary>, or, if it was squash-merged"},
 		{"unmerged work past a sha a round passed", func(f *fixture, w *Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
