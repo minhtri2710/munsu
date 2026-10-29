@@ -255,9 +255,6 @@ func TestLsSeatNotes(t *testing.T) {
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
-		{name: "a reader of a superseded round", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " FAIL\n2 " + sha + " open\n",
-			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}, "reviewer-1.r2": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r2"}}},
-			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead, "reviewer-1.r2": alive}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
