@@ -330,12 +330,28 @@ func TestDiagnose(t *testing.T) {
 		{"child seat exited, parent id climbs out of tasks", WatcherReady, false, childExited("../lead", at("seats", "lead", "inbox")), nil, unreported},
 		{"child seat exited, parent id climbs out of tasks to a writer seat", WatcherReady, false, childExited("../soldier-1", at("seats", "soldier-1", "inbox")), nil, unreported},
 		{"child seat exited, parent seat climbs out of its dir", WatcherReady, false, childExited("boss/../../x", at("tasks", "x", "inbox")), nil, append([]string{strayOf("x")}, unreported...)},
-		{"every seat dead at once, unreported", WatcherReady, false, func(f *fixture) {
+		{"every seat dead at once, unreported, one reader voted", WatcherReady, false, func(f *fixture) {
 			reviewed(f)
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
 			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
 				f.host.state[tag] = pane.Dead
 			}
-		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1"}},
+		{"every seat asked dead at once, each a reader that voted", WatcherReady, false, func(f *fixture) {
+			reviewed(f)
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			for _, tag := range []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				os.WriteFile(f.e.Home.Path("tasks", tag[:2], "seats", tag[3:], "verdict"), []byte("PASS ok\n"), 0o600)
+				f.host.state[tag] = pane.Dead
+			}
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> the verdicts count in round 1, so wait for the round with munsu inbox t1 --wait"}},
+		{"every seat dead at once, one reader absent", WatcherReady, false, func(f *fixture) {
+			reviewed(f)
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)
+			for _, tag := range []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				f.host.state[tag] = pane.Dead
+			}
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1; for the readers that cannot come back, open a new round with munsu review t1"}},
 		{"two seats, one still alive", WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Alive, pane.Alive
@@ -347,12 +363,12 @@ func TestDiagnose(t *testing.T) {
 			}
 			tk, _ := Load(f.e, "t1")
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
-		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; for the readers, open a new round with munsu review t1"}},
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-1.r1, munsu restart t1/reviewer-2.r1"}},
 		{"two seats dead, one alive", WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
-			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1"}},
+			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1"}},
 		{"pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},

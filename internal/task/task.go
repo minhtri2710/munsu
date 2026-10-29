@@ -430,7 +430,7 @@ func (t *Task) CurrentRound() (Round, bool) {
 // ReaderDone reports whether reader seat is past its turn, so the watcher no longer checks it:
 // it has a verdict or is not in the open round.
 func (t *Task) ReaderDone(seat string) bool {
-	if _, err := os.Lstat(t.seatDir(seat, "verdict")); err == nil {
+	if t.voted(seat) {
 		return true
 	}
 	_, ok := t.readerRound(seat)

@@ -90,7 +90,8 @@ nothing reaches the remote or your session unless you act.
    seats too), which `munsu restart --harness` picks from. A role that sets no harness has only
    the one its task started with, and a task keeps its layout, so to switch it, give the role a
    list in a layout a new task starts on.
-   A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
+   A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit,
+   with no doubled, trailing or `.lock` separators.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
    wait by default: it blocks until the task's first message lands, then prints and acks it, and
@@ -114,6 +115,9 @@ nothing reaches the remote or your session unless you act.
    `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
    capture because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
+   A start killed before it wrote the task leaves a dir `munsu doctor` names as `stray_entry`. A
+   `git-worktree` writer killed before its tree was added respawns on its branch; otherwise the
+   error names the step.
    After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows why it exited, as
    `exit` in the JSON and beside its state, and in place of that note when it has no capture.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout
@@ -190,7 +194,8 @@ nothing reaches the remote or your session unless you act.
    counts work as merged only when the sha is an ancestor of the base branch in the primary, so
    pull a forge merge into that branch before you stop, and a squash or
    rebase merge reads as unmerged: once its content is on the base, drop the branch with
-   `munsu stop <id> --discard`.
+   `munsu stop <id> --discard`. After a PASS that says the branch moved, `munsu stop <id>` names
+   the commits no round passed and needs `--discard` to drop them, or a round that passes them.
 7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged or
    uncommitted work needs `--discard`, which drops it. A direct task never needs `--discard`: its
    commits stay on the branch, and stop switches your checkout back to the project's base branch
@@ -222,7 +227,9 @@ nothing reaches the remote or your session unless you act.
    `munsu restart <id>/<seat>`; a reader of an ended round cannot restart, so open a new round
    with `munsu review <id>`, and send again any mail meant for the old reader, because it stays
    in that reader's inbox.
-   A dead reader can be restarted until its round's `review_timeout`.
+   A dead reader can be restarted until its round's `review_timeout`: while its round is open,
+   restart the readers that have not voted, since `munsu review` ends that round at once with
+   its silent readers absent.
    `munsu ls <id>` of a stopped task reads its record: why it stopped, its rounds, and each seat
    that ran with its last status; `munsu ls <id>/<seat>`, with or without `--transcript`, reads
    that seat's saved capture or transcript there. `munsu inbox <id>` of a stopped task refuses and names its record: the lead's mail is in the record's `seats/lead/inbox/`, and a `send` that raced the stop is not delivered, but the record keeps it.

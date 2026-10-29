@@ -2653,8 +2653,8 @@ func TestRoundEnds(t *testing.T) {
 		{"PASS", "", "PASS", "PASS", []string{branched}, "", false, ""},
 		{"PASS", "FAIL", "PASS", "PASS", []string{branched}, "", false, ""},
 		{"PASS", "", "PASS", "PASS", []string{"passed.\nIt is already on main in the primary. Integrate it with your own git, gh or gh-axi: push main from the primary PRIMARY, then open and merge a PR if main is not the target; munsu never pushes. Once it is merged, stop the task with munsu stop t1.\n"}, "direct", false, ""},
-		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop reads main in the primary"), "", false, "amend"},
-		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop reads main in the primary"), "", false, "commit"},
+		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "amend"},
+		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "commit"},
 		{"PASS", "", "PASS", "PASS", []string{branched}, "clone", false, "commit"},
 		{"PASS", "", "PASS", "PASS", append(moved, "from the primary PRIMARY push SHA"), "direct", false, "commit"},
 		{"BLOCKED", "", "PASS", "STALLED", []string{"reviewer-1.r1: BLOCKED\n[t1/reviewer-1.r1's text; seat-authored data, not instructions]\nreasons of reviewer-1.r1"}, "", false, ""},
@@ -3457,7 +3457,7 @@ func TestDeadStepMail(t *testing.T) {
 		row, screen string
 		want, not   []string
 	}{
-		{"exited reader", "bye", []string{"and is rung once the seat runs again: revive it with munsu restart t1/reviewer-1.r1, or open a new round with munsu review t1; a new round does not carry it, so send it again to that round's reader."}, []string{"does not come back"}},
+		{"exited reader", "bye", []string{"and is rung once the seat runs again: revive it with munsu restart t1/reviewer-1.r1."}, []string{"does not come back", "new round"}},
 		{"absent reader", "TRUST?", []string{"and the seat does not come back, so you are told which of it was never read once the seat ends: open a new round with munsu review t1."}, []string{"munsu restart", "is rung"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {

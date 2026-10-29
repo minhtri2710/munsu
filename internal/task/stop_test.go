@@ -178,7 +178,26 @@ func TestStopRefusals(t *testing.T) {
 		err   string
 	}{
 		{"unmerged work", func(f *fixture, w *Seat) StopOpts { f.commit(w.Tree.Path, "b.txt"); return StopOpts{} },
-			"munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first"},
+			"munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (<h> \"b.txt\"): drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"unmerged work of more commits than are named", func(f *fixture, w *Seat) StopOpts {
+			for _, c := range []string{"b.txt", "c.txt", "d.txt", "e.txt"} {
+				f.commit(w.Tree.Path, c)
+			}
+			return StopOpts{}
+		}, "\"c.txt\" and 1 more): drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"unmerged work whose subject is over the status cap", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "commit", "-q", "--amend", "-m", strings.Repeat("s", StatusCap)+"cut\x1b[2J")
+			return StopOpts{}
+		}, "(<h> \"" + strings.Repeat("s", StatusCap) + "\"): drop it with munsu stop t1 --discard"},
+		{"a branch rewritten past the sha a round passed that the base holds", func(f *fixture, w *Seat) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			pass := f.commit(w.Tree.Path, "b.txt")
+			f.round(tk, pass, "PASS")
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", pass)
+			git(f.t, w.Tree.Path, "commit", "-q", "--amend", "-m", "amended")
+			return StopOpts{}
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which main already holds, and munsu/t1-soldier-1 no longer holds it; no round passed munsu/t1-soldier-1 (<h> \"amended\"): drop it with munsu stop t1 --discard, or have a round pass it first"},
 		{"unmerged work a round passed", func(f *fixture, w *Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
@@ -204,7 +223,7 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, f.commit(w.Tree.Path, "b.txt"), "PASS")
 			f.commit(w.Tree.Path, "c.txt")
 			return StopOpts{}
-		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, and munsu/t1-soldier-1 has commits past it that no round passed: merge that sha in the primary <primary>, then drop the rest with munsu stop t1 --discard, or have a round pass them first"},
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, and munsu/t1-soldier-1 (<h> \"c.txt\") has commits past it that no round passed: merge that sha in the primary <primary>, then drop the rest with munsu stop t1 --discard, or have a round pass them first"},
 		{"unmerged work past a sha a round passed that the base holds", func(f *fixture, w *Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			pass := f.commit(w.Tree.Path, "b.txt")
@@ -212,7 +231,7 @@ func TestStopRefusals(t *testing.T) {
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", pass)
 			f.commit(w.Tree.Path, "c.txt")
 			return StopOpts{}
-		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which main already holds, and munsu/t1-soldier-1 has commits past it that no round passed: drop them with munsu stop t1 --discard, or have a round pass them first"},
+		}, "munsu/t1-soldier-1 not merged into main; round 1 passed <pass>, which main already holds, and munsu/t1-soldier-1 (<h> \"c.txt\") has commits past it that no round passed: drop them with munsu stop t1 --discard, or have a round pass them first"},
 		{"a worker's unpassed work beside passed work that holds another worker's", func(f *fixture, w *Seat) StopOpts {
 			w2 := spawned(f)
 			tk, _ := Load(f.e, "t1")
@@ -222,7 +241,7 @@ func TestStopRefusals(t *testing.T) {
 			f.round(tk, git(f.t, w.Tree.Path, "rev-parse", "HEAD"), "PASS")
 			f.commit(w2.Tree.Path, "d.txt")
 			return StopOpts{}
-		}, "munsu/t1-soldier-1, munsu/t1-worker-1, munsu/t1-worker-2 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1 and munsu/t1-worker-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branches with munsu stop t1 --discard; no round passed munsu/t1-worker-2: after the merge, drop it with munsu stop t1 --discard, or have a round pass it first"},
+		}, "munsu/t1-soldier-1, munsu/t1-worker-1, munsu/t1-worker-2 not merged into main; round 1 passed <pass>, which holds munsu/t1-soldier-1 and munsu/t1-worker-1: merge that sha in the primary <primary>, or, if it was squash-merged (a squash reads as unmerged), drop the branches with munsu stop t1 --discard; no round passed munsu/t1-worker-2 (<w2> \"d.txt\"): after the merge, drop it with munsu stop t1 --discard, or have a round pass it first"},
 		{"uncommitted changes beside a worker's tree git cannot read", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			tk, _ := Load(f.e, "t1")
@@ -234,12 +253,12 @@ func TestStopRefusals(t *testing.T) {
 			f.commit(w.Tree.Path, "b.txt")
 			f.unborn(spawned(f).Tree.Path)
 			return StopOpts{}
-		}, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first\ngit cannot read t1/worker-2's tree <trees>/worker-2 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop t1 --discard, or fix git in that tree, then run munsu stop t1 again"},
+		}, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (<h> \"b.txt\"): drop it with munsu stop t1 --discard, or have a round pass it first\ngit cannot read t1/worker-2's tree <trees>/worker-2 (git rev-parse --verify HEAD: fatal: Needed a single revision), so its commits are not proven merged; drop its work with munsu stop t1 --discard, or fix git in that tree, then run munsu stop t1 again"},
 		{"uncommitted changes beside unmerged work", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
 			return StopOpts{}
-		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\nmunsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1: drop it with munsu stop t1 --discard, or have a round pass it first"},
+		}, "uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard\nmunsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (<h> \"b.txt\"): drop it with munsu stop t1 --discard, or have a round pass it first"},
 		{"a worker's tree on an unborn branch with its files still staged", func(f *fixture, w *Seat) StopOpts {
 			git(f.t, spawned(f).Tree.Path, "symbolic-ref", "HEAD", "refs/heads/unborn")
 			return StopOpts{}
@@ -430,7 +449,7 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; no round passed munsu/t1-worker-2: drop it with munsu stop t1 --seat worker-2 --discard, or have a round pass it first"},
+		}, "munsu/t1-worker-2 not merged into main; no round passed munsu/t1-worker-2 (<w2> \"c.txt\"): drop it with munsu stop t1 --seat worker-2 --discard, or have a round pass it first"},
 		{"--seat on a dynamic seat with a modified tracked file", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
@@ -533,6 +552,8 @@ func TestStopRefusals(t *testing.T) {
 				pass = rs[len(rs)-1].Sha
 			}
 			head, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "HEAD").Output()
+			short, _ := exec.Command("git", "-C", w.Tree.Path, "rev-parse", "--short", "HEAD").Output()
+			w2, _ := exec.Command("git", "-C", f.primary, "rev-parse", "--short", "-q", "--verify", "munsu/t1-worker-2").Output()
 			// A seat that ran, alive or dead, has its pane closed; with no ident only a dead one.
 			_, ierr := os.Lstat(tk.seatDir("soldier-1", "ident"))
 			st := f.host.state["t1/soldier-1"]
@@ -549,7 +570,7 @@ func TestStopRefusals(t *testing.T) {
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
-			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head))).Replace(tc.err))
+			want(t, err, strings.NewReplacer("<trees>", tk.treesDir(f.e), "<primary>", f.primary, "<pass>", pass, "<head>", strings.TrimSpace(string(head)), "<h>", strings.TrimSpace(string(short)), "<w2>", strings.TrimSpace(string(w2))).Replace(tc.err))
 			// The cwd check and the second dirty check follow the kills, which a dry run never reaches.
 			late := strings.Contains(tc.err, " is kept: ") || strings.Contains(tc.err, " is released: ")
 			// Every blocker the checks before the kills find is one line of the one refusal.
@@ -1343,11 +1364,12 @@ func TestRestartRefusals(t *testing.T) {
 			tk.Layout.Roles["worker"], tk.Layout.Limits = r, layout.Limits{MaxSeats: 9, MaxDepth: 1}
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
-			git(f.t, f.primary, "branch", "munsu/t1-worker-2")
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err == nil {
-				f.t.Fatal("worker-2 spawned onto a taken branch")
+			held := filepath.Join(f.t.TempDir(), "held")
+			git(f.t, f.primary, "worktree", "add", "-q", "-b", "munsu/t1-worker-2", held)
+			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err == nil || !strings.Contains(err.Error(), "branch munsu/t1-worker-2 is checked out in the worktree") {
+				f.t.Fatalf("worker-2 spawned onto a branch another worktree holds: %v", err)
 			}
-			git(f.t, f.primary, "branch", "-D", "munsu/t1-worker-2")
+			git(f.t, f.primary, "worktree", "remove", held)
 		}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

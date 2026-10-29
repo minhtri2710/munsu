@@ -21,8 +21,8 @@ type Tree struct {
 	CommonDir string `json:"common_dir"`
 }
 
-// Spec asks for a tree at Dest from Primary. A writer gets a new Branch at Base; a reader
-// gets a detached checkout of Sha. Base and Sha are rev-parsed full hex.
+// Spec asks for a tree at Dest from Primary. A writer gets Branch, made at Base unless it
+// exists; a reader gets a detached checkout of Sha. Base and Sha are rev-parsed full hex.
 type Spec struct {
 	Primary string `json:"primary"`
 	Dest    string `json:"dest"`
@@ -158,13 +158,32 @@ func (direct) Release(context.Context, Tree) error { return nil }
 type gitWorktree struct{ core }
 
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
+	g := w.in(s.Primary)
 	args := []string{"worktree", "add", "-b", s.Branch, "--", s.Dest, s.Base}
 	if s.Reader {
 		// --force takes back a reader's path whose tree is gone but still registered; git still
 		// refuses a dir that is not empty.
 		args = []string{"worktree", "add", "--force", "--detach", "--", s.Dest, s.Sha}
+	} else {
+		// A spawn cut off after git made the branch left it with no tree: the tree takes it back,
+		// commits and all.
+		out, err := g.Run(ctx, "for-each-ref", "--format=%(refname) %(worktreepath)", "refs/heads/"+s.Branch)
+		if err != nil {
+			return Tree{}, err
+		}
+		if ref, wt, _ := strings.Cut(out, " "); ref == "refs/heads/"+s.Branch {
+			if wt != "" {
+				// git never removes the primary's own checkout.
+				step := "switch that worktree to another branch, or remove it"
+				if p, err := filepath.EvalSymlinks(s.Primary); err == nil && p == wt {
+					step = "switch it to another branch"
+				}
+				return Tree{}, fmt.Errorf("branch %s is checked out in the worktree %s; %s", s.Branch, wt, step)
+			}
+			args = []string{"worktree", "add", "--", s.Dest, s.Branch}
+		}
 	}
-	if _, err := w.in(s.Primary).Run(ctx, args...); err != nil {
+	if _, err := g.Run(ctx, args...); err != nil {
 		return Tree{}, err
 	}
 	return w.Inspect(ctx, s.Dest)
