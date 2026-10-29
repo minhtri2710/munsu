@@ -51,7 +51,7 @@ code that runs as the Human when the watcher or the lead runs them (§9).
 - munsu makes no pane host call from a seat (§8).
 - Process identity is checked before any signal.
 - Seat text and plugin notices are framed as data for every agent that reads them, and are
-  stripped of control bytes wherever munsu prints them: inbox, `ls` screens, notices. That
+  stripped of control bytes wherever munsu prints them: inbox, `ls` seat captures, notices. That
   includes the lead agent, and captains, which hold start and manage power. A seat acting as a
   child's lead never reaches that child's readers. Its mail to that child's writers is framed as
   their lead's direction, as its brief is their task, with any text it quotes still data (§6
@@ -496,9 +496,9 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/tmux.sock             the tmux seat server's socket (§8)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
-  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, exit, transcript, hold,
-                               brief.md, verdict, handin/, req/, answered/, inbox/, files/, held/,
-                               released/
+  seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, screen.txt, exit,
+                               transcript, hold, brief.md, verdict, handin/, req/, answered/,
+                               inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/
@@ -528,7 +528,11 @@ naming it, and a host error reads as unknown.
   and name. A seat that exits within the grace is never signalled; a failed close or process
   table read signals nothing.
 
-**Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
+**Screens.** The process that kills a seat (`stop`, `restart`, a round's close, the watcher)
+first saves up to 200 lines of its scrollback and the screen below them to `last.txt`, and the
+watcher does on exit. A seat's screen is its pane's visible screen, never its
+scrollback, where a harness's cleared screen goes: markers match it (§7), notices carry it, and
+the watcher keeps the last one it read in `screen.txt` for an exit whose pane is gone.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
 watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
@@ -790,12 +794,12 @@ exposure (§2; W-42, W-43).
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
 `model_unavailable` and `usage_limit` (W-58).
-- Markers match only in the bottom 12 lines. They match from spawn through the first poll that
-  sees a hook state, ready match or ack, which still matches its own screen, and once more at
-  exit (W-35). `usage_limit` is the exception: a spent quota shows mid-session, and a resumed
-  seat redraws an old one, so its markers match on any pane poll whose hook state is a turn's
-  end of this generation, `done` or `failed`, and on no other poll, the start window and exit
-  included (W-58).
+- Markers match only in the bottom 12 lines of the screen (§5 Screens). They match from spawn
+  through the first poll that sees a hook state, ready match or ack, which still matches its own
+  screen, and once more at exit (W-35). `usage_limit` is the exception: a spent quota shows
+  mid-session, and a resumed seat redraws an old one, so its markers match on any pane poll
+  whose hook state is a turn's end of this generation, `done` or `failed`, and on no other poll,
+  the start window and exit included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
@@ -930,6 +934,10 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   record is safe only while spawns stay serialized under that lock.
 - **herdr sidebar.** On herdr the watcher shows each seat's status or attention code beside
   its pane, and the count of seats that need the Human beside the workspace (W-54).
+- **herdr screen.** No herdr read gives scrollback with a known viewport boundary, so munsu reads
+  only the viewport, and a herdr seat's `last.txt` holds its screen alone. herdr reads the
+  viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
+  (§5 Screens) is what they see.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
@@ -1175,7 +1183,8 @@ an absent one (R-61).
 ### `ls`
 
 The lead's and the Human's view of every task: its seats, review rounds and their reasons, plugins
-and child tasks, and what waits on the Human; or one seat's screen or transcript (§5 Transcript).
+and child tasks, and what waits on the Human; or one seat's capture, up to 200 lines of
+scrollback and its screen as `last.txt` holds them (§5 Screens), or its transcript (§5 Transcript).
 It reads only and starts nothing, the watcher included, whose readiness it judges as `doctor` does;
 `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
@@ -1478,7 +1487,7 @@ they approve.
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
 | W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §10 CLI and testing |
-| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §7 Attention codes, §9 Trust, §10 `ls`, §10 `doctor` |
+| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §5 Screens, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §7 Attention codes, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
 | W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |

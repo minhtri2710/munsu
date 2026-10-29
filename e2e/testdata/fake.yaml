@@ -7,4 +7,5 @@ isolate: {argv: [--isolated]}
 prompt_arg: [--, "{prompt}"]
 ready: ["fake ready"]
 composer: {border: "", pending: []}
+attention: {trust_gate: ["ATTN trust this folder?"]}
 env: {FAKE_DIR: "{cfg}"}

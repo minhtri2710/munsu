@@ -37,7 +37,8 @@ type Host interface {
 	Spawn(tag, cwd, transcript string, argv []string) error
 	PanePID(tag string) (int, error)
 	Alive(tag string, id Ident) State
-	Read(tag string, lines int) ([]string, error)
+	// Read returns up to lines of the pane's scrollback, then its screen (§5 Screens).
+	Read(tag string, lines int) (Screen, error)
 	Ring(tag string) error
 	Notify(tag, text string) error
 	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many
@@ -50,6 +51,16 @@ type Host interface {
 	AttachCmd(tag string) (string, error)
 	Adopt() (tag string, err error)
 }
+
+// Screen is a pane read without its trailing blank lines: scrollback, then the visible screen,
+// whose line count is Visible.
+type Screen struct {
+	Lines   []string
+	Visible int
+}
+
+// Shown is the visible screen, the only part markers match (§5 Screens).
+func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
 // JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
 // joined, as the program printed them. Read keeps the lines as drawn, which screen matching
@@ -325,9 +336,16 @@ func shellLine(cmds [][]string, err error) (string, error) {
 	return strings.Join(l, " && "), err
 }
 
-func lastLines(text string, n int) []string {
-	l := strings.Split(strings.TrimRight(text, "\n "), "\n")
-	return l[max(0, len(l)-n):]
+func screenLines(text string) []string {
+	return strings.Split(strings.TrimRight(text, "\n "), "\n")
+}
+
+// split reads text, rows each ending in a newline whose last height rows are the visible
+// screen. A trimmed trailing blank row is a visible one, so trimming never moves scrollback
+// into the visible part.
+func split(text string, height int) Screen {
+	l := screenLines(text)
+	return Screen{l, min(len(l), max(0, height-(strings.Count(text, "\n")-len(l))))}
 }
 
 func randHex() string {

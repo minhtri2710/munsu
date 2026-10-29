@@ -38,6 +38,7 @@ type fakeHost struct {
 	f        *fixture
 	state    map[string]pane.State
 	screen   map[string][]string
+	scroll   map[string][]string // the scrollback above a tag's screen
 	spawned  []string
 	killed   []string
 	rings    []string
@@ -79,16 +80,16 @@ func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	defer h.mu.Unlock()
 	return h.state[tag]
 }
-func (h *fakeHost) Read(tag string, _ int) ([]string, error) {
+func (h *fakeHost) Read(tag string, _ int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
-		return nil, errors.New("pane unreadable")
+		return pane.Screen{}, errors.New("pane unreadable")
 	}
 	if slices.Contains(h.gone, tag) {
-		return nil, pane.ErrGone
+		return pane.Screen{}, pane.ErrGone
 	}
-	return h.screen[tag], nil
+	return pane.Screen{Lines: append(slices.Clone(h.scroll[tag]), h.screen[tag]...), Visible: len(h.screen[tag])}, nil
 }
 func (h *fakeHost) Ring(tag string) error {
 	h.mu.Lock()
@@ -271,7 +272,7 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}}
+	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
 	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, os.ErrNotExist
@@ -2862,7 +2863,7 @@ func TestRingGuards(t *testing.T) {
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
 		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 0, []string{"hi"}, false, nil},
 		{"a code set at an earlier poll, its marker gone", "soldier-1", "gen=1 state=idle", []string{"hi"}, 0, 1, []string{"TRUST?"}, false, nil},
-		{"a code cleared at a later poll", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 1, []string{"TRUST?"}, false, []string{"hi"}},
+		{"a code cleared at a later poll, its marker scrolled off", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 1, []string{"TRUST?"}, false, []string{"hi"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -2885,7 +2886,7 @@ func TestRingGuards(t *testing.T) {
 					p := f.path("t1", "seats", tc.seat, "rw", "busy")
 					os.WriteFile(p, []byte(tc.busy), 0o600)
 					os.Chtimes(p, f.clock, f.clock)
-					f.host.screen["t1/"+tc.seat] = tc.answered
+					f.host.screen["t1/"+tc.seat], f.host.scroll["t1/"+tc.seat] = tc.answered, tc.polled
 					f.panes()
 				}
 				f.host.screen["t1/"+tc.seat] = tc.screen
@@ -3466,8 +3467,8 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("t1", "lead"); !slices.Contains(n, f.key("attention", "t1", "soldier-1", "1", at)) || !slices.Contains(n, f.key("attention", "t1", "reviewer-1.r1", "1", at)) {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", f.key("attention", "t1", "soldier-1", "1", at), []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "Answer it in its pane: munsu attach t1/soldier-1", "munsu clears its flag", "munsu restart t1/soldier-1 only if it exits"}, nil)
-		f.notice("t1", f.key("attention", "t1", "reviewer-1.r1", "1", at), []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart", "Answer it"})
+		f.notice("t1", f.key("attention", "t1", "soldier-1", "1", at), []string{"seat t1/soldier-1 is blocked: fake shows trust_gate.", "TRUST?", "munsu hold t1/soldier-1,", "munsu attach t1/soldier-1", "munsu hold --off t1/soldier-1", "munsu clears its flag", "munsu restart t1/soldier-1 only if it exits"}, nil)
+		f.notice("t1", f.key("attention", "t1", "reviewer-1.r1", "1", at), []string{"seat t1/reviewer-1.r1 is blocked: fake shows trust_gate.", "TRUST?", "reviewer-1.r1 is now absent, and absence is final. To pass the trust gate, run fake once in " + f.primary + " and accept, then munsu review t1."}, []string{"munsu restart", "munsu hold"})
 		f.notice("t1", f.key("attention", "t1", "reviewer-2.r1", "1", at), []string{"seat t1/reviewer-2.r1 is blocked: fake shows login_required.", "reviewer-2.r1 is now absent, and absence is final."}, []string{"trust gate", "munsu review", "munsu restart"})
 		// A reader whose screen goes on stays absent: absence is final.
 		f.clock = f.clock.Add(time.Minute)
@@ -3694,7 +3695,7 @@ func TestPanes(t *testing.T) {
 		if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{key}) {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", key, []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"Answer it", "only if it exits"})
+		f.notice("t1", key, []string{"seat t1/soldier-1 is blocked: fake shows session_not_found.", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1 --fresh"}, []string{"munsu hold", "only if it exits"})
 	})
 	// At exit the screen is read and saved, and an attention code there goes through
 	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen, and
@@ -3715,6 +3716,7 @@ func TestPanes(t *testing.T) {
 		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false},
 		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false},
 		{"a flagged seat that exits past its code", "soldier-1", "bye", "", "exit", time.Minute, nil, false, true, false},
+		{"a flagged seat whose pane is gone past its code", "soldier-1", "bye", "", "exit", time.Minute, []string{"the pane of seat t1/soldier-1 is gone."}, true, true, false},
 		{"attention at an exit with seat.yaml unwritable", "soldier-1", "TRUST?", "", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -3728,17 +3730,22 @@ func TestPanes(t *testing.T) {
 			}
 			spawned, tag := len(f.host.spawned), "t1/"+tc.seat
 			if tc.flagged {
-				f.host.screen[tag] = []string{"TRUST?"}
+				f.host.screen[tag] = []string{"TRUST?", tc.screen}
 				f.panes()
 			}
-			before := f.inbox("t1", "lead")
-			f.host.screen[tag] = []string{tc.screen}
-			f.host.state[tag] = pane.Dead
-			if tc.gone {
-				f.host.gone = []string{tag}
-				os.WriteFile(f.path("t1", "seats", tc.seat, "last.txt"), []byte(tc.screen+"\n"), 0o600)
-			}
 			last, killed := tc.screen+"\n", []string{tag}
+			if tc.flagged {
+				// TRUST? scrolled off with the same lines, as a clear or a shrink leaves it.
+				f.host.scroll[tag], last = []string{"TRUST?"}, "TRUST?\n"+last
+			}
+			f.host.screen[tag] = []string{tc.screen}
+			if tc.gone {
+				// The last live poll saves the screen a gone pane's exit matches.
+				f.panes()
+				f.host.gone = []string{tag}
+			}
+			before := f.inbox("t1", "lead")
+			f.host.state[tag] = pane.Dead
 			if tc.unwritable {
 				// The exit reason is not kept either, so the pane stays open for a later read.
 				last, killed = "", nil
@@ -3762,7 +3769,7 @@ func TestPanes(t *testing.T) {
 				t.Fatalf("lead %v: %q", n, f.read("t1", "seats", "lead", "inbox", tc.notice))
 			}
 			if tc.want != nil {
-				not := []string{"is blocked", "munsu attach", "Answer it"}
+				not := []string{"is blocked", "munsu attach", "munsu hold"}
 				if tc.gone {
 					not = append(not, "exited while")
 				}
@@ -3816,7 +3823,7 @@ func TestPanes(t *testing.T) {
 			if !slices.Equal(n, []string{k}) || f.seat("t1", "soldier-1").Attention == code {
 				f.t.Fatalf("lead %v while seat.yaml is unwritable", f.inbox("t1", "lead"))
 			}
-			f.notice("t1", k, []string{"shows " + code, "could not record " + code, "watcher log", "munsu attach t1/soldier-1"}, []string{"munsu clears its flag", "unflagged"})
+			f.notice("t1", k, []string{"shows " + code, "could not record " + code, "watcher log", "munsu hold t1/soldier-1,", "munsu attach t1/soldier-1", "munsu hold --off t1/soldier-1"}, []string{"munsu clears its flag", "unflagged"})
 		}
 	}
 	type step struct {

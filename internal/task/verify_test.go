@@ -58,14 +58,14 @@ type simHost struct {
 	crash bool
 }
 
-func (h *simHost) Read(tag string, n int) ([]string, error) {
+func (h *simHost) Read(tag string, n int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.crash {
 		panic("verify interrupted")
 	}
 	if h.reads[tag]++; h.answer > 0 && h.reads[tag] > h.answer {
-		return []string{"last screen"}, nil
+		return pane.Screen{Lines: []string{"last screen"}, Visible: 1}, nil
 	}
 	return h.fakeHost.Read(tag, n)
 }

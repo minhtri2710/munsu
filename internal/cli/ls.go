@@ -375,7 +375,8 @@ func reason(body string) string {
 func screen(dir, tag, state string, host pane.Host) []string {
 	var lines []string
 	if state == "alive" {
-		lines, _ = host.Read(tag, 200)
+		s, _ := host.Read(tag, 200)
+		lines = s.Lines
 	}
 	if lines == nil {
 		b, _ := store.ReadNoFollow(filepath.Join(dir, "last.txt"), 1<<20)

@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -253,17 +252,19 @@ func (h *herdr) Alive(tag string, id Ident) State {
 	return check(pid, err, id, h.probe)
 }
 
-func (h *herdr) Read(tag string, lines int) ([]string, error) {
+// Read reads only the viewport: no herdr read gives scrollback with a known viewport boundary.
+func (h *herdr) Read(tag string, _ int) (Screen, error) {
 	p, err := h.resolve(tag)
 	if err != nil {
-		return nil, err
+		return Screen{}, err
 	}
 	// pane read prints the screen text, not JSON.
-	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "recent", "--lines", strconv.Itoa(lines))
+	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "visible")
 	if err != nil {
-		return nil, err
+		return Screen{}, err
 	}
-	return lastLines(string(out), lines), nil
+	l := screenLines(string(out))
+	return Screen{l, len(l)}, nil
 }
 
 // Ring uses `pane run`, which sends the text and Enter in one call.
