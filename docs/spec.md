@@ -657,9 +657,9 @@ body.
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
 **Ring guards.** No pane is rung before its first hook state or ready marker, while an
-attention marker shows, while its composer is proven pending, or while its seat is on hold
-(below). The lead pane is never rung: it always gets `Notify`, whatever the adapters. The lead
-pane is never scanned for attention.
+attention marker shows or its seat's code is set, while its composer is proven pending, or
+while its seat is on hold (below). The lead pane is never rung: it always gets `Notify`,
+whatever the adapters. The lead pane is never scanned for attention.
 
 This is a design choice, not a gap (W-21, W-22). munsu does not know which harness runs
 in the lead pane, so it can never prove the lead's composer empty, and a user adapter's
@@ -682,7 +682,7 @@ the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
-| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code, or goes quiet | lead |
+| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code or goes on past it, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
@@ -798,9 +798,17 @@ exposure (§2; W-42, W-43).
   included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
-- Every code is `attention_required`: the lead gets the evidence, and the Human runs `attach`,
-  then `restart`. munsu never restarts a seat on its own: an exit within 30s gets the `exit`
-  notice at once (W-30), and `session_not_found` is reported like any other code (W-31).
+- Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
+  the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
+  gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
+  (W-31). `restart` is for a seat that exited, a code its pane cannot answer, or a wanted
+  relaunch.
+- A live writer's code stays watched, for an exit and a later code. It clears on a pane poll
+  that shows no code's marker in the bottom 12 lines, whatever the window, once the seat has
+  written, since the code was set, a hook state of its generation other than `failed`, or an
+  ack, so the turn's end that set `usage_limit` never clears it. The lead is told once per code set
+  and once when it clears. A writer that exits with no code on its screen loses its code and
+  gets `exit`. A reader's code stays: its absence is final (§3 Review round) (W-98).
 - munsu never sends bare keys. Modals are disabled in config.
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`: `idle`
@@ -1468,7 +1476,7 @@ they approve.
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
 | W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §10 CLI and testing |
-| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Watcher, §9 Trust, §10 `ls`, §10 `doctor` |
+| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §7 Attention codes, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
 | W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |

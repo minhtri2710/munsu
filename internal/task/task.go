@@ -175,7 +175,10 @@ type Seat struct {
 	Gen       int           `yaml:"gen"`
 	Tmp       string        `yaml:"tmp"`
 	Attention string        `yaml:"attention,omitempty"`
-	Retired   bool          `yaml:"retired,omitempty"`
+	// AttentionAt is when Attention was set: it keys the code's notice, and only progress after
+	// it clears the code (§7).
+	AttentionAt time.Time `yaml:"attention_at,omitempty"`
+	Retired     bool      `yaml:"retired,omitempty"`
 	// Request is the uuid of the seat request that spawned it.
 	Request string `yaml:"request,omitempty"`
 }

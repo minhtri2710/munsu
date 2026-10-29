@@ -74,18 +74,19 @@ func (w *watcher) young(t *task.Task, s string) {
 }
 
 // poll checks one seat's pane for an exit and, when full, for attention, review_timeout and
-// silence. The caller holds the flock.
+// silence, or, for a writer whose code is set, for a later code and whether it went on past it
+// (§7). The caller holds the flock.
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
 		w.lapsed(t, s, "review_timeout")
 		return
 	}
-	if err != nil || st.Retired || st.Attention != "" {
+	if err != nil || st.Retired {
 		return
 	}
 	reader := t.Layout.Roles[st.Role].Access == "read"
-	if reader && t.ReaderDone(s) {
+	if reader && (st.Attention != "" || t.ReaderDone(s)) {
 		return
 	}
 	host, err := w.e.Host(t.Host)
@@ -128,6 +129,8 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn.hash, sn.since = h, w.sys.now()
 		store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(screen, "\n")+"\n"), 0o600)
 	}
+	// Stat before read: a state read after a write since the flag is from after the flag too.
+	fi, _ := os.Lstat(w.seatPath(t, s, "rw", "busy"))
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
@@ -136,7 +139,19 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 	}
-	switch code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)}); {
+	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)})
+	if st.Attention != "" {
+		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
+		// An open window that is Ended lets every code's markers match.
+		switch _, shows := a.Attention(screen, harness.Window{Ended: true}); {
+		case ok && code != st.Attention:
+			w.attention(t, s, st, code, screen, "")
+		case !shows && fresh:
+			w.answered(t, s, st)
+		}
+		return
+	}
+	switch {
 	case ok:
 		w.attention(t, s, st, code, screen, "")
 	case reader && w.lapsed(t, s, "review_timeout"):
@@ -170,10 +185,10 @@ func silentAfter(t *task.Task) time.Duration {
 // exited handles a seat whose process is gone (§7). A pane the host kept, as tmux does, means
 // the seat exited on its own: the screen is saved from it. A pane that is gone was closed, by
 // hand or by a host that closes it with its process, as herdr does: the last saved screen
-// stands in. The markers match once more: a code goes through attention. Otherwise the lead
-// gets exit, for a reader as for a writer, and restarts it, unless a reader's round has passed
-// review_timeout, which makes it absent at once and leaves no restart to offer. Then it closes
-// the pane the host kept, once the reason is kept in seats/<s>/exit, so a restarted watcher,
+// stands in. The markers match once more: a code goes through attention. Otherwise a code a
+// live poll set is cleared, and the lead gets exit, for a reader as for a writer, and restarts
+// it, unless a reader's round has passed review_timeout, which makes it absent at once and
+// leaves no restart to offer. Then it closes the pane the host kept, once the reason is kept in seats/<s>/exit, so a restarted watcher,
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
@@ -205,6 +220,10 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		w.attention(t, s, st, code, last, why)
 		return
 	}
+	if st.Attention != "" {
+		st.Attention, st.AttentionAt = "", time.Time{}
+		w.saveSeat(t, s, st)
+	}
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
 		return
 	}
@@ -221,7 +240,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
 // a live one.
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) {
-	st.Attention = code
+	st.Attention, st.AttentionAt = code, w.sys.now()
 	w.saveSeat(t, s, st)
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
@@ -234,12 +253,13 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	}
 	if code == "session_not_found" {
 		restart += " --fresh"
-	} else if exited == "" {
-		restart += " once it is answered"
 	}
 	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
-	if exited != "" {
+	switch {
+	case exited != "":
 		next = "Run " + restart + "."
+	case code != "session_not_found":
+		next = "Answer it in its pane: munsu attach " + tag + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
 	}
 	read := t.Layout.Roles[st.Role].Access == "read"
 	if read {
@@ -248,10 +268,27 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	if read && code == "trust_gate" {
 		next += " " + w.trustStep(t, s, st)
 	}
-	w.toLead(t, t.NoticeKey("attention", s, st.Gen), head+task.Evidence(screen)+"\n"+next)
+	// A live code's key is its incident; a generation exits once, so a restarted watcher that
+	// handles the exit again links the same key.
+	incident := any(st.AttentionAt.UnixNano())
+	if exited != "" {
+		incident = "exit"
+	}
+	w.toLead(t, t.NoticeKey("attention", s, st.Gen, incident), head+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
+}
+
+// answered clears the flag of live writer s, which went on past its code (§7), and tells the
+// lead once the cleared seat.yaml is written.
+func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
+	code, at := st.Attention, st.AttentionAt
+	st.Attention, st.AttentionAt = "", time.Time{}
+	if !w.saveSeat(t, s, st) {
+		return
+	}
+	w.toLead(t, t.NoticeKey("attention", s, st.Gen, at.UnixNano(), "clear"), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
 }
 
 // trustStep is the Human's way past reader s's trust gate. A git-worktree reader shares the
@@ -288,10 +325,12 @@ func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
 	return false
 }
 
-func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) {
+func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) bool {
 	if err := store.WriteYAML(w.seatPath(t, s, "seat.yaml"), st); err != nil {
 		w.log(err.Error())
+		return false
 	}
+	return true
 }
 
 // tick runs a live task's tick hooks as a job, none while the last one still runs; they fail
