@@ -214,7 +214,8 @@ type Restarted struct {
 }
 
 // Restart stops the service's watcher, kills it through a killer when it has not exited within
-// 95s, and starts the next, which must be ready within 30s (R-96).
+// 95s, and starts the next; a registration the manager has not loaded is loaded as it is. The
+// next watcher must be ready within 30s (R-96).
 func (s *Service) Restart(e task.Env) (Restarted, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -225,26 +226,36 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 	if b.Service == u.Label {
 		r.PreviousPID = b.Ident.PID
 	}
-	if err := s.m.stop(u.Label); err != nil {
-		return r, err
-	}
-	gone := func() bool { return s.gone(e, u.Label, r.PreviousPID) }
-	err = s.wait(exitWait, gone)
-	if k, ok := s.m.(killer); ok && err != nil {
-		if err := k.kill(u.Label); err != nil {
+	if !s.m.loaded(u.Label) {
+		if err := s.m.load(u.Label, s.m.path(u.Label)); err != nil {
 			return r, err
 		}
-		err = s.wait(killWait, gone)
-	}
-	if err != nil {
-		return r, fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", r.PreviousPID, u.Label)
-	}
-	if err := s.m.start(u.Label); err != nil {
+	} else if err := s.stopStart(e, u.Label, r.PreviousPID); err != nil {
 		return r, err
 	}
 	b, err = s.ready(e, u.Label, r.PreviousPID)
 	r.PID = b.Ident.PID
 	return r, err
+}
+
+// stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
+// within 95s, and starts the next.
+func (s *Service) stopStart(e task.Env, label string, old int) error {
+	if err := s.m.stop(label); err != nil {
+		return err
+	}
+	gone := func() bool { return s.gone(e, label, old) }
+	err := s.wait(exitWait, gone)
+	if k, ok := s.m.(killer); ok && err != nil {
+		if err := k.kill(label); err != nil {
+			return err
+		}
+		err = s.wait(killWait, gone)
+	}
+	if err != nil {
+		return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
+	}
+	return s.m.start(label)
 }
 
 // Uninstalled is what uninstall did.
@@ -339,8 +350,8 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.RestartNeeded = err != nil || x != b.Exe
 	}
 	switch {
-	case w != task.WatcherReady && (st.State != "running" || !st.Current):
-		st.Next = task.ServiceStep(w, st.Loaded && st.Current)
+	case w != task.WatcherReady:
+		st.Next = task.ServiceStep(w, st.Registered)
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = "munsu service install"
 	case st.RestartNeeded:

@@ -332,8 +332,9 @@ func words(t *testing.T, v string, exec bool) []string {
 // through systemd, and fails on one its stop leaves; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's; status
 // reports the watcher's readiness apart from the registration, a foreground watcher's too, its
-// beat in UTC, restart as the step only for a stale watcher of a loaded, current registration,
-// and no step while the service's watcher starts.
+// beat in UTC, and for a watcher not ready the step every command names: restart only for a
+// stale one beside a registration file, loaded and current or not; restart loads a registration
+// the manager has not.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -426,11 +427,11 @@ func TestLifecycle(t *testing.T) {
 						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
 					self.PID, 0},
 				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
-					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N}),
+					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					first.PID, self.PID},
 				{"restart a watcher that ignores SIGTERM", func() { m.ignore = []string{"launchctl kill SIGTERM"} }, func() (any, error) { return s.Restart(e) }, self,
-					pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
-						[]string{"systemctl --user stop " + N, "systemctl --user start " + N}),
+					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L, "launchctl kickstart gui/501/" + L},
+						[]string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					self.PID, first.PID},
 				{"status", nil, status(false), self, loaded, self.PID, 0},
 				{"status after a binary is moved over it", func() { put("v1", at, true) }, status(true), self, loaded, self.PID, 0},
@@ -442,7 +443,11 @@ func TestLifecycle(t *testing.T) {
 						return nil, fmt.Errorf("restart: %v", err)
 					}
 					return nil, nil
-				}, self, pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N}), 0, 0},
+				}, self, append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N})...), 0, 0},
+				{"restart a registration the manager has not loaded", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Restart(e) }, first,
+					pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
+					first.PID, self.PID},
 				{"uninstall", func() {
 					for _, p := range kept[:2] {
 						os.MkdirAll(filepath.Dir(p), 0o700)
@@ -517,7 +522,7 @@ func TestLifecycle(t *testing.T) {
 				{"after uninstall", nil, "unregistered", "stopped", "munsu service install"},
 				{"a foreground watcher after uninstall", fg.up(self), "unregistered", "ready", "munsu service install"},
 				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", "munsu service install"},
-				{"a stale watcher beside an unloaded registration", func() { reg(nil) }, "registered", "stale", "munsu service install"},
+				{"a stale watcher beside an unloaded registration", func() { reg(nil) }, "registered", "stale", "munsu service restart"},
 				{"the service's stale watcher", func() {
 					reg(nil)
 					m.loaded, fg.label = true, L
@@ -525,7 +530,7 @@ func TestLifecycle(t *testing.T) {
 					fg.up(self)()
 					clock = clock.Add(task.StaleAfter + time.Second)
 				}, "stale", "stale", "munsu service restart"},
-				{"the service's stale watcher beside a changed registration", func() { reg([]byte("old")) }, "stale", "stale", "munsu service install"},
+				{"the service's stale watcher beside a changed registration", func() { reg([]byte("old")) }, "stale", "stale", "munsu service restart"},
 				{"the service's starting watcher", func() {
 					reg(nil)
 					b, err := task.ReadBeat(e.Home)
@@ -536,7 +541,7 @@ func TestLifecycle(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-				}, "running", "starting", ""},
+				}, "running", "starting", "munsu service install"},
 				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service install"},
 			} {
 				if c.before != nil {
@@ -576,7 +581,7 @@ func TestRefusals(t *testing.T) {
 			t.Run(goos+"/"+tc.name, func(t *testing.T) {
 				t.Parallel()
 				e := home(t)
-				m := &fake{fail: tc.fail, up: func() {}, down: func() {}}
+				m := &fake{fail: tc.fail, loaded: tc.restart, up: func() {}, down: func() {}}
 				s := New(goos, t.TempDir(), uid, m.run)
 				clock := time.Now()
 				if !tc.watcher {

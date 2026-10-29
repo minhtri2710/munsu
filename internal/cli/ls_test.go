@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -600,7 +601,8 @@ func TestLsStoppedGolden(t *testing.T) {
 
 // TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
 // unknown, and only with a live task names the step: restart for a stale one beside a
-// registration, else install. It starts nothing: a held lock without a beat still reads stopped.
+// registration file, loaded and current or not, else install; doctor and service status name the
+// same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"
 	for _, tc := range []struct {
@@ -609,15 +611,20 @@ func TestLsWatcher(t *testing.T) {
 		beat              func(t *testing.T, r *rig)
 		drop              bool
 		done              bool // only a stopped task is left, asked for by id
+		unresolved        bool // service status cannot resolve the service
 	}{
 		{name: "ready", state: "ready"},
 		{name: "stale", state: "stale", step: "munsu service install", note: staleNote, beat: staleWatcher},
 		{name: "stale, registered", state: "stale", step: "munsu service restart", note: staleNote, beat: registeredStale},
+		{name: "stale, registered, neither loaded nor current", state: "stale", step: "munsu service restart", note: staleNote, beat: func(t *testing.T, r *rig) {
+			registeredStale(t, r)
+			r.managerErr = errors.New("exit status 1")
+		}},
 		{name: "stale, no task", state: "stale", drop: true, beat: staleWatcher},
 		{name: "stopped, one task", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
-		{name: "stopped, the service unresolved", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: unresolvedService},
+		{name: "stopped, the service unresolved", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: unresolvedService, unresolved: true},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
@@ -662,6 +669,18 @@ func TestLsWatcher(t *testing.T) {
 					}
 					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherNext != tc.step {
 						t.Errorf("watcher %q next %q (%v), want %q next %q", s.Watcher, s.WatcherNext, err, tc.state, tc.step)
+					}
+					if tc.step == "" {
+						continue
+					}
+					var d struct{ Findings []task.Finding }
+					r.run("doctor", "--json")
+					if err := json.Unmarshal(r.out.Bytes(), &d); err != nil || !slices.ContainsFunc(d.Findings, func(f task.Finding) bool { return f.Kind == "no_watcher" && f.Next == tc.step }) {
+						t.Errorf("doctor %s (%v), want no_watcher next %q", r.out.String(), err, tc.step)
+					}
+					var st struct{ Next string }
+					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || st.Next != tc.step) {
+						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
 					}
 				}
 			}
