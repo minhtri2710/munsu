@@ -3779,8 +3779,8 @@ func TestPanes(t *testing.T) {
 	// The attention window: the poll that first sees a hook state, ready marker or ack of
 	// this generation still matches its own screen; later polls do not. A code stays set while
 	// any code's marker shows and until a hook state other than failed, or an ack, written since
-	// it was set; a later code is set and told again. A code is told once a write records it, and
-	// its clear under answered.
+	// it was set; a later code is set and told again, and a clear is told under answered. A code
+	// seat.yaml cannot record is told once and matched again in the same window until it is.
 	state := func(line string) func(f *fixture) {
 		return func(f *fixture) { hookAt(f, "soldier-1", line) }
 	}
@@ -3807,6 +3807,17 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	}
+	// writable checks a code seat.yaml could not record was told once, then makes it writable.
+	writable := func(code string) func(f *fixture) {
+		return func(f *fixture) {
+			n, k := f.inbox("t1", "lead"), f.key("attention", "t1", "soldier-1", 1, code, "unrecorded")
+			os.Chmod(f.path("t1", "seats", "soldier-1"), 0o700)
+			if !slices.Equal(n, []string{k}) || f.seat("t1", "soldier-1").Attention != "" {
+				f.t.Fatalf("lead %v while seat.yaml is unwritable", n)
+			}
+			f.notice("t1", k, []string{"shows " + code, "could not record", "watcher log", "munsu attach t1/soldier-1"}, []string{"munsu clears its flag"})
+		}
+	}
 	type step struct {
 		do     func(f *fixture)
 		screen []string
@@ -3820,6 +3831,7 @@ func TestPanes(t *testing.T) {
 		set, cleared  int // attention notices that set a code, and that cleared one
 	}{
 		{"hook state, marker on the closing poll", hook, []string{"LOGIN?"}, nil, nil, "login_required", 1, 0},
+		{"hook state, marker on the closing poll, seat.yaml unwritable", func(f *fixture) { hook(f); unwritable(f, "soldier-1") }, []string{"LOGIN?"}, nil, []step{{writable("login_required"), []string{"LOGIN?"}}}, "login_required", 2, 0},
 		{"hook state, window closed by an earlier poll", hook, []string{"working"}, []string{"LOGIN?"}, nil, "", 0, 0},
 		{"ready marker, marker on the closing poll", func(*fixture) {}, []string{"READY", "LOGIN?"}, nil, nil, "login_required", 1, 0},
 		{"ready marker, window closed by an earlier poll", func(*fixture) {}, []string{"READY"}, []string{"TRUST?"}, nil, "", 0, 0},
@@ -3844,13 +3856,7 @@ func TestPanes(t *testing.T) {
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
 		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a second code in one generation", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(state("gen=1 state=done")), []string{"QUOTA"}}}, "usage_limit", 2, 1},
-		{"a code is told once a write records it", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {func(f *fixture) {
-			n := f.inbox("t1", "lead")
-			os.Chmod(f.path("t1", "seats", "soldier-1"), 0o700)
-			if len(n) != 0 || f.seat("t1", "soldier-1").Attention != "" {
-				f.t.Fatalf("lead %v while seat.yaml is unwritable", n)
-			}
-		}, []string{"TRUST?"}}}, "trust_gate", 1, 0},
+		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()

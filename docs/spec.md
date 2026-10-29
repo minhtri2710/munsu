@@ -807,9 +807,10 @@ exposure (§2; W-42, W-43).
   that shows no code's marker in the bottom 12 lines, whatever the window, once the latest hook
   state the seat has written since the code was set is of its generation and not `failed`, or it
   has written an ack since, so the turn's end that set `usage_limit` never clears it. The lead is
-  told once per code set, once a write records it, and under `answered` once it clears. A writer
-  that exits with no code on its screen loses its code and gets `exit`. A reader's code stays: its
-  absence is final (§3 Review round) (W-98).
+  told once per code set and under `answered` once it clears. A code munsu cannot record in
+  `seat.yaml` is told once per generation and code and retried each poll. A writer that exits with
+  no code on its screen loses its code and gets `exit`. A reader's code stays: its absence is
+  final (§3 Review round) (W-98).
 - munsu never sends bare keys. Modals are disabled in config.
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`: `idle`
