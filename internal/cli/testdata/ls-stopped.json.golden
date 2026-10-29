@@ -6,7 +6,7 @@
       "layout": "scout",
       "lead": "lead:%1",
       "state": "stopped",
-      "done": false,
+      "done": true,
       "unacked": 0,
       "seats": [
         {

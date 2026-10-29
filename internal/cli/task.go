@@ -293,15 +293,15 @@ func (a *app) request(req map[string]any) error {
 // ready refuses a lead call that would open a seat's pane while the home's watcher is not
 // ready (R-97).
 func (a *app) ready() error {
-	if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w)))
+	if w, b := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w, b)))
 	}
 	return nil
 }
 
-// serviceStep is task.ServiceStep for a watcher in state w and this home's registration.
-func (a *app) serviceStep(w string) string {
-	return task.ServiceStep(w, a.registered())
+// serviceStep is task.ServiceStep for a watcher in state w, beat b, and this home's registration.
+func (a *app) serviceStep(w string, b task.Beat) string {
+	return task.ServiceStep(w, b.Ident.PID, a.registered())
 }
 
 // registered is whether the file munsu service would own for this home exists. A home that does
@@ -323,9 +323,12 @@ func (a *app) registered() bool {
 	return !errors.Is(err, fs.ErrNotExist)
 }
 
-// stepClause names a munsu service step as a clause.
+// stepClause names a step of task.ServiceStep as a clause.
 func stepClause(step string) string {
-	return strings.TrimPrefix(step, "munsu service ") + " its service with " + step
+	if verb, ok := strings.CutPrefix(step, "munsu service "); ok {
+		return verb + " its service with " + step
+	}
+	return step
 }
 
 func (a *app) spawnCmd() *cobra.Command {
@@ -446,8 +449,8 @@ func (a *app) inboxCmd() *cobra.Command {
 			var err error
 			if wait {
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
-					if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(a.serviceStep(w))))
+					if w, b := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
+						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(a.serviceStep(w, b))))
 					}
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)

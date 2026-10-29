@@ -291,7 +291,7 @@ func TestDiagnose(t *testing.T) {
 		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu service install"}},
 		{"watcher state unknown", WatcherUnknown, false, nil, nil, nil},
 		{"stale watcher, registered", WatcherStale, true, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> munsu service restart"}},
-		{"stale watcher, unregistered", WatcherStale, false, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> munsu service install"}},
+		{"stale watcher, unregistered", WatcherStale, false, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> stop watcher pid 7, then munsu service install"}},
 		{"stray file in tasks", WatcherReady, false, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
 		{"dot file in tasks", WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
