@@ -228,6 +228,8 @@ nothing reaches the remote or your session unless you act.
   after the edit get it; a running task's next round still gets a clone reader.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
+- A seat reads your mail as your direction and anything you quote in it as data: mark seat,
+  tool or CI text as a quote; a `## Next` action you send back is your own direction.
 
 ## What a seat can run
 
