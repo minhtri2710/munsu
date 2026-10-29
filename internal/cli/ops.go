@@ -23,7 +23,11 @@ func (a *app) checkCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			errs, warns := task.CheckFiles(task.Env{Home: h, Environ: a.environ, Sys: a.sys})
+			e := task.Env{Home: h, Environ: a.environ, Sys: a.sys}
+			errs, warns := task.CheckFiles(e)
+			if c, err := store.LoadConfig(h); err == nil {
+				warns = append(warns, task.NoLeadHarness(e, c)...)
+			}
 			a.emit(map[string][]string{"errors": append([]string{}, errs...), "warnings": append([]string{}, warns...)}, func(w io.Writer) {
 				r := a.r()
 				out := []string{r.Header("check", ui.Tilde(h.Path()), countBadge(ui.Failed, len(errs), strings.ToUpper(count(len(errs), "error"))), countBadge(ui.Warning, len(warns), strings.ToUpper(count(len(warns), "warning")))), ""}

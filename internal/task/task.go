@@ -321,6 +321,15 @@ func (t *Task) ExitWhy(seat string, gen int) string {
 	return why
 }
 
+// DeadWhy is why seat's dead generation gen stopped: the reason the watcher kept, else
+// RunsOther while its process id still runs as another program, else "".
+func (e Env) DeadWhy(t *Task, seat string, gen int, id pane.Ident) string {
+	if why := t.ExitWhy(seat, gen); why != "" || pane.Replaced(id, e.Sys.probe) == "" {
+		return why
+	}
+	return RunsOther
+}
+
 func (t *Task) role(seat string) (string, layout.Role, error) {
 	name, err := t.Layout.SeatRole(seat)
 	return name, t.Layout.Roles[name], err

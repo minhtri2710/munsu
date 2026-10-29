@@ -96,13 +96,16 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		}
 		v.Seats = v.Seats[i : i+1]
 		tag, state := id+"/"+seat, v.Seats[0].State
-		s.Capture = screen(filepath.Join(dir, "seats", seat), tag, state, host)
+		var kept bool
+		s.Capture, kept = screen(filepath.Join(dir, "seats", seat), tag, state, host)
 		switch {
-		case state == "alive" || state == "unknown" || shown(s.Capture):
+		case state == "alive" || state == "unknown" || len(s.Capture) > 0:
 		case state == "starting":
 			s.CaptureNote = fmt.Sprintf("%s is starting: munsu start has not spawned it yet, so it has no capture", tag)
 		case v.Seats[0].Exit != "":
 			s.CaptureNote = fmt.Sprintf("%s has no saved capture; it ran and stopped: %s", tag, v.Seats[0].Exit)
+		case kept:
+			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane is still open but shows nothing", tag)
 		default:
 			s.CaptureNote = fmt.Sprintf("%s has no saved capture: its pane never opened, or closed before munsu read it; when a seat does not start, the munsu command that spawned it prints why, or the watcher tells its lead", tag)
 		}
@@ -371,9 +374,9 @@ func reason(body string) string {
 }
 
 // screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir, else
-// the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes.
-func screen(dir, tag, state string, host pane.Host) []string {
-	var lines []string
+// the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
+// and empty when nothing is shown. kept reports that a dead seat's open pane was read.
+func screen(dir, tag, state string, host pane.Host) (lines []string, kept bool) {
 	if state == "alive" {
 		s, _ := host.Read(tag, 200)
 		lines = s.Lines
@@ -385,14 +388,17 @@ func screen(dir, tag, state string, host pane.Host) []string {
 		}
 	}
 	if lines == nil && state == "dead" && host != nil {
-		s, _ := host.Read(tag, 200)
-		lines = s.Lines
+		s, err := host.Read(tag, 200)
+		lines, kept = s.Lines, err == nil
 	}
-	lines = append([]string{}, lines...)
+	if !shown(lines) {
+		return []string{}, kept
+	}
+	lines = slices.Clone(lines)
 	for i := range lines {
 		lines[i] = plugin.Strip(lines[i])
 	}
-	return lines
+	return lines, kept
 }
 
 // shown reports whether a screen has a line that is not blank.
