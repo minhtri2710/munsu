@@ -145,7 +145,10 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		// An open window that is Ended lets every code's markers match.
 		switch _, shows := a.Attention(screen, harness.Window{Ended: true}); {
 		case ok && code != st.Attention:
-			w.attention(t, s, st, code, screen, "")
+			// A code seat.yaml did not record is matched again in the same window next poll.
+			if !w.attention(t, s, st, code, screen, "") {
+				sn.closed = hooked
+			}
 		case !shows && fresh:
 			w.answered(t, s, st)
 		}
@@ -153,7 +156,9 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	switch {
 	case ok:
-		w.attention(t, s, st, code, screen, "")
+		if !w.attention(t, s, st, code, screen, "") {
+			sn.closed = hooked
+		}
 	case reader && w.lapsed(t, s, "review_timeout"):
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
@@ -238,10 +243,10 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 
 // attention is §7 attention codes: the seat's attention is set and the lead gets the
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
-// a live one.
-func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) {
+// a live one. It reports whether seat.yaml recorded the code.
+func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) bool {
 	st.Attention, st.AttentionAt = code, w.sys.now()
-	w.saveSeat(t, s, st)
+	recorded := w.saveSeat(t, s, st)
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
@@ -258,8 +263,13 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	switch {
 	case exited != "":
 		next = "Run " + restart + "."
-	case code != "session_not_found":
+	case code != "session_not_found" && recorded:
 		next = "Answer it in its pane: munsu attach " + tag + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
+	case code != "session_not_found":
+		next = "Answer it in its pane: munsu attach " + tag + "; run " + restart + " only if it exits or you want it relaunched."
+	}
+	if !recorded && exited == "" {
+		next = "munsu could not record " + code + " (see the watcher log). " + next
 	}
 	read := t.Layout.Roles[st.Role].Access == "read"
 	if read {
@@ -268,16 +278,21 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	if read && code == "trust_gate" {
 		next += " " + w.trustStep(t, s, st)
 	}
-	// A live code's key is its incident; a generation exits once, so a restarted watcher that
-	// handles the exit again links the same key.
-	incident := any(st.AttentionAt.UnixNano())
-	if exited != "" {
-		incident = "exit"
+	// A recorded live code's key is its incident. One seat.yaml cannot record is retried each
+	// poll, so it is told once per generation and code. A generation exits once, so a restarted
+	// watcher that handles the exit again links the same key.
+	parts := []any{s, st.Gen, st.AttentionAt.UnixNano()}
+	switch {
+	case exited != "":
+		parts[2] = "exit"
+	case !recorded:
+		parts = append(parts[:2], code, "unrecorded")
 	}
-	w.toLead(t, t.NoticeKey("attention", s, st.Gen, incident), head+task.Evidence(screen)+"\n"+next)
+	w.toLead(t, t.NoticeKey("attention", parts...), head+task.Evidence(screen)+"\n"+next)
 	if read {
 		w.absent(t, s, "attention_required "+code)
 	}
+	return recorded
 }
 
 // answered clears the flag of live writer s, which went on past its code (§7), and tells the
@@ -288,7 +303,7 @@ func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
 	if !w.saveSeat(t, s, st) {
 		return
 	}
-	w.toLead(t, t.NoticeKey("attention", s, st.Gen, at.UnixNano(), "clear"), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
+	w.toLead(t, t.NoticeKey("answered", s, st.Gen, at.UnixNano()), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
 }
 
 // trustStep is the Human's way past reader s's trust gate. A git-worktree reader shares the

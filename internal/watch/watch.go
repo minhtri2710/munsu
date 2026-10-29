@@ -576,7 +576,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
 	plugins := w.e.Plugins
 	active := plugins.Active(t.Project)
-	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "silent", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
+	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "answered", "silent", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
 		return
 	}
 	id, rest, _ := strings.Cut(rest, "_")
