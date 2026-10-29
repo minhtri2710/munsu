@@ -36,6 +36,8 @@ type fakeHost struct {
 	alive  map[string]pane.State
 	asked  map[string]int // Alive calls per tag, when set
 	screen []string
+	// kept are the dead seats whose pane the host keeps open; a pane neither alive nor kept is gone.
+	kept map[string]bool
 }
 
 func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
@@ -44,7 +46,10 @@ func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	}
 	return f.alive[tag]
 }
-func (f fakeHost) Read(string, int) (pane.Screen, error) {
+func (f fakeHost) Read(tag string, _ int) (pane.Screen, error) {
+	if f.alive[tag] != pane.Alive && !f.kept[tag] {
+		return pane.Screen{}, pane.ErrGone
+	}
 	return pane.Screen{Lines: f.screen, Visible: len(f.screen)}, nil
 }
 func (fakeHost) Adopt() (string, error)        { return "", pane.ErrNoPane }
@@ -85,7 +90,7 @@ func newRig(t *testing.T, tty bool) *rig {
 	t.Setenv("HOME", r.home)
 	t.Setenv("MUNSU_TASK", "")
 	t.Setenv("MUNSU_SEAT", "")
-	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}, asked: map[string]int{},
+	host := fakeHost{alive: map[string]pane.State{"fix.login/soldier-1": pane.Alive}, asked: map[string]int{}, kept: map[string]bool{},
 		screen: []string{"working \x1b[31mred\x1b[0m", "\x1b]0;title\x07done"}}
 	r.host = host
 	r.a = &app{out: &r.out, err: &r.err, in: failReader{t}, tty: tty,

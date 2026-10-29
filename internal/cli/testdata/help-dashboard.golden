@@ -1,0 +1,16 @@
+
+  Live view of tasks and seats on a terminal; without one it prints munsu ls.
+  Keys: j/k move, pgup/pgdn scroll capture, q quit, ⏎ attach, s send, 1-9 send
+  next, r review, R restart, x stop spawned, / filter, e events pane, n notices
+  pane; ? shows more or fewer of them.
+
+  USAGE
+    munsu dashboard [--flags]
+
+  EXAMPLES
+    munsu dashboard
+
+  FLAGS
+    -h --help  Help for dashboard
+    --json     Print JSON
+

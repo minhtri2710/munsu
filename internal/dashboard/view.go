@@ -53,6 +53,19 @@ func (k keyMap) FullHelp() [][]key.Binding {
 	return [][]key.Binding{{k.Down, k.PageUp, k.Quit, less}, {k.Attach, k.Send, k.Next}, {k.Review, k.Restart, k.Stop}, {k.Filter, events, notices}}
 }
 
+// KeyHelp lists the full help's keys, for munsu dashboard --help; ? toggles that help.
+func KeyHelp() string {
+	var l []string
+	for _, col := range keys.FullHelp() {
+		for _, k := range col {
+			if h := k.Help(); h.Key != keys.Help.Help().Key {
+				l = append(l, h.Key+" "+h.Desc)
+			}
+		}
+	}
+	return strings.Join(l, ", ") + "; ? shows more or fewer of them"
+}
+
 // indent is the columns a tree draws before the text of a node depth levels under its root.
 func indent(depth int) int { return 4 * depth }
 

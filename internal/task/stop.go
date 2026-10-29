@@ -1528,6 +1528,8 @@ func Restart(e Env, id, name string, fresh bool, harn, by string) error {
 		return err
 	}
 	switch {
+	case harn != "" && len(r.Harness) == 1 && r.Harness[0] != harn:
+		return fmt.Errorf("harness %s is not in role %s's list %v: this task runs that role on %s alone, the harness its layout or its start gave it, and a task keeps its layout; to switch, list both in role %[2]s's harness with %[5]s", harn, roleName, []string(r.Harness), r.Harness[0], t.layoutEdit())
 	case harn != "" && !slices.Contains(r.Harness, harn):
 		return fmt.Errorf("harness %s is not in role %s's list %v; pick one of them", harn, roleName, []string(r.Harness))
 	case harn != "" && r.Access != "write" && !isolates(e, harn):

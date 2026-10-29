@@ -39,7 +39,7 @@ type Snapshot struct {
 	// --json carries the step.
 	WatcherNote string   `json:"-"`
 	WatcherStep string   `json:"watcher_next,omitempty"`
-	Capture     []string `json:"capture,omitempty"`
+	Capture     []string `json:"capture,omitzero"`
 	// CaptureNote says why a seat that is not alive has no capture.
 	CaptureNote string `json:"capture_note,omitempty"`
 	// Transcript is ls --transcript's; TranscriptNote says a live seat's transcript lags.

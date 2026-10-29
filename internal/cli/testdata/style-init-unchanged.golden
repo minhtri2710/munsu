@@ -2,4 +2,4 @@
 [38;2;107;114;153mproject [mnone[38;2;107;114;153m, host [mtmux[38;2;107;114;153m, provider [mdirect[38;2;107;114;153m, layout [msolo
 [38;2;107;114;153mnothing changed[m
 [38;2;224;175;104mnot in a git repository: no project recorded; run munsu init inside one to add it[m
-[38;2;224;175;104mno watcher service runs this home, so no task can start; install it with munsu service install[m
+[38;2;224;175;104ma watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so install one with munsu service install to keep a watcher across logins[m

@@ -750,15 +750,20 @@ func (a *app) attachCmd() *cobra.Command {
 				if noIdent && task.Spawning(a.e.Home, id) {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
 				}
+				why := "its process exited or its pane was closed"
+				var st task.Seat
+				if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "seat.yaml"), 1<<20, &st) == nil && t.ExitWhy(seat, st.Gen) == task.RunsOther {
+					why = task.RunsOther
+				}
 				if err := a.ready(); err != nil {
-					return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %w", tag, err)
+					return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
 				}
 				step, _ := t.DeadStep(seat)
 				ls := "munsu ls " + tag
 				if !strings.Contains(step, ls) && shown(screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil)) {
 					step += "; or read its last screen with " + ls
 				}
-				return fmt.Errorf("seat %s is dead: its process exited or its pane was closed; %s", tag, step)
+				return fmt.Errorf("seat %s is dead: %s; %s", tag, why, step)
 			}
 			if _, ok := h.(pane.TerminalAttacher); ok && !a.terminal {
 				noTerminal := fmt.Errorf("munsu attach on %s needs a terminal; read the seat's screen with munsu ls %s/%s, or talk to it with munsu send %[2]s/%[3]s TEXT, or run munsu attach %[2]s/%[3]s from a terminal", t.Host, id, seat)
