@@ -121,7 +121,9 @@ nothing reaches the remote or your session unless you act.
    Where the work lands depends on the project's provider (`munsu config show`). With
    `direct`, the default, the writers work in your own checkout and the hand-in seat commits on
    the branch it has checked out, so switch to the branch the work should land on, with a clean
-   tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch.
+   tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch,
+   off the project's `base`, or with none the branch the primary has checked out, so a start
+   refuses a primary on a detached HEAD.
    `direct` has its own `munsu harness verify` pass, and a start refuses a dirty primary.
    Task ids are global across projects: `munsu start <id>` resumes a task of any project, and a
    brief for a taken id is refused. `prompts` entries in `config.yaml` apply to tasks started
@@ -165,7 +167,7 @@ nothing reaches the remote or your session unless you act.
    round, whose readers do not see the earlier reasons: to have them check what failed, send the
    reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
    stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
-   the tally counts such readers as `no verdict by the outcome`. After a STALLED round, or when the head moved without a hand-in, open one yourself
+   the tally counts such readers as `no verdict by the outcome`. After a STALLED round, or when the head moved without a hand-in, as a PASS says when its branch is no longer at the passed sha, open one yourself
    with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
    any committed head may be reviewed, before `done` too. Over a round still open it ends that
    round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says
@@ -181,10 +183,12 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu review"}}
    ```
 6. **Integrate.** A PASS names the sha that passed; push, open the PR and merge with your own
-   git, gh or gh-axi. In a direct task that sha is already on your checked-out branch. In a
-   worktree or clone task it is on the hand-in seat's branch: integrate exactly that sha,
-   because the round covered nothing else, and merge with a merge commit, because `munsu stop`
-   counts work as merged only when the sha is an ancestor of the base branch, so a squash or
+   git, gh or gh-axi. That sha is the head of your checked-out branch in a direct task, and
+   of the hand-in seat's branch in a worktree or clone task, unless the PASS says the branch moved since.
+   Integrate exactly that sha, never a branch that moved, because the round covered nothing else.
+   In a worktree or clone task, merge with a merge commit, because `munsu stop`
+   counts work as merged only when the sha is an ancestor of the base branch in the primary, so
+   pull a forge merge into that branch before you stop, and a squash or
    rebase merge reads as unmerged: once its content is on the base, drop the branch with
    `munsu stop <id> --discard`.
 7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged or

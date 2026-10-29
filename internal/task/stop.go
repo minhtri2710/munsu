@@ -822,12 +822,23 @@ func (p *stopping) merged(e Env) error {
 		}
 	}
 	base, _ := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch)
+	// up is the base branch's upstream as last fetched; stop never fetches.
+	up, _ := g.Run(ctx, "rev-parse", "--verify", "-q", t.BaseBranch+"@{upstream}")
 	for _, b := range open {
 		if !slices.Contains(keeps, b) {
 			shas = append(shas, tipsOf[b]...)
 		}
 	}
 	anc := readAncestry(ctx, g, append(shas, base))
+	pull := func(sha string) string {
+		if up == "" {
+			return ""
+		}
+		if _, err := g.Run(ctx, "merge-base", "--is-ancestor", sha, up); err != nil {
+			return ""
+		}
+		return fmt.Sprintf(", or pull %s there, whose upstream already holds it", t.BaseBranch)
+	}
 	// held are the rounds whose sha holds every tip of a branch, and past those whose sha a branch
 	// holds with commits beyond it: each with its branches, newest round first per branch.
 	var held, past []Round
@@ -871,8 +882,8 @@ func (p *stopping) merged(e Env) error {
 	for _, r := range held {
 		bs := heldBy[r.N]
 		merges++
-		steps = append(steps, fmt.Sprintf("round %d passed %s, which holds %s: merge that sha in the primary %s, or, if it was squash-merged (a squash reads as unmerged), drop %s with %s",
-			r.N, r.Sha, and(bs), proj.Path, plural(bs, "the branch", "the branches"), o.cmd(t.ID)))
+		steps = append(steps, fmt.Sprintf("round %d passed %s, which holds %s: merge that sha in the primary %s%s, or, if it was squash-merged (a squash reads as unmerged), drop %s with %s",
+			r.N, r.Sha, and(bs), proj.Path, pull(r.Sha), plural(bs, "the branch", "the branches"), o.cmd(t.ID)))
 	}
 	for _, r := range past {
 		bs := pastBy[r.N]
@@ -883,8 +894,8 @@ func (p *stopping) merged(e Env) error {
 			continue
 		}
 		merges++
-		steps = append(steps, fmt.Sprintf("round %d passed %s, and %s %s commits past it that no round passed: merge that sha in the primary %s, then drop the rest with %s%s",
-			r.N, r.Sha, and(bs), has, proj.Path, o.cmd(t.ID), round))
+		steps = append(steps, fmt.Sprintf("round %d passed %s, and %s %s commits past it that no round passed: merge that sha in the primary %s%s, then drop the rest with %s%s",
+			r.N, r.Sha, and(bs), has, proj.Path, pull(r.Sha), o.cmd(t.ID), round))
 	}
 	if len(unpassed) > 0 {
 		it := plural(unpassed, "it", "them")

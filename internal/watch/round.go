@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -63,16 +64,44 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	w.kill(t, readers...)
 	hs := t.HandinSeat()
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
-	msg := head
+	msg, passed := head, ""
 	if out == task.RoundPass && hs != "" {
-		b, primary := t.Branch(hs), w.e.Config.Projects[t.Project].Path
-		msg += fmt.Sprintf(" Branch %s at %s passed.\n", b, rd.Sha)
-		if st, _, _ := w.seat(t, hs); st.Provider == "direct" {
+		proj := w.e.Config.Projects[t.Project]
+		b, primary := t.Branch(hs), proj.Path
+		// The branch as the primary holds it, which a push from there pushes; no fetch runs on the
+		// pass, and a ref that cannot be read keeps the integrate step of a branch still at the sha.
+		tip, err := w.e.Git(primary, proj.CacheEnv).Run(context.Background(), "rev-parse", "--verify", "refs/heads/"+b)
+		moved := err == nil && tip != rd.Sha
+		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
+		if moved {
+			passed = fmt.Sprintf("Branch %s passed at %s but is now at %s, not the passed sha.", b, rd.Sha, tip)
+		}
+		msg += " " + passed + "\n"
+		pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
+		st, _, _ := w.seat(t, hs)
+		direct := st.Provider == "direct"
+		switch {
+		case direct && moved:
+			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
+		case direct:
 			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s from the primary %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, primary, b)
-		} else {
+		case moved:
+			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
+		default:
 			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
 		}
-		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s.", t.ID)
+		if moved {
+			msg += fmt.Sprintf(" To have a round pass the new head instead, run munsu review %s.", t.ID)
+		}
+		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s", t.ID)
+		switch {
+		case direct:
+		case moved:
+			msg += fmt.Sprintf(", which names the commits on %s that no round passed; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
+		default:
+			msg += fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)
+		}
+		msg += "."
 	}
 	if out == task.RoundStalled && t.Layout.Council {
 		msg += " To run it again, run " + t.CouncilRerun() + "."
@@ -102,7 +131,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		tail = concluded(t)
 	}
 	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
-		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, rd.Sha, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
+		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
 		if out == task.RoundPass && hs != "" {
 			if root, err := w.rootLead(t); err != nil {
 				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
@@ -123,14 +152,14 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 
 // seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
 // step and no ## Remember, only steps the seat's role can run (§4 Seat requests). The root
-// task's lead gets a PASS in its own form and integrates it.
-func seatOutcome(lb box, t *task.Task, out task.Outcome, sha, head string, reasons []string) string {
+// task's lead gets a PASS in its own form and integrates it. passed is the PASS's branch line.
+func seatOutcome(lb box, t *task.Task, out task.Outcome, passed, head string, reasons []string) string {
 	role, _ := lb.t.Layout.SeatRole(lb.seat)
 	r, up := lb.t.Layout.Roles[role], lb.t.Layout.Up(lb.seat)
 	msg := head
 	switch {
 	case out == task.RoundPass && t.HandinSeat() != "":
-		msg += fmt.Sprintf("\nBranch %s at %s passed. The root task's lead integrates it, and munsu sent it this result; %s.", t.Branch(t.HandinSeat()), sha, task.Step(up, "report to %s"))
+		msg += fmt.Sprintf("\n%s The root task's lead integrates it, and munsu sent it this result; %s.", passed, task.Step(up, "report to %s"))
 	case out == task.RoundStalled && t.Layout.Council && r.CanStart:
 		msg += "\nTo run it again, run " + t.CouncilRerun() + "."
 	case out == task.RoundStalled && t.Layout.Council:

@@ -239,9 +239,10 @@ verdicts are ignored, and ended rounds never respawn.
 
 **Integrate.** A PASS tells the lead, or for a child task the root task's lead (§4 Standing
 tasks and child tasks), which branch and sha passed and the primary that holds them, to
-integrate with its own git, gh or gh-axi, then to stop the task; for a direct task the sha is
-already on the task branch in the primary. munsu itself never pushes, and the core does not check the branch tip
-at merge time (W-60).
+integrate with its own git, gh or gh-axi, then to stop the task. The PASS reads the branch tip;
+when the branch no longer points at the passed sha, it says the branch moved, so the lead
+integrates the passed sha, not the branch. munsu itself never pushes, and the core does not
+check the branch tip at merge time (W-60).
 
 **Stop.** `munsu stop <id>` retires a task, or with `--seat` one dynamic seat, never the
 hand-in seat (R-24); seat indices are never reused.
