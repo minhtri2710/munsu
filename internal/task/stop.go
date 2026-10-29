@@ -878,7 +878,8 @@ func (p *stopping) merged(e Env) error {
 		round = ", or have a round pass them first"
 	}
 	// commits names the commits of b that the base and not do not hold: the newest few, their
-	// subjects quoted, and how many more. It is "" when git cannot list them.
+	// seat-written subjects quoted within the status cap, and how many more. It is "" when git
+	// cannot list them.
 	commits := func(b string, not ...string) string {
 		args := slices.Concat(tipsOf[b], []string{"^refs/heads/" + t.BaseBranch})
 		for _, n := range not {
@@ -892,7 +893,7 @@ func (p *stopping) merged(e Env) error {
 		var cs []string
 		for _, l := range strings.Split(out, "\n") {
 			h, subj, _ := strings.Cut(l, " ")
-			cs = append(cs, fmt.Sprintf("%s %q", h, subj))
+			cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), StatusCap)], "")))
 		}
 		if m, _ := strconv.Atoi(n); m > len(cs) {
 			cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))

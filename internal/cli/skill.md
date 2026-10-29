@@ -115,9 +115,9 @@ nothing reaches the remote or your session unless you act.
    `starting` seat is not spawned yet, and a dead, retired, ended or stopped seat has no saved
    capture because its pane never opened or closed before munsu read it; why a seat did not
    start is printed by the munsu command that spawned it, or sent to its lead by the watcher.
-   A start killed before it wrote the task leaves a dir `munsu doctor` names as `stray_entry`; one
-   killed later leaves a live task, whose seats `munsu start <id>` respawns, each writer on the
-   branch it already has.
+   A start killed before it wrote the task leaves a dir `munsu doctor` names as `stray_entry`. A
+   `git-worktree` writer killed before its tree was added respawns on its branch; otherwise the
+   error names the step.
    After you read a seat's `exit` notice, `munsu ls <id>/<seat>` still shows why it exited, as
    `exit` in the JSON and beside its state, and in place of that note when it has no capture.
    A task keeps the layout it resolved at start: later edits to `config.yaml` roles, to a layout

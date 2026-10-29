@@ -185,6 +185,11 @@ func TestStopRefusals(t *testing.T) {
 			}
 			return StopOpts{}
 		}, "\"c.txt\" and 1 more): drop it with munsu stop t1 --discard, or have a round pass it first"},
+		{"unmerged work whose subject is over the status cap", func(f *fixture, w *Seat) StopOpts {
+			f.commit(w.Tree.Path, "b.txt")
+			git(f.t, w.Tree.Path, "commit", "-q", "--amend", "-m", strings.Repeat("s", StatusCap)+"cut\x1b[2J")
+			return StopOpts{}
+		}, "(<h> \"" + strings.Repeat("s", StatusCap) + "\"): drop it with munsu stop t1 --discard"},
 		{"a branch rewritten past the sha a round passed that the base holds", func(f *fixture, w *Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			pass := f.commit(w.Tree.Path, "b.txt")

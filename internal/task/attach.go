@@ -27,7 +27,8 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	case err == nil:
 		// Restart refuses a reader outside the open round, so this one's round is open.
 		if rd, ok := t.readerRound(seat); ok && t.voted(seat) {
-			return fmt.Sprintf("its verdict counts in round %d, so it needs no restart", rd.N), false
+			return fmt.Sprintf("its verdict counts in round %d, so wait for the round with munsu inbox %s --wait, or %s", rd.N, t.ID,
+				e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s if you need it again", t.ID, seat))), true
 		}
 		return e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)), true
 	case errors.As(err, &r):
@@ -43,7 +44,7 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 // AllDeadStep is the lead's step once every seat of the task reads dead at once, as when the
 // pane server is gone: restart each dead writer and each reader of the open round that has not
 // voted, since a new round drops the votes in, and give a new round only for a reader that does
-// not come back.
+// not come back. With only voted readers dead, the step is to wait for their round's tally.
 func (t *Task) AllDeadStep(dead []string) string {
 	var writers, readers []string
 	gone := false
@@ -67,6 +68,9 @@ func (t *Task) AllDeadStep(dead []string) string {
 	}
 	if gone {
 		steps = append(steps, "for the readers that cannot come back, "+t.roundStep())
+	}
+	if r, ok := t.CurrentRound(); ok && len(steps) == 0 {
+		steps = append(steps, fmt.Sprintf("the verdicts count in round %d, so wait for the round with munsu inbox %s --wait", r.N, t.ID))
 	}
 	return strings.Join(steps, "; ")
 }

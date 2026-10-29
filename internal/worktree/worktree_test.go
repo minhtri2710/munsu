@@ -160,13 +160,14 @@ func TestAcquireInspectRelease(t *testing.T) {
 	for _, tc := range []struct {
 		provider string
 		reader   bool
-		branch   string // the writer's branch before Acquire: "", "base", "commit" past it, or "held" by another worktree
+		branch   string // the writer's branch before Acquire: "", "base", "commit" past it, "held" by another worktree, or the "primary"'s
 	}{
 		{"git-worktree", false, ""},
 		{"git-worktree", true, ""},
 		{"git-worktree", false, "base"},
 		{"git-worktree", false, "commit"},
 		{"git-worktree", false, "held"},
+		{"git-worktree", false, "primary"},
 		{"clone", false, ""},
 		{"clone", true, ""},
 	} {
@@ -183,11 +184,14 @@ func TestAcquireInspectRelease(t *testing.T) {
 			git(t, prim, "branch", "munsu/fix-soldier-1", tip)
 		case "held":
 			git(t, prim, "worktree", "add", "-q", "-b", "munsu/fix-soldier-1", held, second)
+		case "primary":
+			git(t, prim, "switch", "-q", "-c", "munsu/fix-soldier-1")
+			held = prim
 		}
 		tree, err := p.Acquire(ctx, Spec{Primary: prim, Dest: dest, Branch: "munsu/fix-soldier-1", Base: second, Sha: first, Reader: tc.reader})
-		if tc.branch == "held" {
-			if err == nil || !strings.Contains(err.Error(), "branch munsu/fix-soldier-1 is checked out in the worktree "+held) {
-				t.Errorf("held branch: err %v, want it named with %s", err, held)
+		if step := map[string]string{"held": "; switch that worktree to another branch, or remove it", "primary": "; switch it to another branch"}[tc.branch]; step != "" {
+			if err == nil || !strings.HasSuffix(err.Error(), "branch munsu/fix-soldier-1 is checked out in the worktree "+held+step) {
+				t.Errorf("%s branch: err %v, want it named with %s and %q", tc.branch, err, held, step)
 			}
 			continue
 		}

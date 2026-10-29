@@ -337,6 +337,14 @@ func TestDiagnose(t *testing.T) {
 				f.host.state[tag] = pane.Dead
 			}
 		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> restart the writers with munsu restart t1/soldier-1; restart the readers that have not voted with munsu restart t1/reviewer-2.r1"}},
+		{"every seat asked dead at once, each a reader that voted", WatcherReady, false, func(f *fixture) {
+			reviewed(f)
+			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
+			for _, tag := range []string{"t1/reviewer-1.r1", "t1/reviewer-2.r1"} {
+				os.WriteFile(f.e.Home.Path("tasks", tag[:2], "seats", tag[3:], "verdict"), []byte("PASS ok\n"), 0o600)
+				f.host.state[tag] = pane.Dead
+			}
+		}, nil, []string{"all_seats_dead: every seat of task t1 reads dead at once, as when munsu's pane server is gone -> the verdicts count in round 1, so wait for the round with munsu inbox t1 --wait"}},
 		{"every seat dead at once, one reader absent", WatcherReady, false, func(f *fixture) {
 			reviewed(f)
 			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "reviewer-1.r1", "verdict"), []byte("ABSENT timeout\n"), 0o600)

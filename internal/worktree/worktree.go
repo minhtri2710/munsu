@@ -173,7 +173,12 @@ func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 		}
 		if ref, wt, _ := strings.Cut(out, " "); ref == "refs/heads/"+s.Branch {
 			if wt != "" {
-				return Tree{}, fmt.Errorf("branch %s is checked out in the worktree %s; switch that worktree to another branch, or remove it", s.Branch, wt)
+				// git never removes the primary's own checkout.
+				step := "switch that worktree to another branch, or remove it"
+				if p, err := filepath.EvalSymlinks(s.Primary); err == nil && p == wt {
+					step = "switch it to another branch"
+				}
+				return Tree{}, fmt.Errorf("branch %s is checked out in the worktree %s; %s", s.Branch, wt, step)
 			}
 			args = []string{"worktree", "add", "--", s.Dest, s.Branch}
 		}
