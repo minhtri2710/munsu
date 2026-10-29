@@ -170,7 +170,12 @@ munsu plugin enable notify
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
 #   tick        status, one line of at most 200 bytes that munsu ls shows
-#   notice      ok, and no notices
+#   notice      runs once per exit, attention, answered, silent, decide, stalled, council,
+#               undelivered, held, spawn or close notice first linked into the lead's inbox,
+#               with context {task, project, seat, kind, key, seat_text}: seat is empty for
+#               decide, stalled, council and close, and seat_text is the notice's text, which can
+#               hold seat screens and repo content; a seat that exits while it shows a code is
+#               kind attention, its key ending _exit, never exit; it prints ok, and no notices
 #   stop        ok or refuse
 #   doctor      checks, a list of lines
 #   worktree    is chosen at acquire, for a seat whose role, project or defaults set
