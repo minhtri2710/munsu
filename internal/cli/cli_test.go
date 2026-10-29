@@ -305,6 +305,17 @@ const notReady = "munsu service install"
 // noWatcher stops the fixture's watcher: watch.lock is free.
 func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
 
+// staleWatcher leaves the fixture's watcher holding watch.lock with a beat older than
+// task.StaleAfter.
+func staleWatcher(t *testing.T, r *rig) {
+	id, err := pane.Probe(os.Getpid())
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := time.Now().Add(-2 * task.StaleAfter)
+	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
+}
+
 // entries lists the task and seat dirs.
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
@@ -374,6 +385,7 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", staleWatcher},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},

@@ -386,8 +386,9 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   that does not exist, except a `stop` of a descendant that has already stopped (§4
   `can_manage`), and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
-  first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
-  step. The lead's commands and the watcher log keep the whole text.
+  first clause, which may itself name a step the seat can run, then the step to ask the seat it
+  reports to (§4 Routing), never a step of the refusal's that it cannot run. The lead's commands
+  and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error
   text; the cause and the step go to the lead of the requester's task as a `spawn` notice (§6).
@@ -749,8 +750,9 @@ terminal (W-58).
   watcher and starts the next. Each fails, naming `munsu service status`, when a manager call
   fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
 - `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
-  watcher is not ready, before any pane opens, naming `munsu service install`. Help, status,
-  config edits and mail still run, and mail waits for the watcher (R-97).
+  watcher is not ready, before any pane opens, naming `munsu service restart` for a stale one
+  and `munsu service install` for any other. Help, status, config edits and mail still run, and
+  mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 
@@ -1022,8 +1024,8 @@ through a shell.
   notice whose `to` names neither a seat of the task's layout nor a seat `munsu spawn` added,
   or names a spawned seat since retired, is refused, never moved to the lead (R-93). Each
   event delivers its notices once, and a `tick`, which repeats, its same text once per task; the
-  watcher logs a refusal once per plugin, task, hook, `to` and reason. A command's notices are
-  printed to the lead who ran it, never delivered to an inbox.
+  watcher logs a refusal once per plugin, task, hook (and a `worktree` hook's op), `to` and
+  reason. A command's notices are printed to the lead who ran it, never delivered to an inbox.
 
 **Hooks:**
 

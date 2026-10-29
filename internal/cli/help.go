@@ -154,17 +154,18 @@ munsu plugin enable notify
 # one: ok: true or refuse: REASON, optional notices [{kind, to, text}] for the task's seat to
 # names, or its lead when to is empty or lead, a to naming a reader, neither a layout seat nor a
 # seat munsu spawn added, or a spawned seat since retired being refused, never moved to the lead,
-# the refusal naming the hook and logged once per plugin, task, hook, to and reason; each event
-# delivers the same text again, a repeating tick once per task (a hook with no live task gives
-# every notice, whatever its to, to whoever ran or asked for it: printed to you for doctor, your
-# stop's stop hooks or a refused start, off a TTY in the JSON of doctor, stop or a command's
+# the refusal naming the hook and logged in the watcher's log (watch.log under the service, stderr
+# under munsu watch) once per plugin, task, hook (and a worktree hook's op), to and reason; each
+# event delivers the same text again, a repeating tick once per task (a hook with no live task
+# gives every notice, whatever its to, to whoever ran or asked for it: printed to you for doctor,
+# your stop's stop hooks or a refused start, off a TTY in the JSON of doctor, stop or a command's
 # then: stop instead, put in the seat's inbox for a seat's refused start request; your stop of a
 # root task, --children stop, or a start that stops a read child council first, prints the
-# worktree release notices so, but a child task's own stop or a --seat stop judges their tos as
-# a live task's; a stop the watcher runs refuses the same tos and puts the rest of
-# its release and stop notices in the stopped task's lead's inbox, framed as sent to the seat a
-# to named; a root task's lead's, in its record, is rung only with a pane, and munsu ls names
-# it); and the hook's own fields:
+# worktree release notices so, but a child task's own stop or a --seat stop judges their tos as a
+# live task's; a stop the watcher runs refuses the same tos and puts the rest of its release and
+# stop notices in the stopped task's lead's inbox, framed as sent to the seat a to named; a root
+# task's lead's, in its record, is rung only with a pane, and munsu ls names it); and the hook's
+# own fields:
 #   start       ok or refuse
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's

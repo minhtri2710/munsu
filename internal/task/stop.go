@@ -1511,7 +1511,7 @@ func Restart(e Env, id, name string, fresh bool, harn, by string) error {
 	}
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
-		return err
+		return stopped(e, id, err)
 	}
 	defer lk.Unlock()
 	t, err := loadLocked(e, id)

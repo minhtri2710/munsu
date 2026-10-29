@@ -12,7 +12,8 @@ import (
 )
 
 // TestInboxWait: --wait prints and acks like inbox, returns when a message lands, and a
-// timeout exits with its own code and the JSON error object. --timeout without --wait is
+// timeout exits with its own code and the JSON error object. A lead's wait warns once that the
+// watcher is not ready, naming its step, and still waits. --timeout without --wait is
 // refused before anything is read or acked.
 func TestInboxWait(t *testing.T) {
 	for _, tc := range []struct {
@@ -25,6 +26,8 @@ func TestInboxWait(t *testing.T) {
 		seat  string
 	}{
 		{"one already waits", false, false, []string{"--wait", "--timeout", "5s"}, 0, "", ""},
+		{"one already waits, no watcher", false, false, []string{"--wait", "--timeout", "5s"}, 0, "", ""},
+		{"a seat's wait, no watcher", true, false, []string{"--wait", "--timeout", "0"}, exitTimeout, "no message arrived within 0s; run munsu inbox --wait again", "fix.login"},
 		{"one lands", true, true, []string{"--wait", "--timeout", "5s"}, 0, "", ""},
 		{"nothing arrives", true, false, []string{"--wait", "--timeout", "60ms"}, exitTimeout, "no message arrived within 60ms; run munsu inbox --wait again", ""},
 		{"timeout 0 with one unacked", false, false, []string{"--wait", "--timeout", "0"}, 0, "", ""},
@@ -42,6 +45,10 @@ func TestInboxWait(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
 			r.fixture(t)
+			down := strings.HasSuffix(tc.name, ", no watcher")
+			if down {
+				noWatcher(t, r)
+			}
 			lead := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead")
 			if tc.seat != "" {
 				write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "inbox", "m1"), []byte("from: fix.login/lead\n\nhi\n"))
@@ -73,6 +80,9 @@ func TestInboxWait(t *testing.T) {
 					}
 				}
 				return
+			}
+			if warned := strings.Contains(r.err.String(), "watcher is stopped") && strings.Contains(r.err.String(), "munsu service install"); warned != down {
+				t.Errorf("stderr %q", r.err.String())
 			}
 			var msgs []task.Message
 			if err := json.Unmarshal(r.out.Bytes(), &msgs); err != nil || len(msgs) != 1 || msgs[0].Acked {

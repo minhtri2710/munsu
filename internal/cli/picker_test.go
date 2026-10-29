@@ -147,9 +147,9 @@ func attachHosts(attached *string, tmux bool, state pane.State, leadLive bool) f
 }
 
 // TestAttachTerminal: a host whose attach hands the terminal over refuses an alive or unreadable
-// seat, and a live lead pane, when stdin is no terminal, naming ls and send; a host
-// whose attach does not still attaches, a dead seat, with its pane kept or gone, keeps its own
-// step, and a gone lead pane says so.
+// seat, and a live lead pane, when stdin is no terminal, naming ls, send and an attach from a
+// terminal; a host whose attach does not still attaches, a dead seat, with its pane kept or gone,
+// keeps its own step, and a gone lead pane says so.
 func TestAttachTerminal(t *testing.T) {
 	const revive = " is dead: its process exited or its pane was closed; revive it with munsu restart "
 	const lead = "munsu attach on tmux needs a terminal; run munsu attach fix.login/lead from one"
@@ -161,9 +161,9 @@ func TestAttachTerminal(t *testing.T) {
 		want           string
 	}{
 		{"tmux without a terminal", "fix.login/soldier-1", true, false, pane.Alive, false,
-			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT, or run munsu attach fix.login/soldier-1 from a terminal"},
 		{"tmux without a terminal, seat state unreadable", "fix.login/soldier-1", true, false, pane.Unknown, false,
-			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT"},
+			"munsu attach on tmux needs a terminal; read the seat's screen with munsu ls fix.login/soldier-1, or talk to it with munsu send fix.login/soldier-1 TEXT, or run munsu attach fix.login/soldier-1 from a terminal"},
 		{"tmux with a terminal", "fix.login/soldier-1", true, true, pane.Alive, false, "attached fix.login/soldier-1"},
 		{"herdr without a terminal", "fix.login/soldier-1", false, false, pane.Alive, false, "attached fix.login/soldier-1"},
 		{"tmux without a terminal, dead seat whose pane is kept", "fix.login/soldier-1", true, false, pane.Dead, false, "seat fix.login/soldier-1" + revive + "fix.login/soldier-1"},
