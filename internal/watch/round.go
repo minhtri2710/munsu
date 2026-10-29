@@ -234,7 +234,7 @@ func (w *watcher) tallyLine(t *task.Task, readers []string) string {
 	}
 	line := fmt.Sprintf("tally: PASS %d, FAIL %d, BLOCKED %d, ABSENT %d", n["PASS"], n["FAIL"], n["BLOCKED"], n["ABSENT"])
 	if in < len(readers) {
-		line += fmt.Sprintf(", no verdict %d", len(readers)-in)
+		line += fmt.Sprintf(", no verdict by the outcome %d", len(readers)-in)
 	}
 	return line + fmt.Sprintf(" of N=%d; PASS needs %d of %d, FAIL needs %d", len(readers), len(readers)/2+1, len(readers), len(readers)-len(readers)/2)
 }

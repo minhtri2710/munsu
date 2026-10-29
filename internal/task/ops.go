@@ -563,9 +563,10 @@ type Finding struct {
 	Next   string `json:"next"`
 }
 
-// Diagnose reports stuck state and changes nothing (§10 doctor). Pane hosts are only read, and
-// not at all from a seat, whose tmux cannot reach munsu's pane server.
-func Diagnose(e Env) ([]Finding, error) {
+// Diagnose reports stuck state and changes nothing (§10 doctor); registered says whether the
+// home's watcher service is registered. Pane hosts are only read, and not at all from a seat,
+// whose tmux cannot reach munsu's pane server.
+func Diagnose(e Env, registered bool) ([]Finding, error) {
 	ts, err := List(e)
 	if err != nil {
 		return nil, err
@@ -606,7 +607,7 @@ func Diagnose(e Env) ([]Finding, error) {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", ServiceStep(w), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
+			add("no_watcher", ServiceStep(w, registered), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -689,19 +690,30 @@ func Diagnose(e Env) ([]Finding, error) {
 	return fs, nil
 }
 
-// waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, outbox messages and
-// unconsumed requests in t's files that only a watcher moves on, or is empty when there are none.
+// waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, verdicts, outbox
+// messages and unconsumed requests in t's files that only a watcher moves on, or is empty when
+// there are none.
 func (t *Task) waitingOnWatcher() string {
 	count := func(elem ...string) int {
 		m, _ := filepath.Glob(filepath.Join(append([]string{t.dir, "seats", "*"}, elem...)...))
 		return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
+	}
+	var handins, verdicts int
+	dones, _ := filepath.Glob(filepath.Join(t.dir, "seats", "*", "rw", "done"))
+	for _, p := range dones {
+		if _, r, _ := t.role(filepath.Base(filepath.Dir(filepath.Dir(p)))); r.Access == "read" {
+			verdicts++
+		} else {
+			handins++
+		}
 	}
 	var parts []string
 	for _, c := range []struct {
 		n    int
 		what string
 	}{
-		{count("rw", "done"), "seat hand-in"},
+		{handins, "seat hand-in"},
+		{verdicts, "verdict"},
 		{count("rw", "outbox", "*") + count("outbox", "*"), "outbox message"},
 		{count("rw", "req", "*"), "request"},
 	} {
@@ -754,10 +766,10 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 	return WatcherReady, b
 }
 
-// ServiceStep is the step for a watcher in state that is not ready: a stale one is restarted,
-// any other is installed, which also starts a registered service.
-func ServiceStep(state string) string {
-	if state == WatcherStale {
+// ServiceStep is the step for a watcher in state that is not ready: a stale one of a registered
+// service is restarted, any other is installed, which also starts a registered service.
+func ServiceStep(state string, registered bool) string {
+	if registered && state == WatcherStale {
 		return "munsu service restart"
 	}
 	return "munsu service install"

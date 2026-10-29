@@ -19,8 +19,10 @@ nothing reaches the remote or your session unless you act.
    watcher, and no task starts, spawns or restarts a seat until one is ready. Where no user
    manager should run it (CI, a container, a sandbox `HOME`), run `munsu watch` in the
    foreground instead. The watcher's log is `~/.munsu/watch.log` under the service and stderr
-   under `munsu watch`. After you install a new munsu binary, `munsu service status` shows
-   `restart_needed` until `munsu service restart` moves the watcher to it.
+   under `munsu watch`, its times in UTC. `munsu service status` shows `registered` (the
+   registration file exists), `loaded` (the user manager has it), `current` (the file is what
+   `install` would write now) and `restart_needed`: after you install a new munsu binary, it
+   stays true until `munsu service restart` moves the watcher to it.
    With `--project`, `--host`, `--worktree` and `--layout` set that project's keys; without it
    they set the defaults. `--layout` takes only a name `munsu layout list` shows; init refuses
    any other before it writes.
@@ -29,7 +31,9 @@ nothing reaches the remote or your session unless you act.
    fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `no_watcher` means the home's watcher is not ready;
-   `munsu service status` says why, and the step it names fixes it.
+   `munsu service status` says why. Every command names the same step: `munsu service restart`
+   for a stale watcher beside the home's registration file, `munsu service install` for any other.
+   Neither fixes a `munsu watch` you run yourself: stop it and run it again.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
@@ -123,7 +127,9 @@ nothing reaches the remote or your session unless you act.
    ```
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
-   round. After a STALLED round, or when the head moved without a hand-in, open one yourself
+   round. Outside a council, a round ends as soon as a majority decides it: its other readers
+   stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
+   the tally counts such readers as `no verdict by the outcome`. After a STALLED round, or when the head moved without a hand-in, open one yourself
    with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and
    any committed head may be reviewed, before `done` too. Over a round still open it ends that
    round first, as STALLED, PASS or FAIL by the votes in with the silent readers absent, and says

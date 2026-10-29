@@ -2,6 +2,8 @@ package cli
 
 import (
 	"encoding/json"
+	"errors"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,17 +19,22 @@ import (
 )
 
 // TestDoctorStuckState: doctor exits non-zero on a stuck state and prints its next command,
-// and exits zero once a ready watcher runs; ls beside a stray in tasks/ still
-// lists the tasks.
+// and exits zero once a ready watcher runs; it makes no home where none is; ls beside a stray
+// in tasks/ still lists the tasks.
 func TestDoctorStuckState(t *testing.T) {
 	beat := filepath.Join(".munsu", "watch.beat")
 	for _, tc := range []struct {
 		name, cmd, kind, next string
 		setup                 func(t *testing.T, r *rig)
+		gone                  bool // the home does not exist, and doctor does not make it
 	}{
 		{name: "a watcher runs", cmd: "doctor"},
 		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, beat))
+		}},
+		{name: "a stale watcher of a registered service", cmd: "doctor", kind: "no_watcher", next: "munsu service restart", setup: registeredStale},
+		{name: "no home", cmd: "doctor", gone: true, setup: func(t *testing.T, r *rig) {
+			os.RemoveAll(filepath.Join(r.home, ".munsu"))
 		}},
 		{name: "a stray file", cmd: "doctor", kind: "stray_entry", setup: func(t *testing.T, r *rig) {
 			write(t, r.tasks("notes.txt"), []byte("x"))
@@ -46,6 +53,12 @@ func TestDoctorStuckState(t *testing.T) {
 				tc.setup(t, r)
 			}
 			code := r.run(tc.cmd)
+			if _, err := os.Lstat(filepath.Join(r.home, ".munsu")); tc.gone != errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("home after %s: %v", tc.cmd, err)
+			}
+			if tc.gone {
+				return
+			}
 			var out struct {
 				Tasks    []struct{ ID string }
 				Findings []task.Finding

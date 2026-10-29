@@ -321,7 +321,7 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	w, b := task.Readiness(e, s.now())
 	st.Watcher = w
 	if w == task.WatcherStarting || w == task.WatcherReady || w == task.WatcherStale {
-		st.PID, st.Beat = b.Ident.PID, b.Time
+		st.PID, st.Beat = b.Ident.PID, b.Time.UTC()
 	}
 	switch {
 	case !st.Registered:
@@ -339,9 +339,11 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.RestartNeeded = err != nil || x != b.Exe
 	}
 	switch {
+	case w != task.WatcherReady:
+		st.Next = task.ServiceStep(w, st.Registered)
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = "munsu service install"
-	case st.State == task.WatcherStale || st.RestartNeeded:
+	case st.RestartNeeded:
 		st.Next = "munsu service restart"
 	}
 	return st, nil

@@ -13,7 +13,8 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestInboxGolden: the TTY inbox at 80 and 120 columns, and an empty one with no task.
+// TestInboxGolden: the TTY inbox at 80 and 120 columns, each title naming its task, and an empty
+// one with no task; the inbox of one task names none.
 func TestInboxGolden(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -36,6 +37,12 @@ func TestInboxGolden(t *testing.T) {
 				t.Fatalf("exit %d: %s%s", code, r.out.String(), r.err.String())
 			}
 			golden(t, c.name, r.out.String())
+			if c.empty {
+				return
+			}
+			if code := r.run("inbox", "fix.login", "--all"); code != 0 || !strings.Contains(r.out.String(), "from fix.login/soldier-1 ") {
+				t.Errorf("inbox of one task: exit %d: %s%s", code, r.out.String(), r.err.String())
+			}
 		})
 	}
 }

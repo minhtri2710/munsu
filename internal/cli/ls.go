@@ -149,9 +149,14 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	switch {
 	case len(liveIDs(s.Tasks)) == 0:
 	case s.Watcher == task.WatcherStopped:
-		s.WatcherNote, s.WatcherStep = "no watcher runs, so hand-ins and mail wait", task.ServiceStep(s.Watcher)
+		s.WatcherNote = "no watcher runs, so hand-ins and mail wait"
 	case s.Watcher == task.WatcherStale:
-		s.WatcherNote, s.WatcherStep = "the watcher has not beaten for "+dur(task.StaleAfter)+", so hand-ins and mail wait", task.ServiceStep(s.Watcher)
+		s.WatcherNote = "the watcher has not beaten for " + dur(task.StaleAfter) + ", so hand-ins and mail wait"
+	}
+	if s.WatcherNote != "" {
+		var err error
+		s.WatcherStep, err = a.serviceStep(s.Watcher)
+		return s, err
 	}
 	return s, nil
 }
@@ -231,10 +236,8 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			continue
 		}
 		sv := dashboard.Seat{Name: d.Name(), Role: st.Role, Harness: st.Harness, Attention: st.Attention,
-			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen), State: "dead"}
-		if t.Layout.Roles[st.Role].Access == "write" {
-			sv.Tree, sv.Branch = plugin.Strip(st.Tree.Path), plugin.Strip(st.Branch)
-		}
+			Unacked: len(t.UnackedMail(d.Name())), Exit: t.ExitWhy(d.Name(), st.Gen), State: "dead",
+			Tree: plugin.Strip(st.Tree.Path), Branch: plugin.Strip(st.Branch)}
 		_, sv.Dynamic = t.Dynamic[d.Name()]
 		_, err := os.Lstat(dir("seats", d.Name(), "hold"))
 		held, _ := os.ReadDir(dir("seats", d.Name(), "held"))

@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"io/fs"
 	"maps"
-	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -169,15 +167,11 @@ func (a *app) initCmd() *cobra.Command {
 			if name == "" {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			}
-			s, err := a.svc()
-			var reg string
-			if err == nil {
-				reg, err = s.Registration(a.e)
-			}
+			reg, err := a.registered()
 			if err != nil {
 				return err
 			}
-			if _, err := os.Lstat(reg); errors.Is(err, fs.ErrNotExist) {
+			if !reg {
 				notes = append(notes, "no watcher service runs this home, so no task can start; install it with munsu service install")
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)
@@ -353,7 +347,11 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		notes = append(notes, paneChecksSkipped)
 	}
 	if !pluginsOnly {
-		found, err := task.Diagnose(a.e)
+		reg, err := a.registered()
+		var found []task.Finding
+		if err == nil {
+			found, err = task.Diagnose(a.e, reg)
+		}
 		if len(found) > 0 {
 			fs, err = found, fmt.Errorf("doctor found %d stuck state%s; run the next command of each", len(found), map[bool]string{true: "s"}[len(found) != 1])
 		}

@@ -331,7 +331,8 @@ func words(t *testing.T, v string, exec bool) []string {
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
 // through systemd, and fails on one its stop leaves; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's; status
-// reports the watcher's readiness apart from the registration, a foreground watcher's too.
+// reports the watcher's readiness apart from the registration, a foreground watcher's too, its
+// beat in UTC, and restart as the step only for a stale watcher beside a registration.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -340,7 +341,7 @@ func TestLifecycle(t *testing.T) {
 			e, dir := home(t), t.TempDir()
 			m := &fake{}
 			s := New(goos, dir, uid, m.run)
-			clock := time.Now()
+			clock := time.Now().In(time.FixedZone("ICT", 7*60*60)) // off UTC, so a beat left in its zone shows
 			s.now, s.sleep = func() time.Time { return clock }, func(d time.Duration) { clock = clock.Add(d) }
 			bin, at := filepath.Join(t.TempDir(), "munsu"), time.Unix(1700000000, 0)
 			// put writes bin, in place or moved over it, with mtime at.
@@ -492,16 +493,31 @@ func TestLifecycle(t *testing.T) {
 					}
 				}
 			}
-			st, err := s.Status(e)
-			if err != nil || st.State != "unregistered" || st.Watcher != "stopped" || st.PID != 0 || st.Next != "munsu service install" {
-				t.Errorf("after uninstall: %+v %v", st, err)
-			}
 			fg := &watcher{t: t, e: e, exe: bin, now: s.now}
-			fg.up(self)()
 			t.Cleanup(fg.down)
-			st, err = s.Status(e)
-			if err != nil || st.State != "unregistered" || st.Watcher != "ready" || st.PID != self.PID || st.Beat.IsZero() || st.Next != "munsu service install" {
-				t.Errorf("a foreground watcher after uninstall: %+v %v", st, err)
+			for _, c := range []struct {
+				name                 string
+				before               func()
+				state, watcher, next string
+			}{
+				{"after uninstall", nil, "unregistered", "stopped", "munsu service install"},
+				{"a foreground watcher after uninstall", fg.up(self), "unregistered", "ready", "munsu service install"},
+				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", "munsu service install"},
+				{"a stale watcher beside a registration", func() {
+					if err := os.WriteFile(P, nil, 0o600); err != nil {
+						t.Fatal(err)
+					}
+				}, "registered", "stale", "munsu service restart"},
+				{"a stopped watcher beside a registration", fg.down, "registered", "stopped", "munsu service install"},
+			} {
+				if c.before != nil {
+					c.before()
+				}
+				st, err := s.Status(e)
+				running := c.watcher != "stopped"
+				if err != nil || st.State != c.state || st.Watcher != c.watcher || st.Next != c.next || (st.PID == self.PID) != running || running && st.Beat.Location() != time.UTC {
+					t.Errorf("%s: %+v %v", c.name, st, err)
+				}
 			}
 		})
 	}

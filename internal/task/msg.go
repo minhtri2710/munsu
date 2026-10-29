@@ -356,9 +356,10 @@ func (e Env) CallerNotices(ns []plugin.Notice) []plugin.Notice {
 	return nil
 }
 
-// Message is one inbox entry: Text is the framed, stripped preview of at most 2 KiB of the
-// body, and Path holds the whole message. plugin marks a plugin notice.
+// Message is one inbox entry of task Task: Text is the framed, stripped preview of at most 2 KiB
+// of the body, and Path holds the whole message. plugin marks a plugin notice.
 type Message struct {
+	Task   string `json:"task"`
 	From   string `json:"from"`
 	Path   string `json:"path"`
 	Text   string `json:"text"`
@@ -576,6 +577,7 @@ func (m *Message) read(id, rel string) error {
 	if err != nil {
 		return err
 	}
+	m.Task = id
 	head, body, _ := strings.Cut(string(data), "\n\n")
 	for _, l := range strings.Split(head, "\n") {
 		if v, ok := strings.CutPrefix(l, "from: "); ok {

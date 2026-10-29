@@ -751,8 +751,8 @@ terminal (W-58).
   fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
 - `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
   watcher is not ready, before any pane opens, naming `munsu service restart` for a stale one
-  and `munsu service install` for any other. Help, status, config edits and mail still run, and
-  mail waits for the watcher (R-97).
+  beside the home's registration file and `munsu service install` for any other. Help, status,
+  config edits and mail still run, and mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 
