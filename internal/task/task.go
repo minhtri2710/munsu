@@ -310,9 +310,48 @@ const (
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
-// RestartCloses is what Restart does for a seat whose process runs another program (§5 Process
-// identity).
+// RestartCloses is what Restart does for a seat whose process runs another program in its pane
+// (§5 Process identity).
 const RestartCloses = "which closes its open pane and starts the seat again"
+
+// RestartStep is step, which restarts seat, as the seat's process stands (§5 Process identity):
+// while the seat's pane still holds its pid, which runs another program, Restart closes that
+// pane, so step says so; once no pane holds that pid, munsu never signals it, so step names it
+// to be ended first.
+func (e Env) RestartStep(t *Task, seat, step string) string {
+	id, ierr := t.ident(seat)
+	host, herr := e.Host(t.Host)
+	st, serr := t.seat(seat)
+	if ierr != nil || herr != nil || serr != nil {
+		return step
+	}
+	left, open := e.left(t, host, seat, id)
+	switch {
+	case open && e.DeadWhy(t, seat, st.Gen, id) == RunsOther:
+		return step + ", " + RestartCloses
+	case left != "":
+		s := left + ", then " + strings.ToLower(step[:1]) + step[1:]
+		if step[:1] != strings.ToLower(step[:1]) {
+			s = strings.ToUpper(s[:1]) + s[1:]
+		}
+		return s
+	}
+	return step
+}
+
+// left names seat's recorded pid while it keeps its start time as another program, as after an
+// exec, and no pane under the seat's tag holds it: it runs on in the seat's tree, outside
+// munsu's sight, and is never signalled. It is "" otherwise. open is whether the seat's pane
+// holds that pid.
+func (e Env) left(t *Task, host pane.Host, seat string, id pane.Ident) (string, bool) {
+	pid, err := host.PanePID(t.tag(seat))
+	open := err == nil && pid == id.PID
+	r := pane.Replaced(id, e.Sys.probe)
+	if open || r == "" || err != nil && !errors.Is(err, pane.ErrGone) {
+		return "", open
+	}
+	return fmt.Sprintf("the seat's %s, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %d", r, id.PID), false
+}
 
 // ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
 // seats/<seat>/exit, "" before one.

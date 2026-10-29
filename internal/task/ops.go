@@ -602,15 +602,16 @@ type Finding struct {
 	Next   string `json:"next"`
 }
 
-// Diagnose reports stuck state and changes nothing (§10 doctor); registered says whether the
-// home's watcher service is registered. Pane hosts are only read, and not at all from a seat,
-// whose tmux cannot reach munsu's pane server.
-func Diagnose(e Env, registered bool) ([]Finding, error) {
+// Diagnose reports stuck state, and notes the pid a dead seat left running outside munsu's
+// sight, and changes nothing (§10 doctor); registered says whether the home's watcher service is
+// registered. Pane hosts are only read, and not at all from a seat, whose tmux cannot reach
+// munsu's pane server.
+func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 	ts, err := List(e)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	fs := []Finding{}
+	fs, notes := []Finding{}, []string{}
 	add := func(kind, next, format string, a ...any) {
 		fs = append(fs, Finding{kind, fmt.Sprintf(format, a...), next})
 	}
@@ -637,7 +638,7 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 	}
 	strays, err := Strays(e.Home)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, n := range strays {
 		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Path("tasks", n))
@@ -691,6 +692,9 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 				continue
 			}
 			dead = append(dead, s)
+			if left, _ := e.left(t, host, s, id); left != "" {
+				notes = append(notes, fmt.Sprintf("seat %s: %s", t.tag(s), left))
+			}
 			if st.Attention == "" && verr != nil && nerr != nil {
 				what := "exited"
 				if e.DeadWhy(t, s, st.Gen, id) == RunsOther {
@@ -731,7 +735,7 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 			}
 		}
 	}
-	return fs, nil
+	return fs, notes, nil
 }
 
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, verdicts, outbox

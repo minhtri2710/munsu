@@ -52,6 +52,12 @@ func (f fakeHost) Read(tag string, _ int) (pane.Screen, error) {
 	}
 	return pane.Screen{Lines: f.screen, Visible: len(f.screen)}, nil
 }
+func (f fakeHost) PanePID(tag string) (int, error) {
+	if f.alive[tag] != pane.Alive && !f.kept[tag] {
+		return 0, pane.ErrGone
+	}
+	return 42, nil
+}
 func (fakeHost) Adopt() (string, error)        { return "", pane.ErrNoPane }
 func (fakeHost) Kill(string, pane.Ident) error { return nil }
 

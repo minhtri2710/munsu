@@ -114,9 +114,9 @@ type goneHost struct {
 
 func (g goneHost) PanePID(tag string) (int, error) {
 	if !g.live[tag] {
-		return 0, errors.New("pane not found")
+		return 0, pane.ErrGone
 	}
-	return 1, nil
+	return g.fakeHost.PanePID(tag)
 }
 
 // watching holds f's watch.lock until the test ends, as a running watcher does.
@@ -205,7 +205,8 @@ func TestWatcherState(t *testing.T) {
 	}
 }
 
-// TestDiagnose holds each stuck state doctor reports and the nearest state it does not.
+// TestDiagnose holds each stuck state doctor reports and the nearest state it does not, and the
+// note of a dead seat's pid that no pane holds.
 func TestDiagnose(t *testing.T) {
 	t.Parallel()
 	sha := "1111111111111111111111111111111111111111"
@@ -265,6 +266,15 @@ func TestDiagnose(t *testing.T) {
 	strayOf := func(n string) string {
 		return "stray_entry: %h/tasks/" + n + " is not a task, which is a dir holding task.yaml, so munsu skips it -> move it out of %h/tasks"
 	}
+	// execd makes t1's soldier-1 a dead seat whose pid kept its start time as another program.
+	execd := func(f *fixture) {
+		f.host.state["t1/soldier-1"] = pane.Dead
+		tk, _ := Load(f.e, "t1")
+		id, _ := tk.ident("soldier-1")
+		// beat's probe reads every pid as the watcher, started at beatID's start.
+		id.Start = beatID.Start
+		store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
+	}
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name       string
@@ -296,14 +306,13 @@ func TestDiagnose(t *testing.T) {
 		{"dot file in tasks", WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
 			[]string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}},
-		{"seat whose pid runs another program, unreported", WatcherReady, false, func(f *fixture) {
-			f.host.state["t1/soldier-1"] = pane.Dead
+		{"seat whose pid runs another program, unreported", WatcherReady, false, execd, []string{"t1/soldier-1"},
+			[]string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again"}},
+		{"seat whose pid runs another program, its pane gone, reported", WatcherReady, false, func(f *fixture) {
+			execd(f)
 			tk, _ := Load(f.e, "t1")
-			id, _ := tk.ident("soldier-1")
-			// beat's probe reads every pid as the watcher, started at beatID's start.
-			id.Start = beatID.Start
-			store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
-		}, nil, []string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again"}},
+			os.WriteFile(f.e.Home.Path("tasks", "t1", "seats", "lead", "inbox", tk.NoticeKey("exit", "soldier-1", 1)), nil, 0o600)
+		}, nil, []string{"note: seat t1/soldier-1: the seat's pid %p now runs munsu, not fakeagent, in its tree with its pane gone, outside munsu's sight; munsu never signals it, so end it with kill %p"}},
 		{"seat exited, exit notice sent", WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
@@ -373,7 +382,7 @@ func TestDiagnose(t *testing.T) {
 				live[tag] = true
 			}
 			f.e.Host = func(string) (pane.Host, error) { return goneHost{f.host, live}, nil }
-			fs, err := Diagnose(f.e, tc.registered)
+			fs, notes, err := Diagnose(f.e, tc.registered)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -381,9 +390,12 @@ func TestDiagnose(t *testing.T) {
 			for _, x := range fs {
 				got = append(got, fmt.Sprintf("%s: %s -> %s", x.Kind, x.Detail, x.Next))
 			}
+			for _, n := range notes {
+				got = append(got, "note: "+n)
+			}
 			var want []string
 			for _, w := range tc.want {
-				want = append(want, strings.NewReplacer("%h", f.e.Home.Root).Replace(w))
+				want = append(want, strings.NewReplacer("%h", f.e.Home.Root, "%p", strconv.Itoa(os.Getpid())).Replace(w))
 			}
 			if !slices.Equal(got, want) {
 				t.Fatalf("findings\n%q\nwant\n%q", got, want)
