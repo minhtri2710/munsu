@@ -1223,8 +1223,8 @@ func (b began) Unwrap() error { return b.error }
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal
 // reaches the seat as its reason, the first line of its text before its first "; ", since
-// every step munsu gives, a wrapped one too, follows a "; ". Then comes the step to ask the seat
-// it reports to; the lead's log keeps the whole text.
+// every step a seat cannot run follows a "; ". Then comes the step to ask the seat it reports
+// to; the lead's log keeps the whole text.
 func (w *watcher) answer(t *task.Task, s, name, result, why string) {
 	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {

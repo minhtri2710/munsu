@@ -3,6 +3,7 @@ package cli
 import (
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -213,7 +214,7 @@ func holdStart(t *testing.T, h store.Home, id string) {
 }
 
 // TestLsSeatNotes: a seat's host state reads into the task: every seat asked reading dead at once
-// is the pane server gone, with one step; a writer carries its tree and branch, a reader none.
+// is the pane server gone, with one step; a writer carries its tree and branch, a reader its tree.
 func TestLsSeatNotes(t *testing.T) {
 	open := "1 " + sha + " open\n"
 	dead, alive := pane.Dead, pane.Alive
@@ -251,9 +252,12 @@ func TestLsSeatNotes(t *testing.T) {
 			why: "its pane is gone", note: "t1/soldier-1 has no saved screen; it ran and stopped: its pane is gone"},
 		{name: "a writer restarted alive after its exit", lay: "solo", rounds: open,
 			seats: map[string]task.Seat{"soldier-1": {Gen: 1}}, states: map[string]pane.State{"soldier-1": alive}, exit: "0 it exited on its own\n"},
-		{name: "a writer with a tree", lay: "solo", rounds: open,
-			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Branch: "x", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
+		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
+			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
+		{name: "a reader of a superseded round", lay: "solo", rounds: "1 " + sha + " open\n1 " + sha + " FAIL\n2 " + sha + " open\n",
+			seats:  map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}, "reviewer-1.r2": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r2"}}},
+			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": dead, "reviewer-1.r2": alive}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -279,8 +283,8 @@ func TestLsSeatNotes(t *testing.T) {
 				if sv.Name == "soldier-1" && tc.tree != "" && sv.Tree+" "+sv.Branch != tc.tree {
 					t.Errorf("soldier-1 tree %q branch %q, want %q", sv.Tree, sv.Branch, tc.tree)
 				}
-				if sv.Role == "reviewer" && (sv.Tree != "" || sv.Branch != "") {
-					t.Errorf("reader %s carries tree %q branch %q", sv.Name, sv.Tree, sv.Branch)
+				if sv.Role == "reviewer" && sv.Tree != tc.seats[sv.Name].Tree.Path {
+					t.Errorf("reader %s tree %q, want %q", sv.Name, sv.Tree, tc.seats[sv.Name].Tree.Path)
 				}
 			}
 			if tc.exit == "" {
@@ -596,8 +600,9 @@ func TestLsStoppedGolden(t *testing.T) {
 }
 
 // TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
-// unknown, and names the step that starts a stopped one or restarts a stale one only with a live
-// task. It starts nothing: a held lock without a beat still reads stopped.
+// unknown, and only with a live task names the step: restart for a stale one beside a
+// registration file, loaded and current or not, else install; doctor and service status name the
+// same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"
 	for _, tc := range []struct {
@@ -606,13 +611,20 @@ func TestLsWatcher(t *testing.T) {
 		beat              func(t *testing.T, r *rig)
 		drop              bool
 		done              bool // only a stopped task is left, asked for by id
+		unresolved        bool // service status cannot resolve the service
 	}{
 		{name: "ready", state: "ready"},
-		{name: "stale", state: "stale", step: "munsu service restart", note: staleNote, beat: staleWatcher},
+		{name: "stale", state: "stale", step: "munsu service install", note: staleNote, beat: staleWatcher},
+		{name: "stale, registered", state: "stale", step: "munsu service restart", note: staleNote, beat: registeredStale},
+		{name: "stale, registered, neither loaded nor current", state: "stale", step: "munsu service restart", note: staleNote, beat: func(t *testing.T, r *rig) {
+			registeredStale(t, r)
+			r.managerErr = errors.New("exit status 1")
+		}},
 		{name: "stale, no task", state: "stale", drop: true, beat: staleWatcher},
 		{name: "stopped, one task", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
+		{name: "stopped, the service unresolved", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: unresolvedService, unresolved: true},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
@@ -657,6 +669,18 @@ func TestLsWatcher(t *testing.T) {
 					}
 					if err := json.Unmarshal(r.out.Bytes(), &s); err != nil || s.Watcher != tc.state || s.WatcherNext != tc.step {
 						t.Errorf("watcher %q next %q (%v), want %q next %q", s.Watcher, s.WatcherNext, err, tc.state, tc.step)
+					}
+					if tc.step == "" {
+						continue
+					}
+					var d struct{ Findings []task.Finding }
+					r.run("doctor", "--json")
+					if err := json.Unmarshal(r.out.Bytes(), &d); err != nil || !slices.ContainsFunc(d.Findings, func(f task.Finding) bool { return f.Kind == "no_watcher" && f.Next == tc.step }) {
+						t.Errorf("doctor %s (%v), want no_watcher next %q", r.out.String(), err, tc.step)
+					}
+					var st struct{ Next string }
+					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || st.Next != tc.step) {
+						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
 					}
 				}
 			}

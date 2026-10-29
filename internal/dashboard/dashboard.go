@@ -107,7 +107,7 @@ type Seat struct {
 	Unacked   int    `json:"unacked"`
 	Dynamic   bool   `json:"dynamic"`
 	Hold      bool   `json:"hold"`
-	// Tree and Branch are a writer's checkout and branch; direct has no branch.
+	// Tree is a seat's checkout and Branch a writer's branch; a reader and direct have no branch.
 	Tree   string `json:"tree,omitempty"`
 	Branch string `json:"branch,omitempty"`
 	Held   int    `json:"held"` // its messages the mail cap holds

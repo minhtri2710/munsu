@@ -545,7 +545,7 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	if n := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
-		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
+		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict by the outcome 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
 	if n := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {

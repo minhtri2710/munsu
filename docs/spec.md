@@ -747,12 +747,13 @@ terminal (W-58).
   identity, its first pass on a loaded `config.yaml` has ended, and its last beat is at most 90s
   old. `ls` and `doctor` judge it so and run no manager.
 - `munsu service install` writes and loads the registration, and `restart` stops the running
-  watcher and starts the next. Each fails, naming `munsu service status`, when a manager call
-  fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
+  watcher and starts the next, or loads a registration the manager does not have, as it is. Each
+  fails, naming `munsu service status`, when a manager call fails or the new watcher is not ready
+  within 30s; no other path starts a watcher (R-96).
 - `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
   watcher is not ready, before any pane opens, naming `munsu service restart` for a stale one
-  and `munsu service install` for any other. Help, status, config edits and mail still run, and
-  mail waits for the watcher (R-97).
+  beside the home's registration file and `munsu service install` for any other. Help, status,
+  config edits and mail still run, and mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 

@@ -316,6 +316,25 @@ func staleWatcher(t *testing.T, r *rig) {
 	write(t, filepath.Join(r.home, ".munsu", "watch.beat"), task.Beat{Ident: id, Ready: at, Time: at, Exe: task.Exe{Ino: 1}})
 }
 
+// unresolvedService stops the fixture's watcher, with a user manager that cannot be resolved.
+func unresolvedService(t *testing.T, r *rig) {
+	noWatcher(t, r)
+	r.a.svc = func() (*service.Service, error) {
+		return nil, errors.New("the user database has no home for this user")
+	}
+}
+
+// registeredStale is staleWatcher beside the home's service registration file.
+func registeredStale(t *testing.T, r *rig) {
+	staleWatcher(t, r)
+	s, _ := r.a.svc()
+	reg, err := s.Registration(task.Env{Home: store.Home{Root: filepath.Join(r.home, ".munsu")}, Environ: os.Environ()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, reg, []byte{})
+}
+
 // entries lists the task and seat dirs.
 func entries(t *testing.T, r *rig) []string {
 	t.Helper()
@@ -385,7 +404,8 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
-		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", staleWatcher},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "install its service with " + notReady, staleWatcher},
+		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},

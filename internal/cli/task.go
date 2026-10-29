@@ -171,7 +171,7 @@ func (a *app) startCmd() *cobra.Command {
 			if a.tty {
 				pass = func(ms []task.Message) {
 					notices = append(notices, ms...)
-					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms) })
+					a.emit(ms, func(w io.Writer) { a.inboxView(w, ms, false) })
 				}
 			}
 			fresh, err := a.waitInbox(a.e, t.ID, t.UUID, false, timeout, a.inboxPoll, true, pass)
@@ -199,16 +199,16 @@ func (a *app) startCmd() *cobra.Command {
 				case timedOut:
 					nextLine(w)
 				case concluded:
-					a.inboxView(w, fresh)
+					a.inboxView(w, fresh, false)
 					fmt.Fprintf(w, "%s\n", ui.Dim("the council concluded; munsu stops "+t.ID+" now"))
 				case held:
-					a.inboxView(w, fresh)
+					a.inboxView(w, fresh, false)
 					fmt.Fprintf(w, "%s\n", ui.Dim(step))
 				case gone:
-					a.inboxView(w, fresh)
+					a.inboxView(w, fresh, false)
 					fmt.Fprintf(w, "%s\n", ui.Dim("see its record with "+next))
 				default:
-					a.inboxView(w, fresh)
+					a.inboxView(w, fresh, false)
 					nextLine(w)
 				}
 			})
@@ -294,14 +294,37 @@ func (a *app) request(req map[string]any) error {
 // ready (R-97).
 func (a *app) ready() error {
 	if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, serviceStep(w))
+		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w)))
 	}
 	return nil
 }
 
-// serviceStep names task.ServiceStep for a watcher in state w as a clause.
-func serviceStep(w string) string {
-	step := task.ServiceStep(w)
+// serviceStep is task.ServiceStep for a watcher in state w and this home's registration.
+func (a *app) serviceStep(w string) string {
+	return task.ServiceStep(w, a.registered())
+}
+
+// registered is whether the file munsu service would own for this home exists. A home that does
+// not exist has none, and its root is not created to find out. A service that cannot be resolved
+// has none either, so the step is install, which reports why.
+func (a *app) registered() bool {
+	if _, err := os.Lstat(a.e.Home.Root); errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	s, err := a.svc()
+	var reg string
+	if err == nil {
+		reg, err = s.Registration(a.e)
+	}
+	if err != nil {
+		return false
+	}
+	_, err = os.Lstat(reg)
+	return !errors.Is(err, fs.ErrNotExist)
+}
+
+// stepClause names a munsu service step as a clause.
+func stepClause(step string) string {
 	return strings.TrimPrefix(step, "munsu service ") + " its service with " + step
 }
 
@@ -424,7 +447,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			if wait {
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
 					if w, _ := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, serviceStep(w)))
+						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(a.serviceStep(w))))
 					}
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)
@@ -440,7 +463,7 @@ func (a *app) inboxCmd() *cobra.Command {
 			if msgs == nil {
 				msgs = []task.Message{}
 			}
-			a.emit(msgs, func(w io.Writer) { a.inboxView(w, msgs) })
+			a.emit(msgs, func(w io.Writer) { a.inboxView(w, msgs, a.e.Seat == "" && id == "") })
 			return err
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
@@ -449,8 +472,9 @@ func (a *app) inboxCmd() *cobra.Command {
 	return c
 }
 
-// inboxView prints msgs as inbox does, under a header counting them.
-func (a *app) inboxView(w io.Writer, msgs []task.Message) {
+// inboxView prints msgs as inbox does, under a header counting them; with tasks set, each title
+// names its message's task.
+func (a *app) inboxView(w io.Writer, msgs []task.Message, tasks bool) {
 	r := a.r()
 	out := []string{r.Header("inbox", count(len(msgs), "message")), ""}
 	for _, m := range msgs {
@@ -471,7 +495,11 @@ func (a *app) inboxView(w io.Writer, msgs []task.Message) {
 				lines = append(lines, wl)
 			}
 		}
-		rows := strings.Split(r.Panel("from "+plugin.Strip(m.From), strings.Join(lines, "\n"), r.W, 0), "\n")
+		title := "from " + plugin.Strip(m.From)
+		if tasks {
+			title += ", task " + m.Task
+		}
+		rows := strings.Split(r.Panel(title, strings.Join(lines, "\n"), r.W, 0), "\n")
 		for j, wl := range wide {
 			rows[1+j] = "  " + wl
 		}
