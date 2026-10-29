@@ -30,8 +30,8 @@ plugin never reads `seat_text`, and both channels carry only the title
 - `attention`: a seat shows an attention code, which the Human answers at the seat (§7);
 - `held`: the mail cap holds a seat's messages until the Human runs `munsu release` (§6).
 
-`exit`, `silent`, `decide`, `stalled`, `council` and `undelivered` are the lead's to act on
-and stay silent.
+`exit`, `answered`, `silent`, `decide`, `stalled`, `council` and `undelivered` are the lead's to
+act on and stay silent.
 - **Desktop:** on darwin `/usr/bin/osascript` runs a constant `on run argv` script that reads
   both as argv items, with `sound name "Glass"` for a sound; on linux,
   `notify-send <hint> -- <title> <body>` from the filtered `PATH`, where the hint is the

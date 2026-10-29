@@ -176,6 +176,7 @@ func TestSound(t *testing.T) {
 		{"attention sounds", "attention", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
 		{"held sounds", "held", "soldier-1", "p · t1/soldier-1", ` sound name "Glass"`, "--hint=string:sound-name:message-new-instant", "high"},
 		{"exit is silent", "exit", "soldier-1", "p · t1/soldier-1", "", "--hint=boolean:suppress-sound:true", "low"},
+		{"answered is silent", "answered", "soldier-1", "p · t1/soldier-1", "", "--hint=boolean:suppress-sound:true", "low"},
 		{"decide is silent and names the task", "decide", "", "p · t1", "", "--hint=boolean:suppress-sound:true", "low"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

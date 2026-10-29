@@ -241,7 +241,11 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 // a live one.
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) {
 	st.Attention, st.AttentionAt = code, w.sys.now()
-	w.saveSeat(t, s, st)
+	// A live code is told once a write records it: its key is its AttentionAt, and the next poll
+	// sets the code again after a failed write.
+	if !w.saveSeat(t, s, st) && exited == "" {
+		return
+	}
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
 	switch exited {
@@ -288,7 +292,7 @@ func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
 	if !w.saveSeat(t, s, st) {
 		return
 	}
-	w.toLead(t, t.NoticeKey("attention", s, st.Gen, at.UnixNano(), "clear"), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
+	w.toLead(t, t.NoticeKey("answered", s, st.Gen, at.UnixNano()), fmt.Sprintf("seat %s/%s went on past %s; munsu cleared its flag.", t.ID, s, code))
 }
 
 // trustStep is the Human's way past reader s's trust gate. A git-worktree reader shares the

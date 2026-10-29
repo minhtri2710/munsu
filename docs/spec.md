@@ -682,7 +682,7 @@ the task's seats (R-41).
 
 | Notice | When | To |
 |---|---|---|
-| `exit`, `attention`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code or goes on past it, or goes quiet | lead |
+| `exit`, `attention`, `answered`, `silent` | a seat, reader or writer, exits on its own or loses its pane, hits a code, goes on past it, or goes quiet | lead |
 | `spawned`, `started`, `managed`, `refused` | a seat request finishes | requester |
 | `decide`, `stalled`, `council` | a round or council ends, but not a round a newer round supersedes (§3 Review round) | lead; hand-in seat on FAIL; root task's lead too on a child's PASS |
 | `undelivered` | the ladder runs out | recipient's task lead, up the tree |
@@ -706,7 +706,7 @@ Every `decide`, `stalled` and `council` notice to the lead states the tally on o
 verdict's count, N, and the thresholds the §3 majority rule applied. A notice over the 256 KiB
 message cap is cut and says so.
 
-The first time an `exit`, `attention`, `silent`, `decide`, `stalled`, `council`,
+The first time an `exit`, `attention`, `answered`, `silent`, `decide`, `stalled`, `council`,
 `undelivered`, `held`, `spawn` or `close` notice is linked into the pane lead's inbox, the
 watcher also runs the `notice` hook (§9), so a plugin can reach the Human away from the
 terminal (W-58).
@@ -804,11 +804,12 @@ exposure (§2; W-42, W-43).
   (W-31). `restart` is for a seat that exited, a code its pane cannot answer, or a wanted
   relaunch.
 - A live writer's code stays watched, for an exit and a later code. It clears on a pane poll
-  that shows no code's marker in the bottom 12 lines, whatever the window, once the seat has
-  written, since the code was set, a hook state of its generation other than `failed`, or an
-  ack, so the turn's end that set `usage_limit` never clears it. The lead is told once per code set
-  and once when it clears. A writer that exits with no code on its screen loses its code and
-  gets `exit`. A reader's code stays: its absence is final (§3 Review round) (W-98).
+  that shows no code's marker in the bottom 12 lines, whatever the window, once the latest hook
+  state the seat has written since the code was set is of its generation and not `failed`, or it
+  has written an ack since, so the turn's end that set `usage_limit` never clears it. The lead is
+  told once per code set, once a write records it, and under `answered` once it clears. A writer
+  that exits with no code on its screen loses its code and gets `exit`. A reader's code stays: its
+  absence is final (§3 Review round) (W-98).
 - munsu never sends bare keys. Modals are disabled in config.
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`: `idle`
@@ -1048,7 +1049,7 @@ through a shell.
 | `start` | on task creation only, never on resume | ok or refuse, notices | fail closed | all run; any refusal refuses |
 | `done` | hand-in seat's hand-in, before the round | ok, refuse, or retry, notices | fail closed; `retry` backs off | all run in order; first refusal stops |
 | `tick` | every 30s per live task | notices, `status` | fail open, logged; never replayed | all run |
-| `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: the task the notice is about, its project, the seat for `exit`, `attention`, `silent`, `undelivered`, `held` and `spawn` (else empty; a `spawn` notice for a managed or start request is about another task's seat), kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
+| `notice` | once per core notice of §6's notice-hook kinds linked into the pane lead's inbox, off the watcher loop; context: the task the notice is about, its project, the seat for `exit`, `attention`, `answered`, `silent`, `undelivered`, `held` and `spawn` (else empty; a `spawn` notice for a managed or start request is about another task's seat), kind, key, and the text under `seat_text` | ok; no notices | fail open, logged; never replayed | all run |
 | `stop` | after local cleanup, with `discard` | ok or refuse, notices | pending-apply record | all run |
 | `doctor` | `munsu doctor` and `plugin doctor` | checks, notices | reported | all run |
 | `worktree` | `op: acquire\|release\|inspect` for the provider the plugin names | path, git dir, common dir, notices | fail closed | exactly one plugin per provider name |

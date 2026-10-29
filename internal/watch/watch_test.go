@@ -3440,6 +3440,12 @@ func TestPanes(t *testing.T) {
 		os.WriteFile(p, []byte(line+"\n"), 0o600)
 		os.Chtimes(p, f.clock, f.clock)
 	}
+	// unwritable makes seat's dir, so its seat.yaml, unwritable until the test ends.
+	unwritable := func(f *fixture, seat string) {
+		dir := f.path("t1", "seats", seat)
+		os.Chmod(dir, 0o500)
+		f.t.Cleanup(func() { os.Chmod(dir, 0o700) })
+	}
 	t.Run("attention", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
@@ -3468,7 +3474,7 @@ func TestPanes(t *testing.T) {
 		hookAt(f, "reviewer-1.r1", "gen=1 state=busy")
 		f.host.screen["t1/reviewer-1.r1"] = []string{"working"}
 		f.panes()
-		if s := f.seat("t1", "reviewer-1.r1"); s.Attention != "trust_gate" || slices.Contains(f.inbox("t1", "lead"), f.key("attention", "t1", "reviewer-1.r1", "1", at, "clear")) {
+		if s := f.seat("t1", "reviewer-1.r1"); s.Attention != "trust_gate" || slices.Contains(f.inbox("t1", "lead"), f.key("answered", "t1", "reviewer-1.r1", "1", at)) {
 			t.Fatalf("reader %+v lead %v", s, f.inbox("t1", "lead"))
 		}
 		if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
@@ -3692,22 +3698,24 @@ func TestPanes(t *testing.T) {
 	})
 	// At exit the screen is read and saved, and an attention code there goes through
 	// attention, not exit; a plain exit, within 30s or later, gets exit with the screen, and
-	// clears a code a live poll set. None restarts, and the pane is closed once.
+	// clears a code a live poll set. None restarts, and the pane is closed once. A code at exit is
+	// told even when seat.yaml cannot record it.
 	for _, tc := range []struct {
 		row, seat, screen, attention, notice string
 		age                                  time.Duration
 		want                                 []string
-		gone, flagged                        bool // flagged: a live poll saw TRUST? first
+		gone, flagged, unwritable            bool // flagged: a live poll saw TRUST? first
 	}{
-		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false},
-		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false},
-		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false, false},
-		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false},
-		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false},
-		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false},
-		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false},
-		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true},
-		{"a flagged seat that exits past its code", "soldier-1", "bye", "", "exit", time.Minute, nil, false, true},
+		{"attention at a slow exit", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false},
+		{"attention at a quick exit", "soldier-1", "TRUST?", "trust_gate", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, false},
+		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false, false, false},
+		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false, false},
+		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false, false},
+		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false, false},
+		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false},
+		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false},
+		{"a flagged seat that exits past its code", "soldier-1", "bye", "", "exit", time.Minute, nil, false, true, false},
+		{"attention at an exit with seat.yaml unwritable", "soldier-1", "TRUST?", "", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, false, true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3730,6 +3738,12 @@ func TestPanes(t *testing.T) {
 				f.host.gone = []string{tag}
 				os.WriteFile(f.path("t1", "seats", tc.seat, "last.txt"), []byte(tc.screen+"\n"), 0o600)
 			}
+			last, killed := tc.screen+"\n", []string{tag}
+			if tc.unwritable {
+				// The exit reason is not kept either, so the pane stays open for a later read.
+				last, killed = "", nil
+				unwritable(f, tc.seat)
+			}
 			f.clock = f.clock.Add(tc.age)
 			f.files()
 			if tc.age >= quick {
@@ -3741,7 +3755,7 @@ func TestPanes(t *testing.T) {
 				parts = append(parts, "exit")
 			}
 			tc.notice = f.key(tc.notice, "t1", parts...)
-			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read("t1", "seats", tc.seat, "last.txt") != tc.screen+"\n" {
+			if s.Attention != tc.attention || s.Gen != 1 || len(f.host.spawned) != spawned || f.read("t1", "seats", tc.seat, "last.txt") != last {
 				t.Fatalf("seat %+v spawned %v last.txt %q", s, f.host.spawned, f.read("t1", "seats", tc.seat, "last.txt"))
 			}
 			if !slices.Equal(n, []string{tc.notice}) || !strings.Contains(f.read("t1", "seats", "lead", "inbox", tc.notice), tc.screen) {
@@ -3757,7 +3771,7 @@ func TestPanes(t *testing.T) {
 				}
 				f.notice("t1", tc.notice, tc.want, not)
 			}
-			if !slices.Equal(f.host.killed, []string{tag}) {
+			if !slices.Equal(f.host.killed, killed) {
 				t.Fatalf("the exited pane was not closed: killed %v", f.host.killed)
 			}
 		})
@@ -3765,7 +3779,8 @@ func TestPanes(t *testing.T) {
 	// The attention window: the poll that first sees a hook state, ready marker or ack of
 	// this generation still matches its own screen; later polls do not. A code stays set while
 	// any code's marker shows and until a hook state other than failed, or an ack, written since
-	// it was set; a later code is set and told again.
+	// it was set; a later code is set and told again. A code is told once a write records it, and
+	// its clear under answered.
 	state := func(line string) func(f *fixture) {
 		return func(f *fixture) { hookAt(f, "soldier-1", line) }
 	}
@@ -3829,6 +3844,13 @@ func TestPanes(t *testing.T) {
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
 		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a second code in one generation", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(state("gen=1 state=done")), []string{"QUOTA"}}}, "usage_limit", 2, 1},
+		{"a code is told once a write records it", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {func(f *fixture) {
+			n := f.inbox("t1", "lead")
+			os.Chmod(f.path("t1", "seats", "soldier-1"), 0o700)
+			if len(n) != 0 || f.seat("t1", "soldier-1").Attention != "" {
+				f.t.Fatalf("lead %v while seat.yaml is unwritable", n)
+			}
+		}, []string{"TRUST?"}}}, "trust_gate", 1, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3852,12 +3874,15 @@ func TestPanes(t *testing.T) {
 			if s.Attention != tc.attention || (s.Attention == "") != s.AttentionAt.IsZero() || s.Gen != st.Gen || s.Session != st.Session || len(f.host.spawned) != spawned {
 				t.Fatalf("seat %+v spawned %v", s, f.host.spawned)
 			}
-			set, cleared, pre := 0, 0, f.key("attention", "t1", "soldier-1", st.Gen)+"_"
+			set, cleared, pre, ans := 0, 0, f.key("attention", "t1", "soldier-1", st.Gen)+"_", f.key("answered", "t1", "soldier-1", st.Gen)+"_"
 			for _, k := range n {
 				switch {
-				case strings.HasPrefix(k, pre) && strings.HasSuffix(k, "_clear"):
+				case strings.HasPrefix(k, ans):
 					cleared++
-					f.notice("t1", k, []string{"seat t1/soldier-1 went on past trust_gate; munsu cleared its flag."}, nil)
+					if !slices.Contains(n, pre+strings.TrimPrefix(k, ans)) {
+						t.Fatalf("%s answers no code: lead %v", k, n)
+					}
+					f.notice("t1", k, []string{"t1/soldier-1", "trust_gate", "cleared"}, nil)
 				case strings.HasPrefix(k, pre):
 					set++
 				}
@@ -3981,6 +4006,7 @@ func TestNoticeHook(t *testing.T) {
 		{"spawn to the pane lead runs", func() { f.w.notice(lead, f.key("spawn", "t1", "soldier-1", 1), "x") }, 6},
 		{"spawn of another task's seat runs", func() { f.w.notice(lead, f.key("spawn", "t2", "captain-1", 1), "x") }, 7},
 		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
+		{"answered to the pane lead runs", func() { f.w.notice(lead, f.key("answered", "t1", "soldier-1", 1, 5), "x") }, 9},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
