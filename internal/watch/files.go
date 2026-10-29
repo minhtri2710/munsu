@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -185,7 +186,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	}
 	head := make([]byte, 4<<10)
 	n, _ := io.ReadFull(f, head)
-	hdr, _, _ := strings.Cut(string(head[:n]), "\n\n")
+	hdr, _, ended := strings.Cut(string(head[:n]), "\n\n")
 	sender, to := "lead", ""
 	if from != "lead" {
 		sender = t.ID + "/" + from
@@ -219,8 +220,9 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
-	if h := strings.Join(stamped, "\n"); h != hdr {
-		if err := stampFrom(own, p, f, fi.ModTime(), h+string(head[len(hdr):n])); err != nil {
+	// A header that runs past head may hold a from: line head did not see.
+	if strings.Join(stamped, "\n") != hdr || !ended && n == len(head) {
+		if err := stampFrom(own, p, f, fi.ModTime(), sender); err != nil {
 			w.once(t.ID, "deliver "+p, err.Error())
 			return
 		}
@@ -233,19 +235,44 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	store.RemoveAll(own, p)
 }
 
-// stampFrom replaces outbox message p, read through f up to its first bytes, with head and the rest
-// of f, keeping p's mtime, which SendOrder reads as its send time.
-func stampFrom(own, p string, f *os.File, at time.Time, head string) error {
+// stampFrom replaces outbox message p, read through f, with a copy whose header's one from: line
+// names sender, keeping p's mtime, which SendOrder reads as its send time. The header has no cap,
+// so it is streamed: ReadSlice splits a line longer than r's buffer, and a line's first chunk
+// says whether it is a from: line.
+func stampFrom(own, p string, f *os.File, at time.Time, sender string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(p), ".tmp-*")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	_, err = io.WriteString(tmp, head)
+	r, wr := bufio.NewReader(f), bufio.NewWriter(tmp)
+	_, err = fmt.Fprintf(wr, "from: %s\n", sender)
 	if err == nil {
-		_, err = io.Copy(tmp, f)
+		_, err = f.Seek(0, io.SeekStart)
 	}
-	if err = cmp.Or(err, tmp.Sync(), tmp.Close(), os.Chtimes(tmp.Name(), at, at)); err != nil {
+	for start, drop := true, false; err == nil; {
+		l, rerr := r.ReadSlice('\n')
+		if start && string(l) == "\n" {
+			if _, err = wr.Write(l); err == nil {
+				_, err = io.Copy(wr, r)
+			}
+			break
+		}
+		if start {
+			drop = bytes.HasPrefix(l, []byte("from: "))
+		}
+		if !drop {
+			_, err = wr.Write(l)
+		}
+		if rerr == io.EOF {
+			break
+		}
+		start = rerr != bufio.ErrBufferFull
+		if start {
+			err = cmp.Or(err, rerr)
+		}
+	}
+	if err = cmp.Or(err, wr.Flush(), tmp.Sync(), tmp.Close(), os.Chtimes(tmp.Name(), at, at)); err != nil {
 		return err
 	}
 	return store.Rename(own, tmp.Name(), p)
