@@ -40,9 +40,13 @@ nothing reaches the remote or your session unless you act.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
-   run.
+   run. It and `munsu doctor` also warn, without failing, when a role that sets no harness would
+   run one whose `version_cmd` is not on `PATH`, with the step `munsu start --dry-run` gives.
    A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
    there is no add command, and `munsu harness show claude --yaml` shows the shape. Its
+   `command` must stay the program in the pane: munsu checks a seat's pid, start time and
+   program, so a wrapper runs the harness as its child and never `exec`s it, or the seat reads as
+   dead, its pid running another program. Its
    `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
    service started first has only the service's env, so its seats get none of them. The
    adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
@@ -50,8 +54,8 @@ nothing reaches the remote or your session unless you act.
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`); a marker matches only
    in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
-   only after a turn's end. The adapter's `ready:` markers and `composer:` match the visible
-   screen too: the watcher rings no seat before its first hook state or ready match, nor while a
+   only after a turn's end. The adapter's `ready:` markers and `composer:` match the same bottom
+   12 lines: the watcher rings no seat before its first hook state or ready match, nor while a
    `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
    them, since that is text waiting to be sent. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
@@ -79,7 +83,10 @@ nothing reaches the remote or your session unless you act.
    built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a
    role, set `harness:` on it in a copy of the layout, or the role's in `config.yaml` with
    `munsu config edit`; either takes one name, or a list the role's seats take in turn
-   (`soldier-1` the first, `soldier-2` the second), which `munsu restart --harness` picks from.
+   (`soldier-1` the first, `soldier-2` the second, and past its end from its start again, spawned
+   seats too), which `munsu restart --harness` picks from. A role that sets no harness has only
+   the one its task started with, and a task keeps its layout, so to switch it, give the role a
+   list in a layout a new task starts on.
    A task id is 1 to 40 lowercase letters, digits, dots and hyphens, starting with a letter or digit.
    Run with `--dry-run` first when unsure; it validates and starts nothing, and runs no plugin hook.
    A council layout (`council`, `scout`, `advisor`, or yours with `council:`) makes `munsu start`
@@ -118,6 +125,8 @@ nothing reaches the remote or your session unless you act.
    afterwards, since a task keeps its copy, and `munsu config edit` accepts one only when its
    file is already in `~/.munsu/prompts/`.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
+   `munsu dashboard` is that view live on a terminal, for the Human; its keys run attach, send,
+   review, restart and stop on the selection, and `munsu help dashboard` lists them.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's

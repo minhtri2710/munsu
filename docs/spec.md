@@ -239,8 +239,8 @@ verdicts are ignored, and ended rounds never respawn.
 
 **Integrate.** A PASS tells the lead, or for a child task the root task's lead (§4 Standing
 tasks and child tasks), which branch and sha passed and the primary that holds them, to
-integrate with its own git, gh or gh-axi; for a direct task the sha is already on the task
-branch in the primary. munsu itself never pushes, and the core does not check the branch tip
+integrate with its own git, gh or gh-axi, then to stop the task; for a direct task the sha is
+already on the task branch in the primary. munsu itself never pushes, and the core does not check the branch tip
 at merge time (W-60).
 
 **Stop.** `munsu stop <id>` retires a task, or with `--seat` one dynamic seat, never the
@@ -519,7 +519,9 @@ link, holding `task.yaml`. Every reader of `tasks/` skips any other entry. A dir
 and `Kill` compare all three; the program rule matches the recorded program against the
 command's first token, or its second when an interpreter runs a script, so it holds across
 `exec`. A mismatch reads as dead and is never signalled: its pane stays open, with a warning
-naming it, and a host error reads as unknown.
+naming it, and a host error reads as unknown. A pid that keeps its start time but runs another
+program is reported as that, never as an exit, since the adapter's `command` must stay the
+program in the pane.
 - A seat's kill ends what the seat started. While the identity proves the seat, munsu records
   the pid, start time and command name of each process in the seat's process group, never its
   arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then
@@ -651,8 +653,9 @@ body.
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
   hook again, and new mail gives a new key (W-98).
 - A busy hold escalates after `silent_after`.
-- A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: the
-  seat exited on its own when the host kept its pane, else its pane is gone. The watcher keeps
+- A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: its
+  pane is gone; else its process runs another program (§5 Process identity); else the seat
+  exited on its own, the host having kept its pane. The watcher keeps
   that reason with the seat's generation, so a restarted watcher gives the same one after it
   closed the kept pane. The `undelivered` notice says what becomes of the mail by `restart`'s
   rules: rung once a restart revives the seat, else named to the lead once the seat ends, with
@@ -1176,7 +1179,8 @@ Records the config and a project: host, provider, layout and plugins; it is idem
 refuses, before it writes anything: a `--project` not recorded outside a git repository; a
 `--project` not recorded when the cwd repository is recorded under another name; a new project
 whose name records another path; a `--layout` that names no built-in or user layout (R-65). It
-registers no service; when the home has none registered it names `munsu service install`.
+registers no service; when the home has none registered it names `munsu service install`,
+and says tasks start meanwhile when a watcher is ready.
 
 ### `restart`
 
@@ -1188,7 +1192,9 @@ an absent one (R-61).
 
 The lead's and the Human's view of every task: its seats, review rounds and their reasons, plugins
 and child tasks, and what waits on the Human; or one seat's capture, up to 200 lines of
-scrollback and its screen as `last.txt` holds them (§5 Screens), or its transcript (§5 Transcript).
+scrollback and its screen as `last.txt` holds them (§5 Screens), read from the pane while the
+seat is alive or, dead with no `last.txt` yet, while its pane is still open; or its transcript
+(§5 Transcript).
 It reads only and starts nothing, the watcher included, whose readiness it judges as `doctor` does;
 `unknown` is not stopped (W-97). A task is `done` when no seat is alive or unknown, no child
 task is live, and its latest round has an outcome. Every dead or retired seat carries a runnable
@@ -1258,7 +1264,9 @@ model or effort that is not a token, and a `defaults.layout` or `projects.<p>.la
 no built-in or user layout (W-107). Warnings: a harness with no live pass for a key the §7 start
 gate would want of it in the project's own layout or a layout that lists it, a model or effort its
 resolved harness has no key for, a role no layout has, a plugins dir with a built-in plugin's name
-(W-84), and a role with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4).
+(W-84), a role with `can_spawn` in a layout whose `max_seats` leaves no seat past its own (§4),
+and a role of a project's own layout that sets no harness while the one it would run (§3 Start)
+has a `version_cmd` not on `PATH`, which `doctor` notes too.
 
 ### `config`
 

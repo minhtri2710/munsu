@@ -582,6 +582,38 @@ func TestCheckVerifyStep(t *testing.T) {
 	}
 }
 
+// TestCheckLeadHarness: a role of a project's layout that sets no harness runs the agent's
+// running munsu; one whose version_cmd is not on PATH is a warning with start's step, never an
+// error.
+func TestCheckLeadHarness(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, version, warn string }{
+		{"version_cmd not on PATH", "[munsu-no-such-bin, --version]", `project p: role soldier has no harness, so it runs fake (from the agent running munsu): munsu-no-such-bin --version: exec: "munsu-no-such-bin": executable file not found in $PATH; set harness: on the role in layout open, or pass --harness H`},
+		{"version_cmd on PATH", `[echo, "1.0"]`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.e.Ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
+			os.WriteFile(f.e.Home.Path("layouts", "open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600)
+			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
+				p := c.Projects["p"]
+				p.Layout = "open"
+				c.Projects["p"] = p
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			errs, warns := CheckFiles(f.e)
+			warns = slices.DeleteFunc(warns, func(w string) bool { return !strings.Contains(w, "has no harness") })
+			if want := slices.DeleteFunc([]string{tc.warn}, func(w string) bool { return w == "" }); len(errs) != 0 || !slices.Equal(warns, want) {
+				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
+			}
+		})
+	}
+}
+
 // TestCheckLayoutHarness: a user layout whose role names no adapter is reported at the layout
 // file and the role.
 func TestCheckLayoutHarness(t *testing.T) {

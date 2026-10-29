@@ -202,7 +202,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	last := rd.Shown()
 	why, kept := t.ExitWhy(s, st.Gen), true
 	if why == "" {
-		why = whyFrom(err)
+		why = w.whyFrom(err, id)
 		kept = w.keep(t, s, st.Gen, why)
 	}
 	defer func() {
@@ -214,8 +214,11 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		}
 	}()
 	head := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s)
-	if why == task.PaneGone {
+	switch why {
+	case task.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
+	case task.RunsOther:
+		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(pane.Replaced(id, w.sys.probe), task.RunsOther), task.CommandRule)
 	}
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
@@ -262,6 +265,8 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	case "":
 	case task.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s is gone; %s last showed %s.", tag, st.Harness, code)
+	case task.RunsOther:
+		head = fmt.Sprintf("seat %s no longer runs %s, which last showed %s.", tag, st.Harness, code)
 	default:
 		head = fmt.Sprintf("seat %s exited while %s showed %s.", tag, st.Harness, code)
 	}
@@ -502,11 +507,12 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	if why := b.t.ExitWhy(b.seat, gen); why != "" {
 		return why, true
 	}
+	_, id, _ := w.seat(b.t, b.seat)
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
 		_, err = host.Read(b.addr(), 1)
 	}
-	why := whyFrom(err)
+	why := w.whyFrom(err, id)
 	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
 }
 
@@ -521,10 +527,14 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 }
 
 // whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
-// gone; one it kept means the seat exited on its own.
-func whyFrom(err error) string {
-	if errors.Is(err, pane.ErrGone) {
+// gone; one it kept means the seat exited on its own, unless its process id still runs, as
+// another program.
+func (w *watcher) whyFrom(err error, id pane.Ident) string {
+	switch {
+	case errors.Is(err, pane.ErrGone):
 		return task.PaneGone
+	case pane.Replaced(id, w.sys.probe) != "":
+		return task.RunsOther
 	}
 	return task.ExitedOwn
 }

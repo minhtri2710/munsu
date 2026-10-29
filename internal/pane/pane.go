@@ -317,6 +317,17 @@ func Running(id Ident, probe func(int) (Ident, error)) State {
 	return Alive
 }
 
+// Replaced says, for a process id records that is still running, by pid and start time, but
+// as another program, as after an exec: "pid N now runs X, not Y". It is "" otherwise.
+func Replaced(id Ident, probe func(int) (Ident, error)) string {
+	got, err := probe(id.PID)
+	tok := strings.Fields(got.Program)
+	if err != nil || len(tok) == 0 || !got.Start.Equal(id.Start) || SameProgram(got.Program, id.Program) {
+		return ""
+	}
+	return fmt.Sprintf("pid %d now runs %s, not %s", id.PID, filepath.Base(tok[0]), filepath.Base(id.Program))
+}
+
 // killable gates Kill after a successful resolve: only a verified process may be closed.
 func killable(panePID int, id Ident, probe func(int) (Ident, error)) error {
 	switch check(panePID, nil, id, probe) {

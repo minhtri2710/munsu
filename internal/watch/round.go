@@ -72,6 +72,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		} else {
 			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
 		}
+		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s.", t.ID)
 	}
 	if out == task.RoundStalled && t.Layout.Council {
 		msg += " To run it again, run " + t.CouncilRerun() + "."

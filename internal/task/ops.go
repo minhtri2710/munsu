@@ -165,7 +165,49 @@ func records(names []string) []string {
 // manifests. It runs no harness, host or plugin (§10 check).
 func CheckFiles(e Env) (errs, warns []string) {
 	c, err := store.LoadConfig(e.Home)
-	return checkFiles(e, c, err, nil)
+	errs, warns = checkFiles(e, c, err, nil)
+	if err == nil {
+		warns = append(warns, NoLeadHarness(e, c)...)
+	}
+	return errs, warns
+}
+
+// NoLeadHarness warns, for each project, of each role of its own layout that sets no harness
+// when the harness that role would run here (§3 Start) has a version_cmd not on PATH, which a
+// start refuses; each names the step that refusal gives. It runs no harness.
+func NoLeadHarness(e Env, c *store.Config) []string {
+	var warns []string
+	hdir := e.Home.Path("harnesses")
+	for _, p := range slices.Sorted(maps.Keys(c.Projects)) {
+		l, err := layout.Load(cmp.Or(c.Projects[p].Layout, c.Defaults.Layout), e.Home.Path("layouts"))
+		if err != nil {
+			continue
+		}
+		l.Apply(c, p)
+		var bare []string
+		for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
+			if len(l.Roles[rn].Harness) == 0 {
+				bare = append(bare, rn)
+			}
+		}
+		if len(bare) == 0 {
+			continue
+		}
+		h, from, err := leadHarness(e, StartOpts{}, hdir)
+		if err != nil {
+			continue
+		}
+		a, err := harness.Load(h, hdir)
+		if err != nil {
+			continue
+		}
+		if _, err := exec.LookPath(a.VersionCmd[0]); err != nil {
+			for _, rn := range bare {
+				warns = append(warns, fmt.Sprintf("project %s: role %s has no harness, so it runs %s (from %s): %s: %v; set harness: on the role in layout %s, or pass --harness H", p, rn, h, from, strings.Join(a.VersionCmd, " "), err, l.Name))
+			}
+		}
+	}
+	return warns
 }
 
 // CheckConfig is CheckFiles with data as the content of config.yaml, so a config can be

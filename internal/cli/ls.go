@@ -370,8 +370,8 @@ func reason(body string) string {
 	return ""
 }
 
-// screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir,
-// stripped of control bytes.
+// screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir, else
+// the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes.
 func screen(dir, tag, state string, host pane.Host) []string {
 	var lines []string
 	if state == "alive" {
@@ -380,8 +380,15 @@ func screen(dir, tag, state string, host pane.Host) []string {
 	}
 	if lines == nil {
 		b, _ := store.ReadNoFollow(filepath.Join(dir, "last.txt"), 1<<20)
-		lines = strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+		if saved := strings.TrimRight(string(b), "\n"); saved != "" {
+			lines = strings.Split(saved, "\n")
+		}
 	}
+	if lines == nil && state == "dead" && host != nil {
+		s, _ := host.Read(tag, 200)
+		lines = s.Lines
+	}
+	lines = append([]string{}, lines...)
 	for i := range lines {
 		lines[i] = plugin.Strip(lines[i])
 	}
@@ -402,6 +409,7 @@ func (a *app) label(role string) string {
 
 func (a *app) dashboardCmd() *cobra.Command {
 	return &cobra.Command{Use: "dashboard", Short: "Live view of tasks and seats; keys run attach, send, review, restart and stop", Args: args(0, 0),
+		Long: "Live view of tasks and seats on a terminal; without one it prints munsu ls. Keys: " + dashboard.KeyHelp() + ".",
 		RunE: func(c *cobra.Command, _ []string) error {
 			if !a.tty {
 				return a.lsCmd().RunE(c, nil)

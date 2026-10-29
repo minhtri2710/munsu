@@ -298,19 +298,24 @@ func Answered(p string) string {
 	return filepath.Join(seat, "answered", kind, name)
 }
 
-// PaneGone and ExitedOwn are why a seat stopped: its pane is gone, or the host kept it after
-// the seat exited.
+// PaneGone, ExitedOwn and RunsOther are why a seat stopped: its pane is gone, the host kept it
+// after the seat exited, or the seat's process still runs but as another program (§5 Process
+// identity).
 const (
 	PaneGone  = "its pane is gone"
 	ExitedOwn = "it exited on its own"
+	RunsOther = "its process runs another program, not the adapter's command"
 )
+
+// CommandRule is the step for a seat whose process runs another program.
+const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
 // ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
 // seats/<seat>/exit, "" before one.
 func (t *Task) ExitWhy(seat string, gen int) string {
 	data, _ := store.ReadNoFollow(t.seatDir(seat, "exit"), 256)
 	g, why, _ := strings.Cut(strings.TrimSuffix(string(data), "\n"), " ")
-	if g != strconv.Itoa(gen) || why != PaneGone && why != ExitedOwn {
+	if g != strconv.Itoa(gen) || !slices.Contains([]string{PaneGone, ExitedOwn, RunsOther}, why) {
 		return ""
 	}
 	return why

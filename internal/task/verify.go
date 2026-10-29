@@ -319,6 +319,9 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 				return false, fmt.Errorf("attention code %s", code)
 			}
 			if id, err := t.ident(name); err != nil || host.Alive(t.tag(name), id) == pane.Dead {
+				if r := pane.Replaced(id, e.Sys.probe); err == nil && r != "" {
+					return false, fmt.Errorf("the seat's %s; %s", r, CommandRule)
+				}
 				return false, errors.New("the seat exited")
 			}
 			if gated && !warned {
