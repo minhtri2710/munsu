@@ -220,8 +220,8 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	case task.RunsOther:
 		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(pane.Replaced(id, w.sys.probe), task.RunsOther), task.CommandRule)
-		next += ", " + task.RestartCloses
 	}
+	next = w.e.RestartStep(t, s, next)
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
@@ -279,10 +279,8 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	// A waiting doorbell rings once the flag clears; a hold keeps it out while the Human types.
 	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
 	switch {
-	case exited == task.RunsOther:
-		next = "Run " + restart + ", " + task.RestartCloses + "."
 	case exited != "":
-		next = "Run " + restart + "."
+		next = w.e.RestartStep(t, s, "Run "+restart) + "."
 	case code != "session_not_found" && recorded:
 		next = answer + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
 	case code != "session_not_found":

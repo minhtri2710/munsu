@@ -525,6 +525,9 @@ seat's own pane: it is the seat's process, reported as running another program, 
 exit, since the adapter's `command` must stay the program in the pane. The watcher that finds
 it leaves its pane open; what ends the seat on purpose (`restart`, `start` resuming it, `stop`,
 a round's close, verify teardown) closes it through the seat's kill, as it closes a live seat.
+Once no pane holds that pid, it runs on in the seat's tree outside munsu's sight and is never
+signalled: the seat's next step and `doctor` name it as the process to end before the seat
+restarts, and what ends the seat on purpose warns of it.
 - A seat's kill ends what the seat started. While the identity proves the seat, munsu records
   the pid, start time and command name of each process in the seat's process group, never its
   arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then

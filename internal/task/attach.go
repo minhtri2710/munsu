@@ -24,11 +24,7 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	var r *refusal
 	switch {
 	case err == nil:
-		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
-		st, serr := t.seat(seat)
-		if id, ierr := t.ident(seat); serr == nil && ierr == nil && e.DeadWhy(t, seat, st.Gen, id) == RunsOther {
-			step += ", " + RestartCloses
-		}
+		step := e.RestartStep(t, seat, fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat))
 		if _, r, _ := t.role(seat); r.Access == "read" {
 			step += ", or " + t.roundStep()
 		}

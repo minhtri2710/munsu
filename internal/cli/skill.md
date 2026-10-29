@@ -48,7 +48,8 @@ nothing reaches the remote or your session unless you act.
    `command` must stay the program in the pane: munsu checks a seat's pid, start time and
    program, so a wrapper runs the harness as its child and never `exec`s it, or the seat reads as
    dead, its pid running another program in a pane munsu leaves open; `munsu restart <id>/<seat>`
-   closes that pane and starts the seat again. Its
+   closes that pane and starts the seat again. If that pane was closed by hand, the pid may run
+   on in the seat's tree; munsu names it and never signals it: end it, then restart. Its
    `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
    service started first has only the service's env, so its seats get none of them. The
    adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,

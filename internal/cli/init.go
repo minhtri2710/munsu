@@ -349,20 +349,14 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 		notes = append(notes, paneChecksSkipped)
 	}
 	if !pluginsOnly {
-		found, err := task.Diagnose(a.e, a.registered())
+		found, left, err := task.Diagnose(a.e, a.registered())
+		notes = append(notes, left...)
 		if len(found) > 0 {
 			fs, err = found, fmt.Errorf("doctor found %d stuck state%s; run the next command of each", len(found), map[bool]string{true: "s"}[len(found) != 1])
 		}
 		refusal = cmp.Or(refusal, err)
 	}
 	a.emit(map[string]any{"checks": cs, "findings": fs, "notes": notes, "notices": notices}, func(w io.Writer) {
-		var tty []string
-		if skipped != "" {
-			tty = append(tty, skipped)
-		}
-		if inSeat {
-			tty = append(tty, paneChecksSkipped)
-		}
 		if len(cs)+len(fs) == 0 {
 			switch {
 			case only != "" && enabled:
@@ -374,12 +368,12 @@ func (a *app) doctor(pluginsOnly bool, only string) error {
 			default:
 				fmt.Fprintln(w, ui.Dim("no plugins enabled"))
 			}
-			if len(tty) > 0 {
-				fmt.Fprintln(w, a.r().Footer(tty, nil))
+			if len(notes) > 0 {
+				fmt.Fprintln(w, a.r().Footer(notes, nil))
 			}
 			return
 		}
-		fmt.Fprintln(w, a.doctorView(pluginsOnly, enabled, cs, fs, tty))
+		fmt.Fprintln(w, a.doctorView(pluginsOnly, enabled, cs, fs, notes))
 		for _, n := range notices {
 			if n.Project != "" {
 				fmt.Fprintln(w, ui.Dim("project "+plugin.Strip(n.Project)))

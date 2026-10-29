@@ -695,6 +695,11 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) erro
 	}
 	switch state {
 	case pane.Dead:
+		if rec, err := t.ident(name); err == nil {
+			if left, _ := e.left(t, host, name, rec); left != "" {
+				e.warn(fmt.Sprintf("seat %s: %s", t.tag(name), left))
+			}
+		}
 		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return err
 		}

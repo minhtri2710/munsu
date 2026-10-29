@@ -1493,6 +1493,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		// twin is a seat after seat in name order that runs cmd in a group of its own, which
 		// must end.
 		twin string
+		// left: a warning names the seat's pid, which no pane holds, to be ended by hand.
+		left bool
 	}{
 		{name: "stop", cmd: hupTrap, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "restart", cmd: hupTrap, setup: task("soldier-1"), close: restart, want: "ended"},
@@ -1501,7 +1503,15 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		{name: "stop, the seat's pid runs another program outside its pane", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			return stop(f)
-		}, want: "kept"},
+		}, want: "kept", left: true},
+		{name: "restart, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
+			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = pane.Dead, nil
+			return restart(f)
+		}, want: "kept", left: true},
+		{name: "resume, the seat's pid runs another program, its pane gone", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
+			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = pane.Dead, nil
+			return resume(f)
+		}, want: "kept", left: true},
 		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", ""); return err }, want: "ended"},
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
@@ -1646,6 +1656,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			if refused := tc.closeFails || tc.failRead == 1; slices.Contains(f.host.killed, tag) == refused {
 				t.Fatalf("close refused %v, killed %v", refused, f.host.killed)
+			}
+			if left := slices.ContainsFunc(f.warns, func(w string) bool {
+				return strings.Contains(w, fmt.Sprintf("pid %d now runs sh", pid)) && strings.Contains(w, fmt.Sprintf("kill %d", pid))
+			}); left != tc.left {
+				t.Fatalf("warning names pid %d %v, want %v: %q", pid, left, tc.left, f.warns)
 			}
 			if slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd) && !acted {
 				t.Fatalf("seat %s's member did not act in the hangup wait", tag)
