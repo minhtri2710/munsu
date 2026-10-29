@@ -3810,12 +3810,13 @@ func TestPanes(t *testing.T) {
 	// writable checks a code seat.yaml could not record was told once, then makes it writable.
 	writable := func(code string) func(f *fixture) {
 		return func(f *fixture) {
-			n, k := f.inbox("t1", "lead"), f.key("attention", "t1", "soldier-1", 1, code, "unrecorded")
+			k := f.key("attention", "t1", "soldier-1", 1, code, "unrecorded")
+			n := slices.DeleteFunc(f.inbox("t1", "lead"), func(n string) bool { return !strings.HasSuffix(n, "_unrecorded") })
 			os.Chmod(f.path("t1", "seats", "soldier-1"), 0o700)
-			if !slices.Equal(n, []string{k}) || f.seat("t1", "soldier-1").Attention != "" {
-				f.t.Fatalf("lead %v while seat.yaml is unwritable", n)
+			if !slices.Equal(n, []string{k}) || f.seat("t1", "soldier-1").Attention == code {
+				f.t.Fatalf("lead %v while seat.yaml is unwritable", f.inbox("t1", "lead"))
 			}
-			f.notice("t1", k, []string{"shows " + code, "could not record", "watcher log", "munsu attach t1/soldier-1"}, []string{"munsu clears its flag"})
+			f.notice("t1", k, []string{"shows " + code, "could not record " + code, "watcher log", "munsu attach t1/soldier-1"}, []string{"munsu clears its flag", "unflagged"})
 		}
 	}
 	type step struct {
@@ -3852,6 +3853,7 @@ func TestPanes(t *testing.T) {
 		}), []string{"working"}}}, "", 1, 1},
 		{"a code whose marker is gone, after a failed turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(state("gen=1 state=failed")), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a trust gate that turns into a login gate in the window", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"LOGIN?"}}}, "login_required", 2, 0},
+		{"a trust gate that turns into a login gate in the window, seat.yaml unwritable", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn, func(f *fixture) { unwritable(f, "soldier-1") }), []string{"LOGIN?"}}, {writable("login_required"), []string{"LOGIN?"}}}, "login_required", 3, 0},
 		{"a trust gate that turns into a login gate past the window", hook, []string{"TRUST?"}, nil, []step{{later(turn), []string{"LOGIN?"}}}, "trust_gate", 1, 0},
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
 		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},

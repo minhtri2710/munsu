@@ -269,7 +269,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 		next = "Answer it in its pane: munsu attach " + tag + "; run " + restart + " only if it exits or you want it relaunched."
 	}
 	if !recorded && exited == "" {
-		next = "munsu could not record the code (see the watcher log), so the seat stays unflagged and munsu will not tell you when it goes on. " + next
+		next = "munsu could not record " + code + " (see the watcher log). " + next
 	}
 	read := t.Layout.Roles[st.Role].Access == "read"
 	if read {
