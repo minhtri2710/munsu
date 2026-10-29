@@ -183,9 +183,10 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu review"}}
    ```
 6. **Integrate.** A PASS names the sha that passed; push, open the PR and merge with your own
-   git, gh or gh-axi. In a direct task that sha is already on your checked-out branch. In a
-   worktree or clone task it is on the hand-in seat's branch: integrate exactly that sha,
-   because the round covered nothing else, and merge with a merge commit, because `munsu stop`
+   git, gh or gh-axi. That sha is the head of your checked-out branch in a direct task, and
+   of the hand-in seat's branch in a worktree or clone task, unless the PASS says the branch moved since.
+   Integrate exactly that sha, never a branch that moved, because the round covered nothing else.
+   In a worktree or clone task, merge with a merge commit, because `munsu stop`
    counts work as merged only when the sha is an ancestor of the base branch in the primary, so
    pull a forge merge into that branch before you stop, and a squash or
    rebase merge reads as unmerged: once its content is on the base, drop the branch with

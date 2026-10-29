@@ -829,12 +829,15 @@ func (p *stopping) merged(e Env) error {
 			shas = append(shas, tipsOf[b]...)
 		}
 	}
-	anc := readAncestry(ctx, g, append(shas, base, up))
+	anc := readAncestry(ctx, g, append(shas, base))
 	pull := func(sha string) string {
-		if up != "" && anc.ancestor(sha, up) {
-			return fmt.Sprintf(", or pull %s there, whose upstream already holds it", t.BaseBranch)
+		if up == "" {
+			return ""
 		}
-		return ""
+		if _, err := g.Run(ctx, "merge-base", "--is-ancestor", sha, up); err != nil {
+			return ""
+		}
+		return fmt.Sprintf(", or pull %s there, whose upstream already holds it", t.BaseBranch)
 	}
 	// held are the rounds whose sha holds every tip of a branch, and past those whose sha a branch
 	// holds with commits beyond it: each with its branches, newest round first per branch.

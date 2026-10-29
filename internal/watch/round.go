@@ -1,6 +1,7 @@
 package watch
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -65,9 +66,11 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
 	if out == task.RoundPass && hs != "" {
-		b, primary := t.Branch(hs), w.e.Config.Projects[t.Project].Path
-		// A tip that cannot be read keeps the integrate step of a branch still at the sha.
-		tip, err := t.Tip(w.e, hs)
+		proj := w.e.Config.Projects[t.Project]
+		b, primary := t.Branch(hs), proj.Path
+		// The branch as the primary holds it, which a push from there pushes; no fetch runs on the
+		// pass, and a ref that cannot be read keeps the integrate step of a branch still at the sha.
+		tip, err := w.e.Git(primary, proj.CacheEnv).Run(context.Background(), "rev-parse", "--verify", "refs/heads/"+b)
 		moved := err == nil && tip != rd.Sha
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
 		if moved {
