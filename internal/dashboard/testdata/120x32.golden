@@ -13,7 +13,7 @@
 │   │   ╰── round 2  fedcba987654   ‖ OPEN   40m0s left                ││                                              │
 │   ├── plugins                                                        ││                                              │
 │   │   ╰── notify  ✓ enabled  sent 1/2                                ││                                              │
-│   ╰── fix.child  solo · munsu · general fix.login/soldier-1          ││                                              │
+│   ╰── fix.child  solo · munsu · lead fix.login/soldier-1             ││                                              │
 │       ╰── seats                                                      ││                                              │
 │           ╰── ✕ soldier-1  dead  soldier · claude                    ││                                              │
 │                                                                      ││                                              │

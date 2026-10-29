@@ -511,6 +511,10 @@ func TestLsStopped(t *testing.T) {
 			}
 			want := dashboard.Stopped{At: tc.at.UTC().Format(time.RFC3339), Why: tc.why, Outcome: tc.outcome, Path: r.tasks(".done", fmt.Sprintf("%s.%d", id, tc.at.Unix())), PendingApply: tc.pending}
 			seats := append([]dashboard.Seat{}, tc.seats...)
+			// Every record here ends in a PASS round, so it is done exactly when it kept a seat.
+			if got.Done != (len(seats) > 0) {
+				t.Errorf("done %v with seats %+v", got.Done, got.Seats)
+			}
 			if got.State != "stopped" || got.ID != id || got.Stopped == nil || !reflect.DeepEqual(*got.Stopped, want) || !reflect.DeepEqual(got.Older, older) || !reflect.DeepEqual(got.Seats, seats) || len(got.Rounds) != 1 || !slices.Equal(s.Screen, tc.screen) ||
 				!slices.Equal(s.Transcript, tc.transcript) || s.TranscriptNote != "" {
 				t.Errorf("got %+v %+v screen %q transcript %q %q, want %+v older %+v", got, got.Stopped, s.Screen, s.Transcript, s.TranscriptNote, want, older)
@@ -598,10 +602,12 @@ func TestLsStoppedGolden(t *testing.T) {
 
 // TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
 // unknown, and only with a live task names the step: restart for a stale one beside a
-// registration file, loaded and current or not, else install; doctor and service status name the
-// same one. It starts nothing: a held lock without a beat still reads stopped.
+// registration file, loaded and current or not, the stop of its pid then install for a stale one
+// with none, else install; doctor, service status, review (R-97) and a lead's inbox --wait name
+// the same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"
+	stopFirst := fmt.Sprintf("stop watcher pid %d, then munsu service install", os.Getpid())
 	for _, tc := range []struct {
 		name, state, step string
 		note              string // what TTY ls says of the watcher
@@ -611,7 +617,7 @@ func TestLsWatcher(t *testing.T) {
 		unresolved        bool // service status cannot resolve the service
 	}{
 		{name: "ready", state: "ready"},
-		{name: "stale", state: "stale", step: "munsu service install", note: staleNote, beat: staleWatcher},
+		{name: "stale, unregistered", state: "stale", step: stopFirst, note: staleNote, beat: staleWatcher},
 		{name: "stale, registered", state: "stale", step: "munsu service restart", note: staleNote, beat: registeredStale},
 		{name: "stale, registered, neither loaded nor current", state: "stale", step: "munsu service restart", note: staleNote, beat: func(t *testing.T, r *rig) {
 			registeredStale(t, r)
@@ -678,6 +684,12 @@ func TestLsWatcher(t *testing.T) {
 					var st struct{ Next string }
 					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || st.Next != tc.step) {
 						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
+					}
+					if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), tc.step) {
+						t.Errorf("review exit %d %s, want step %q", code, r.err.String(), tc.step)
+					}
+					if r.run("inbox", "--wait", "--timeout", "0"); !strings.Contains(r.err.String(), tc.step) {
+						t.Errorf("inbox --wait %s, want step %q", r.err.String(), tc.step)
 					}
 				}
 			}

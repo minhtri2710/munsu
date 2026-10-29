@@ -72,7 +72,8 @@ func (a *app) lsCmd() *cobra.Command {
 // read from its newest record, its seats included.
 func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 	s := dashboard.Snapshot{Tasks: []dashboard.Task{}}
-	s.Watcher, _ = task.Readiness(a.e, time.Now())
+	var beat task.Beat
+	s.Watcher, beat = task.Readiness(a.e, time.Now())
 	ts, err := task.List(a.e)
 	if err != nil {
 		return s, err
@@ -154,7 +155,7 @@ func (a *app) snapshot(id, seat string) (dashboard.Snapshot, error) {
 		s.WatcherNote = "the watcher has not beaten for " + dur(task.StaleAfter) + ", so hand-ins and mail wait"
 	}
 	if s.WatcherNote != "" {
-		s.WatcherStep = a.serviceStep(s.Watcher)
+		s.WatcherStep = a.serviceStep(s.Watcher, beat)
 	}
 	return s, nil
 }
@@ -213,7 +214,15 @@ func stoppedView(r *task.Record) dashboard.Task {
 		v.Rounds = append(v.Rounds, dashboard.Round{N: rd.N, Sha: rd.Sha, Outcome: cmp.Or(rd.Outcome, "open"), Reasons: reasons(r.Task, rd.N, func(elem ...string) string { return filepath.Join(append([]string{r.Dir}, elem...)...) })})
 		v.Stopped.Outcome = v.Rounds[len(v.Rounds)-1].Outcome
 	}
+	v.Done = seatsDone(v)
 	return v
+}
+
+// seatsDone is dashboard.Task.Done but for its child tasks: v has a seat, none alive or unknown,
+// and its latest round has an outcome.
+func seatsDone(v dashboard.Task) bool {
+	return len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != "open" &&
+		!slices.ContainsFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.State == "alive" || sv.State == "unknown" })
 }
 
 func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, pane.Host) {
@@ -300,8 +309,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		rv.Reasons = reasons(t, r.N, dir)
 		v.Rounds = append(v.Rounds, rv)
 	}
-	v.Done = len(v.Seats) > 0 && len(v.Rounds) > 0 && v.Rounds[len(v.Rounds)-1].Outcome != "open" &&
-		!slices.ContainsFunc(v.Seats, func(sv dashboard.Seat) bool { return sv.State == "alive" || sv.State == "unknown" })
+	v.Done = seatsDone(v)
 	if a.cfgErr != nil {
 		for _, n := range slices.Sorted(slices.Values(t.Plugins)) {
 			b, _ := store.ReadNoFollow(dir("status", n), 1<<10)

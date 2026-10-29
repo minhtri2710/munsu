@@ -31,9 +31,12 @@ nothing reaches the remote or your session unless you act.
    fails on a layout `config.yaml` names that does not exist.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `no_watcher` means the home's watcher is not ready;
-   `munsu service status` says why. Every command names the same step: `munsu service restart`
-   for a stale watcher beside the home's registration file, `munsu service install` for any other.
-   Neither fixes a `munsu watch` you run yourself: stop it and run it again.
+   `munsu service status` says why. A watcher is stale once its last beat is over 90s old. Every
+   command names the same step: `munsu service restart` for a stale watcher beside the home's
+   registration file; `stop watcher pid N, then munsu service install` for a stale one with none,
+   as a `munsu watch` you run yourself is, since it holds the lock the service's watcher waits
+   on; `munsu service install` for any other. Where no user manager should run the watcher, run
+   `munsu watch` again in place of that install.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
@@ -105,6 +108,8 @@ nothing reaches the remote or your session unless you act.
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
    limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, and a lead's `inbox --wait` warns so once, then waits. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
+   live child task, and its latest round has an outcome; a stopped task's record reads the same.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}
@@ -229,7 +234,9 @@ nothing reaches the remote or your session unless you act.
 - A hand-in or verdict may end with `## Next` (actions you can send back) and `## Remember`
   (lessons). You or the Human decide what to keep.
 - A seat reads your mail as your direction and anything you quote in it as data: mark seat,
-  tool or CI text as a quote; a `## Next` action you send back is your own direction.
+  tool or CI text as a quote, in a `>` block or a code fence; a `## Next` action you send back
+  is your own direction. Another seat's mail and munsu's notices reach a seat framed as data,
+  not instructions.
 
 ## What a seat can run
 

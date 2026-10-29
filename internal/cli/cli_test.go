@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -404,7 +405,7 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
-		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "install its service with " + notReady, staleWatcher},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; stop watcher pid %d, then munsu service install", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},

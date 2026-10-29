@@ -1,7 +1,6 @@
 package dashboard
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 	"strings"
@@ -83,10 +82,14 @@ func verdict(v string) ui.Kind {
 	return ui.Warning
 }
 
-// taskLine is a task's title: its id, then layout, project, lead and unacked.
+// taskLine is a task's title: its id, then layout, project, lead and unacked. A child task's
+// lead is its parent seat, which the root lead's label does not name.
 func taskLine(label func(string) string, t Task) string {
-	lead := label("lead") + " " + cmp.Or(t.Lead, t.Parent)
-	if t.Lead == "" && t.Parent == "" {
+	lead := label("lead") + " " + t.Lead
+	switch {
+	case t.Parent != "":
+		lead = "lead " + t.Parent
+	case t.Lead == "":
 		lead = label("lead") + " has no pane"
 	}
 	meta := []string{ui.Dim(t.Layout), ui.Dim(t.Project), ui.Dim(lead)}

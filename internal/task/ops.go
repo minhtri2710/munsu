@@ -607,7 +607,7 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", ServiceStep(w, registered), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
+			add("no_watcher", ServiceStep(w, b.Ident.PID, registered), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -767,10 +767,15 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 }
 
 // ServiceStep is the step for a watcher in state that is not ready: a stale one of a registered
-// service is restarted, any other is installed, which also starts a registered service.
-func ServiceStep(state string, registered bool) string {
-	if registered && state == WatcherStale {
+// service is restarted; a stale one with no registration, which install could never replace
+// while it holds watch.lock, is stopped by its pid first; any other is installed, which also
+// starts a registered service.
+func ServiceStep(state string, pid int, registered bool) string {
+	switch {
+	case state == WatcherStale && registered:
 		return "munsu service restart"
+	case state == WatcherStale:
+		return fmt.Sprintf("stop watcher pid %d, then munsu service install", pid)
 	}
 	return "munsu service install"
 }

@@ -217,7 +217,7 @@ func TestLines(t *testing.T) {
 	label := func(r string) string { return map[string]string{"lead": "general"}[r] }
 	for _, tc := range []struct{ got, want string }{
 		{taskLine(label, Task{ID: "a", Lead: "lead:%1"}), "general lead:%1"},
-		{taskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), "general b/soldier-1"},
+		{taskLine(label, Task{ID: "a", Parent: "b/soldier-1"}), " · lead b/soldier-1"},
 		{taskLine(label, Task{ID: "a"}), "general has no pane"},
 		{roundLine(Round{N: 2, Sha: "abc", Outcome: "PASS"}), "round 2  abc   ✓ PASS "},
 		{roundLine(Round{N: 2, Outcome: "PASS"}), ui.Badge(ui.OK, "PASS")},

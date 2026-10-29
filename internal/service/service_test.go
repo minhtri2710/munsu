@@ -521,7 +521,7 @@ func TestLifecycle(t *testing.T) {
 			}{
 				{"after uninstall", nil, "unregistered", "stopped", "munsu service install"},
 				{"a foreground watcher after uninstall", fg.up(self), "unregistered", "ready", "munsu service install"},
-				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", "munsu service install"},
+				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", fmt.Sprintf("stop watcher pid %d, then munsu service install", self.PID)},
 				{"a stale watcher beside an unloaded registration", func() { reg(nil) }, "registered", "stale", "munsu service restart"},
 				{"the service's stale watcher", func() {
 					reg(nil)

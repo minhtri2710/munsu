@@ -2,7 +2,7 @@
 ╭─ Seats 5/5 ──────────────────────────────────────────────────────────────────╮
 │   ├── plugins                                                                │
 │   │   ╰── notify  ✓ enabled  sent 1/2                                        │
-│   ╰── fix.child  solo · munsu · general fix.login/soldier-1                  │
+│   ╰── fix.child  solo · munsu · lead fix.login/soldier-1                     │
 │       ╰── seats                                                              │
 │           ╰── ✕ soldier-1  dead  soldier · claude                            │
 │   scout.q  scout · munsu · general lead:%2 · 1 unacked                       │
