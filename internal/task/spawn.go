@@ -206,6 +206,12 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 		case pane.Unknown:
 			return fmt.Errorf("seat %s/%s: state unknown; not respawned", t.ID, name)
 		}
+		// A resumed seat's pane may still be open, its pid running another program.
+		if resume {
+			if err := t.Kill(e, host, name); err != nil {
+				return err
+			}
+		}
 	}
 	s.Role = roleName
 	if s.Harness == "" {
@@ -644,31 +650,47 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 	var gs []*ending
 	var err error
 	for _, name := range names {
-		group, gerr := t.group(e, name)
-		if gerr != nil {
+		id, ok, perr := t.proof(e, host, name)
+		group, gerr := e.group(id, ok)
+		if gerr = cmp.Or(perr, gerr); gerr != nil {
 			err = fmt.Errorf("seat %s: %w", t.tag(name), gerr)
 			break
 		}
-		if err = t.closePane(e, host, name); err != nil {
+		if err = t.closePane(e, host, name, id); err != nil {
 			break
 		}
-		gs = append(gs, &ending{name: name, group: group})
+		gs = append(gs, &ending{name: name, program: id.Program, group: group})
 	}
 	unended, gerr := t.endGroups(e, gs)
 	return len(gs), unended, cmp.Or(gerr, err)
 }
 
-// closePane saves the screen and closes the seat's pane when its identity matches. A dead
-// seat, or one that wrote no ident, only has a kept pane closed: an empty ident matches no
-// live process, and a pane running another process is left open with a warning. An unknown
-// one refuses.
-func (t *Task) closePane(e Env, host pane.Host, name string) error {
-	id, err := t.ident(name)
-	if err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return err
+// proof is the ident that proves seat name's process for its kill, and whether that process
+// still runs: the recorded one, or, when its pid keeps the recorded start time as another
+// program, as after an exec, and is still its pane's own process, the recorded pid and start
+// with that program (§5 Process identity). A seat that wrote no ident has the zero one.
+func (t *Task) proof(e Env, host pane.Host, name string) (pane.Ident, bool, error) {
+	rec, err := t.ident(name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return pane.Ident{}, false, nil
 	}
+	if err != nil {
+		return rec, false, err
+	}
+	id, s := pane.Now(rec, e.Sys.probe)
+	if id.Program != rec.Program && host.Alive(t.tag(name), id) != pane.Alive {
+		return rec, false, nil
+	}
+	return id, s == pane.Alive, nil
+}
+
+// closePane saves the screen and closes the seat's pane when id, its proof, matches the pane's
+// process. A dead seat, or one that wrote no ident, only has a kept pane closed: an empty ident
+// matches no live process, and a pane running another process is left open with a warning. An
+// unknown one refuses.
+func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) error {
 	state := pane.Dead
-	if err == nil {
+	if id.PID != 0 {
 		state = host.Alive(t.tag(name), id)
 	}
 	switch state {
@@ -699,21 +721,22 @@ func killGroup(pid int) error {
 	return nil
 }
 
-// proven reads the seat's ident and reports whether it proves the seat's pid is still the
-// seat's process; a pid that is gone or held by another process proves nothing about its group.
-func (t *Task) proven(e Env, name string) (pane.Ident, bool, error) {
+// proven reads the seat's ident and reports whether it proves, as running program, the program
+// its proof found, that the seat's pid is still the seat's process; a pid that is gone or held
+// by another process proves nothing about its group.
+func (t *Task) proven(e Env, name, program string) (pane.Ident, bool, error) {
 	id, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return id, false, nil
 	}
+	id.Program = program
 	return id, err == nil && pane.Running(id, e.Sys.probe) == pane.Alive, err
 }
 
-// group snapshots the members of the seat's process group while its identity proves its pid.
-func (t *Task) group(e Env, name string) ([]pane.Ident, error) {
-	id, ok, err := t.proven(e, name)
-	if !ok || err != nil {
-		return nil, err
+// group snapshots the members of the process group of id, a seat's proof, while ok, it runs.
+func (e Env) group(id pane.Ident, ok bool) ([]pane.Ident, error) {
+	if !ok {
+		return nil, nil
 	}
 	ps, err := e.Sys.procs()
 	var g []pane.Ident
@@ -725,11 +748,11 @@ func (t *Task) group(e Env, name string) ([]pane.Ident, error) {
 	return g, err
 }
 
-// ending is a closed seat's group, snapshotted before the close, and what the last read of it
-// found: whether its identity still proves its pid, whether a member is still in its group, and
-// the members left, by pid.
+// ending is a closed seat's group and the program its proof found, both read before the close,
+// and what the last read of it found: whether its identity still proves its pid, whether a
+// member is still in its group, and the members left, by pid.
 type ending struct {
-	name           string
+	name, program  string
 	group          []pane.Ident
 	id             pane.Ident
 	ok, held, done bool
@@ -755,7 +778,7 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 				continue
 			}
 			var err error
-			if g.id, g.ok, err = t.proven(e, g.name); err == nil && len(g.group) > 0 && !read {
+			if g.id, g.ok, err = t.proven(e, g.name, g.program); err == nil && len(g.group) > 0 && !read {
 				ps, err = e.Sys.procs()
 				read = true
 			}

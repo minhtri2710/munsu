@@ -28,7 +28,8 @@ nothing reaches the remote or your session unless you act.
    any other before it writes.
    Run `munsu init` before `munsu doctor`: with no host set, doctor can only tell you to.
    `munsu doctor` names what is missing, each with its fix; it does not parse layouts, but it
-   fails on a layout `config.yaml` names that does not exist.
+   fails on a layout `config.yaml` names that does not exist. Its `dead_seat` names a dead seat
+   only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
    and deletes nothing, so move it out. Its `no_watcher` means the home's watcher is not ready;
    `munsu service status` says why. A watcher is stale once its last beat is over 90s old. Every
@@ -46,7 +47,8 @@ nothing reaches the remote or your session unless you act.
    there is no add command, and `munsu harness show claude --yaml` shows the shape. Its
    `command` must stay the program in the pane: munsu checks a seat's pid, start time and
    program, so a wrapper runs the harness as its child and never `exec`s it, or the seat reads as
-   dead, its pid running another program. Its
+   dead, its pid running another program in a pane munsu leaves open; `munsu restart <id>/<seat>`
+   closes that pane and starts the seat again. Its
    `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
    service started first has only the service's env, so its seats get none of them. The
    adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
@@ -159,7 +161,8 @@ nothing reaches the remote or your session unless you act.
    ```
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
    on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
-   round. Outside a council, a round ends as soon as a majority decides it: its other readers
+   round, whose readers do not see the earlier reasons: to have them check what failed, send the
+   reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
    stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
    the tally counts such readers as `no verdict by the outcome`. After a STALLED round, or when the head moved without a hand-in, open one yourself
    with `munsu review <id>`; it refuses until the hand-in seat has a commit past the base, and

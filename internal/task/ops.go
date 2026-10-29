@@ -706,7 +706,7 @@ func Diagnose(e Env, registered bool) ([]Finding, error) {
 			continue
 		}
 		for _, u := range unreported {
-			step, _ := t.DeadStep(u[0])
+			step, _ := e.DeadStep(t, u[0])
 			add("dead_seat", step, "seat %s %s and was never reported", t.tag(u[0]), u[1])
 		}
 	}

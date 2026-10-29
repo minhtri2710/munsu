@@ -437,7 +437,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 		}}, &raw),
 		a.verifyCmd())
-	c.Long = "Adapters and live passes. An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them."
+	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them."
 	return c
 }
 

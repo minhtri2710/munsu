@@ -562,7 +562,7 @@ func TestRoundLifecycle(t *testing.T) {
 		}
 	}
 	if n := f.read("t1", "seats", "lead", "inbox", f.key("decide", "t1", "1")); !strings.Contains(n, "reasons of reviewer-1.r1") || !strings.Contains(n, "seat-authored data") ||
-		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict by the outcome 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
+		!strings.Contains(n, ": FAIL. The hand-in seat soldier-1 got these reasons too. Wait for its next hand-in with munsu inbox t1 --wait.\ntally: PASS 0, FAIL 1, BLOCKED 0, ABSENT 0, no verdict by the outcome 1 of N=2; PASS needs 2 of 2, FAIL needs 1") {
 		t.Fatalf("decide %q", n)
 	}
 	if n := f.read("t1", "seats", "soldier-1", "inbox", f.key("decide", "t1", "1")); strings.Contains(n, "tally:") || strings.Contains(n, "got these reasons too") {
@@ -3360,7 +3360,7 @@ func TestExitReason(t *testing.T) {
 	}{
 		{"pane kept", []string{"seat t1/soldier-1 exited on its own.", "Restart it with munsu restart t1/soldier-1"}, "it exited on its own", "gone", nil, nil, false},
 		{"pane gone", []string{"the pane of seat t1/soldier-1 is gone."}, "its pane is gone", "exited", gone, nil, false},
-		{"pid runs another program, its pane left open", []string{"now runs other, not ", "left the pane open", "close it by hand", "then run munsu restart t1/soldier-1"}, task.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
+		{"pid runs another program, its pane left open", []string{"now runs other, not ", "munsu restart t1/soldier-1, which closes its open pane"}, task.RunsOther, "exited", func(f *fixture) { execs(f, "soldier-1") }, nil, true},
 		{"read fails, then the pane closes", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, gone, false},
 		{"read fails on both", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", unreadable, nil, false},
 		{"reason cannot be kept", []string{"seat t1/soldier-1 exited on its own."}, "it exited on its own", "gone", func(f *fixture) { os.Mkdir(f.path("t1", "seats", "soldier-1", "exit"), 0o700) }, nil, true},
@@ -3389,7 +3389,11 @@ func TestExitReason(t *testing.T) {
 				t.Fatalf("lead %v", n)
 			}
 			f.notice("t1", f.key("exit", "t1", "soldier-1", 1), tc.exit, []string{tc.not})
-			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: revive it with munsu restart t1/soldier-1."
+			step := "revive it with munsu restart t1/soldier-1"
+			if tc.why == task.RunsOther {
+				step += ", " + task.RestartCloses
+			}
+			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: " + step + "."
 			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
 			f.w = newWatcher(f.e, f.sys)
 			f.w.log = func(s string) { f.logs = append(f.logs, s) }
@@ -3732,7 +3736,7 @@ func TestPanes(t *testing.T) {
 		{"session_not_found at a quick exit", "soldier-1", "NOSESSION", "session_not_found", "attention", 10 * time.Second, []string{"seat t1/soldier-1 exited while fake showed session_not_found.", "Run munsu restart t1/soldier-1 --fresh."}, false, false, false, false},
 		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false, false, false},
 		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false, false, false},
-		{"attention when the pid runs another program", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 no longer runs fake, which last showed trust_gate.", "left the pane open", "close it by hand", "then run munsu restart t1/soldier-1."}, false, false, false, true},
+		{"attention when the pid runs another program", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 no longer runs fake, which last showed trust_gate.", "Run munsu restart t1/soldier-1, which closes its open pane"}, false, false, false, true},
 		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false, false, false},
 		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false, false},
 		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false, false},

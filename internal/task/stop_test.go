@@ -1434,9 +1434,10 @@ const (
 	hupLeave = `perl -e '$SIG{HUP} = sub { setpgrp(0, 0) }; sleep 30; sleep 30' & wait`
 )
 
-// TestCloseEndsSeatGroup: stop, restart, a round's supersede and verify's teardown give the
+// TestCloseEndsSeatGroup: stop, restart, a resume, a round's supersede and verify's teardown give the
 // group of the seat whose pane they close hangupWait to exit on the hangup, then end what is
-// left, a group member and what it forked included once the seat itself exited. A seat that
+// left, a group member and what it forked included once the seat itself exited, and a seat
+// whose pid runs another program, as after an exec, included. A seat that
 // exits in time is never signalled, nor is a group no proven member is left in. A member whose pid now names another process, a failed close, and a
 // failed process table read signal nothing; a read that fails for one seat still ends the next.
 func TestCloseEndsSeatGroup(t *testing.T) {
@@ -1461,8 +1462,19 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		}
 		return tk, seat, "fakeagent"
 	}
+	// execd: the seat's pid kept its start time but runs sh, not the adapter's command, as after a
+	// wrapper's exec.
+	execd := func(f *fixture) (*Task, string, string) {
+		tk, seat, _ := task("soldier-1")(f)
+		return tk, seat, "fakeagent"
+	}
 	stop := func(f *fixture) error { _, err := Stop(f.e, "t1", StopOpts{}); return err }
 	restart := func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "", "") }
+	resume := func(f *fixture) error {
+		f.host.probed = map[string]bool{"t1/soldier-1": true}
+		_, err := Start(f.e, StartOpts{ID: "t1"})
+		return err
+	}
 	for _, tc := range []struct {
 		name  string
 		cmd   string
@@ -1484,6 +1496,12 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 	}{
 		{name: "stop", cmd: hupTrap, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "restart", cmd: hupTrap, setup: task("soldier-1"), close: restart, want: "ended"},
+		{name: "restart, the seat's pid runs another program", cmd: hupTrap, setup: execd, close: restart, want: "ended"},
+		{name: "resume, the seat's pid runs another program", cmd: hupTrap, setup: execd, close: resume, want: "ended"},
+		{name: "stop, the seat's pid runs another program outside its pane", cmd: hupTrap, setup: execd, close: func(f *fixture) error {
+			f.host.state["t1/soldier-1"] = pane.Dead
+			return stop(f)
+		}, want: "kept"},
 		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", ""); return err }, want: "ended"},
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},

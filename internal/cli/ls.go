@@ -281,10 +281,10 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		if (sv.State == "dead" || inSeat && sv.State == "unknown") && t.ReaderEnded(d.Name()) {
 			sv.State = "ended"
-			sv.EndStep, _ = t.DeadStep(d.Name())
+			sv.EndStep, _ = a.e.DeadStep(t, d.Name())
 		}
 		if sv.State == "dead" || sv.State == "retired" {
-			sv.DeadStep, sv.Revives = t.DeadStep(d.Name())
+			sv.DeadStep, sv.Revives = a.e.DeadStep(t, d.Name())
 		}
 		v.Seats = append(v.Seats, sv)
 	}

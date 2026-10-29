@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -91,7 +92,7 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 			return "", err
 		}
 		if s, _ := t.seat(seat); s.Retired {
-			step, _ := t.DeadStep(seat)
+			step, _ := e.DeadStep(t, seat)
 			if e.Seat != "" {
 				step = "send to " + e.Up() + " instead"
 			}
@@ -115,6 +116,30 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	}
 	msg := fmt.Appendf(nil, "from: %s\nto: %s/%s\n\n%s", fromAddr, id, seat, body)
 	return why, store.WriteFile(filepath.Join(out, NewUUID()), msg, 0o600)
+}
+
+// DeadNote is what becomes of the lead's message just sent to to while that seat reads dead: it
+// is rung once a restart revives the seat, else named to the lead once the seat ends. It is ""
+// for a seat's own send, a seat that is not dead, and one whose state cannot be read.
+func (e Env) DeadNote(to string) string {
+	id, seat, err := ResolveSend(e, to)
+	if err != nil || e.Seat != "" || seat == "lead" {
+		return ""
+	}
+	t, err := Load(e, id)
+	if err != nil {
+		return ""
+	}
+	ident, ierr := t.ident(seat)
+	host, herr := e.Host(t.Host)
+	if ierr != nil || herr != nil || host.Alive(t.tag(seat), ident) != pane.Dead {
+		return ""
+	}
+	step, revives := e.DeadStep(t, seat)
+	if revives {
+		return fmt.Sprintf("seat %s is dead, so the message waits and is rung once the seat runs again: %s", t.tag(seat), step)
+	}
+	return fmt.Sprintf("seat %s is dead and does not come back, so you are told once it ends if the message was never read: %s", t.tag(seat), step)
 }
 
 // notSeat is send's refusal of a name that is no seat of the layout. A role's name is shown one

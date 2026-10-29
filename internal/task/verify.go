@@ -86,7 +86,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, err
 	}
-	vdir, again := e.Home.Path("verify"), fmt.Sprintf("munsu harness verify %s --project %s", h, project)
+	vdir, again := e.Home.Path("verify"), "munsu harness verify "+h+map[bool]string{true: " --layout " + layoutName}[layoutName != ""]+" --project "+project
 	lk, err := os.OpenFile(e.Home.Path("verify.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
 	if errors.Is(err, syscall.ELOOP) {
 		return nil, fmt.Errorf("%s is a symlink; remove it, then run %s", e.Home.Path("verify.lock"), again)
@@ -169,16 +169,15 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		}
 	}
 	if len(failed) > 0 {
-		rerun := "munsu harness verify " + h + map[bool]string{true: " --layout " + layoutName}[layoutName != ""] + " --project " + project
 		msg := fmt.Sprintf("%s %s failed its live pass for %s", h, ver, strings.Join(failed, ", "))
 		if !slices.ContainsFunc(passes, func(p Pass) bool {
 			return slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK && c.Name != "spawn" })
 		}) {
-			return passes, fmt.Errorf("%s; fix the failed check above, then run %s", msg, rerun)
+			return passes, fmt.Errorf("%s; fix the failed check above, then run %s", msg, again)
 		}
 		return passes, fmt.Errorf("%s; a failed idle or ring check shows the seat's screen. "+
 			"A failure %s prints there, such as a login, API key, model or quota error, is fixed in %s's own config, which munsu never changes; fix it there, then run %s",
-			msg, h, h, rerun)
+			msg, h, h, again)
 	}
 	return passes, nil
 }

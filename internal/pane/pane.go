@@ -304,28 +304,45 @@ func check(panePID int, err error, id Ident, probe func(int) (Ident, error)) Sta
 // Running reads the process id records: Dead when it is gone or another process, Unknown
 // when the process table cannot be read.
 func Running(id Ident, probe func(int) (Ident, error)) State {
+	now, s := Now(id, probe)
+	if s == Alive && now.Program != id.Program {
+		return Dead
+	}
+	return s
+}
+
+// Now reads the process id records, with the ident that proves it now: id while it runs id's
+// program, else, while its pid keeps id's start time as another program, as after an exec, id
+// with that program, its command's first token, or its second when an interpreter runs a script.
+// Only a command that ends the seat takes the second, and only through its pane (§5 Process
+// identity).
+func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	got, err := probe(id.PID)
-	if errors.Is(err, ErrNoProcess) {
-		return Dead
+	tok := strings.Fields(got.Program)
+	switch {
+	case errors.Is(err, ErrNoProcess):
+		return id, Dead
+	case err != nil:
+		return id, Unknown
+	case !got.Start.Equal(id.Start) || len(tok) == 0:
+		return id, Dead
+	case SameProgram(got.Program, id.Program):
+		return id, Alive
 	}
-	if err != nil {
-		return Unknown
+	if len(tok) > 1 && strings.Contains(tok[1], "/") && !strings.HasPrefix(tok[1], "-") {
+		tok = tok[1:]
 	}
-	if !got.Start.Equal(id.Start) || !SameProgram(got.Program, id.Program) {
-		return Dead
-	}
-	return Alive
+	return Ident{PID: id.PID, Start: id.Start, Program: filepath.Base(tok[0])}, Alive
 }
 
 // Replaced says, for a process id records that is still running, by pid and start time, but
 // as another program, as after an exec: "pid N now runs X, not Y". It is "" otherwise.
 func Replaced(id Ident, probe func(int) (Ident, error)) string {
-	got, err := probe(id.PID)
-	tok := strings.Fields(got.Program)
-	if err != nil || len(tok) == 0 || !got.Start.Equal(id.Start) || SameProgram(got.Program, id.Program) {
+	now, s := Now(id, probe)
+	if s != Alive || now.Program == id.Program {
 		return ""
 	}
-	return fmt.Sprintf("pid %d now runs %s, not %s", id.PID, filepath.Base(tok[0]), filepath.Base(id.Program))
+	return fmt.Sprintf("pid %d now runs %s, not %s", id.PID, now.Program, filepath.Base(id.Program))
 }
 
 // killable gates Kill after a successful resolve: only a verified process may be closed.

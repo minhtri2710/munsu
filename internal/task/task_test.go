@@ -38,6 +38,9 @@ type fakeHost struct {
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
+	// probed are the tags whose Alive reads the ident's process, as a real host does of a pane
+	// that process holds, while the pane is alive.
+	probed map[string]bool
 	// killErr fails every Kill, as a host command that errs, or with killAt only that pane's.
 	killErr error
 	killAt  string
@@ -105,7 +108,12 @@ func (f *fakeHost) PanePID(tag string) (int, error) {
 	}
 	return f.pid, nil
 }
-func (f *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.state[tag] }
+func (f *fakeHost) Alive(tag string, id pane.Ident) pane.State {
+	if f.probed[tag] && f.state[tag] == pane.Alive {
+		return pane.Running(id, f.e.Sys.probe)
+	}
+	return f.state[tag]
+}
 func (f *fakeHost) Read(tag string, _ int) (pane.Screen, error) {
 	l, err := f.lines(tag)
 	return pane.Screen{Lines: l, Visible: len(l)}, err

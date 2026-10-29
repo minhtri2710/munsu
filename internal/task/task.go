@@ -310,6 +310,10 @@ const (
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
+// RestartCloses is what Restart does for a seat whose process runs another program (§5 Process
+// identity).
+const RestartCloses = "which closes its open pane and starts the seat again"
+
 // ExitWhy is the reason the watcher's first read of seat's dead pane kept for generation gen in
 // seats/<seat>/exit, "" before one.
 func (t *Task) ExitWhy(seat string, gen int) string {

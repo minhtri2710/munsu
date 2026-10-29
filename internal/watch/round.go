@@ -111,6 +111,9 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 			}
 		}
 	} else {
+		if out == task.RoundFail && hs != "" {
+			leadHead += fmt.Sprintf(" Wait for its next hand-in with munsu inbox %s --wait.", t.ID)
+		}
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
 	if out == task.RoundFail && hs != "" {
