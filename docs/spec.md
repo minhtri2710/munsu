@@ -748,9 +748,9 @@ terminal (W-58).
 - `munsu service install` writes and loads the registration, and `restart` stops the running
   watcher and starts the next. Each fails, naming `munsu service status`, when a manager call
   fails or the new watcher is not ready within 30s; no other path starts a watcher (R-96).
-- `start`, `spawn`, `restart` and a dead seat's `attach` refuse while the home's watcher is not
-  ready, before any pane opens, naming `munsu service install`. Help, status, config edits and
-  mail still run, and mail waits for the watcher (R-97).
+- `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
+  watcher is not ready, before any pane opens, naming `munsu service install`. Help, status,
+  config edits and mail still run, and mail waits for the watcher (R-97).
 
 ## 7. Harness adapter files
 
@@ -1356,7 +1356,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-94 | a tmux host for a home whose seat socket path is over the OS's Unix socket path limit | §8 Pane hosts and worktree providers | Human | TestNewRefusals | W-119 |
 | R-95 | `service install`, `restart` or `uninstall` in a seat | §6 Watcher | Human | internal/cli.TestRefusals | W-121 |
 | R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
-| R-97 | `start`, `spawn`, `restart` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123 |
+| R-97 | `start`, `spawn`, `restart`, `review` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123, W-124 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1486,3 +1486,4 @@ they approve.
 | W-121 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "1: Seat không được quản lý dịch vụ" | §6 Watcher |
 | W-122 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "2: Cài/khởi động lại thất bại thì báo lỗi" | §6 Watcher |
 | W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |
+| W-124 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-29 | "A: Cũng từ chối `review` (Recommended)" | §6 Watcher |

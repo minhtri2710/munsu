@@ -516,6 +516,9 @@ func (a *app) reviewCmd() *cobra.Command {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "manage", "verb": "review", "target": as[0]})
 			}
+			if err := a.ready(); err != nil {
+				return err
+			}
 			var n int
 			var sup task.Round
 			err = a.spin("opening a round on "+as[0], func() (err error) {
