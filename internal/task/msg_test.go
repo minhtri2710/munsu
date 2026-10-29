@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"go.yaml.in/yaml/v3"
 )
@@ -62,10 +63,13 @@ func stopT3(f *fixture, _ *Task) {
 }
 
 // TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
-// child of t1/soldier-1, so soldier-1 is its lead. Only a send into the sender's own inbox warns.
+// child of t1/soldier-1, so soldier-1 is its lead. Only a send into the sender's own inbox warns,
+// and only the lead's send to a dead seat carries a note.
 func TestSendRoutes(t *testing.T) {
 	t.Parallel()
 	warns := map[string]string{"lead to its own lead": "you lead task t1, so t1/lead is your own inbox: the message comes back to you"}
+	// notes are tokens of the lead's note on a send to a dead seat; every other send has none.
+	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
@@ -73,6 +77,10 @@ func TestSendRoutes(t *testing.T) {
 		setup func(*fixture, *Task)
 	}{
 		{"lead to a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
+		{"lead to a dead seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
+			f.host.state["t1/soldier-1"] = pane.Dead
+			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+		}},
 		{"lead to its own lead", "", "", "t1/lead", "", "lead", "t1/seats/lead/outbox", nil},
 		{"lead to a child's lead", "", "", "t2/lead", "", "lead", "t2/seats/lead/outbox", nil},
 		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
@@ -172,6 +180,9 @@ func TestSendRoutes(t *testing.T) {
 			}
 			if got := strings.Join(f.warns, "\n"); got != warns[tc.name] {
 				t.Fatalf("warnings %q, want %q", got, warns[tc.name])
+			}
+			if note := e.DeadNote(tc.to); (note == "") != (notes[tc.name] == "") || !strings.Contains(note, notes[tc.name]) {
+				t.Fatalf("note %q, want %q", note, notes[tc.name])
 			}
 		})
 	}

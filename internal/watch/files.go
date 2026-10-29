@@ -681,7 +681,7 @@ func (w *watcher) unopened(t *task.Task, n int, sha string, err error) {
 // not marked absent: its round ends by review_timeout or the lead's step. The caller holds t's flock.
 func (w *watcher) spawnFailed(to, t *task.Task, s string, err error) {
 	st, _, _ := w.seat(t, s)
-	step, _ := t.DeadStep(s)
+	step, _ := w.e.DeadStep(t, s)
 	w.toLead(to, t.NoticeKey("spawn", s, st.Gen), fmt.Sprintf("seat %s/%s did not start: %s\n%s", t.ID, s, plugin.Strip(err.Error()), step))
 }
 

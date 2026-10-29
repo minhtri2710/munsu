@@ -401,11 +401,20 @@ func (a *app) sendCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			a.emit(map[string]any{"to": as[0], "route": why, "sent": !dry}, func(w io.Writer) {
+			res, note := map[string]any{"to": as[0], "route": why, "sent": !dry}, ""
+			if !dry {
+				if note = a.e.DeadNote(as[0]); note != "" {
+					res["note"] = note
+				}
+			}
+			a.emit(res, func(w io.Writer) {
 				if dry {
 					fmt.Fprintf(w, "%s %s\n", ui.Dim("route to "+as[0]+":"), why)
 				} else {
 					fmt.Fprintf(w, "%s to %s\n", ui.Good("sent"), ui.Bold(as[0]))
+				}
+				if note != "" {
+					fmt.Fprintln(w, ui.Dim(note))
 				}
 			})
 			return nil
@@ -758,7 +767,7 @@ func (a *app) attachCmd() *cobra.Command {
 				if err := a.ready(); err != nil {
 					return fmt.Errorf("seat %s is dead: %s; %w", tag, why, err)
 				}
-				step, _ := t.DeadStep(seat)
+				step, _ := a.e.DeadStep(t, seat)
 				ls := "munsu ls " + tag
 				if lines, _ := screen(a.e.Home.Path("tasks", id, "seats", seat), tag, "dead", nil); !strings.Contains(step, ls) && len(lines) > 0 {
 					step += "; or read its last screen with " + ls

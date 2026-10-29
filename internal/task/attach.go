@@ -16,15 +16,19 @@ type refusal struct{ why, step string }
 
 func (r *refusal) Error() string { return r.why + "; " + r.step }
 
-// DeadStep is the next step for a seat with no live pane: how to revive it, or, when Restart
+// DeadStep is the next step for seat of t with no live pane: how to revive it, or, when Restart
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
 // revives is true only when the step restarts this seat.
-func (t *Task) DeadStep(seat string) (step string, revives bool) {
+func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 	err := t.restartable(seat)
 	var r *refusal
 	switch {
 	case err == nil:
 		step := fmt.Sprintf("revive it with munsu restart %s/%s", t.ID, seat)
+		st, serr := t.seat(seat)
+		if id, ierr := t.ident(seat); serr == nil && ierr == nil && e.DeadWhy(t, seat, st.Gen, id) == RunsOther {
+			step += ", " + RestartCloses
+		}
 		if _, r, _ := t.role(seat); r.Access == "read" {
 			step += ", or " + t.roundStep()
 		}

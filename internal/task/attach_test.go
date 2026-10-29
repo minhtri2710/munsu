@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
@@ -34,6 +35,7 @@ func TestDeadStep(t *testing.T) {
 		revives            bool
 	}{
 		{"a writer", "", "soldier-1", nil, "revive it with munsu restart t1/soldier-1", true},
+		{"a writer whose pid runs another program", "", "soldier-1", nil, "revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again", true},
 		{"a reader of the open round", "", "reviewer-1.r2", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "revive it with munsu restart t1/reviewer-1.r2, or open a new round with munsu review t1", true},
 		{"a reader of an ended round, with a hand-in seat", "", "reviewer-1.r1", func(f *fixture, tk *Task) { reviewed(f, tk); reviewed(f, tk) }, "open a new round with munsu review t1", false},
 		{"a reader of an ended round, readers only", scout, "scout-1.r1", func(f *fixture, tk *Task) { f.round(tk, tk.BaseSha, "PASS") }, "end the task with munsu stop t1", false},
@@ -95,7 +97,12 @@ func TestDeadStep(t *testing.T) {
 				_, serr := tk.seat(tc.seat)
 				want = fmt.Sprintf(want, serr)
 			}
-			if got, revives := tk.DeadStep(tc.seat); got != want || revives != tc.revives {
+			// The fixture reads every pid as munsu, another program than the seat's; the other rows'
+			// seats exited.
+			if !strings.Contains(want, RestartCloses) {
+				f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
+			}
+			if got, revives := f.e.DeadStep(tk, tc.seat); got != want || revives != tc.revives {
 				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, want, tc.revives)
 			}
 		})

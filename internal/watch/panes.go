@@ -194,7 +194,8 @@ func silentAfter(t *task.Task) time.Duration {
 // stands in. The markers match once more: a code goes through attention. Otherwise a code a
 // live poll set is cleared, and the lead gets exit, for a reader as for a writer, and restarts
 // it, unless a reader's round has passed review_timeout, which makes it absent at once and
-// leaves no restart to offer. Then it closes the pane the host kept, once the reason is kept in seats/<s>/exit, so a restarted watcher,
+// leaves no restart to offer. Then it closes the pane the host kept, but never one whose pid
+// runs another program, which only a command that ends the seat closes, once the reason is kept in seats/<s>/exit, so a restarted watcher,
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
@@ -219,7 +220,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	case task.RunsOther:
 		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(pane.Replaced(id, w.sys.probe), task.RunsOther), task.CommandRule)
-		next = w.leftOpen(t, t.ID+"/"+s, "munsu restart "+t.ID+"/"+s)
+		next += ", " + task.RestartCloses
 	}
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
@@ -279,7 +280,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
 	switch {
 	case exited == task.RunsOther:
-		next = w.leftOpen(t, tag, restart) + "."
+		next = "Run " + restart + ", " + task.RestartCloses + "."
 	case exited != "":
 		next = "Run " + restart + "."
 	case code != "session_not_found" && recorded:
@@ -312,20 +313,6 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 		w.absent(t, s, "attention_required "+code)
 	}
 	return recorded
-}
-
-// leftOpen is the step to restart seat tag, whose process id runs another program: the watcher
-// does not close its pane, and a restart beside it would add a second pane under its tag.
-func (w *watcher) leftOpen(t *task.Task, tag, restart string) string {
-	host, err := w.e.Host(t.Host)
-	cmd := ""
-	if err == nil {
-		cmd, err = host.AttachCmd(tag)
-	}
-	if err != nil {
-		cmd = err.Error()
-	}
-	return fmt.Sprintf("Its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: %s, then run %s", cmd, restart)
 }
 
 // answered clears the flag of live writer s, which went on past its code (§7), and tells the
@@ -560,7 +547,7 @@ func (w *watcher) whyFrom(err error, id pane.Ident) string {
 // revives it, else named to the lead once the seat ends; then the step Restart's rules give. A
 // reader's new round, which that step may offer, never carries it.
 func (w *watcher) waits(b box) string {
-	step, revives := b.t.DeadStep(b.seat)
+	step, revives := w.e.DeadStep(b.t, b.seat)
 	if revives {
 		s := fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
 		if roundOf(b.seat) > 0 && b.t.HandinSeat() != "" {

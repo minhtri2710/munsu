@@ -107,19 +107,25 @@ func TestAliveAndKill(t *testing.T) {
 		probe   func(int) (Ident, error)
 		state   State
 		killErr string // "" means Kill closes the pane, "-" means Kill returns nil without closing
+		// replaced is what Replaced says of rec; execd: the ident Now proves for it is Alive in the
+		// pane, which Kill then closes.
+		replaced string
+		execd    bool
 	}{
-		{"matching ident kills", seatTag, 4242, nil, is(Ident{4242, start, "claude --resume x"}, nil), Alive, ""},
-		{"interpreter-run program matches", seatTag, 4242, nil, is(Ident{4242, start, "node /usr/local/bin/claude"}, nil), Alive, ""},
-		{"start time mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start.Add(time.Second), "claude"}, nil), Dead, ErrMismatch.Error()},
-		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error()},
-		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{4242, start, "claude"}, nil), Dead, ErrMismatch.Error()},
-		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error()},
-		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(Ident{}, errors.New("ps failed")), Dead, ""},
-		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process"},
-		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(Ident{4242, start, "claude"}, nil), Unknown, "Permission denied"},
-		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{4242, start, "claude"}, nil), Dead, "-"},
-		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error()},
-		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error()},
+		{"matching ident kills", seatTag, 4242, nil, is(Ident{4242, start, "claude --resume x"}, nil), Alive, "", "", false},
+		{"interpreter-run program matches", seatTag, 4242, nil, is(Ident{4242, start, "node /usr/local/bin/claude"}, nil), Alive, "", "", false},
+		{"start time mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start.Add(time.Second), "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
+		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
+		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(Ident{4242, start, "/bin/sh /opt/bin/fake --x"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
+		{"another program in another pane never signals", seatTag, 999, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
+		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{4242, start, "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
+		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error(), "", false},
+		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(Ident{}, errors.New("ps failed")), Dead, "", "", false},
+		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process", "", false},
+		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(Ident{4242, start, "claude"}, nil), Unknown, "Permission denied", "", false},
+		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{4242, start, "claude"}, nil), Dead, "-", "", false},
+		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error(), "", false},
+		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error(), "", false},
 	}
 	for _, kind := range []string{"tmux", "herdr"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"}}[kind]
@@ -147,6 +153,17 @@ func TestAliveAndKill(t *testing.T) {
 				default:
 					if err == nil || !strings.Contains(err.Error(), r.killErr) || closed {
 						t.Fatalf("Kill err=%v closed=%v, want %q and no close", err, closed, r.killErr)
+					}
+				}
+				if got := Replaced(rec, r.probe); got != r.replaced {
+					t.Fatalf("Replaced = %q, want %q", got, r.replaced)
+				}
+				if now, s := Now(rec, r.probe); r.replaced != "" {
+					h, f := fakeHost(t, kind, r.panePID, r.listErr, nil, r.probe)
+					alive := h.Alive(r.tag, now) == Alive
+					err := h.Kill(r.tag, now)
+					if closed := reflect.DeepEqual(f.last(), closeCmd); s != Alive || alive != r.execd || closed != r.execd || (err == nil) != r.execd {
+						t.Fatalf("the exec'd ident %+v: alive %v, Kill err=%v closed=%v; want %v", now, alive, err, closed, r.execd)
 					}
 				}
 			})

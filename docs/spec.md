@@ -519,9 +519,12 @@ link, holding `task.yaml`. Every reader of `tasks/` skips any other entry. A dir
 and `Kill` compare all three; the program rule matches the recorded program against the
 command's first token, or its second when an interpreter runs a script, so it holds across
 `exec`. A mismatch reads as dead and is never signalled: its pane stays open, with a warning
-naming it, and a host error reads as unknown. A pid that keeps its start time but runs another
-program is reported as that, never as an exit, since the adapter's `command` must stay the
-program in the pane.
+naming it, and a host error reads as unknown. The one exception is a pid that keeps its start
+time but runs another program, as after an `exec`, while it is still the root process of the
+seat's own pane: it is the seat's process, reported as running another program, never as an
+exit, since the adapter's `command` must stay the program in the pane. The watcher that finds
+it leaves its pane open; what ends the seat on purpose (`restart`, `start` resuming it, `stop`,
+a round's close, verify teardown) closes it through the seat's kill, as it closes a live seat.
 - A seat's kill ends what the seat started. While the identity proves the seat, munsu records
   the pid, start time and command name of each process in the seat's process group, never its
   arguments. It closes the pane, gives the group a bounded grace to exit on the hangup, then

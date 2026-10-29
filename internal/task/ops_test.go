@@ -303,7 +303,7 @@ func TestDiagnose(t *testing.T) {
 			// beat's probe reads every pid as the watcher, started at beatID's start.
 			id.Start = beatID.Start
 			store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
-		}, nil, []string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1"}},
+		}, nil, []string{"dead_seat: seat t1/soldier-1 runs another program, not the adapter's command, and was never reported -> revive it with munsu restart t1/soldier-1, which closes its open pane and starts the seat again"}},
 		{"seat exited, exit notice sent", WatcherReady, false, func(f *fixture) {
 			f.host.state["t1/soldier-1"] = pane.Dead
 			tk, _ := Load(f.e, "t1")
