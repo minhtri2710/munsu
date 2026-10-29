@@ -54,9 +54,9 @@ nothing reaches the remote or your session unless you act.
    the project's default layout runs no role on that harness. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
    `munsu help plugin` sketches the manifest with every hook name and what each hook reads and
-   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command. Its
-   `notice` hook runs on the notices you act on, such as `attention`, so a plugin like notify
-   reaches the Human away from the terminal.
+   prints; `timeouts:` is 30s by default, at most 60s for a hook and 10m for a command. The
+   `notice` hook runs on notices to you such as `attention` and `exit`, each kind named there, so
+   a plugin like notify reaches the Human away from the terminal.
    A plugin quarantined for its own output, such as a field the protocol forbids, runs no hook until you fix the plugin and run `munsu plugin enable <name>` again; enabling it unfixed quarantines it again. One quarantined because its files changed is pinned again by `munsu plugin enable <name>`. Plugin keys, such as notify's under
    `projects.<project>.plugin_keys`, are set by writing the whole new file elsewhere and running
    `munsu config edit --file PATH` (`--file -` reads stdin), which runs `munsu check` before it
@@ -234,8 +234,8 @@ nothing reaches the remote or your session unless you act.
   get an `attention` notice with its screen, and `munsu ls` shows `NEEDS YOU` and the code beside
   the seat. The Human answers it in the pane: `munsu hold <id>/<seat>`, then
   `munsu attach <id>/<seat>`, then `munsu hold --off <id>/<seat>`. Once the seat goes on, munsu
-  clears the flag and posts a silent `answered`. Restart only a seat that exited or that you want
-  relaunched; `session_not_found`, which its pane cannot answer, takes
+  clears the flag and posts an `answered` notice that makes no sound. Restart only a seat that
+  exited or that you want relaunched; `session_not_found`, which its pane cannot answer, takes
   `munsu restart <id>/<seat> --fresh`. A reader's code makes it absent.
 - A reader stopped at its harness's folder trust dialog counts absent. Run that harness once in
   the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
