@@ -100,7 +100,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is not ready, and a lead's `inbox --wait` warns so once, then waits. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, and a lead's `inbox --wait` warns so once, then waits. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    ```sh
 {{ex "munsu ls"}}
 {{ex "munsu inbox"}}

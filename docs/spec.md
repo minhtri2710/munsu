@@ -386,8 +386,9 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   that does not exist, except a `stop` of a descendant that has already stopped (§4
   `can_manage`), and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
-  first clause, then the step to ask the seat it reports to (§4 Routing), never the refusal's own
-  step. The lead's commands and the watcher log keep the whole text.
+  first clause, which may itself name a step the seat can run, then the step to ask the seat it
+  reports to (§4 Routing), never a step of the refusal's that it cannot run. The lead's commands
+  and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error
   text; the cause and the step go to the lead of the requester's task as a `spawn` notice (§6).

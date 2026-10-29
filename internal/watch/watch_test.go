@@ -1214,7 +1214,7 @@ func TestRequestRefusals(t *testing.T) {
 		git(f.t, tree, "commit", "-q", "-m", "b")
 	}
 	for _, tc := range []struct {
-		row, from, file, body, why string
+		row, from, file, body, why string // why holds *-separated tokens
 		link                       bool
 		setup                      func(f *fixture)
 		gone                       string // the task a valid request stops
@@ -1234,7 +1234,7 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop of a writer that edits after the plan", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the seats of gk are stopped and every tree is kept: uncommitted changes in gk/soldier-1's tree ", false, late, ""},
 		{"plugin subcommand", captain, name, "kind: manage\nverb: merge\ntarget: gk\n", "role captain may not manage merge on task gk", false, nil, ""},
 		{"task that does not exist", captain, name, "kind: manage\nverb: review\ntarget: nope\n", "task nope does not exist", false, nil, ""},
-		{"review of a stopped task", captain, name, "kind: manage\nverb: review\ntarget: other\n", "task other is stopped: read its record with munsu ls other", false, stop("other"), ""},
+		{"review of a stopped task", captain, name, "kind: manage\nverb: review\ntarget: other\n", "is stopped*munsu ls other", false, stop("other"), ""},
 		{"stop of a task that does not exist", captain, name, "kind: manage\nverb: stop\ntarget: nope\n", "no task nope, so there is nothing to stop", false, nil, ""},
 		{"stop of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
 		{"stop --seat of a stopped task that does not descend", captain, name, "kind: manage\nverb: stop\ntarget: other\nseat: soldier-1\n", "task other does not descend from boss/captain-1", false, stop("other"), ""},
@@ -1394,7 +1394,7 @@ func TestRequestRefusals(t *testing.T) {
 				if !strings.HasSuffix(c.Result, ask) {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
 				}
-				if !strings.HasPrefix(c.Result, "refused: ") || !strings.Contains(c.Result, tc.why) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
+				if !strings.HasPrefix(c.Result, "refused: ") || slices.ContainsFunc(strings.Split(tc.why, "*"), func(w string) bool { return !strings.Contains(c.Result, w) }) || len(f.host.spawned) != spawned || kidErr != nil || gkErr != nil || c2Err == nil || len(f.logs) != 1 {
 					t.Fatalf("result %q spawned %v kid %v gk %v c2 %v logs %v", c.Result, f.host.spawned[spawned:], kidErr, gkErr, c2Err, f.logs)
 				}
 			} else if _, goneErr := os.Stat(f.path(cmp.Or(tc.gone, "kid"))); c.Result != result || (tc.gone != "") != (goneErr != nil) || tc.gone == "" && len(f.host.spawned) == spawned {

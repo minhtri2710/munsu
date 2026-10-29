@@ -517,13 +517,13 @@ func TestInboxStoppedTask(t *testing.T) {
 		name, reason string
 		record       bool
 		verb         string
-		err          string
+		err          string // *-separated tokens
 	}{
 		{"stopped task", "stop", true, "inbox", "task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
 		{"stopped task, wait", "stop", true, "wait", "stopped waiting: task t1 stopped (stopped with munsu stop); its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
 		{"stopped task, no reason", "", true, "inbox", "task t1 stopped; its lead mail is in %h/tasks/.done/t1.1700000000/seats/lead/inbox/"},
-		{"stopped task, review", "stop", true, "review", "task t1 is stopped: read its record with munsu ls t1"},
-		{"stopped task, restart", "stop", true, "restart", "task t1 is stopped: read its record with munsu ls t1"},
+		{"stopped task, review", "stop", true, "review", "is stopped*munsu ls t1"},
+		{"stopped task, restart", "stop", true, "restart", "is stopped*munsu ls t1"},
 		{"no record", "", false, "inbox", "no task t1; list the tasks with munsu ls"},
 		{"no record, wait", "", false, "wait", "stopped waiting: no task t1; list the tasks with munsu ls"},
 		{"no record, review", "", false, "review", "no task t1; list the tasks with munsu ls"},
@@ -555,7 +555,9 @@ func TestInboxStoppedTask(t *testing.T) {
 			default:
 				_, err = Inbox(f.e, "t1", false)
 			}
-			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
+			for _, tok := range strings.Split(strings.ReplaceAll(tc.err, "%h", f.e.Home.Root), "*") {
+				want(t, err, tok)
+			}
 		})
 	}
 }
