@@ -143,6 +143,33 @@ roles:
 	})
 }
 
+// TestAttentionScrolled: a tmux seat shows a code, is answered in its pane and clears its
+// screen, which tmux's scroll-on-clear pushes into the history. Markers match only the visible
+// screen, so the one that goes on is unflagged and the lead told answered, and the one that
+// exits gets exit, not attention.
+func TestAttentionScrolled(t *testing.T) {
+	t.Parallel()
+	present(t, "tmux")
+	r := newRig(t, "tmux")
+	seat := func(id string) string {
+		return read(r.path("h", ".munsu", "tasks", id, "seats", "soldier-1", "seat.yaml"))
+	}
+	for _, id := range []string{"scr1", "scr2"} {
+		r.must("start", id, "-m", "attn: ATTN trust this folder?\nsoldier: true")
+		r.waitFor(id+" flagged", time.Minute, func() bool { return strings.Contains(seat(id), "attention: trust_gate") })
+	}
+	r.seats("send-keys", "-t", r.paneOf("scr1/soldier-1"), "ok", "Enter")
+	r.seats("send-keys", "-t", r.paneOf("scr2/soldier-1"), "exit", "Enter")
+	var inbox string
+	r.waitFor("the answered and exit notices", 2*time.Minute, func() bool {
+		inbox += r.must("inbox")
+		return strings.Contains(inbox, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(inbox, "seat scr2/soldier-1 exited on its own")
+	})
+	if strings.Contains(inbox, "exited while") || strings.Contains(seat("scr1"), "attention:") || strings.Contains(seat("scr2"), "attention:") {
+		t.Fatalf("a scrolled-off code still counts; lead inbox:\n%s\n%s", inbox, r.evidence())
+	}
+}
+
 // TestFleetRecovery kills a fleet mid-work: the watcher, the captain's pane and its child's
 // soldier pane. munsu start on the fleet resumes the captain, then the child, each in its
 // own session. The captain does not start the child again, the child's unfinished work

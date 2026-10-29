@@ -37,7 +37,9 @@ type Host interface {
 	Spawn(tag, cwd, transcript string, argv []string) error
 	PanePID(tag string) (int, error)
 	Alive(tag string, id Ident) State
-	Read(tag string, lines int) ([]string, error)
+	// Read returns the pane's visible screen without its trailing blank lines, never its
+	// scrollback, so a line a harness cleared is gone from it (§5 Screens).
+	Read(tag string) ([]string, error)
 	Ring(tag string) error
 	Notify(tag, text string) error
 	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many
@@ -51,11 +53,11 @@ type Host interface {
 	Adopt() (tag string, err error)
 }
 
-// JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
-// joined, as the program printed them. Read keeps the lines as drawn, which screen matching
-// relies on.
+// JoinedReader is implemented by a host that can read a pane's visible screen with its wrapped
+// lines joined, as the program printed them. Read keeps the lines as drawn, which screen
+// matching relies on.
 type JoinedReader interface {
-	ReadJoined(tag string, lines int) ([]string, error)
+	ReadJoined(tag string) ([]string, error)
 }
 
 // TerminalAttacher is implemented by a host whose Attach hands the caller's terminal over, so
@@ -325,9 +327,8 @@ func shellLine(cmds [][]string, err error) (string, error) {
 	return strings.Join(l, " && "), err
 }
 
-func lastLines(text string, n int) []string {
-	l := strings.Split(strings.TrimRight(text, "\n "), "\n")
-	return l[max(0, len(l)-n):]
+func screenLines(text string) []string {
+	return strings.Split(strings.TrimRight(text, "\n "), "\n")
 }
 
 func randHex() string {

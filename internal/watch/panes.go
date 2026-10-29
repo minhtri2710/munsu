@@ -118,7 +118,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !full {
 		return
 	}
-	screen, err := host.Read(tag, 200)
+	screen, err := host.Read(tag)
 	if err != nil {
 		if reader {
 			w.lapsed(t, s, "review_timeout")
@@ -197,7 +197,7 @@ func silentAfter(t *task.Task) time.Duration {
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
-	last, err := host.Read(t.ID+"/"+s, 200)
+	last, err := host.Read(t.ID + "/" + s)
 	why, kept := t.ExitWhy(s, st.Gen), true
 	if why == "" {
 		why = whyFrom(err)
@@ -260,13 +260,15 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 		restart += " --fresh"
 	}
 	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
+	// A waiting doorbell rings once the flag clears; a hold keeps it out while the Human types.
+	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
 	switch {
 	case exited != "":
 		next = "Run " + restart + "."
 	case code != "session_not_found" && recorded:
-		next = "Answer it in its pane: munsu attach " + tag + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
+		next = answer + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
 	case code != "session_not_found":
-		next = "Answer it in its pane: munsu attach " + tag + "; run " + restart + " only if it exits or you want it relaunched."
+		next = answer + "; run " + restart + " only if it exits or you want it relaunched."
 	}
 	if !recorded && exited == "" {
 		next = "munsu could not record " + code + " (see the watcher log). " + next
@@ -493,7 +495,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
-		_, err = host.Read(b.addr(), 1)
+		_, err = host.Read(b.addr())
 	}
 	why := whyFrom(err)
 	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
@@ -569,7 +571,7 @@ func (w *watcher) ring(b box) ringState {
 		return busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
-	screen, rerr := host.Read(b.addr(), 200)
+	screen, rerr := host.Read(b.addr())
 	if err != nil || rerr != nil || st.Attention != "" {
 		return wait
 	}

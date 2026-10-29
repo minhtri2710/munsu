@@ -528,7 +528,9 @@ naming it, and a host error reads as unknown.
   and name. A seat that exits within the grace is never signalled; a failed close or process
   table read signals nothing.
 
-**Screens.** Before any kill and on exit, the watcher saves the last 200 lines to `last.txt`.
+**Screens.** A seat's screen is its pane's visible screen, never its scrollback, where a
+harness's cleared screen goes. munsu saves it to `last.txt` before any kill, on exit and when it
+changes.
 A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit` notice
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
 watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
@@ -790,12 +792,12 @@ exposure (§2; W-42, W-43).
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
 `model_unavailable` and `usage_limit` (W-58).
-- Markers match only in the bottom 12 lines. They match from spawn through the first poll that
-  sees a hook state, ready match or ack, which still matches its own screen, and once more at
-  exit (W-35). `usage_limit` is the exception: a spent quota shows mid-session, and a resumed
-  seat redraws an old one, so its markers match on any pane poll whose hook state is a turn's
-  end of this generation, `done` or `failed`, and on no other poll, the start window and exit
-  included (W-58).
+- Markers match only in the bottom 12 lines of the screen (§5 Screens). They match from spawn
+  through the first poll that sees a hook state, ready match or ack, which still matches its own
+  screen, and once more at exit (W-35). `usage_limit` is the exception: a spent quota shows
+  mid-session, and a resumed seat redraws an old one, so its markers match on any pane poll
+  whose hook state is a turn's end of this generation, `done` or `failed`, and on no other poll,
+  the start window and exit included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
@@ -930,6 +932,8 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   record is safe only while spawns stay serialized under that lock.
 - **herdr sidebar.** On herdr the watcher shows each seat's status or attention code beside
   its pane, and the count of seats that need the Human beside the workspace (W-54).
+- **herdr screen.** herdr reads the viewport a Human has scrolled, so while they are scrolled up
+  in a seat's herdr pane, its screen (§5 Screens) is what they see.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, and that pane ids are never reused.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
@@ -1478,7 +1482,7 @@ they approve.
 | W-95 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "duyệt cả" | §3 Start |
 | W-96 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "oki làm A đi" | §3 Start |
 | W-97 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Cần tạo loop tự test tự nâng cấp đi, nếu khó thì hỏi concil, còn lại tự quyết" | §3 Start, §3 Hand-in, §3 Review round, §3 Stop, §4 Routing, §4 Standing tasks and child tasks, §6 Messages, §10 CLI and testing |
-| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §7 Attention codes, §9 Trust, §10 `ls`, §10 `doctor` |
+| W-98 | Human, typed to Lead 530286a (paseo), 2026-10-25 | "Đã kêu gì khó thì hỏi concil mà" | §2 Threat model, §3 Review round, §5 Screens, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §7 Attention codes, §9 Trust, §10 `ls`, §10 `doctor` |
 | W-99 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "oki với các thay đổi trên, nhưng ngoài những điều đó ra còn gì không ổn nữa không??" | §3 Review round, §4 Built-ins |
 | W-100 | Human, typed to Lead 530286a (paseo), 2026-10-26 | "Lên concil revieww và sửa lại đi" | §12 Decisions, AGENTS.md Spec |
 | W-101 | Human, typed, 2026-10-19 | "này chỉ là workflow sao lại liên quan keychain?" | docs/plugins/fence-darwin.md `seat_probe`, docs/plugins/fence-darwin.md Push and merge |

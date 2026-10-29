@@ -106,7 +106,7 @@ func (f *fakeHost) PanePID(tag string) (int, error) {
 	return f.pid, nil
 }
 func (f *fakeHost) Alive(tag string, _ pane.Ident) pane.State { return f.state[tag] }
-func (f *fakeHost) Read(tag string, _ int) ([]string, error) {
+func (f *fakeHost) Read(tag string) ([]string, error) {
 	if screen, ok := f.died[tag]; ok && screen == nil {
 		return nil, pane.ErrGone
 	} else if ok {
@@ -124,11 +124,11 @@ func (f *fakeHost) Read(tag string, _ int) ([]string, error) {
 	}
 	return []string{"last screen"}, nil
 }
-func (f *fakeHost) ReadJoined(tag string, lines int) ([]string, error) {
+func (f *fakeHost) ReadJoined(tag string) ([]string, error) {
 	if screen, ok := f.died[tag]; ok && screen != nil {
 		return screen, nil
 	}
-	return f.Read(tag, lines)
+	return f.Read(tag)
 }
 func (f *fakeHost) Ring(string) error                    { return nil }
 func (f *fakeHost) Notify(string, string) error          { return nil }

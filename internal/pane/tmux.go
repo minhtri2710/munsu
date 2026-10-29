@@ -117,24 +117,26 @@ func (t *tmux) Alive(tag string, id Ident) State {
 	return check(p.pid, err, id, t.probe)
 }
 
-func (t *tmux) Read(tag string, lines int) ([]string, error) { return t.capture(tag, lines, false) }
+func (t *tmux) Read(tag string) ([]string, error) { return t.capture(tag, false) }
 
 // ReadJoined is Read with capture-pane -J, which joins wrapped lines and keeps trailing
 // spaces; those are trimmed.
-func (t *tmux) ReadJoined(tag string, lines int) ([]string, error) {
-	l, err := t.capture(tag, lines, true)
+func (t *tmux) ReadJoined(tag string) ([]string, error) {
+	l, err := t.capture(tag, true)
 	for i := range l {
 		l[i] = strings.TrimRight(l[i], " ")
 	}
 	return l, err
 }
 
-func (t *tmux) capture(tag string, lines int, join bool) ([]string, error) {
+// capture reads the visible screen: with no -S, capture-pane starts at its top line, so a line
+// scroll-on-clear pushed into the history is not read.
+func (t *tmux) capture(tag string, join bool) ([]string, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return nil, err
 	}
-	args := []string{"capture-pane", "-p", "-t", p.id, "-S", strconv.Itoa(-lines)}
+	args := []string{"capture-pane", "-p", "-t", p.id}
 	if join {
 		args = append(args, "-J")
 	}
@@ -142,7 +144,7 @@ func (t *tmux) capture(tag string, lines int, join bool) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	return lastLines(string(out), lines), nil
+	return screenLines(string(out)), nil
 }
 
 func (t *tmux) Ring(tag string) error {

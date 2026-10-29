@@ -568,7 +568,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string) error {
 			if j, ok := host.(pane.JoinedReader); ok {
 				read = j.ReadJoined
 			}
-			screen, err := read(t.tag(name), 200)
+			screen, err := read(t.tag(name))
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
@@ -685,7 +685,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string) error {
 	case pane.Unknown:
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
 	}
-	if lines, err := host.Read(t.tag(name), 200); err == nil {
+	if lines, err := host.Read(t.tag(name)); err == nil {
 		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(lines, "\n")+"\n"), 0o600)
 	}
 	return host.Kill(t.tag(name), id)
