@@ -329,8 +329,8 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   seat retires a seat of its own task, its own included; only that task's lead does.
 - A refused request reaches the seat as its first clause, then a step: the refusal's own when
   the seat can run it, as `munsu stop <child>` for a seat under `can_manage: [stop]` whose
-  retire of a child's layout seat, or child start past `children.max` or `max_tasks`, is
-  refused; else the step to ask the seat it reports to.
+  retire of a layout seat of a child with no live child, or child start past `children.max` or
+  `max_tasks`, is refused; else the step to ask the seat it reports to.
   The `request ... refused:` line in the watcher's log has the whole reason with the refusal's
   own step, if it has one, and never the ask.
 - A seat's request belongs to the task, by uuid, that queued it: if that task is stopped and a

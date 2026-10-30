@@ -1362,7 +1362,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"stop of a grandchild whose pane will not close", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the stop of gk/soldier-1 failed and every tree is kept: pane server down", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a grandchild's seat whose pane will not close", captain, name, "kind: manage\nverb: restart\ntarget: gk/soldier-1\n", "pane server down", false, func(f *fixture) { f.host.killFail = "gk/soldier-1" }, ""},
 		{"restart of a seat named with control bytes", captain, name, "kind: manage\nverb: restart\ntarget: \"kid/no\\e[31mbody-1\"\n", "nobody-1 is not a seat", false, nil, ""},
-		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat", false, nil, ""},
+		{"stop --seat passes the seat", captain, name, "kind: manage\nverb: stop\ntarget: gk\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat", false, nil, ""},
+		{"stop --seat passes the seat of a task with a live child", captain, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-1\n", "seat soldier-1 is the hand-in seat", false, nil, ""},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -1437,8 +1438,9 @@ func TestRequestRefusals(t *testing.T) {
 				case strings.HasPrefix(tc.from, "tr/"):
 					ask = "; ask soldier-1 with munsu send soldier-1 TEXT"
 				case tc.row == "stop --seat passes the seat":
-					// A step the seat runs itself under can_manage, which the log names too.
-					ask = "; stop the whole task with munsu stop kid"
+					// A step the seat runs itself under can_manage, which the log names too; with a live
+					// child the stop would refuse, so the next row asks up.
+					ask = "; stop the whole task with munsu stop gk"
 					if len(f.logs) != 1 || !strings.HasSuffix(f.logs[0], ask) {
 						t.Fatalf("logs %q, want the seat's own step", f.logs)
 					}

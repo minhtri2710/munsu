@@ -336,11 +336,11 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			}
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
-		return nil, cmp.Or[error](err, &OwnStep{"seat " + o.Seat + " is the hand-in seat", "stop the whole task with munsu stop " + t.ID})
+		return nil, cmp.Or(err, t.wholeStop(e, "seat "+o.Seat+" is the hand-in seat", ""))
 	} else if _, err := os.Lstat(t.seatDir(o.Seat, "seat.yaml")); errors.Is(err, fs.ErrNotExist) && o.Seat != "lead" {
 		return nil, t.unspawned(o.Seat)
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
-		return nil, &OwnStep{"seat " + o.Seat + " is not a dynamic seat", "only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop " + t.ID}
+		return nil, t.wholeStop(e, "seat "+o.Seat+" is not a dynamic seat", "only a seat added with munsu spawn can be retired, so ")
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}, again: again}
 	// blocks are the refusals of the checks below, which one refusal names together; a check
@@ -475,6 +475,17 @@ func (t *Task) unread(at, what string, err error, o StopOpts, again string, drop
 		step = fmt.Sprintf("drop its work with %s, or %s", o.cmd(t.ID), step)
 	}
 	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), step}}
+}
+
+// wholeStop refuses a --seat stop that only a stop of all of t can do. Its step is the
+// requesting seat's own, OwnStep, only while t has no live child: a seat's stop never takes
+// --children, so with one it is refused and the seat asks up.
+func (t *Task) wholeStop(e Env, why, how string) error {
+	step := how + "stop the whole task with munsu stop " + t.ID
+	if ks, err := t.kids(e, ""); err != nil || len(ks) > 0 {
+		return &refusal{why, step}
+	}
+	return &OwnStep{why, step}
 }
 
 func (p *stopping) childless(e Env) error {

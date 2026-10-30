@@ -56,7 +56,11 @@ func (a *app) startAgain(c *cobra.Command, id string, more ...string) string {
 		if f.Shorthand != "" {
 			name = "-" + f.Shorthand
 		}
-		switch v := f.Value.String(); {
+		v := f.Value.String()
+		if d, err := time.ParseDuration(v); err == nil && f.Value.Type() == "duration" {
+			v = dur(d)
+		}
+		switch {
 		case f.Name == "message" && a.tty && strings.Contains(v, "\n"):
 			out, file = out+" --brief FILE", ", FILE holding the text you gave -m"
 		case f.Value.Type() != "bool":
@@ -92,10 +96,13 @@ func (a *app) startCmd() *cobra.Command {
 				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
-			case timeout < 0:
-				neg := dur(timeout)
+			}
+			// A negative --timeout (R-98) is refused in Gate, where the task tells whether its step
+			// drops --timeout or adds --wait; until then every step carries the default instead.
+			neg := ""
+			if timeout < 0 {
+				neg = dur(timeout)
 				c.Flags().Set("timeout", dur(startWait))
-				return fmt.Errorf("--timeout %s is negative; run %s", neg, a.startAgain(c, as[0]))
 			}
 			o.Gate = func(t *task.Task) error {
 				if t.Parent != "" {
@@ -106,6 +113,12 @@ func (a *app) startCmd() *cobra.Command {
 					case timeoutSet:
 						return errors.New(parented + "--timeout")
 					}
+				} else if neg != "" {
+					var more []string
+					if !startWaits(c, wait, t.Layout) {
+						more = []string{"--wait"}
+					}
+					return fmt.Errorf("--timeout %s is negative; run %s", neg, a.startAgain(c, o.ID, more...))
 				} else if timeoutSet && !startWaits(c, wait, t.Layout) {
 					return fmt.Errorf("layout %s does not wait by default; run %s", t.Layout.Name, a.startAgain(c, o.ID, "--wait"))
 				}
@@ -510,6 +523,9 @@ func (a *app) inboxCmd() *cobra.Command {
 			if !wait && c.Flags().Changed("timeout") {
 				if err := task.CheckInbox(a.e, id, ""); err != nil {
 					return fmt.Errorf("--timeout only applies with --wait; %w", err)
+				}
+				if timeout < 0 {
+					timeout = inboxWait // R-98 refuses the negative one the step would carry
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}

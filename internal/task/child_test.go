@@ -15,6 +15,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 const post = `name: post
@@ -99,6 +100,15 @@ func TestChildRefusals(t *testing.T) {
 			}
 		}, "", StartOpts{}, ""},
 		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
+		{"children.max full under a grant without stop", "children: {layouts: [duo], max: 1}\n", func(f *fixture) {
+			f.kid("boss/captain-1", "k1", "duo")
+			tk, _ := Load(f.e, "boss")
+			r := tk.Layout.Roles["captain"]
+			r.CanManage = []string{"review", "restart"}
+			tk.Layout.Roles["captain"] = r
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+		}, "", StartOpts{}, "1 live descendants of task boss fill children.max 1; ask the lead to stop one with munsu send lead TEXT"},
 		{"max_tasks full beside a child of its own", "children: {layouts: [duo]}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "duo")
 			f.e.Config.MaxTasks = 2

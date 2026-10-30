@@ -427,7 +427,7 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
 		{"start on a dirty primary repeats its flags", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix it's login", "--layout", "solo", "--harness", "fake", "--wait", "--timeout", "1m"},
-			`then run munsu start new1 --harness fake --layout solo -m 'fix it'\\''s login' --project app --timeout 1m0s --wait`, func(t *testing.T, r *rig) {
+			`then run munsu start new1 --harness fake --layout solo -m 'fix it'\\''s login' --project app --timeout 1m --wait`, func(t *testing.T, r *rig) {
 				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
 					t.Fatal(err)
 				}
@@ -452,7 +452,12 @@ func TestRefusals(t *testing.T) {
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
 		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},
-		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", noWatcher},
+		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", func(t *testing.T, r *rig) {
+			noWatcher(t, r)
+			// soldier-1 hands in from a repo of its own, never the test's cwd.
+			write(t, filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "seat.yaml"),
+				task.Seat{Role: "soldier", Harness: "claude", Branch: "munsu/fix.login-soldier-1", Tree: worktree.Tree{Path: startable(t, r)}})
+		}},
 		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
 	} {
 		t.Run(c.name, func(t *testing.T) {
