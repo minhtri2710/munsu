@@ -417,6 +417,13 @@ func TestRefusals(t *testing.T) {
 			startable(t, r)
 			r.a.host = func(string, string) (pane.Host, error) { return spawnHost{home: r.home}, nil }
 		}},
+		{"start on a dirty primary repeats its flags", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix it's login", "--layout", "solo", "--harness", "fake", "--wait", "--timeout", "1m"},
+			`then run munsu start new1 --harness fake --layout solo -m 'fix it'\\''s login' --project app --timeout 1m0s --wait`, func(t *testing.T, r *rig) {
+				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
+			}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; stop watcher pid %d, then munsu service install", os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
@@ -1072,8 +1079,8 @@ func TestStartWarnsOnce(t *testing.T) {
 }
 
 // startable writes a config whose project app is a clean git repo and whose roles run a verified
-// fake harness, so a dry-run start of a new task validates.
-func startable(t *testing.T, r *rig) {
+// fake harness, so a dry-run start of a new task validates, and returns the repo.
+func startable(t *testing.T, r *rig) string {
 	t.Helper()
 	repo := t.TempDir()
 	for _, a := range [][]string{{"init", "-q", "-b", "main"}, {"-c", "user.name=h", "-c", "user.email=h@x", "commit", "-q", "--allow-empty", "-m", "init"}} {
@@ -1087,6 +1094,7 @@ func startable(t *testing.T, r *rig) {
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
 		Projects: map[string]store.Project{"app": {Path: repo}}})
+	return repo
 }
 
 // TestTrimRows: trailing spaces go, also those before or between the escapes that end a line,

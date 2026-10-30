@@ -13,33 +13,6 @@
       "value": "solo",
       "source": "set"
     },
-    "labels": {
-      "lead": "general"
-    },
-    "max_tasks": {
-      "value": 16,
-      "source": "default"
-    },
-    "max_load": {
-      "value": 2,
-      "source": "set"
-    },
-    "plugins": {
-      "value": [],
-      "source": "default"
-    },
-    "disabled_plugins": {
-      "value": [],
-      "source": "default"
-    },
-    "prompts": [
-      {
-        "file": "rules.md",
-        "roles": [
-          "soldier"
-        ]
-      }
-    ],
     "roles": {
       "reviewer": {
         "harness": [
@@ -50,6 +23,33 @@
       }
     }
   },
+  "labels": {
+    "lead": "general"
+  },
+  "max_tasks": {
+    "value": 16,
+    "source": "default"
+  },
+  "max_load": {
+    "value": 2,
+    "source": "set"
+  },
+  "plugins": {
+    "value": [],
+    "source": "default"
+  },
+  "disabled_plugins": {
+    "value": [],
+    "source": "default"
+  },
+  "prompts": [
+    {
+      "file": "rules.md",
+      "roles": [
+        "soldier"
+      ]
+    }
+  ],
   "projects": {
     "app": {
       "path": "$HOME/src/app",

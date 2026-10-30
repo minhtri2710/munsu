@@ -106,16 +106,10 @@ type configPrompt struct {
 }
 
 type configDefaults struct {
-	Host            setting[string]       `json:"host"`
-	Worktree        setting[string]       `json:"worktree"`
-	Layout          setting[string]       `json:"layout"`
-	Labels          map[string]string     `json:"labels"`
-	MaxTasks        setting[int]          `json:"max_tasks"`
-	MaxLoad         setting[float64]      `json:"max_load"`
-	Plugins         setting[[]string]     `json:"plugins"`
-	DisabledPlugins setting[[]string]     `json:"disabled_plugins"`
-	Prompts         []configPrompt        `json:"prompts"`
-	Roles           map[string]configRole `json:"roles"`
+	Host     setting[string]       `json:"host"`
+	Worktree setting[string]       `json:"worktree"`
+	Layout   setting[string]       `json:"layout"`
+	Roles    map[string]configRole `json:"roles"`
 }
 
 type configProject struct {
@@ -131,10 +125,18 @@ type configProject struct {
 	PluginKeys      []string              `json:"plugin_keys"`
 }
 
+// configDoc holds each key where config.yaml takes it: defaults, then the top-level keys, then
+// the projects.
 type configDoc struct {
-	Path     string                   `json:"path"`
-	Defaults configDefaults           `json:"defaults"`
-	Projects map[string]configProject `json:"projects"`
+	Path            string                   `json:"path"`
+	Defaults        configDefaults           `json:"defaults"`
+	Labels          map[string]string        `json:"labels"`
+	MaxTasks        setting[int]             `json:"max_tasks"`
+	MaxLoad         setting[float64]         `json:"max_load"`
+	Plugins         setting[[]string]        `json:"plugins"`
+	DisabledPlugins setting[[]string]        `json:"disabled_plugins"`
+	Prompts         []configPrompt           `json:"prompts"`
+	Projects        map[string]configProject `json:"projects"`
 }
 
 func names(s []string) []string { return append([]string{}, s...) }
@@ -157,8 +159,8 @@ func listSetting(s []string) setting[[]string] {
 	return setting[[]string]{names(s), sourceOf(len(s) > 0)}
 }
 
-// effectiveConfig is the defaults and each project's effective values with their sources, which
-// configView renders and config show --json prints.
+// effectiveConfig is the defaults, the top-level keys and each project's effective values with
+// their sources, which configView renders and config show --json prints.
 func (a *app) effectiveConfig(path string) configDoc {
 	c := a.e.Config
 	pick := func(v, d string) setting[string] {
@@ -170,17 +172,20 @@ func (a *app) effectiveConfig(path string) configDoc {
 		}
 		return setting[string]{"", sourceUnset}
 	}
-	d := configDefaults{
-		Host:            pick(c.Defaults.Host, ""),
-		Worktree:        pick(c.Defaults.Worktree, "direct"),
-		Layout:          pick(c.Defaults.Layout, ""),
+	d := configDoc{
+		Path: path,
+		Defaults: configDefaults{
+			Host:     pick(c.Defaults.Host, ""),
+			Worktree: pick(c.Defaults.Worktree, "direct"),
+			Layout:   pick(c.Defaults.Layout, ""),
+			Roles:    configRoles(c.Defaults.Roles),
+		},
 		Labels:          copyMap(c.Labels),
 		MaxTasks:        setting[int]{c.MaxTasks, sourceOf(c.MaxTasks != 16)},
 		MaxLoad:         setting[float64]{c.MaxLoad, sourceOf(c.MaxLoad != 0)},
 		Plugins:         listSetting(c.Plugins.Enabled),
 		DisabledPlugins: listSetting(c.Plugins.Disabled),
 		Prompts:         []configPrompt{},
-		Roles:           configRoles(c.Defaults.Roles),
 	}
 	for _, p := range c.Prompts {
 		d.Prompts = append(d.Prompts, configPrompt{p.File, names(p.Roles)})
@@ -200,10 +205,12 @@ func (a *app) effectiveConfig(path string) configDoc {
 			PluginKeys:      names(slices.Sorted(maps.Keys(pc.PluginKeys))),
 		}
 	}
-	return configDoc{Path: path, Defaults: d, Projects: projects}
+	d.Projects = projects
+	return d
 }
 
-// configView is the defaults and each project's effective values, each marked set or default.
+// configView is the defaults, the top-level keys and each project's effective values, each
+// marked set or default.
 func (a *app) configView(d configDoc) string {
 	r := a.r()
 	unset := ui.Mark(ui.Warning, "unset")
@@ -230,27 +237,28 @@ func (a *app) configView(d configDoc) string {
 	}
 	df := d.Defaults
 	defs := [][3]string{row("host", df.Host), row("worktree", df.Worktree), row("layout", df.Layout)}
-	for _, k := range slices.Sorted(maps.Keys(df.Labels)) {
-		defs = append(defs, set(plugin.Strip(k)+" label", plugin.Strip(df.Labels[k])))
-	}
-	defs = append(defs, [3]string{"max tasks", fmt.Sprint(df.MaxTasks.Value) + " (child starts)", src(df.MaxTasks.Source == sourceSet)})
-	if df.MaxLoad.Value == 0 {
-		defs = append(defs, [3]string{"max load", "no limit", src(false)})
-	} else {
-		defs = append(defs, set("max load", fmt.Sprintf("%g per CPU", df.MaxLoad.Value)))
-	}
-	if len(df.Plugins.Value) > 0 {
-		defs = append(defs, set("plugins", list(df.Plugins.Value)))
-	}
-	if len(df.DisabledPlugins.Value) > 0 {
-		defs = append(defs, set("disabled", list(df.DisabledPlugins.Value)))
-	}
-	for _, p := range df.Prompts {
-		defs = append(defs, set("prompt "+plugin.Strip(p.File), list(p.Roles)))
-	}
 	defs = append(defs, roles(df.Roles)...)
+	var top [][3]string
+	for _, k := range slices.Sorted(maps.Keys(d.Labels)) {
+		top = append(top, set(plugin.Strip(k)+" label", plugin.Strip(d.Labels[k])))
+	}
+	top = append(top, [3]string{"max tasks", fmt.Sprint(d.MaxTasks.Value) + " (child starts)", src(d.MaxTasks.Source == sourceSet)})
+	if d.MaxLoad.Value == 0 {
+		top = append(top, [3]string{"max load", "no limit", src(false)})
+	} else {
+		top = append(top, set("max load", fmt.Sprintf("%g per CPU", d.MaxLoad.Value)))
+	}
+	if len(d.Plugins.Value) > 0 {
+		top = append(top, set("plugins", list(d.Plugins.Value)))
+	}
+	if len(d.DisabledPlugins.Value) > 0 {
+		top = append(top, set("disabled", list(d.DisabledPlugins.Value)))
+	}
+	for _, p := range d.Prompts {
+		top = append(top, set("prompt "+plugin.Strip(p.File), list(p.Roles)))
+	}
 	short := false
-	cells := []ui.Cell{a.panel("Defaults", defs, &short)}
+	cells := []ui.Cell{a.panel("Defaults", defs, &short), a.panel("Top level", top, &short)}
 	for _, name := range slices.Sorted(maps.Keys(d.Projects)) {
 		pc, n := d.Projects[name], plugin.Strip(name)
 		rows := [][3]string{row("host", pc.Host), row("worktree", pc.Worktree), row("layout", pc.Layout)}

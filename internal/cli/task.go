@@ -30,6 +30,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/minhtri2710/munsu/internal/watch"
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"go.yaml.in/yaml/v3"
 )
 
@@ -43,6 +44,36 @@ func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
 		return wait
 	}
 	return l.Council
+}
+
+// startAgain is the start c ran for id with every flag its caller set, each value quoted for a
+// shell, so a refusal's step runs as written.
+func startAgain(c *cobra.Command, id string) string {
+	out := "munsu start " + shellArg(id)
+	c.Flags().Visit(func(f *pflag.Flag) {
+		name := "--" + f.Name
+		if f.Shorthand != "" {
+			name = "-" + f.Shorthand
+		}
+		switch v := f.Value.String(); {
+		case f.Value.Type() != "bool":
+			out += " " + name + " " + shellArg(v)
+		case v == "true":
+			out += " " + name
+		default:
+			out += " " + name + "=" + v
+		}
+	})
+	return out
+}
+
+// shellArg is s as one shell word: bare when it holds only characters no shell reads, else in
+// single quotes.
+func shellArg(s string) string {
+	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
 func (a *app) startCmd() *cobra.Command {
@@ -100,6 +131,7 @@ func (a *app) startCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
+			o.Again = startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
 				o.Project, _, _ = a.repoProject()
 			}
@@ -249,7 +281,7 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 	}
 	switch held.Outcome {
 	case string(task.RoundPass):
-		return fmt.Sprintf("round %d passed; integrate the branch as the notice says, then munsu stop %s", held.N, t.ID), true
+		return fmt.Sprintf("round %d passed; integrate the passed sha %s, not the branch, as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
 	case string(task.RoundStalled):
 		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
 	}

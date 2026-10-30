@@ -2,7 +2,7 @@
 
 ╭─ Errors ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ ✕ ~/.munsu/config.yaml: yaml: unmarshal errors:                                                                      │
-│ ✕ ~/.munsu/config.yaml:   line 1: field max_lode not found in type store.Config                                      │
+│ ✕ ~/.munsu/config.yaml:   line 1: max_lode is not a key at the top level                                             │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! harness fake has no live pass                         │ │ → fix the errors, then run munsu check                   │
