@@ -93,7 +93,23 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 	if errors.Is(err, layout.ErrNoLayout) {
 		return nil, fmt.Errorf("%s: %w", key, err)
 	}
-	return l, err
+	if err != nil {
+		return nil, fmt.Errorf("%w; %s", err, fixCheck)
+	}
+	return l, nil
+}
+
+// fixCheck is the step for a user file that does not load, whose errors munsu check names.
+const fixCheck = "fix it, then run munsu check"
+
+// loadHarness is harness.Load, its refusal for an adapter file that does not load naming the
+// fixCheck step.
+func loadHarness(e Env, h string) (*harness.Adapter, error) {
+	a, err := harness.Load(h, e.Home.Path("harnesses"))
+	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
+		return nil, fmt.Errorf("%w; %s", err, fixCheck)
+	}
+	return a, err
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
@@ -182,7 +198,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if o.Harness != "" {
-		if _, err := harness.Load(o.Harness, e.Home.Path("harnesses")); err != nil {
+		if _, err := loadHarness(e, o.Harness); err != nil {
 			return nil, err
 		}
 	}
@@ -227,7 +243,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	t.Layout.Apply(e.Config, o.Project)
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {
 		for _, h := range t.Layout.Roles[name].Harness {
-			if _, err := harness.Load(h, e.Home.Path("harnesses")); err != nil {
+			if _, err := loadHarness(e, h); err != nil {
 				return nil, fmt.Errorf("role %s: %w", name, err)
 			}
 		}
@@ -787,7 +803,8 @@ func (t *Task) verify(e Env, fell map[string]string) error {
 	return nil
 }
 
-// facts answers layout validation, loading each harness once; one that fails to load is nil.
+// facts answers layout validation, loading each harness once; one that fails to load is nil,
+// and every fact holds for it (layout.Facts).
 type facts struct {
 	e  Env
 	as map[string]*harness.Adapter
@@ -807,15 +824,19 @@ func (f *facts) load(h string) *harness.Adapter {
 
 func (f *facts) Isolates(h string) bool {
 	a := f.load(h)
+	return a == nil || len(a.Isolate.Argv) > 0
+}
+
+// isolates is the §4 isolate rule for a harness name, which restart and verify share; one that
+// does not load cannot isolate.
+func isolates(e Env, h string) bool {
+	a, _ := harness.Load(h, e.Home.Path("harnesses"))
 	return a != nil && len(a.Isolate.Argv) > 0
 }
 
-// isolates is the §4 isolate rule for a harness name, shared by validation and restart.
-func isolates(e Env, h string) bool { return (&facts{e: e}).Isolates(h) }
-
 func (f *facts) Takes(h, key string) bool {
 	a := f.load(h)
-	return a != nil && a.Takes(key)
+	return a == nil || a.Takes(key)
 }
 
 // refusePending refuses an id whose stopped task's stop apply is pending (§3 Start).

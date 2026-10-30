@@ -335,7 +335,7 @@ func TestLoadUserOverride(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("nmae: x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Load("bad", dir); err == nil || !strings.Contains(err.Error(), "layout bad: ") {
+	if _, err := Load("bad", dir); err == nil || !strings.HasPrefix(err.Error(), filepath.Join(dir, "bad.yaml")+": yaml: line 1: ") {
 		t.Fatalf("malformed override: %v", err)
 	}
 }
@@ -363,7 +363,7 @@ func TestNotFound(t *testing.T) {
 	}{
 		{"layout", "nope", `no layout "nope" in ` + dir + "/ " + layoutNext},
 		{"layout", "solo", ""},
-		{"layout", "broken", "layout broken: yaml: line 1: did not find expected node content"},
+		{"layout", "broken", dir + "/broken.yaml: yaml: line 1: did not find expected node content"},
 		{"layout", "../solo", `no layout "../solo" in ` + dir + "/ " + layoutNext},
 		{"layout", ".solo", `no layout ".solo" in ` + dir + "/ " + layoutNext},
 		{"prompt", "nope.md", `no prompt "nope.md" in ` + dir + "/ " + promptNext},

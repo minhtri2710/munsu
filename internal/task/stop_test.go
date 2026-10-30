@@ -49,7 +49,7 @@ func (f *fixture) heads() []Deleted {
 	out, _ := exec.Command("git", "-C", f.primary, "for-each-ref", "--format=%(refname:short) %(objectname)", "refs/heads/munsu/").Output()
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		if b, sha, ok := strings.Cut(l, " "); ok {
-			ds = append(ds, Deleted{Branch: b, Sha: sha, Repo: f.primary})
+			ds = append(ds, Deleted{b, sha, f.primary, "git -C " + f.primary + " branch " + b + " " + sha})
 		}
 	}
 	return ds
@@ -450,7 +450,17 @@ func TestStopRefusals(t *testing.T) {
 			k, _ := tk.seat("worker-2")
 			f.commit(k.Tree.Path, "c.txt")
 			return StopOpts{Seat: "worker-2"}
-		}, "munsu/t1-worker-2 not merged into main; no round passed munsu/t1-worker-2 (<w2> \"c.txt\"): drop it with munsu stop t1 --seat worker-2 --discard, or have a round pass it first"},
+		}, "munsu/t1-worker-2 has commits that neither munsu/t1-soldier-1, the hand-in seat's branch, nor main holds; name it to soldier-1, the hand-in seat, with munsu send t1/soldier-1 TEXT, and soldier-1 merges it with git merge --no-ff --no-edit munsu/t1-worker-2, then run munsu stop t1 --seat worker-2 again; no round passed munsu/t1-worker-2 (<w2> \"c.txt\"): drop it with munsu stop t1 --seat worker-2 --discard, or have a round pass it first"},
+		{"--seat on a dynamic seat whose commit the hand-in seat merged", func(f *fixture, w *Seat) StopOpts {
+			f.commit(spawned(f).Tree.Path, "c.txt")
+			git(f.t, w.Tree.Path, "merge", "--no-ff", "--no-edit", "munsu/t1-worker-2")
+			return StopOpts{Seat: "worker-2"}
+		}, ""},
+		// A clone's branch is in its clone alone, so the hand-in seat cannot merge it: no merge step.
+		{"clone writer, --seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
+			f.commit(spawned(f).Tree.Path, "c.txt")
+			return StopOpts{Seat: "worker-2"}
+		}, "the hand-in seat's branch, nor main holds; no round passed munsu/t1-worker-2"},
 		{"--seat on a dynamic seat with a modified tracked file", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
 			os.WriteFile(filepath.Join(spawned(f).Tree.Path, "b.txt"), []byte("edit\n"), 0o644)
@@ -639,12 +649,16 @@ func TestStopRefusals(t *testing.T) {
 			if terr == nil || wterr == nil || len(branch) != 0 || len(f.stopped("t1")) != 1 {
 				t.Fatalf("after stop: task %v tree %v branch %q done %v", terr, wterr, branch, f.stopped("t1"))
 			}
-			// The primary keeps exactly the branches the stop says it kept.
+			// The primary keeps exactly the branches the stop says it kept, which name no restore.
 			var kept []Deleted
 			for _, k := range r.Kept {
 				kept = append(kept, k.Deleted)
 			}
-			if left := f.heads(); !slices.Equal(left, kept) || slices.ContainsFunc(r.Kept, func(k Kept) bool { return k.Seat != "t1/soldier-1" }) {
+			left := f.heads()
+			for i := range left {
+				left[i].Restore = ""
+			}
+			if !slices.Equal(left, kept) || slices.ContainsFunc(r.Kept, func(k Kept) bool { return k.Seat != "t1/soldier-1" }) {
 				t.Fatalf("the primary keeps %+v, the stop says it kept %+v", left, r.Kept)
 			}
 			if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {

@@ -19,7 +19,8 @@
 │                                                             soldier          │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
-│ ! layout broken: yaml: line 1: did not find expected node content            │
+│ ! ~/.munsu/layouts/broken.yaml: yaml: line 1: did not find expected node     │
+│   content                                                                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
 │ → fix each invalid layout, then run munsu check                              │

@@ -107,16 +107,22 @@ type pendingApply struct {
 	Event   string   `yaml:"event"`
 }
 
-// Deleted is a branch a stop deleted in the primary Repo, and the commit Sha it pointed at.
+// Deleted is a branch a stop deleted in the primary Repo, the commit Sha it pointed at, and the
+// command that Restores it; a Kept branch has none.
 type Deleted struct {
-	Branch string `json:"branch"`
-	Sha    string `json:"sha"`
-	Repo   string `json:"repo"`
+	Branch  string `json:"branch"`
+	Sha     string `json:"sha"`
+	Repo    string `json:"repo"`
+	Restore string `json:"restore,omitempty"`
+}
+
+func deleted(branch, sha, repo string) Deleted {
+	return Deleted{branch, sha, repo, fmt.Sprintf("git -C %s branch %s %s", repo, branch, sha)}
 }
 
 // String names the deleted branch and the command that restores it.
 func (d Deleted) String() string {
-	return fmt.Sprintf("deleted branch %s at %s; restore it with git -C %s branch %s %s", d.Branch, d.Sha, d.Repo, d.Branch, d.Sha)
+	return fmt.Sprintf("deleted branch %s at %s; restore it with %s", d.Branch, d.Sha, d.Restore)
 }
 
 // Kept is a branch a seat's tree was on in place of its munsu branch, which a stop never deletes.
@@ -990,7 +996,24 @@ func (p *stopping) merged(e Env) error {
 	if len(drops) > 0 {
 		steps = append(steps, "--discard drops "+and(drops))
 	}
-	why := strings.Join(append([]string{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch)}, moved...), "; ")
+	rule := fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch)
+	// A --seat stop checks the hand-in seat's branch too, so its refusal states that rule. Only a
+	// git-worktree seat's branch is in the primary, whence the hand-in seat can merge it, so only
+	// its refusal leads with that merge; a clone's lives in its clone alone.
+	if hs := t.HandinSeat(); o.Seat != "" && hs != "" && hbErr == nil {
+		if hsb := t.Branch(hs); hsb != t.BaseBranch {
+			rule = fmt.Sprintf("%s %s commits that neither %s, the hand-in seat's branch, nor %s holds", strings.Join(open, ", "), plural(open, "has", "have"), hsb, t.BaseBranch)
+		}
+		if role, _, _ := t.role(o.Seat); cmp.Or(p.ss[o.Seat].Provider, t.defaultProvider(e, role)) == "git-worktree" {
+			var merges []string
+			for _, b := range open {
+				_, lead := t.HandinMerge(b)
+				merges = append(merges, lead)
+			}
+			steps = append([]string{strings.Join(merges, "; ") + ", then run " + again + " again"}, steps...)
+		}
+	}
+	why := strings.Join(append([]string{rule}, moved...), "; ")
 	return errors.Join(append([]error{&refusal{why, strings.Join(steps, "; ")}}, bad...)...)
 }
 
@@ -1167,7 +1190,7 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 	if o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
 			if tip, ok := doomed(ctx, g, ss[name]); ok {
-				gone = append(gone, Deleted{Branch: ss[name].Branch, Sha: tip, Repo: primary})
+				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
 		}
 		return gone, keep(), nil
@@ -1207,7 +1230,7 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
 				return gone, nil, t.after(o, ss, i+1, false, err)
 			}
-			gone = append(gone, Deleted{Branch: s.Branch, Sha: tip, Repo: primary})
+			gone = append(gone, deleted(s.Branch, tip, primary))
 		}
 		if s.Tmp != "" {
 			store.RemoveAll(e.Home.Path("t"), s.Tmp)

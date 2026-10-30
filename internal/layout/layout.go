@@ -107,13 +107,16 @@ func Parse(data []byte) (*Layout, error) {
 
 // Load reads <userDir>/<name>.yaml, or the built-in layout of that name.
 func Load(name, userDir string) (*Layout, error) {
-	data, _, err := Source(name, userDir)
+	data, isBuiltin, err := Source(name, userDir)
 	if err != nil {
 		return nil, err
 	}
 	l, err := Parse(data)
+	if err != nil && isBuiltin {
+		return nil, fmt.Errorf("built-in layout %s: %w", name, err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("layout %s: %w", name, err)
+		return nil, fmt.Errorf("%s: %w", filepath.Join(userDir, name+".yaml"), err)
 	}
 	return l, nil
 }
@@ -162,7 +165,8 @@ func (e noLayout) Error() string {
 
 func (noLayout) Is(target error) bool { return target == ErrNoLayout }
 
-// Facts are the harness and provider facts validation needs; the caller supplies them.
+// Facts are the harness and provider facts validation needs; the caller supplies them. Both
+// hold for a harness that does not load, whose load error the caller reports instead.
 type Facts interface {
 	Isolates(harness string) bool
 	Takes(harness, key string) bool

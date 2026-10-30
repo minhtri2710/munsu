@@ -281,7 +281,7 @@ func TestConfig(t *testing.T) {
 		{"unknown project key refused", "projects:\n  p:\n    path: /p\n    cacheenv: [GOCACHE]\n", "line 4: cacheenv is not a key in a project"},
 		{"known project key loads", "projects:\n  p:\n    path: /p\n    cache_env: [GOCACHE]\n", ""},
 		{"known disabled_plugins key loads", "projects:\n  p:\n    disabled_plugins: [notify]\n", ""},
-		{"unknown top key refused", "maxtasks: 3\n", "line 1: maxtasks is not a key at the top level"},
+		{"unknown top keys refused, one line each", "maxtasks: 3\nmaxload: 1\n", "config.yaml: yaml: line 1: maxtasks is not a key at the top level\nyaml: line 2: maxload is not a key at the top level"},
 		{"top key under defaults refused", "defaults:\n  max_tasks: 3\n", "line 2: max_tasks is not a key under defaults; it goes at the top level"},
 		{"known top key loads", "max_tasks: 3\n", ""},
 		{"negative max_load refused", "max_load: -1\n", "max_load -1 is not a number >= 0; set a load per CPU such as 2, or remove it"},

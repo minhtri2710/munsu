@@ -132,6 +132,19 @@ func (t *Task) Branch(seat string) string {
 	return s.Branch
 }
 
+// HandinMerge is how a worker's branch reaches the hand-in seat's (§4 Branches): git, the
+// command the hand-in seat runs in its own tree, which fetches the branch first into a clone,
+// and lead, the lead's step that names the branch to that seat.
+func (t *Task) HandinMerge(branch string) (git, lead string) {
+	hs := t.HandinSeat()
+	s, _ := t.seat(hs)
+	git = "git merge --no-ff --no-edit " + branch
+	if s.Provider == "clone" {
+		git = fmt.Sprintf("git fetch origin %s && git merge --no-ff --no-edit FETCH_HEAD", branch)
+	}
+	return git, fmt.Sprintf("name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[1]s merges it with %[4]s", hs, t.ID, hs, git)
+}
+
 // Tip returns the tip of the seat's branch in the primary, fetched there first from a
 // clone tree.
 func (t *Task) Tip(e Env, seat string) (string, error) {

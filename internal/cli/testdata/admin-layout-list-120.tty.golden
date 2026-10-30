@@ -14,6 +14,6 @@
 │ squad           built-in                2          lead             reviewer, sergeant, soldier │
 ╰─────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
-│ ! layout broken: yaml: line 1: did not find expected    │ │ → fix each invalid layout, then run munsu check          │
-│   node content                                          │ │                                                          │
+│ ! ~/.munsu/layouts/broken.yaml: yaml: line 1: did not   │ │ → fix each invalid layout, then run munsu check          │
+│   find expected node content                            │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯

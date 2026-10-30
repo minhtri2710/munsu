@@ -67,7 +67,7 @@ func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 			case errors.Is(err, fs.ErrNotExist), errors.Is(err, store.ErrNotRegular):
 				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w", u.File, role, err)
 			case err != nil:
-				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w; fix it, then run munsu check", u.File, role, err)
+				return nil, fmt.Errorf("config.yaml prompts file %s for role %s: %w; %s", u.File, role, err, fixCheck)
 			}
 			p = fmt.Appendf(p, "\n## %s\n\n%s", u.File, b)
 		}
@@ -263,14 +263,16 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 		if data, ok := over[n]; ok {
 			uerr = nil
 			if l, err = layout.Parse(data); err != nil {
-				l, err = nil, fmt.Errorf("layout %s: %w", n, err)
+				l, err = nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
-		if err == nil && uerr == nil {
-			err = l.Validate(&facts{e: e})
-		}
 		if err != nil && uerr == nil {
-			bad(path, err)
+			named(path, err)
+		}
+		if err == nil && uerr == nil {
+			if err = l.Validate(&facts{e: e}); err != nil {
+				bad(path, err)
+			}
 		}
 		if l == nil {
 			continue
@@ -509,7 +511,7 @@ func noPass(e Env, v *harness.Verified, loaded, broken map[string]*layout.Layout
 	case 0:
 		return none + "; it is unused: no layout's role lists it, and no project's own layout runs it"
 	case 1:
-		return none + "; layout " + bad[0] + " uses it and has errors; fix it, then run munsu check"
+		return none + "; layout " + bad[0] + " uses it and has errors; " + fixCheck
 	}
 	return none + "; layouts " + strings.Join(bad, ", ") + " use it and have errors; fix them, then run munsu check"
 }

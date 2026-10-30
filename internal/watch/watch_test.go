@@ -59,6 +59,9 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed as it ends
 	onNeeds func()        // runs once, inside the next ReportNeeds
+	// onRead runs once, at the start of the next Read of onReadTag, outside mu.
+	onRead    func()
+	onReadTag string
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
@@ -94,6 +97,13 @@ func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 }
 func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
 	h.mu.Lock()
+	fn := h.onRead
+	if fn != nil && tag == h.onReadTag {
+		h.onRead = nil
+		h.mu.Unlock()
+		fn()
+		h.mu.Lock()
+	}
 	defer h.mu.Unlock()
 	if !h.proven(tag, id) {
 		if husk, ok := h.husk[tag]; ok {
@@ -3115,19 +3125,21 @@ func TestRungFour(t *testing.T) {
 
 // TestRetiredSeat: a retired seat has ended, so its mail escalates at once, even while its host
 // is unreadable, naming what it never read, and new mail escalates again within the hour; a live
-// seat's mail is rung, and waits while its host is unreadable. A restarted seat is rung for the
-// mail that waited.
+// seat's mail is rung, and waits while its host is unreadable. A seat whose stop killed its pane
+// and retired it while its doorbell read that pane gets only that notice, never one that its pane
+// is gone. A restarted seat is rung for the mail that waited.
 func TestRetiredSeat(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		row             string
-		retire, hostErr bool
-		rings, lead     int
+		row                     string
+		retire, hostErr, during bool
+		rings, lead             int
 	}{
-		{"retired", true, false, 0, 1},
-		{"retired host error", true, true, 0, 1},
-		{"live", false, false, 1, 0},
-		{"live host error", false, true, 0, 0},
+		{"retired", true, false, false, 0, 1},
+		{"retired host error", true, true, false, 0, 1},
+		{"retired while its doorbell reads its dead pane", false, false, true, 0, 1},
+		{"live", false, false, false, 1, 0},
+		{"live host error", false, true, false, 0, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3149,12 +3161,23 @@ func TestRetiredSeat(t *testing.T) {
 			if tc.hostErr {
 				f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
 			}
+			if tc.during {
+				f.host.state["boss/captain-2"] = pane.Dead
+				f.host.onRead, f.host.onReadTag = func() {
+					if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+						t.Error(err)
+					}
+				}, "boss/captain-2"
+			}
 			mail("m1")
+			if tc.during {
+				f.files()
+			}
 			if n := f.inbox("boss", "lead"); len(n) != tc.lead || len(f.host.rings) != tc.rings {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			f.w.e.Host = f.e.Host
-			if !tc.retire {
+			if !tc.retire && !tc.during {
 				return
 			}
 			f.notice("boss", f.inbox("boss", "lead")[0], []string{"messages to boss/captain-2 are undelivered: it is retired. Never read, in " + f.path("boss", "seats", "captain-2", "inbox") + "/: 1 notice from munsu."}, []string{"munsu attach"})

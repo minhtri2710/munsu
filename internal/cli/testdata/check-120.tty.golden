@@ -1,8 +1,7 @@
- munsu  check   ~/.munsu                                                                      ✕ 2 ERRORS   ! 1 WARNING  
+ munsu  check   ~/.munsu                                                                       ✕ 1 ERROR   ! 1 WARNING  
 
 ╭─ Errors ─────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ ✕ ~/.munsu/config.yaml: yaml: unmarshal errors:                                                                      │
-│ ✕ ~/.munsu/config.yaml:   line 1: max_lode is not a key at the top level                                             │
+│ ✕ ~/.munsu/config.yaml: yaml: line 1: max_lode is not a key at the top level                                         │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 ╭─ Notes ─────────────────────────────────────────────────╮ ╭─ Next steps ─────────────────────────────────────────────╮
 │ ! harness fake has no live pass                         │ │ → fix the errors, then run munsu check                   │
