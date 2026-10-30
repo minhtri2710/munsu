@@ -108,6 +108,9 @@ munsu gc --older 168h`},
 mkdir -p ~/.claude/skills/munsu && munsu skill > ~/.claude/skills/munsu/SKILL.md`},
 	"munsu watch": {"admin", `munsu watch
 munsu watch --once`},
+	"munsu lead": {"seat", `munsu lead claude
+# pass the harness its own flags after --
+munsu lead claude -- --model opus`},
 	"munsu service": {"admin", `munsu service install
 munsu service status`},
 	"munsu service install": {"", `munsu service install`},

@@ -638,6 +638,9 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
 		cells = append(cells, a.panel("Isolate", iso, &short))
 	}
+	if lead := some([3]string{"args", argv(ad.LeadArgs), ""}, [3]string{"min version", plugin.Strip(ad.LeadMinVersion), ""}); len(lead) > 0 {
+		cells = append(cells, a.panel("Lead", lead, &short))
+	}
 	if len(ad.Markers) > 0 {
 		var att [][3]string
 		for _, k := range slices.Sorted(maps.Keys(ad.Markers)) {

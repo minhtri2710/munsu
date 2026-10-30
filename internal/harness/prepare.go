@@ -49,6 +49,25 @@ func (a *Adapter) Prepare(s Spawn) error {
 	return nil
 }
 
+// Lead writes the assets lead_args names into dir, a dir under the home no seat writes, and
+// returns the argv munsu lead runs: command, then lead_args.
+func (a *Adapter) Lead(dir string) ([]string, error) {
+	x := &expander{a: a, s: Spawn{CfgDir: dir}}
+	argv := x.all(slices.Concat(a.Command, a.LeadArgs))
+	if x.err != nil {
+		return nil, x.err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	for _, name := range x.assets {
+		if err := writeTree(a.assets, name, dir); err != nil {
+			return nil, err
+		}
+	}
+	return argv, nil
+}
+
 // hasSession reports a regular *.jsonl file, the form omp names its sessions, in dir,
 // reached from cfg without following a link.
 func hasSession(cfg, dir string) bool {

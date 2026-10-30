@@ -116,7 +116,9 @@ func (a *app) run(args []string) int {
 		}
 	}
 	if err := execute(); err != nil {
-		a.fail(c, err)
+		if !errors.Is(err, errRang) {
+			a.fail(c, err)
+		}
 		var x exitError
 		if errors.As(err, &x) {
 			return x.code
@@ -142,7 +144,7 @@ func (a *app) root() *cobra.Command {
 		return fmt.Errorf("%w; see %s --help", err, c.CommandPath())
 	})
 	root.AddCommand(a.initCmd(), a.startCmd(), a.spawnCmd(), a.sendCmd(), a.inboxCmd(), a.doneCmd(), a.statusCmd(), a.reviewCmd(), a.restartCmd(),
-		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.serviceCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
+		a.stopCmd(), a.lsCmd(), a.dashboardCmd(), a.attachCmd(), a.watchCmd(), a.serviceCmd(), a.leadCmd(), a.layoutCmd(), a.harnessCmd(), a.pluginCmd(), a.doctorCmd(),
 		a.checkCmd(), a.gcCmd(), a.holdCmd(), a.releaseCmd(), a.configCmd(), a.skillCmd(), a.execSeatCmd(), a.pluginRunCmd())
 	// cobra adds these at Execute; adding them here lets describe and the help table see them.
 	root.InitDefaultHelpCmd()

@@ -12,6 +12,9 @@ isolate:
   argv: [--setting-sources, user, --strict-mcp-config, --mcp-config, "{asset:empty-mcp.json}"]
   plant: "{asset:claude-plant/}"
 args: [--settings, "{asset:claude-busy.json}"]
+lead_args: [--settings, "{asset:claude-lead.json}"]
+# lead_min_version: the lowest claude binary that holds the asyncRewake hook field
+lead_min_version: "2.1.306"
 model: [--model, "{model}"]
 effort: [--effort, "{effort}"]
 efforts: [low, medium, high, xhigh, max]
