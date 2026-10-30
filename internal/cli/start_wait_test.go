@@ -401,8 +401,8 @@ func TestInboxShowsWhatItAcked(t *testing.T) {
 	}
 }
 
-// TestStartWaitRefusals: each refusal comes before anything is written or resumed, and its
-// nearest valid case goes through.
+// TestStartWaitRefusals: each refusal comes before anything is written or resumed, a council
+// whose notice was read left unretired, and its nearest valid case goes through.
 func TestStartWaitRefusals(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -418,8 +418,12 @@ func TestStartWaitRefusals(t *testing.T) {
 		{"timeout on a council", false, []string{"start", "sc1", "--timeout", "5s"}, ""},
 		{"timeout with dry-run", false, []string{"start", "sc1", "--dry-run", "--timeout", "5s"}, "--timeout has nothing to bound with --dry-run"},
 		{"timeout on solo without wait", false, []string{"start", "so1", "--timeout", "5s"}, "layout solo does not wait by default; run munsu start so1 --json --timeout 5s --wait"},
-		{"negative timeout", false, []string{"start", "sc1", "--timeout", "-1s"}, "--timeout -1s is negative; run munsu start sc1 --json --timeout 5m\""},
-		{"negative timeout on solo without wait", false, []string{"start", "so1", "--timeout", "-1s"}, "--timeout -1s is negative; run munsu start so1 --json --timeout 5m --wait"},
+		{"negative timeout", false, []string{"start", "sc1", "--timeout", "-1s"}, "--timeout -1s is negative; run munsu start sc1 --json\""},
+		{"negative timeout on solo without wait", false, []string{"start", "so1", "--timeout", "-1s"}, "--timeout -1s is negative; run munsu start so1 --json\""},
+		{"negative timeout over a council, its notice read", false, []string{"start", "sc1", "-m", "again", "--project", "app", "--layout", "scout", "--timeout", "-1s"},
+			"--timeout -1s is negative; run munsu start sc1 --json --layout scout -m again --project app\""},
+		{"timeout on solo over a council, its notice read", false, []string{"start", "sc1", "-m", "again", "--project", "app", "--layout", "solo", "--timeout", "5s"},
+			"layout solo does not wait by default; run munsu start sc1 --json --layout solo -m again --project app --timeout 5s --wait"},
 		{"zero timeout", false, []string{"start", "sc1", "--timeout", "0s"}, ""},
 		{"timeout on solo with wait", false, []string{"start", "so1", "--wait", "--timeout", "5s"}, ""},
 		{"wait on a parented task", false, []string{"start", "pc1", "--wait"}, "task pc1 has a parent; its results land in the inbox of boss/captain, not a box start can wait on; drop --wait"},
@@ -439,6 +443,10 @@ func TestStartWaitRefusals(t *testing.T) {
 			for _, id := range []string{"sc1", "so1", "pc1"} {
 				before[id], _ = os.ReadFile(filepath.Join(r.home, ".munsu", "tasks", id, "task.yaml"))
 			}
+			if strings.HasSuffix(tc.name, ", its notice read") {
+				write(t, filepath.Join(r.home, ".munsu", "tasks", "sc1", "seats", "lead", "ack", "council_sc1_u-sc1_1"), []byte{})
+			}
+			read := r.acked("sc1", "council_sc1_u-sc1_1")
 			reqs := filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "soldier-1", "rw", "req")
 			code := r.run(append(tc.args, "--json")...)
 			if tc.args[1] == "pc1" {
@@ -460,7 +468,7 @@ func TestStartWaitRefusals(t *testing.T) {
 					t.Errorf("refusal rewrote %s/task.yaml", id)
 				}
 			}
-			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.acked("sc1", "council_sc1_u-sc1_1") || r.acked("pc1", "council_pc1_u-pc1_1") {
+			if ents, _ := os.ReadDir(reqs); len(ents) != 0 || r.acked("sc1", "council_sc1_u-sc1_1") != read || r.acked("pc1", "council_pc1_u-pc1_1") {
 				t.Errorf("refusal left %d requests, notices acked %v %v", len(ents), r.acked("sc1", "council_sc1_u-sc1_1"), r.acked("pc1", "council_pc1_u-pc1_1"))
 			}
 		})

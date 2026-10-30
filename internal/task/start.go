@@ -61,6 +61,23 @@ func taskExists(e Env, id string) error {
 	return fmt.Errorf("task %s exists%s (task ids are global); resume it with munsu start %s, or pick another id", id, in, id)
 }
 
+// newLayout is the layout of the task o creates: --layout, else its project's, else the
+// defaults'.
+func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
+	proj, key := e.Config.Projects[o.Project], "defaults.layout in config.yaml"
+	switch {
+	case o.Layout != "":
+		key = "--layout"
+	case proj.Layout != "":
+		key = "projects." + o.Project + ".layout in config.yaml"
+	}
+	l, err := layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	if errors.Is(err, layout.ErrNoLayout) {
+		return nil, fmt.Errorf("%s: %w", key, err)
+	}
+	return l, err
+}
+
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
 // §5). Every refusal runs before the first write, except a direct task's re-check, which
 // removes what it wrote; a seat that fails to spawn after that is retried by resuming.
@@ -81,6 +98,16 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	retire := false
 	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
 		retire = true
+		// Gate judges the task the start would create, not k, before the retire writes.
+		if o.Brief != "" && o.Gate != nil {
+			l, err := o.newLayout(e)
+			if err == nil {
+				err = o.Gate(&Task{ID: o.ID, Parent: o.parent, Layout: l})
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
 		if o.DryRun {
 			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
 			r, err := Stop(e, o.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
@@ -149,16 +176,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, configHost(err)
 	}
-	key := "defaults.layout in config.yaml"
-	switch {
-	case o.Layout != "":
-		key = "--layout"
-	case proj.Layout != "":
-		key = "projects." + o.Project + ".layout in config.yaml"
-	}
-	if t.Layout, err = layout.Load(cmp.Or(o.Layout, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts")); errors.Is(err, layout.ErrNoLayout) {
-		return nil, fmt.Errorf("%s: %w", key, err)
-	} else if err != nil {
+	if t.Layout, err = o.newLayout(e); err != nil {
 		return nil, err
 	}
 	if o.Gate != nil {

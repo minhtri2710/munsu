@@ -46,12 +46,16 @@ func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
 	return l.Council
 }
 
-// startAgain is the start c ran for id with every flag its caller set, each value quoted for a
-// shell, then more, so a refusal's step runs as written. On a TTY, which indents each line of an
-// error, a -m text of more than one line is named as a --brief file instead.
+// startAgain is the start c ran for id with every flag its caller set and still marks changed,
+// each value quoted for a shell, then more, so a refusal's step runs as written. On a TTY, which
+// indents each line of an error, a -m text of more than one line is named as a --brief file
+// instead.
 func (a *app) startAgain(c *cobra.Command, id string, more ...string) string {
 	out, file := "munsu start "+task.ShellArg(id), ""
 	c.Flags().Visit(func(f *pflag.Flag) {
+		if !f.Changed {
+			return
+		}
 		name := "--" + f.Name
 		if f.Shorthand != "" {
 			name = "-" + f.Shorthand
@@ -96,13 +100,10 @@ func (a *app) startCmd() *cobra.Command {
 				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
-			}
-			// A negative --timeout (R-98) is refused in Gate, where the task tells whether its step
-			// drops --timeout or adds --wait; until then every step carries the default instead.
-			neg := ""
-			if timeout < 0 {
-				neg = dur(timeout)
-				c.Flags().Set("timeout", dur(startWait))
+			case timeout < 0:
+				// The step drops --timeout, so neither R-15 nor R-16 meets it, whatever the task.
+				c.Flags().Lookup("timeout").Changed = false
+				return fmt.Errorf("--timeout %s is negative; run %s", dur(timeout), a.startAgain(c, as[0]))
 			}
 			o.Gate = func(t *task.Task) error {
 				if t.Parent != "" {
@@ -113,12 +114,6 @@ func (a *app) startCmd() *cobra.Command {
 					case timeoutSet:
 						return errors.New(parented + "--timeout")
 					}
-				} else if neg != "" {
-					var more []string
-					if !startWaits(c, wait, t.Layout) {
-						more = []string{"--wait"}
-					}
-					return fmt.Errorf("--timeout %s is negative; run %s", neg, a.startAgain(c, o.ID, more...))
 				} else if timeoutSet && !startWaits(c, wait, t.Layout) {
 					return fmt.Errorf("layout %s does not wait by default; run %s", t.Layout.Name, a.startAgain(c, o.ID, "--wait"))
 				}
