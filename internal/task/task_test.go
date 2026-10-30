@@ -1,6 +1,7 @@
 package task
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -870,8 +871,7 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		{"pane pid matches", os.Getpid(), false, false, 0, 0, ""},
 		{"pane pid matches after a host error", os.Getpid(), false, false, 1, 0, ""},
 		{"seat process exited before the check", 0, true, false, 0, 0, ""},
-		{"live pane that writes no ident", os.Getpid(), false, true, 0, 0, "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
-		{"live pane that writes no ident, found by the pid its spawn returned", os.Getpid(), false, true, 0, os.Getpid(), "look with fake-attach t1/soldier-1"},
+		{"live pane that writes no ident, found by the pid its spawn returned", os.Getpid(), false, true, 0, os.Getpid(), "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
 		{"live pane that writes no ident, which the host cannot find", os.Getpid(), false, true, 0, 1, "look with munsu attach t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -2072,20 +2072,42 @@ func TestStartInterrupted(t *testing.T) {
 // TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume
 // before it writes or spawns; the nearest valid case, a Gate that accepts, goes through. A new
 // start over a council whose notice was read gates the task it creates, a root on its own
-// layout, before the council's retire writes.
+// layout, before the council's retire writes, and each refusal of the create, with err set,
+// leaves that council as it was too.
 func TestStartGate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name            string
-		resume, council bool
-		refuse          bool
+		name string
+		// watcher stops the council during the start's checks, as the watcher's pass may.
+		resume, council, refuse, watcher bool
+		setup                            func(f *fixture)
+		err                              string
 	}{
-		{"new task refused", false, false, true},
-		{"new task accepted", false, false, false},
-		{"resume refused", true, false, true},
-		{"resume accepted", true, false, false},
-		{"re-create of a read council with a parent refused", false, true, true},
-		{"re-create of a read council with a parent accepted", false, true, false},
+		{"new task refused", false, false, true, false, nil, ""},
+		{"new task accepted", false, false, false, false, nil, ""},
+		{"resume refused", true, false, true, false, nil, ""},
+		{"resume accepted", true, false, false, false, nil, ""},
+		{"re-create of a read council with a parent refused", false, true, true, false, nil, ""},
+		{"re-create of a read council with a parent accepted", false, true, false, false, nil, ""},
+		{"re-create of a read council with a pending apply", false, true, false, false, func(f *fixture) {
+			f.stoppedDir("t1.1700000000", "t1", "pending-apply.yaml")
+		}, "stopped task t1 has a pending apply"},
+		{"re-create of a read council over max_load", false, true, false, false, func(f *fixture) { f.load(1, 2, nil) }, "host_busy"},
+		{"re-create of a read council in no project", false, true, false, false, func(f *fixture) { f.project = "nope" }, `no project "nope"`},
+		{"re-create of a read council on an unknown host", false, true, false, false, func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, `unknown pane host "nope"`},
+		{"re-create of a read council with an unknown --harness", false, true, false, false, func(f *fixture) { f.harness = "nope" }, `unknown harness "nope"`},
+		{"re-create of a read council, which recorded a seat of the new writer's name, as a direct task on an untracked file", false, true, false, false, func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
+			os.MkdirAll(f.e.Home.Path("tasks", "t1", "seats", "soldier-1"), 0o700)
+			store.WriteYAML(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "seat.yaml"), Seat{Role: "advisor", Provider: "git-worktree"})
+		}, "has uncommitted or untracked files"},
+		{"re-create of a read council the watcher stops during the checks, its stop apply left pending", false, true, false, true, func(f *fixture) {
+			f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
+			k, _ := Load(f.e, "t1")
+			k.Plugins = append(k.Plugins, "forge")
+			k.save()
+		}, "stopped task t1 has a pending apply"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2108,13 +2130,19 @@ func TestStartGate(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			spawned := len(f.host.spawned)
+			if tc.setup != nil {
+				tc.setup(f)
+			}
+			spawned, stopped := len(f.host.spawned), len(f.stopped("t1"))
 			var saw, parent string
 			locked := false
-			o := StartOpts{ID: "t1", Project: f.project, Gate: func(gt *Task) error {
+			o := StartOpts{ID: "t1", Project: f.project, Harness: f.harness, Gate: func(gt *Task) error {
 				if fd, err := syscall.Open(f.e.Home.Path("tasks", "t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
 					locked = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
 					syscall.Close(fd)
+				}
+				if tc.watcher {
+					old.Retire(f.e)
 				}
 				if saw, parent = gt.Layout.Name, gt.Parent; tc.refuse {
 					return errors.New("gate says no")
@@ -2127,12 +2155,15 @@ func TestStartGate(t *testing.T) {
 			_, err := Start(f.e, o)
 			_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
 			switch {
-			case tc.refuse:
-				want(t, err, "gate says no")
-				if len(f.host.spawned) != spawned || (terr == nil) != (tc.resume || tc.council) {
+			case tc.refuse || tc.err != "":
+				want(t, err, cmp.Or(tc.err, "gate says no"))
+				if len(f.host.spawned) != spawned || (terr == nil) != (tc.resume || tc.council && !tc.watcher) {
 					t.Fatalf("refused start spawned %v, task dir %v", f.host.spawned[spawned:], terr)
 				}
-				if k, err := Load(f.e, "t1"); tc.council && (err != nil || k.UUID != old.UUID || len(f.stopped("t1")) != 0) {
+				if tc.watcher && len(f.stopped("t1")) != stopped+1 {
+					t.Fatalf("records %v, want the watcher's stop alone", f.stopped("t1"))
+				}
+				if k, err := Load(f.e, "t1"); tc.council && !tc.watcher && (err != nil || k.UUID != old.UUID || len(f.stopped("t1")) != stopped) {
 					t.Fatalf("the refused start retired the council: %+v, %v, records %v", k, err, f.stopped("t1"))
 				}
 			default:
@@ -2141,7 +2172,7 @@ func TestStartGate(t *testing.T) {
 					t.Fatalf("accepted start spawned nothing")
 				}
 			}
-			if saw == "" || tc.council && (saw == "board" || parent != "") {
+			if tc.err == "" && (saw == "" || tc.council && (saw == "board" || parent != "")) {
 				t.Fatalf("the gate saw layout %q, parent %q", saw, parent)
 			}
 			if locked != tc.resume {

@@ -21,8 +21,10 @@ composer: {border: "", pending: []}
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
-  mcp_gate: ["New MCP server found in this project", "new MCP servers found in this project"]
-  bypass_consent_gate: ["Yes, I accept"]
+  # claude renders the key in "Esc to reject all" from the confirm:no binding, Esc only by
+  # default: with that key rebound, a dialog of 5 or more new servers raises no mcp_gate.
+  mcp_gate: ["New MCP server found in this project", "new MCP servers found in this project", "Esc to reject all"]
+  bypass_consent_gate: ["By proceeding, you accept all responsibility"]
   session_not_found: ["No conversation found"]
   usage_limit: ["You've hit your session limit", "You've hit your weekly limit",
                 "You've hit your Opus limit", "You've hit your Sonnet limit",
