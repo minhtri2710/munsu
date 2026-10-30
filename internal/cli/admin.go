@@ -363,7 +363,7 @@ func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("harnesses") }
 	var raw bool
 	// passes are ad's live passes, each stale when no layout role's args give its fingerprint
-	// under ad's command and version_cmd, so start refuses it for every role.
+	// under ad's spawn keys, so start refuses it for every role.
 	passes := func(ad *harness.Adapter) ([]shownPass, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
@@ -382,7 +382,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			if r.Harness == ad.Name {
 				p := shownPass{VerifiedRow: r}
 				if !fps[r.Args] {
-					p.Stale = "no layout role's args under " + ad.Name + "'s command and version_cmd give its fingerprint " + r.Args + ", so start refuses it"
+					p.Stale = "no layout role's args under " + ad.Name + "'s spawn keys give its fingerprint " + r.Args + ", so start refuses it"
 				}
 				rows = append(rows, p)
 			}

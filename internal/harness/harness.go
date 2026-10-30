@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -102,7 +103,28 @@ func Load(name, userDir string) (*Adapter, error) {
 		}
 	}
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")
+	var env []string
+	for _, m := range []map[string]string{a.EnvVars, a.Isolate.Env} {
+		for _, k := range slices.Sorted(maps.Keys(m)) {
+			env = append(env, m[k])
+		}
+	}
+	if err := a.templates(everyValue, slices.Concat(a.Command, a.SessionNew, a.SessionResume, a.Approval, a.Args, a.Model,
+		a.Effort, a.DenyTools, a.Isolate.Argv, a.PromptArg, env, []string{a.SessionDir, a.Isolate.Plant})); err != nil {
+		return nil, fmt.Errorf("%s: %w", at, err)
+	}
 	return a, nil
+}
+
+// everyValue gives every §7 placeholder a value, so expanding a template under it fails only
+// on a placeholder outside that set or an asset the adapter lacks.
+var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
+
+// templates expands tmpls under s and returns the first placeholder error.
+func (a *Adapter) templates(s Spawn, tmpls []string) error {
+	x := &expander{a: a, s: s}
+	x.all(tmpls)
+	return x.err
 }
 
 // ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.

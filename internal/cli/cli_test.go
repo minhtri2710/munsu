@@ -1100,8 +1100,8 @@ func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
 	r.watcher(t)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: 4938677602d0}\n"+
-		"- {harness: fake, version: \"0.9\", provider: direct, args: 4938677602d0}\n"))
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: c044cc485e01}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, args: c044cc485e01}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
 	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
@@ -1130,7 +1130,7 @@ func startable(t *testing.T, r *rig) string {
 	}
 	root := filepath.Join(r.home, ".munsu")
 	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: 4938677602d0}\n- {harness: fake, version: \"1.0\", provider: direct, args: 4938677602d0}\n"))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: c044cc485e01}\n- {harness: fake, version: \"1.0\", provider: direct, args: c044cc485e01}\n"))
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
 		Projects: map[string]store.Project{"app": {Path: repo}}})
