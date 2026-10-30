@@ -165,8 +165,9 @@ type Installed struct {
 	Changed      bool   `json:"changed"`
 }
 
-// Install writes e's home's registration when it differs, loads it, reloading a changed one,
-// and waits for the service's watcher to be ready, a new one after a reload (R-96).
+// Install writes e's home's registration when it differs, loads it, reloading a changed one once
+// the manager has dropped its job, and waits for the service's watcher to be ready, a new one
+// after a reload (R-96).
 func (s *Service) Install(e task.Env) (Installed, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -191,7 +192,7 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 		if _, b := task.Readiness(e, s.now()); b.Service == u.Label {
 			prev = b.Ident.PID
 		}
-		if err := s.m.unload(u.Label); err != nil {
+		if err := s.unload(u.Label); err != nil {
 			return in, err
 		}
 		loaded = false
@@ -265,8 +266,8 @@ type Uninstalled struct {
 	Removed      bool   `json:"removed"`
 }
 
-// Uninstall unloads the service, waits for its watcher to exit and removes its registration. It
-// touches nothing in the home: no task, pane, queue or config.
+// Uninstall unloads the service, waits for the manager to drop its job and its watcher to exit,
+// and removes its registration. It touches nothing in the home: no task, pane, queue or config.
 func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -274,7 +275,7 @@ func (s *Service) Uninstall(e task.Env) (Uninstalled, error) {
 	}
 	out := Uninstalled{Service: u.Label, Registration: s.m.path(u.Label)}
 	if s.m.bound(u.Label) {
-		if err := s.m.unload(u.Label); err != nil {
+		if err := s.unload(u.Label); err != nil {
 			return out, err
 		}
 	}
@@ -358,6 +359,18 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		st.Next = "munsu service restart"
 	}
 	return st, nil
+}
+
+// unload unloads the service and waits for the manager to drop its job: launchd's bootout returns
+// before the job has exited, and a bootstrap meanwhile fails.
+func (s *Service) unload(label string) error {
+	if err := s.m.unload(label); err != nil {
+		return err
+	}
+	if err := s.wait(exitWait, func() bool { return !s.m.loaded(label) }); err != nil {
+		return fmt.Errorf("%s still had service %s loaded %s after its unload; see munsu service status", s.m.name(), label, exitWait)
+	}
+	return nil
 }
 
 // ready waits for the service's ready watcher, one other than pid old when old is not 0.
