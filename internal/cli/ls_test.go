@@ -214,7 +214,8 @@ func holdStart(t *testing.T, h store.Home, id string) {
 }
 
 // TestLsSeatNotes: a seat's host state reads into the task: every seat asked reading dead at once
-// is the pane server gone, with one step; a writer carries its tree and branch, a reader its tree.
+// is the pane server gone, with one step; a writer carries its tree and branch, a reader its tree;
+// a hand-in a done hook holds, or one the watcher has not taken, shows in JSON and on a TTY.
 func TestLsSeatNotes(t *testing.T) {
 	open := "1 " + sha + " open\n"
 	dead, alive := pane.Dead, pane.Alive
@@ -229,7 +230,7 @@ func TestLsSeatNotes(t *testing.T) {
 		why, note         string // soldier-1's exit reason and ls t1/soldier-1's screen note
 		kept              bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank             bool   // and that pane shows nothing
-		wait              string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after
+		wait              string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after; "queued" is a hand-in the watcher has not taken
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
@@ -267,6 +268,8 @@ func TestLsSeatNotes(t *testing.T) {
 			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "held"},
 		{name: "a done hook's wait after its hand-in was answered", lay: "solo",
 			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "answered"},
+		{name: "a hand-in the watcher has not taken", lay: "solo",
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "queued"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -277,7 +280,9 @@ func TestLsSeatNotes(t *testing.T) {
 				seatYAML(t, r.tasks("t1"), name, s, true)
 				r.host.alive["t1/"+name] = tc.states[name]
 			}
-			if tc.wait != "" {
+			if tc.wait == "queued" {
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "rw", "done"), task.Handin{Sha: sha, Body: "x"})
+			} else if tc.wait != "" {
 				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "retry", "r1"), task.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
 			}
 			if tc.wait == "held" {
@@ -298,9 +303,10 @@ func TestLsSeatNotes(t *testing.T) {
 				r.a.tty = true
 				text, tcode := r.out.String(), r.run("ls", "t1")
 				r.a.tty = false
-				held := tc.wait == "held"
+				held, queued := tc.wait == "held", tc.wait == "queued"
 				if code != 0 || tcode != 0 || held != (len(ws) == 1) || held && (ws[0].Plugin != "forge" || !strings.HasPrefix(ws[0].Error, frame+" plugin forge done: exit status 1: boom") || !strings.Contains(text, `"next_try": "2023-11-14T22:13:20Z"`)) ||
-					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "HAND-IN HELD  next try 2023-11-14T22:13:20Z") || held != strings.Contains(r.out.String(), frame) {
+					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "HAND-IN HELD  next try 2023-11-14T22:13:20Z") || held != strings.Contains(r.out.String(), frame) ||
+					queued != strings.Contains(text, `"handin_queued": true`) || queued != strings.Contains(r.out.String(), "HAND-IN QUEUED") {
 					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
 				}
 			}
@@ -652,7 +658,7 @@ func TestLsStoppedGolden(t *testing.T) {
 // the same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"
-	stopFirst := fmt.Sprintf("stop watcher pid %d, then munsu service install", os.Getpid())
+	stopFirst := fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", os.Getpid(), unregistered)
 	for _, tc := range []struct {
 		name, state, step string
 		note              string // what TTY ls says of the watcher
@@ -669,10 +675,10 @@ func TestLsWatcher(t *testing.T) {
 			r.managerErr = errors.New("exit status 1")
 		}},
 		{name: "stale, no task", state: "stale", drop: true, beat: staleWatcher},
-		{name: "stopped, one task", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: func(t *testing.T, r *rig) {
+		{name: "stopped, one task", state: "stopped", step: unregistered, note: "no watcher runs", beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
-		{name: "stopped, the service unresolved", state: "stopped", step: "munsu service install", note: "no watcher runs", beat: unresolvedService, unresolved: true},
+		{name: "stopped, the service unresolved", state: "stopped", step: unregistered, note: "no watcher runs", beat: unresolvedService, unresolved: true},
 		{name: "stopped, no task", state: "stopped", drop: true, beat: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, ".munsu", "watch.beat"))
 		}},
@@ -707,7 +713,7 @@ func TestLsWatcher(t *testing.T) {
 				out := r.out.String()
 				if tty {
 					noted := strings.Contains(out, "no watcher runs") || strings.Contains(out, staleNote)
-					if noted != (tc.note != "") || !strings.Contains(out, tc.note) || !strings.Contains(out, tc.step) {
+					if noted != (tc.note != "") || !strings.Contains(out, tc.note) || !strings.Contains(strings.Join(strings.Fields(strings.NewReplacer("│", " ", "→", " ").Replace(out)), " "), tc.step) {
 						t.Errorf("tty ls:\n%s", out)
 					}
 				} else {

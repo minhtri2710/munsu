@@ -137,7 +137,8 @@ func (k Kept) String() string {
 // apply a stop of a stopped task ran, and Pending, those a dry run's would run; Moved, the task
 // as its tasks/.done record holds it; and Notices, for the caller to deliver: the stop apply
 // hooks' notices, and the release notices of a whole stop whose lead inbox moves or retires with
-// it, or that the watcher runs; and Unpassed, each direct task's unpassed warning, also warned.
+// it, or that the watcher runs; Unpassed, each direct task's unpassed warning, also warned; and
+// Switched, what a direct stop's switch of the primary to the base branch did.
 type StopResult struct {
 	Deleted    []Deleted
 	Kept       []Kept
@@ -150,6 +151,7 @@ type StopResult struct {
 	Moved      *Task
 	Notices    []plugin.Notice
 	Unpassed   []string
+	Switched   string
 }
 
 // Branches names each branch r deleted, with its restore command, then each it kept.
@@ -334,11 +336,11 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 			}
 		}
 	} else if _, r, err := t.role(o.Seat); err != nil || r.HandIn {
-		return nil, cmp.Or(err, fmt.Errorf("seat %s is the hand-in seat; stop the whole task with munsu stop %s", o.Seat, t.ID))
+		return nil, cmp.Or(err, t.wholeStop(e, "seat "+o.Seat+" is the hand-in seat", ""))
 	} else if _, err := os.Lstat(t.seatDir(o.Seat, "seat.yaml")); errors.Is(err, fs.ErrNotExist) && o.Seat != "lead" {
 		return nil, t.unspawned(o.Seat)
 	} else if _, dyn := t.Dynamic[o.Seat]; !dyn {
-		return nil, fmt.Errorf("seat %s is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop %s", o.Seat, t.ID)
+		return nil, t.wholeStop(e, "seat "+o.Seat+" is not a dynamic seat", "only a seat added with munsu spawn can be retired, so ")
 	}
 	p := &stopping{t: t, o: o, host: host, ss: map[string]*Seat{}, again: again}
 	// blocks are the refusals of the checks below, which one refusal names together; a check
@@ -475,6 +477,17 @@ func (t *Task) unread(at, what string, err error, o StopOpts, again string, drop
 	return stepped{&refusal{fmt.Sprintf("git cannot read %s (%v), so its %s", at, err, what), step}}
 }
 
+// wholeStop refuses a --seat stop that only a stop of all of t can do. Its step is the
+// requesting seat's own, OwnStep, only while t has no live child: a seat's stop never takes
+// --children, so with one it is refused and the seat asks up.
+func (t *Task) wholeStop(e Env, why, how string) error {
+	step := how + "stop the whole task with munsu stop " + t.ID
+	if ks, err := t.kids(e, ""); err != nil || len(ks) > 0 {
+		return &refusal{why, step}
+	}
+	return &OwnStep{why, step}
+}
+
 func (p *stopping) childless(e Env) error {
 	if len(p.kids) == 0 {
 		return nil
@@ -553,8 +566,10 @@ func (p *stopping) dry(e Env, r *StopResult) error {
 	}
 	tg, kept, err := p.teardown(e, p.t.deliver(e))
 	r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...)
-	if err == nil && p.o.Seat == "" {
+	if err == nil {
 		r.Unread = append(r.Unread, p.t.neverRead(p.ss)...)
+	}
+	if err == nil && p.o.Seat == "" {
 		p.warnUnpassed(e, r)
 	}
 	return err
@@ -609,11 +624,13 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return t.after(o, ss, n, false, err)
 		}
+		r.Unread = append(r.Unread, t.neverRead(ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
 		return t.after(o, ss, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
 	}
 	// Read after the kills, so no seat commits past the list.
+	u := len(r.Unpassed)
 	p.warnUnpassed(e, r)
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
@@ -636,11 +653,11 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	gone = true
 	lk.Unlock()
 	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
-		t.toParent(e, o, done, r.Branches())
+		t.toParent(e, o, done, slices.Concat(r.Branches(), r.Unpassed[u:]))
 	}
 	_, err = apply(e, t, done, pa, r)
 	if direct {
-		t.leave(e, o.Discard)
+		t.leave(e, o.Discard, r)
 	}
 	return err
 }
@@ -688,11 +705,12 @@ func (t *Task) toDone(e Env) (string, error) {
 }
 
 // leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
-// switches back to the project's home branch only while it is clean and still on the task's.
-func (t *Task) leave(e Env, discard bool) {
+// switches back to the project's home branch only while it is clean and still on the task's;
+// a switch is recorded into r.
+func (t *Task) leave(e Env, discard bool, r *StopResult) {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g, home := e.Git(proj.Path, proj.CacheEnv), cmp.Or(proj.Base, "main")
-	dirty, serr := g.Run(ctx, "--no-optional-locks", "status", "--porcelain")
+	dirty, serr := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal")
 	if dirty != "" {
 		e.warn(fmt.Sprintf("uncommitted changes in %s stay for the Human", proj.Path))
 	}
@@ -717,6 +735,7 @@ func (t *Task) leave(e Env, discard bool) {
 		why = errors.New("it has uncommitted changes")
 	default:
 		if _, why = g.Run(ctx, "switch", "--no-overwrite-ignore", home); why == nil {
+			r.Switched = fmt.Sprintf("switched the primary %s from %s to %s", proj.Path, t.BaseBranch, home)
 			return
 		}
 	}

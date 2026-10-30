@@ -117,7 +117,7 @@ func TestEnableRefusals(t *testing.T) {
 		{name: "unreserved name allowed", plugin: "treehousex"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
-		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "field unknown not found"},
+		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "unknown is not a key in plugin.yaml"},
 		{name: "known manifest key allowed", plugin: "a", manifest: "version: 1"},
 		{name: "exec in a symlink loop refused", broken: true, plugin: "a", refuse: "too many links", setup: func(e *env) {
 			os.MkdirAll(e.h.Path("plugins", "a"), 0o700)

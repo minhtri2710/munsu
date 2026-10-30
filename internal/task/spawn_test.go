@@ -49,6 +49,8 @@ func TestSpawnRefusals(t *testing.T) {
 			f.t.Fatal(err)
 		}
 	}
+	// texts is the -m each spawner gives; a seat's stays out of a refusal's step.
+	texts := map[string]string{"lead": "=take", "worker-1": "take it"}
 	for _, tc := range []struct {
 		name, limits string
 		setup        func(f *fixture)
@@ -74,7 +76,8 @@ func TestSpawnRefusals(t *testing.T) {
 		{"restart of a retired seat when full", fit, func(f *fixture) { retire(f); spawnWorker(f) }, "restart", "worker-2", "4 seats fill max_seats 4", "", 0},
 		{"restart of a retired seat after a slot frees", fit, retire, "restart", "worker-2", "", "worker-2", 1},
 		{"restart of a live seat when full", fit, spawnWorker, "restart", "worker-2", "", "worker-2", 1},
-		{"host over max_load", fit, func(f *fixture) { f.load(1, 2, nil) }, "lead", "worker", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu spawn t1 worker", "", 0},
+		{"host over max_load", fit, func(f *fixture) { f.load(1, 2, nil) }, "lead", "worker", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu spawn t1 worker -m '=take'", "", 0},
+		{"host over max_load, a seat's spawn", fit, func(f *fixture) { f.load(1, 2, nil) }, "worker-1", "worker", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu spawn t1 worker -m TEXT, TEXT being the text given to -m", "", 0},
 		{"host under max_load", fit, func(f *fixture) { f.load(1, 0.5, nil) }, "lead", "worker", "", "worker-2", 1},
 		{"restart while the host is over max_load", fit, func(f *fixture) { spawnWorker(f); f.load(1, 2, nil) }, "restart", "worker-2", "", "worker-2", 1},
 	} {
@@ -91,7 +94,7 @@ func TestSpawnRefusals(t *testing.T) {
 			if tc.by == "restart" {
 				err = Restart(f.e, "t1", tc.role, false, "", "")
 			} else {
-				seat, err = Spawn(f.e, "t1", tc.role, "", tc.by, "")
+				seat, err = Spawn(f.e, "t1", tc.role, texts[tc.by], tc.by, "")
 			}
 			want(t, err, tc.err)
 			after, _ := Load(f.e, "t1")

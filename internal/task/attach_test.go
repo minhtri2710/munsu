@@ -52,6 +52,7 @@ func TestDeadStep(t *testing.T) {
 		{"an absent council advisor", board, "advisor-1.r1", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
 		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
+		{"a seat the layout lacks", "", "soldier-99", nil, "list the seats with munsu ls t1", false},
 		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", func(f *fixture, tk *Task) {
 			Spawn(f.e, "t1", "worker", "", "lead", "")
 			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})

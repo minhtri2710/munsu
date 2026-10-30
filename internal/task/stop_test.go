@@ -1213,7 +1213,8 @@ func TestStopReusedID(t *testing.T) {
 // TestStopped: a whole-task stop of t1, a child of boss/captain-1, names its reason in the
 // tasks/.done record, and Stopped reads it; a record without the file shows no reason, and a
 // live task has no record. The parent seat gets a stopped notice naming who stopped t1, the
-// branches the stop deleted, DEL, and its record, except from its own request or a council's end.
+// branches the stop deleted, DEL, a direct child's commits no round passed, UNP, and its record,
+// except from its own request or a council's end.
 func TestStopped(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1231,6 +1232,7 @@ func TestStopped(t *testing.T) {
 		{"a lead's managed stop", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", ""},
 		{"a managed stop by the parent's parent seat", StopOpts{Requester: "boss/captain-1"}, false, "stopped at the request of seat boss/captain-1", "task t1 was stopped at the request of seat boss/captain-1; DEL; its record is REC"},
 		{"a record without the file", StopOpts{}, true, "", "task t1 was stopped by the lead with munsu stop t1; DEL; its record is REC"},
+		{"a direct child's stop with commits no round passed", StopOpts{}, false, "stopped with munsu stop", "task t1 was stopped by the lead with munsu stop t1; UNP; its record is REC"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1243,7 +1245,13 @@ func TestStopped(t *testing.T) {
 			} else {
 				f.boss("children: {layouts: [duo]}\n")
 			}
+			if strings.Contains(tc.name, "direct") {
+				f.e.Config.Defaults.Worktree = ""
+			}
 			k := f.kid(parent, "t1", "duo")
+			if strings.Contains(tc.name, "direct") {
+				f.commit(f.primary, "b.txt")
+			}
 			if r, err := Stopped(f.e, "t1"); r != nil || err != nil {
 				t.Fatalf("a live task has the record %+v: %v", r, err)
 			}
@@ -1257,8 +1265,11 @@ func TestStopped(t *testing.T) {
 					del = append(del, d.String())
 				}
 			}
-			_, err := Stop(f.e, "t1", tc.o)
+			res, err := Stop(f.e, "t1", tc.o)
 			want(t, err, "")
+			if strings.Contains(tc.notice, "UNP") != (len(res.Unpassed) == 1) {
+				t.Fatalf("unpassed %q", res.Unpassed)
+			}
 			if tc.unmark {
 				os.Remove(filepath.Join(f.stopped("t1")[0], whyFile))
 			}
@@ -1275,7 +1286,7 @@ func TestStopped(t *testing.T) {
 			}
 			var notice []string
 			if tc.notice != "" {
-				notice = []string{fmt.Sprintf("from: munsu\nto: %s\n\n%s\n", parent, strings.NewReplacer("REC", r.Dir, "DEL", strings.Join(del, "; ")).Replace(tc.notice))}
+				notice = []string{fmt.Sprintf("from: munsu\nto: %s\n\n%s\n", parent, strings.NewReplacer("REC", r.Dir, "DEL", strings.Join(del, "; "), "UNP", strings.Join(res.Unpassed, "; ")).Replace(tc.notice))}
 			}
 			if !slices.Equal(got, notice) {
 				t.Fatalf("parent seat %s notices %q, want %q", parent, got, notice)
@@ -1732,7 +1743,8 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 }
 
 // TestStopDirect: a direct task's stop keeps every commit, file and branch in the primary,
-// ignores a process there, and switches back to the home branch only when that is safe.
+// ignores a process there, and switches back to the home branch only when that is safe, saying
+// so in its result.
 func TestStopDirect(t *testing.T) {
 	t.Parallel()
 	const none = "no round of t1 passed, so no round passed the commits on feat since it started ("
@@ -1762,6 +1774,12 @@ func TestStopDirect(t *testing.T) {
 			return StopOpts{}
 		}, "main", nil, nil},
 		{"uncommitted work", func(f *fixture) StopOpts {
+			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
+			return StopOpts{}
+		}, "feat",
+			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}, nil},
+		{"untracked work the repo's status hides", func(f *fixture) StopOpts {
+			git(f.t, f.primary, "config", "status.showUntrackedFiles", "no")
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			return StopOpts{}
 		}, "feat",
@@ -1841,6 +1859,13 @@ func TestStopDirect(t *testing.T) {
 			}
 			if git(t, f.primary, "rev-parse", "feat") != tip || git(t, f.primary, "branch", "--show-current") != tc.head || len(f.stopped("t1")) != 1 {
 				t.Fatalf("feat %s want %s, head %q want %q, done %v", git(t, f.primary, "rev-parse", "feat"), tip, git(t, f.primary, "branch", "--show-current"), tc.head, f.stopped("t1"))
+			}
+			switched := ""
+			if tc.head == "main" && tc.name != "primary back on home" {
+				switched = "switched the primary " + f.primary + " from feat to main"
+			}
+			if r.Switched != switched {
+				t.Fatalf("switched %q, want %q", r.Switched, switched)
 			}
 			if tc.name == "discard with commits" {
 				warns = []string{"commits " + tk.BaseSha + ".." + tip + " " + warns[0]}

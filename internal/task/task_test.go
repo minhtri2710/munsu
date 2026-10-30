@@ -578,6 +578,11 @@ func TestStartRefusals(t *testing.T) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
 		}, "t1", "has uncommitted or untracked files, which direct writers would share; commit or remove them"},
+		{"direct on an untracked file the repo's status hides", func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			git(f.t, f.primary, "config", "status.showUntrackedFiles", "no")
+			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
+		}, "t1", "has uncommitted or untracked files, which direct writers would share; commit or remove them"},
 		{"direct beside an ignored file", func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, ".git", "info", "exclude"), []byte("new.txt\n"), 0o644)
@@ -2046,18 +2051,22 @@ func TestStartInterrupted(t *testing.T) {
 }
 
 // TestStartGate: a refusing Gate sees the resolved layout and stops a new start or a resume
-// before it writes or spawns; the nearest valid case, a Gate that accepts, goes through.
+// before it writes or spawns; the nearest valid case, a Gate that accepts, goes through. A new
+// start over a council whose notice was read gates the task it creates, a root on its own
+// layout, before the council's retire writes.
 func TestStartGate(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		name   string
-		resume bool
-		refuse bool
+		name            string
+		resume, council bool
+		refuse          bool
 	}{
-		{"new task refused", false, true},
-		{"new task accepted", false, false},
-		{"resume refused", true, true},
-		{"resume accepted", true, false},
+		{"new task refused", false, false, true},
+		{"new task accepted", false, false, false},
+		{"resume refused", true, false, true},
+		{"resume accepted", true, false, false},
+		{"re-create of a read council with a parent refused", false, true, true},
+		{"re-create of a read council with a parent accepted", false, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -2066,15 +2075,29 @@ func TestStartGate(t *testing.T) {
 				f.mustStart("t1")
 				f.host.state["t1/soldier-1"] = pane.Dead
 			}
+			var old *Task
+			if tc.council {
+				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+				var err error
+				if old, err = Start(f.e, StartOpts{ID: "t1", Brief: "advise", Project: f.project, Layout: "board"}); err != nil {
+					t.Fatal(err)
+				}
+				f.round(old, old.BaseSha, "PASS")
+				old.Parent = "boss/captain-1"
+				ack := f.e.Home.Path("tasks", "boss", "seats", "captain-1", "rw", "ack")
+				if err := errors.Join(old.save(), os.MkdirAll(ack, 0o700), os.WriteFile(filepath.Join(ack, old.NoticeKey("council", 1)), nil, 0o600)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			spawned := len(f.host.spawned)
-			var saw string
+			var saw, parent string
 			locked := false
 			o := StartOpts{ID: "t1", Project: f.project, Gate: func(gt *Task) error {
 				if fd, err := syscall.Open(f.e.Home.Path("tasks", "t1"), syscall.O_RDONLY|syscall.O_DIRECTORY, 0); err == nil {
 					locked = syscall.Flock(fd, syscall.LOCK_EX|syscall.LOCK_NB) == syscall.EWOULDBLOCK
 					syscall.Close(fd)
 				}
-				if saw = gt.Layout.Name; tc.refuse {
+				if saw, parent = gt.Layout.Name, gt.Parent; tc.refuse {
 					return errors.New("gate says no")
 				}
 				return nil
@@ -2087,8 +2110,11 @@ func TestStartGate(t *testing.T) {
 			switch {
 			case tc.refuse:
 				want(t, err, "gate says no")
-				if len(f.host.spawned) != spawned || (terr == nil) != tc.resume {
+				if len(f.host.spawned) != spawned || (terr == nil) != (tc.resume || tc.council) {
 					t.Fatalf("refused start spawned %v, task dir %v", f.host.spawned[spawned:], terr)
+				}
+				if k, err := Load(f.e, "t1"); tc.council && (err != nil || k.UUID != old.UUID || len(f.stopped("t1")) != 0) {
+					t.Fatalf("the refused start retired the council: %+v, %v, records %v", k, err, f.stopped("t1"))
 				}
 			default:
 				want(t, err, "")
@@ -2096,8 +2122,8 @@ func TestStartGate(t *testing.T) {
 					t.Fatalf("accepted start spawned nothing")
 				}
 			}
-			if saw == "" {
-				t.Fatal("the gate never saw a layout")
+			if saw == "" || tc.council && (saw == "board" || parent != "") {
+				t.Fatalf("the gate saw layout %q, parent %q", saw, parent)
 			}
 			if locked != tc.resume {
 				t.Fatalf("gate ran with the task flock held = %v, want %v", locked, tc.resume)

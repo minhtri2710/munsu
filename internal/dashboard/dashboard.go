@@ -123,6 +123,8 @@ type Seat struct {
 	Next    []string `json:"next,omitempty"`
 	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
 	HandinWaits []task.HandinWait `json:"handin_waits,omitempty"`
+	// HandinQueued is a writer's munsu done that the watcher has not taken yet.
+	HandinQueued bool `json:"handin_queued,omitempty"`
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
 	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
 	Busy        bool          `json:"-"`
@@ -267,7 +269,8 @@ func (m *model) fetch() tea.Cmd {
 	}
 }
 
-// read is a seat's capture, through the ls snapshot of that seat.
+// read is a seat's capture, through the ls snapshot of that seat, then as ls says them why it
+// has none and a dead seat's step.
 func (m *model) read(sel string) []string {
 	id, seat, _ := strings.Cut(sel, "/")
 	if seat == "" {
@@ -277,7 +280,18 @@ func (m *model) read(sel string) []string {
 	if err != nil {
 		return []string{err.Error()}
 	}
-	return one.Capture
+	lines := one.Capture
+	if one.CaptureNote != "" {
+		lines = append(lines, one.CaptureNote)
+	}
+	for _, t := range one.Tasks {
+		for _, st := range t.Seats {
+			if t.ID == id && st.Name == seat && st.State == "dead" && st.DeadStep != "" {
+				lines = append(lines, st.DeadStep)
+			}
+		}
+	}
+	return lines
 }
 
 // tail is the last lines of a log, read from its end.

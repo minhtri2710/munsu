@@ -154,7 +154,8 @@ refused in every command that takes a bare seat (R-5, W-97).
   to the parent seat, which `start` names instead (W-95). Refused before anything is written or
   resumed: `--wait` in a seat, where `start` is a request; `--wait` with `--dry-run`; `--timeout`
   when `start` will not wait, which is `--wait=false`, `--dry-run`, a layout that is not a council
-  and no `--wait`, or a seat (R-15); and `--wait` or `--timeout` on a task with a parent (R-16).
+  and no `--wait`, or a seat (R-15); `--wait` or `--timeout` on a task with a parent (R-16); and a
+  negative `--timeout` (R-98, §6 Doorbell and ack).
 
 **Protocol.** `start` prepends the embedded `internal/task/protocol.md` to every brief once, so a
 recorded brief given again keeps one copy. In a direct task only the hand-in seat commits, and every
@@ -390,9 +391,10 @@ write `rw/req/<uuid>.yaml` (`kind: spawn|start|manage`) and the watcher acts.
   that does not exist, except a `stop` of a descendant that has already stopped (§4
   `can_manage`), and when it carries a `discard` or `children` key, whatever its value.
 - A seat never gets a step it cannot run: a `refused` result reaches the seat as the refusal's
-  first clause, which may itself name a step the seat can run, then the step to ask the seat it
-  reports to (§4 Routing), never a step of the refusal's that it cannot run. The lead's commands
-  and the watcher log keep the whole text.
+  first clause, which may itself name a step the seat can run, then the refusal's own step when
+  the seat can run it, such as the `stop` of a descendant under its `can_manage`, else the step
+  to ask the seat it reports to (§4 Routing), never a step of the refusal's that it cannot run.
+  The lead's commands and the watcher log keep the whole text.
 - A request whose work is recorded and then fails to start answers `spawned`, `started` or
   `managed` (a `restart`, `refused`), naming the seats that did not start, never the error
   text; the cause and the step go to the lead of the requester's task as a `spawn` notice (§6).
@@ -649,7 +651,9 @@ body.
   message waits, else when one lands. A watcher that dies during a wait costs that wait its
   timeout. It exits 1
   if the task is stopped or gone, and 3 after `--timeout`, printing nothing on stdout (W-75).
-  `--timeout` without `--wait` is refused before any message is read or acked (R-40).
+  `--timeout` without `--wait` is refused before any message is read or acked (R-40). A negative
+  `--timeout`, on `inbox --wait` or `start`, is refused before anything is read, acked, written
+  or resumed (R-98).
 
 **Re-ring ladder.**
 - Unacked messages are rung again at 90s, three times. The ladder starts over when new mail
@@ -1260,7 +1264,7 @@ plugin is quarantined (W-88). R-58.
 Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`) and every plugin's
 `doctor`, then stuck state; it changes nothing and only reads the pane hosts. Stuck state is an
 unreported exit, a pane of a stopped task or retired seat, a pending-apply record, each stray in `tasks/` (§5 Task entries), and,
-with no ready watcher, each live task, request with no result and round past `review_timeout`. It
+with no ready watcher, the live tasks as one finding, each request with no result and each round past `review_timeout`. It
 judges the watcher's readiness (§6 Watcher) and waits on no lock. A failed check or finding
 exits non-zero; a seat's skipped pane checks do not change the exit (W-81, W-98). R-50.
 
@@ -1404,6 +1408,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-95 | `service install`, `restart` or `uninstall` in a seat | §6 Watcher | Human | internal/cli.TestRefusals | W-121 |
 | R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
 | R-97 | `start`, `spawn`, `restart`, `review` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123, W-124 |
+| R-98 | a negative `--timeout` on `start` and on `inbox` | §6 Doorbell and ack | Human | TestStartWaitRefusals, TestInboxWait | W-125 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1534,3 +1539,4 @@ they approve.
 | W-122 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "2: Cài/khởi động lại thất bại thì báo lỗi" | §6 Watcher |
 | W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |
 | W-124 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-29 | "A: Cũng từ chối `review` (Recommended)" | §6 Watcher |
+| W-125 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-30 | "Từ chối giá trị âm (Recommended)" | §6 Doorbell and ack |

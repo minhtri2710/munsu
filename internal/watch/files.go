@@ -831,7 +831,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 						w.unacted(t, s, name, "", nil)
 						return
 					}
-					w.answer(t, s, name, "refused", why)
+					w.answer(t, s, name, "refused", why, "")
 				})
 			})
 			continue
@@ -868,9 +868,13 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func()
 		case errors.Is(err, task.ErrRetired), err != nil && st.Retired:
 			w.unacted(t, s, name, cmd, err)
 		case err != nil:
-			w.answer(t, s, name, "refused", err.Error())
+			own, step := (*task.OwnStep)(nil), ""
+			if errors.As(err, &own) {
+				step = plugin.Strip(own.Step)
+			}
+			w.answer(t, s, name, "refused", err.Error(), step)
 		default:
-			w.answer(t, s, name, result, detail)
+			w.answer(t, s, name, result, detail, "")
 		}
 	})
 	if !answered {
@@ -1075,9 +1079,14 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		return nil, oneLine(err)
 	}
 	id, seat, _ := strings.Cut(m.Target, "/")
+	// A task never descends from its own seat, so only its lead retires one of its seats.
+	own := ""
+	if m.Verb == "stop" && m.Seat != "" && id == t.ID {
+		own = ", and only the lead retires a seat of task " + id
+	}
 	switch {
 	case !slices.Contains(r.CanManage, m.Verb):
-		why = fmt.Sprintf("role %s may not manage %s on task %s", role, m.Verb, id)
+		why = fmt.Sprintf("role %s may not manage %s on task %s%s", role, m.Verb, id, own)
 	case m.Verb != "restart" && (m.Fresh || m.Harness != ""), m.Verb != "stop" && m.Seat != "":
 		why = "flags are closed: restart takes fresh and harness, stop takes seat"
 	case (m.Verb == "restart") != (seat != ""):
@@ -1087,7 +1096,7 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	case !exists(w.e.Home.Path("tasks", id)) && m.Verb != "stop":
 		why = cmp.Or(task.StoppedWhy(w.e, id), fmt.Sprintf("task %s does not exist", id))
 	case exists(w.e.Home.Path("tasks", id)) && !task.Descends(w.e, id, t.ID+"/"+s):
-		why = fmt.Sprintf("task %s does not descend from %s/%s", id, t.ID, s)
+		why = fmt.Sprintf("task %s does not descend from %s/%s%s", id, t.ID, s, own)
 	}
 	return func() (string, string, error) {
 		detail, err := w.manage(t, s, id, seat, m)
@@ -1172,7 +1181,10 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		if m.Seat != "" && err == nil {
 			w.log(fmt.Sprintf("seat %s retired at %s's request", what, req))
 		}
-		did := slices.Concat([]string{"stop of " + what}, r.Branches())
+		did := slices.Concat([]string{"stop of " + what}, r.Branches(), r.Unpassed)
+		if r.Switched != "" {
+			did = append(did, r.Switched)
+		}
 		if r.Moved != nil {
 			did = append(did, "its record is "+r.Moved.Dir())
 		}
@@ -1190,7 +1202,8 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 // held, one whose to names a seat of t framed as sent to it. A root task's lead inbox moved with
 // it into its record, so all go there, and one ring names it: munsu inbox reads live tasks only.
 func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
-	if len(r.Unread) == 0 && len(r.Notices) == 0 {
+	// A --seat stop moves no record, and the ladder names its retired seat's unread mail.
+	if r.Moved == nil || len(r.Unread) == 0 && len(r.Notices) == 0 {
 		return
 	}
 	lb, err := w.leadBox(t)
@@ -1232,9 +1245,9 @@ func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 	act, why := w.action(t, s, name, data, true)
 	switch {
 	case why != "":
-		w.answer(t, s, name, "refused", why)
+		w.answer(t, s, name, "refused", why, "")
 	case k.Kind == "manage" && k.Verb != "stop":
-		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran")
+		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran", "")
 	default:
 		w.job(t.UUID, "", func() {
 			w.act(t, s, name, leadCommand(data, t.Project), data, func() (result, detail string, err error) {
@@ -1258,15 +1271,16 @@ func (b began) Unwrap() error { return b.error }
 
 // answer writes the result into the consumed request and sends it to the requester. A refusal
 // reaches the seat as its reason, the first line of its text before its first "; ", since
-// every step a seat cannot run follows a "; ". Then comes the step to ask the seat it reports
-// to; the lead's log keeps the whole text.
-func (w *watcher) answer(t *task.Task, s, name, result, why string) {
+// every step a seat cannot run follows a "; ". Then comes own, the refusal's step that the seat
+// runs itself, or with none the step to ask the seat it reports to; the lead's log keeps the
+// whole text.
+func (w *watcher) answer(t *task.Task, s, name, result, why, own string) {
 	p, text := w.seatPath(t, s, "req", name), result+" "+why
 	if result == "refused" {
 		w.log(fmt.Sprintf("request %s refused: %s", task.Answered(p), why))
 		why, _, _ = strings.Cut(plugin.Strip(why), "\n")
 		why, _, _ = strings.Cut(why, "; ")
-		text = "refused: " + why + "; " + task.Step(t.Layout.Up(s), "ask %s")
+		text = "refused: " + why + "; " + cmp.Or(own, task.Step(t.Layout.Up(s), "ask %s"))
 	}
 	c := consumed{Request: request(p), Result: plugin.Strip(strings.TrimSpace(text))}
 	w.record(t, p, c)
@@ -1290,7 +1304,7 @@ func (w *watcher) leftovers(t *task.Task) {
 			case err == nil && c.Acting:
 				w.replay(t, s, d.Name(), []byte(c.Request))
 			default:
-				w.answer(t, s, d.Name(), "refused", "interrupted")
+				w.answer(t, s, d.Name(), "refused", "interrupted", "")
 			}
 		}
 	}

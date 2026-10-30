@@ -114,8 +114,9 @@ func taskLine(label func(string) string, t Task) string {
 
 // seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role and
 // harness; then what needs the Human; then its progress and status, inline from 100 columns;
-// then its hold, held mail and unacked mail; then each done hook that holds its hand-in, its
-// next try first so a cut line keeps it, and the hook's framed error on a line of its own.
+// then its hold, held mail and unacked mail; then a hand-in the watcher has not taken; then each
+// done hook that holds its hand-in, its next try first so a cut line keeps it, and the hook's
+// framed error on a line of its own.
 func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
 	switch s.State {
@@ -164,6 +165,9 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 		if l != "" {
 			lines = append(lines, l)
 		}
+	}
+	if s.HandinQueued {
+		lines = append(lines, ui.Badge(ui.Held, "HAND-IN QUEUED")+" "+ui.Dim("munsu done ran, and the watcher has not taken it yet"))
 	}
 	for _, hw := range s.HandinWaits {
 		why := "asked to retry"

@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -88,10 +89,15 @@ var (
 	verbs    = []string{"review", "restart", "stop"}
 )
 
+// places are where the types a layout file decodes into sit in it.
+var places = []store.Place{{T: reflect.TypeFor[Layout](), Where: "at the top level"}, {T: reflect.TypeFor[Role](), Where: "in a role"},
+	{T: reflect.TypeFor[Limits](), Where: "under limits"}, {T: reflect.TypeFor[Watch](), Where: "under watch"},
+	{T: reflect.TypeFor[Children](), Where: "under children"}}
+
 func Parse(data []byte) (*Layout, error) {
 	l := &Layout{}
 	if err := store.DecodeYAML(data, l); err != nil {
-		return nil, err
+		return nil, store.PlaceKeys(err, places)
 	}
 	if l.Watch.ReviewTimeout == 0 {
 		l.Watch.ReviewTimeout = 45 * time.Minute

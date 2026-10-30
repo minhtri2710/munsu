@@ -50,6 +50,7 @@ type rig struct {
 	runs      [][]string
 	snap      Snapshot
 	screenErr bool
+	notes     map[string]string // a seat's capture note, by "<task>/<seat>"
 }
 
 func screenOf(sel string) []string { return []string{"$ go test ./...", "ok  " + sel} }
@@ -65,6 +66,7 @@ func newRig(t *testing.T, snap Snapshot) *rig {
 			}
 			if seat != "" {
 				s.Capture = screenOf(id + "/" + seat)
+				s.CaptureNote = r.notes[id+"/"+seat]
 			}
 			return s, nil
 		},
@@ -350,7 +352,8 @@ func TestDoneLine(t *testing.T) {
 }
 
 // TestDeadSeat: the send form names its keys, says a dead seat's message waits in its inbox
-// until munsu restart, and still sends; R on a dead seat asks and shows the restart's result.
+// until munsu restart, and still sends; R on a dead seat asks and shows the restart's result. A
+// dead seat's screen ends with ls's note and step.
 func TestDeadSeat(t *testing.T) {
 	const dead, alive = "fix.child/soldier-1", "fix.login/soldier-1"
 	deadMail := dead + " is dead; the message waits in its inbox; revive it with munsu restart " + dead
@@ -385,6 +388,7 @@ func TestDeadSeat(t *testing.T) {
 				sv.State, sv.DeadStep, sv.Revives, sv.EndStep = "ended", "", false, "open a new round with munsu review fix.child"
 			}
 			r := newRig(t, snap)
+			r.notes = map[string]string{dead: "no saved capture of " + dead}
 			r.m.Update(tea.WindowSizeMsg{Width: cmp.Or(tc.w, 80), Height: 24})
 			for range 10 {
 				if r.m.sel != tc.sel {
@@ -420,6 +424,16 @@ func TestDeadSeat(t *testing.T) {
 			}
 			if !reflect.DeepEqual(r.runs, tc.runs) || r.m.note != tc.note {
 				t.Errorf("ran %q, noted %q", r.runs, r.m.note)
+			}
+			screen := screenOf(tc.sel)
+			if tc.sel == dead {
+				screen = append(screen, "no saved capture of "+dead)
+			}
+			if tc.sel == dead && !tc.final {
+				screen = append(screen, "revive it with munsu restart "+dead)
+			}
+			if !slices.Equal(r.m.screen, screen) {
+				t.Errorf("screen %q, want %q", r.m.screen, screen)
 			}
 		})
 	}

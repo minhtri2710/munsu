@@ -288,6 +288,7 @@ func TestDiagnose(t *testing.T) {
 		}
 	}
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
+	const install = "munsu service install, or munsu watch in the foreground where no user manager should run it"
 	for _, tc := range []struct {
 		name       string
 		watcher    string
@@ -297,7 +298,7 @@ func TestDiagnose(t *testing.T) {
 		want       []string
 	}{
 		{"watcher runs", WatcherReady, false, nil, nil, nil},
-		{"no watcher", WatcherStopped, false, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
+		{"no watcher", WatcherStopped, false, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install}},
 		{"no watcher, registered", WatcherStopped, true, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
 		{"no watcher, a hand-in, verdicts and mail waiting", WatcherStopped, false, func(f *fixture) {
 			for _, p := range []string{"soldier-1/rw/done", "reviewer-1.r1/rw/done", "reviewer-2.r1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3"} {
@@ -305,15 +306,21 @@ func TestDiagnose(t *testing.T) {
 				os.MkdirAll(filepath.Dir(p), 0o700)
 				os.WriteFile(p, nil, 0o600)
 			}
-		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> munsu service install"}},
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 seat hand-in, 2 verdicts, 2 outbox messages -> " + install}},
+		{"no watcher, two live tasks", WatcherStopped, false, func(f *fixture) {
+			f.mustStart("t2")
+			p := f.e.Home.Path("tasks", "t2", "seats", "soldier-1", "rw", "done")
+			os.MkdirAll(filepath.Dir(p), 0o700)
+			os.WriteFile(p, nil, 0o600)
+		}, nil, []string{"no_watcher: tasks t1, t2 are live and no watcher runs; waiting for it: 1 seat hand-in -> " + install}},
 		{"no watcher, a request waiting", WatcherStopped, false, func(f *fixture) {
 			p := f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "rw", "req", "r1")
 			os.MkdirAll(filepath.Dir(p), 0o700)
 			os.WriteFile(p, nil, 0o600)
-		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> munsu service install"}},
+		}, nil, []string{"no_watcher: task t1 is live and no watcher runs; waiting for it: 1 request -> " + install}},
 		{"watcher state unknown", WatcherUnknown, false, nil, nil, nil},
 		{"stale watcher, registered", WatcherStale, true, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> munsu service restart"}},
-		{"stale watcher, unregistered", WatcherStale, false, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> stop watcher pid 7, then munsu service install"}},
+		{"stale watcher, unregistered", WatcherStale, false, nil, nil, []string{"no_watcher: task t1 is live and the watcher (pid 7) last beat at 2023-11-14T22:13:20Z -> end watcher pid 7 yourself with kill -CONT 7 && kill 7, then " + install}},
 		{"stray file in tasks", WatcherReady, false, stray("notes.txt"), nil, []string{strayOf("notes.txt")}},
 		{"dot file in tasks", WatcherReady, false, stray(".notes.txt"), nil, nil},
 		{"seat exited, unreported", WatcherReady, false, func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, nil,
@@ -393,12 +400,12 @@ func TestDiagnose(t *testing.T) {
 		{"pane of a retired seat", WatcherReady, false, retired, []string{"t1/soldier-2"},
 			[]string{"orphan_pane: a pane is tagged t1/soldier-2, but seat t1/soldier-2 is retired -> fake-attach t1/soldier-2, then close the pane"}},
 		{"retired seat, pane gone", WatcherReady, false, retired, nil, nil},
-		{"consumed request without a result", WatcherStopped, false, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install",
+		{"consumed request without a result", WatcherStopped, false, req(""), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install,
 			"unanswered_request: request %h/tasks/t1/seats/soldier-1/req/00000000-0000-4000-8000-000000000000.yaml was consumed and has no result -> munsu start t1"}},
-		{"consumed request with a result", WatcherStopped, false, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
-		{"round past review_timeout", WatcherStopped, false, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install",
+		{"consumed request with a result", WatcherStopped, false, req("spawned soldier-2"), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install}},
+		{"round past review_timeout", WatcherStopped, false, round(time.Hour), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install,
 			"round_timeout: round 1 of task t1 is open past review_timeout 45m0s -> munsu start t1"}},
-		{"round within review_timeout", WatcherStopped, false, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
+		{"round within review_timeout", WatcherStopped, false, round(time.Minute), nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

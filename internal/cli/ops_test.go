@@ -29,10 +29,10 @@ func TestDoctorStuckState(t *testing.T) {
 		gone                  bool // the home does not exist, and doctor does not make it
 	}{
 		{name: "a watcher runs", cmd: "doctor"},
-		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: func(t *testing.T, r *rig) {
+		{name: "no watcher", cmd: "doctor", kind: "no_watcher", next: unregistered, setup: func(t *testing.T, r *rig) {
 			os.Remove(filepath.Join(r.home, beat))
 		}},
-		{name: "no watcher, the service unresolved", cmd: "doctor", kind: "no_watcher", next: "munsu service install", setup: unresolvedService},
+		{name: "no watcher, the service unresolved", cmd: "doctor", kind: "no_watcher", next: unregistered, setup: unresolvedService},
 		{name: "a stale watcher of a registered service", cmd: "doctor", kind: "no_watcher", next: "munsu service restart", setup: registeredStale},
 		{name: "no home", cmd: "doctor", gone: true, setup: func(t *testing.T, r *rig) {
 			os.RemoveAll(filepath.Join(r.home, ".munsu"))
@@ -243,7 +243,7 @@ func TestCheck(t *testing.T) {
 		{"layout prompt in the layouts dir", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "prompt: reviewer.md", "prompt: mine.md", 1),
 			"layouts/mine.md": "mine", "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"errors": [],`},
 		{"layout harness unknown", map[string]string{"layouts/mine.yaml": strings.ReplaceAll(layout, "harness: fake", "harness: nope")}, 1, `unknown harness \"nope\"`},
-		{"harness file does not parse", map[string]string{"harnesses/fake.yaml": fake + "colour: red\n"}, 1, `$HOME/.munsu/harnesses/fake.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/harnesses/fake.yaml:   line 5: field colour not found`},
+		{"harness file does not parse", map[string]string{"harnesses/fake.yaml": fake + "colour: red\n"}, 1, `$HOME/.munsu/harnesses/fake.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/harnesses/fake.yaml:   line 5: colour is not a key at the top level`},
 		{"harness without a live pass, no project", map[string]string{"harnesses/fake.yaml": fake}, 0, "harness fake has no live pass; record a project with munsu init, then run munsu check"},
 		{"harness without a live pass, its project's layout runs it", map[string]string{"harnesses/fake.yaml": fake,
 			"config.yaml": "projects: {app: {path: /src/app, layout: solo}}\n"}, 0,

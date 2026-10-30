@@ -31,13 +31,15 @@ nothing reaches the remote or your session unless you act.
    fails on a layout `config.yaml` names that does not exist. Its `dead_seat` names a dead seat
    only until munsu has told you of its exit; `munsu ls <id>` still shows it dead after that.
    Its `stray_entry` names a file or dir in `~/.munsu/tasks` that is no task: munsu skips it
-   and deletes nothing, so move it out. Its `no_watcher` means the home's watcher is not ready;
-   `munsu service status` says why. A watcher is stale once its last beat is over 90s old. Every
-   command names the same step: `munsu service restart` for a stale watcher beside the home's
-   registration file; `stop watcher pid N, then munsu service install` for a stale one with none,
-   as a `munsu watch` you run yourself is, since it holds the lock the service's watcher waits
-   on; `munsu service install` for any other. Where no user manager should run the watcher, run
-   `munsu watch` again in place of that install.
+   and deletes nothing, so move it out. Its one `no_watcher` finding means the home's watcher is
+   not ready while a task is live; `munsu service status` says why. A watcher is stale once its
+   last beat is over 90s old. Every command names the same step: `munsu service restart` for a
+   stale watcher beside the home's registration file; for a stale one with none, as a
+   `munsu watch` you run yourself is, ending its pid yourself with `kill -CONT N && kill N`,
+   since it holds the lock the service's watcher waits on and munsu signals no watcher; then, or
+   for any other, `munsu service install`. A home with no registration file is also named
+   `munsu watch`, which you run in place of that install where no user manager should run the
+   watcher.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
@@ -135,11 +137,12 @@ nothing reaches the remote or your session unless you act.
    file is already in `~/.munsu/prompts/`.
 3. **Watch.** `munsu ls` shows each task's seats, rounds, status lines and unacked mail.
    `munsu dashboard` is that view live on a terminal, for the Human; its keys run attach, send,
-   review, restart and stop on the selection, and `munsu help dashboard` lists them.
+   review, restart and stop on the selection, and `munsu help dashboard` lists them. Its capture
+   pane ends, as `munsu ls <id>/<seat>` does, with why a seat has no capture and a dead seat's step.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout` is refused without `--wait`, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, and a lead's `inbox --wait` warns so once, then waits. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
+   limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new.
    In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
    live child task, and its latest round has an outcome; a stopped task's record reads the same.
    ```sh
@@ -167,7 +170,8 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu hold"}}
    ```
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
-   on it; while a plugin's `done` hook holds the hand-in, `munsu ls <id>`, the dashboard and
+   on it; until the watcher takes a writer's `done`, `munsu ls <id>` shows it as `handin_queued`;
+   while a plugin's `done` hook holds the hand-in, `munsu ls <id>`, the dashboard and
    `munsu doctor` name the hook, its last error and the next try. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round, whose readers do not see the earlier reasons: to have them check what failed, send the
    reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
@@ -195,7 +199,9 @@ nothing reaches the remote or your session unless you act.
    of the hand-in seat's branch in a worktree or clone task, unless the PASS says the branch moved since.
    Integrate exactly that sha, never a branch that moved, because the round covered nothing else.
    In a direct task the seat can still commit on your branch after the PASS, so push the passed
-   sha, not the branch; `munsu stop` warns of the commits past it that no round passed.
+   sha, not the branch; `munsu stop` warns of the commits past it that no round passed, under
+   `unpassed` in `--json`, as do a plugin command's `then: stop`, a managed stop's answer and
+   the `stopped` notice to a child's parent seat.
    In a worktree or clone task, merge with a merge commit, because `munsu stop`
    counts work as merged only when the sha is an ancestor of the base branch in the primary, so
    pull a forge merge into that branch before you stop, and a squash or
@@ -205,10 +211,10 @@ nothing reaches the remote or your session unless you act.
 7. **Stop** the task once its work is merged. In a worktree or clone task, unmerged or
    uncommitted work needs `--discard`, which drops it. A direct task never needs `--discard`: its
    commits stay on the branch, and stop switches your checkout back to the project's base branch
-   when it can.
+   when it can, and says so, under `switched` in `--json`.
    A spawned seat with a clean tree and no commit outside the hand-in seat's branch and the base
-   retires with `munsu stop <id> --seat <seat>`, no `--discard`; a layout's own seats stop only
-   with the task.
+   retires with `munsu stop <id> --seat <seat>`, no `--discard`, which, as its dry run, names the
+   mail the seat never read; a layout's own seats stop only with the task.
    ```sh
 {{ex "munsu stop"}}
    ```
@@ -268,7 +274,8 @@ nothing reaches the remote or your session unless you act.
   `send` refuses a seat the task has not recorded, such as a reader of a round not open yet,
   and a retired seat, queueing nothing; `munsu ls <id>` lists its seats. Every layout seat is
   recorded when `start` begins, so mail to a sibling still starting waits for it. Mail queued
-  before a seat retired, and a request it left, come back to you as `undelivered`.
+  before a seat retired, and a request it left, come back to you as `undelivered`, which names
+  each message's sender.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
@@ -318,9 +325,14 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
   A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with
-  unmerged work, uncommitted changes or live children of its own needs your `munsu stop`.
-- A refused request reaches the seat as its first clause only; the whole reason, with its
-  step, is the `request ... refused:` line in the watcher's log.
+  unmerged work, uncommitted changes or live children of its own needs your `munsu stop`. No
+  seat retires a seat of its own task, its own included; only that task's lead does.
+- A refused request reaches the seat as its first clause, then a step: the refusal's own when
+  the seat can run it, as `munsu stop <child>` for a seat under `can_manage: [stop]` whose
+  retire of a layout seat of a child with no live child, or child start past `children.max` or
+  `max_tasks`, is refused; else the step to ask the seat it reports to.
+  The `request ... refused:` line in the watcher's log has the whole reason with the refusal's
+  own step, if it has one, and never the ask.
 - A seat's request belongs to the task, by uuid, that queued it: if that task is stopped and a
   new one takes its id first, the request is dropped, never acted on or answered, and the
   watcher's log names it.
@@ -348,11 +360,12 @@ and the primary to push it from. `max_tasks` (default 16) caps only those child 
 your own `munsu start`, and counts every task in `~/.munsu/tasks`, finished ones not yet
 stopped included; a captain it refuses asks the seat it reports to. `max_load`, unset by
 default, is a 1-minute load average per CPU over which every `start` of a new task and every
-`spawn`, yours included, refuses as `host_busy`; nothing queues, and the refusal names the
-start to run again with every flag you gave. Both are top-level keys of `config.yaml`, beside
+`spawn`, yours included, refuses as `host_busy`, naming the start to run again with every flag
+you gave. No limit queues: a start any of them refuses, `--wait` included, waits for no room. Both are top-level keys of `config.yaml`, beside
 `defaults`, not under it, and `munsu config show` lists them there. A seat's `start`, `spawn`,
 `review`, `restart` and `stop` are requests: the answer or
-the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
+the refusal arrives later in that seat's inbox, and you get no notice of a spawn, start or
+managed stop one asked for, only of one that failed to start; read them in `munsu ls`. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
 `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start
 with `--layout mine`.

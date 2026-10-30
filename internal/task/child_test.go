@@ -15,6 +15,7 @@ import (
 
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 const post = `name: post
@@ -83,7 +84,7 @@ func TestChildRefusals(t *testing.T) {
 		{"root's tree fills children.max", "children: {layouts: [duo, post], max: 2, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
-		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; ask the lead to stop one with munsu send lead TEXT"},
+		}, "", StartOpts{}, "2 live descendants of task boss fill children.max 2; stop one of yours whose work is done with munsu stop k2"},
 		{"root's tree has room", "children: {layouts: [duo, post], max: 3, depth: 2}\n", func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "k2", "duo")
@@ -99,6 +100,19 @@ func TestChildRefusals(t *testing.T) {
 			}
 		}, "", StartOpts{}, ""},
 		{"max_tasks full", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 1 }, "", StartOpts{}, "1 tasks fill max_tasks 1; ask the lead to stop one with munsu send lead TEXT"},
+		{"children.max full under a grant without stop", "children: {layouts: [duo], max: 1}\n", func(f *fixture) {
+			f.kid("boss/captain-1", "k1", "duo")
+			tk, _ := Load(f.e, "boss")
+			r := tk.Layout.Roles["captain"]
+			r.CanManage = []string{"review", "restart"}
+			tk.Layout.Roles["captain"] = r
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+		}, "", StartOpts{}, "1 live descendants of task boss fill children.max 1; ask the lead to stop one with munsu send lead TEXT"},
+		{"max_tasks full beside a child of its own", "children: {layouts: [duo]}\n", func(f *fixture) {
+			f.kid("boss/captain-1", "k1", "duo")
+			f.e.Config.MaxTasks = 2
+		}, "", StartOpts{}, "2 tasks fill max_tasks 2; stop one of yours whose work is done with munsu stop k1"},
 		{"max_tasks room", "children: {layouts: [duo]}\n", func(f *fixture) { f.e.Config.MaxTasks = 2 }, "", StartOpts{}, ""},
 		{"past children.depth", both, func(f *fixture) {
 			f.kid("boss/captain-1", "k1", "post")
