@@ -670,7 +670,7 @@ func (a *app) stopCmd() *cobra.Command {
 			maps.Copy(reparented, r.Reparented)
 			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "pending_apply": append([]string{}, r.Pending...),
 				"stopped_children": append([]string{}, kids...), "deleted": append([]task.Deleted{}, r.Deleted...), "kept": append([]task.Kept{}, r.Kept...),
-				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices)}
+				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...)}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))

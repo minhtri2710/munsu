@@ -194,6 +194,8 @@ nothing reaches the remote or your session unless you act.
    git, gh or gh-axi. That sha is the head of your checked-out branch in a direct task, and
    of the hand-in seat's branch in a worktree or clone task, unless the PASS says the branch moved since.
    Integrate exactly that sha, never a branch that moved, because the round covered nothing else.
+   In a direct task the seat can still commit on your branch after the PASS, so push the passed
+   sha, not the branch; `munsu stop` warns of the commits past it that no round passed.
    In a worktree or clone task, merge with a merge commit, because `munsu stop`
    counts work as merged only when the sha is an ancestor of the base branch in the primary, so
    pull a forge merge into that branch before you stop, and a squash or

@@ -137,7 +137,7 @@ func (k Kept) String() string {
 // apply a stop of a stopped task ran, and Pending, those a dry run's would run; Moved, the task
 // as its tasks/.done record holds it; and Notices, for the caller to deliver: the stop apply
 // hooks' notices, and the release notices of a whole stop whose lead inbox moves or retires with
-// it, or that the watcher runs.
+// it, or that the watcher runs; and Unpassed, each direct task's unpassed warning, also warned.
 type StopResult struct {
 	Deleted    []Deleted
 	Kept       []Kept
@@ -149,6 +149,7 @@ type StopResult struct {
 	Unread     []Unread
 	Moved      *Task
 	Notices    []plugin.Notice
+	Unpassed   []string
 }
 
 // Branches names each branch r deleted, with its restore command, then each it kept.
@@ -554,8 +555,17 @@ func (p *stopping) dry(e Env, r *StopResult) error {
 	r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...)
 	if err == nil && p.o.Seat == "" {
 		r.Unread = append(r.Unread, p.t.neverRead(p.ss)...)
+		p.warnUnpassed(e, r)
 	}
 	return err
+}
+
+// warnUnpassed warns of p's unpassed commits, if any, and records the warning into r.
+func (p *stopping) warnUnpassed(e Env, r *StopResult) {
+	if w := p.unpassed(e); w != "" {
+		e.warn(w)
+		r.Unpassed = append(r.Unpassed, w)
+	}
 }
 
 // act carries out p, planned under lk, which it releases: it reparents p's children for
@@ -603,6 +613,8 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
 		return t.after(o, ss, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
 	}
+	// Read after the kills, so no seat commits past the list.
+	p.warnUnpassed(e, r)
 	pa := pendingApply{Plugins: t.Plugins, Discard: o.Discard, Event: t.UUID + "/stop/apply"}
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
 		return t.after(o, ss, n, false, err)
@@ -877,28 +889,15 @@ func (p *stopping) merged(e Env) error {
 	if t.HandinSeat() != "" {
 		round = ", or have a round pass them first"
 	}
-	// commits names the commits of b that the base and not do not hold: the newest few, their
-	// seat-written subjects quoted within the status cap, and how many more. It is "" when git
-	// cannot list them.
+	// commits names the commits of b that the base and not do not hold, as commitList does. It is
+	// "" when git cannot list them.
 	commits := func(b string, not ...string) string {
 		args := slices.Concat(tipsOf[b], []string{"^refs/heads/" + t.BaseBranch})
 		for _, n := range not {
 			args = append(args, "^"+n)
 		}
-		n, cerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
-		out, lerr := g.Run(ctx, slices.Concat([]string{"log", "-n3", "--format=%h %s"}, args, []string{"--"})...)
-		if cerr != nil || lerr != nil || out == "" {
-			return ""
-		}
-		var cs []string
-		for _, l := range strings.Split(out, "\n") {
-			h, subj, _ := strings.Cut(l, " ")
-			cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), StatusCap)], "")))
-		}
-		if m, _ := strconv.Atoi(n); m > len(cs) {
-			cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))
-		}
-		return " (" + and(cs) + ")"
+		cs, _ := commitList(ctx, g, args)
+		return cs
 	}
 	merges := 0
 	var steps []string
@@ -974,6 +973,65 @@ func (p *stopping) merged(e Env) error {
 	}
 	why := strings.Join(append([]string{fmt.Sprintf("%s not merged into %s", strings.Join(open, ", "), t.BaseBranch)}, moved...), "; ")
 	return errors.Join(append([]error{&refusal{why, strings.Join(steps, "; ")}}, bad...)...)
+}
+
+// commitList names the commits that rev-list args selects in g: the newest few, their
+// seat-written subjects quoted within the status cap, and how many more, as " (...)". It is ""
+// when args select none.
+func commitList(ctx context.Context, g worktree.Git, args []string) (string, error) {
+	n, err := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, args)...)
+	if err != nil {
+		return "", err
+	}
+	out, err := g.Run(ctx, slices.Concat([]string{"log", "-n3", "--format=%h %s"}, args, []string{"--"})...)
+	if err != nil || out == "" {
+		return "", err
+	}
+	var cs []string
+	for _, l := range strings.Split(out, "\n") {
+		h, subj, _ := strings.Cut(l, " ")
+		cs = append(cs, fmt.Sprintf("%s %q", h, strings.ToValidUTF8(subj[:min(len(subj), StatusCap)], "")))
+	}
+	if m, _ := strconv.Atoi(n); m > len(cs) {
+		cs = append(cs, fmt.Sprintf("%d more", m-len(cs)))
+	}
+	return " (" + and(cs) + ")", nil
+}
+
+// unpassed warns of the commits on a direct task's hand-in branch that no round passed: those
+// past the last passed sha, which the warning names to integrate, or, with no round passed, those
+// since the task started. A direct stop never refuses on them (§3 Stop), and its seat may commit
+// after a PASS, which the PASS cannot name.
+func (p *stopping) unpassed(e Env) string {
+	t := p.t
+	s := p.ss[t.HandinSeat()]
+	if s == nil || s.Provider != "direct" {
+		return ""
+	}
+	proj, b := e.Config.Projects[t.Project], s.Branch
+	var last *Round
+	rs, _ := t.Rounds()
+	for _, r := range slices.Backward(rs) {
+		if Outcome(r.Outcome) == RoundPass {
+			last = &r
+			break
+		}
+	}
+	args := []string{"refs/heads/" + b, "^" + t.BaseSha}
+	if last != nil {
+		args = append(args, "^"+last.Sha)
+	}
+	cs, err := commitList(context.Background(), e.Git(proj.Path, proj.CacheEnv), args)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("git cannot list the commits on %s that no round of %s passed (%v)", b, t.ID, err)
+	case cs == "":
+		return ""
+	case last == nil:
+		return fmt.Sprintf("no round of %s passed, so no round passed the commits on %s since it started%s", t.ID, b, cs)
+	}
+	return fmt.Sprintf("%s has commits past %s, the sha round %d of %s passed, that no round passed%s; integrate %s, not the branch, as in git push origin %s:refs/heads/%s",
+		b, last.Sha, last.N, t.ID, cs, last.Sha, last.Sha, b)
 }
 
 // ancestry is the commit graph above the best common ancestor, base, of a set of commits,
