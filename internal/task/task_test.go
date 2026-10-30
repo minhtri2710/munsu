@@ -578,6 +578,11 @@ func TestStartRefusals(t *testing.T) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
 		}, "t1", "has uncommitted or untracked files, which direct writers would share; commit or remove them"},
+		{"direct on an untracked file the repo's status hides", func(f *fixture) {
+			f.e.Config.Defaults.Worktree = ""
+			git(f.t, f.primary, "config", "status.showUntrackedFiles", "no")
+			os.WriteFile(filepath.Join(f.primary, "new.txt"), nil, 0o644)
+		}, "t1", "has uncommitted or untracked files, which direct writers would share; commit or remove them"},
 		{"direct beside an ignored file", func(f *fixture) {
 			f.e.Config.Defaults.Worktree = ""
 			os.WriteFile(filepath.Join(f.primary, ".git", "info", "exclude"), []byte("new.txt\n"), 0o644)

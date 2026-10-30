@@ -326,6 +326,9 @@ func words(t *testing.T, v string, exec bool) []string {
 	return out
 }
 
+// unregistered is the step for a watcher not ready in a home with no registration file.
+const unregistered = "munsu service install, or munsu watch in the foreground where no user manager should run it"
+
 // TestLifecycle: what each command asks of each manager, step by step: status needs a restart
 // once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
@@ -519,9 +522,9 @@ func TestLifecycle(t *testing.T) {
 				before               func()
 				state, watcher, next string
 			}{
-				{"after uninstall", nil, "unregistered", "stopped", "munsu service install"},
+				{"after uninstall", nil, "unregistered", "stopped", unregistered},
 				{"a foreground watcher after uninstall", fg.up(self), "unregistered", "ready", "munsu service install"},
-				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", fmt.Sprintf("stop watcher pid %d, then munsu service install", self.PID)},
+				{"a stale foreground watcher", func() { clock = clock.Add(task.StaleAfter + time.Second) }, "unregistered", "stale", fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", self.PID, unregistered)},
 				{"a stale watcher beside an unloaded registration", func() { reg(nil) }, "registered", "stale", "munsu service restart"},
 				{"the service's stale watcher", func() {
 					reg(nil)

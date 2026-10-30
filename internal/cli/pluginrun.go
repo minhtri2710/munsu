@@ -92,7 +92,8 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	}
 	stopped := r.OK && r.Then == "stop" && stopErr == nil
 	notices := jsonNotices(r.Notices)
-	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...), "stop_notices": jsonNotices(sr.Notices)}
+	res := map[string]any{"plugin": r.Plugin, "command": name, "task": id, "event": call.Event, "notices": notices, "stopped": stopped, "unread": append([]task.Unread{}, sr.Unread...), "stop_notices": jsonNotices(sr.Notices),
+		"unpassed": append([]string{}, sr.Unpassed...), "switched": sr.Switched}
 	if r.OK {
 		res["ok"] = true
 	} else {
@@ -112,6 +113,9 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		}
 		if stopped {
 			fmt.Fprintf(w, "%s %s\n", ui.Bold(id), ui.Good("stopped"))
+		}
+		if sr.Switched != "" {
+			fmt.Fprintln(w, ui.Dim(sr.Switched))
 		}
 		for _, u := range sr.Unread {
 			fmt.Fprintln(w, ui.Warn(u.String()))

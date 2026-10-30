@@ -1272,6 +1272,8 @@ func TestRequestRefusals(t *testing.T) {
 		{"unknown field", captain, name, validReq + "bogus: 1\n", "field bogus not found", false, nil, ""},
 		{"unknown kind", captain, name, "kind: grow\n", `kind "grow" is not spawn, start or manage`, false, nil, ""},
 		{"missing grant", soldier, name, "kind: manage\nverb: stop\ntarget: gk\n", "role soldier may not manage stop on task gk", false, nil, ""},
+		{"retire of a seat of its own task", soldier, name, "kind: manage\nverb: stop\ntarget: kid\nseat: soldier-2\n", "role soldier may not manage stop on task kid, and only the lead retires a seat of task kid", false, nil, ""},
+		{"retire of a seat of its own task under the grant", captain, name, "kind: manage\nverb: stop\ntarget: boss\nseat: captain-2\n", "task boss does not descend from boss/captain-1, and only the lead retires a seat of task boss", false, nil, ""},
 		{"granted verb", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "", false, nil, "gk"},
 		{"stop of unmerged work", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "munsu/gk-soldier-1 not merged into main", false, moved, ""},
 		{"stop of a writer that edits after the plan", captain, name, "kind: manage\nverb: stop\ntarget: gk\n", "refused: the seats of gk are stopped and every tree is kept: uncommitted changes in gk/soldier-1's tree ", false, late, ""},
@@ -1431,8 +1433,15 @@ func TestRequestRefusals(t *testing.T) {
 					t.Fatalf("a refusal carries control bytes: %q", c.Result)
 				}
 				ask := "; ask the lead with munsu send lead TEXT"
-				if strings.HasPrefix(tc.from, "tr/") {
+				switch {
+				case strings.HasPrefix(tc.from, "tr/"):
 					ask = "; ask soldier-1 with munsu send soldier-1 TEXT"
+				case tc.row == "stop --seat passes the seat":
+					// A step the seat runs itself under can_manage, which the log names too.
+					ask = "; stop the whole task with munsu stop kid"
+					if len(f.logs) != 1 || !strings.HasSuffix(f.logs[0], ask) {
+						t.Fatalf("logs %q, want the seat's own step", f.logs)
+					}
 				}
 				if !strings.HasSuffix(c.Result, ask) {
 					t.Fatalf("a refusal does not end in the ask: %q", c.Result)
@@ -3396,7 +3405,7 @@ func TestBusyHold(t *testing.T) {
 			if len(ends) != 1 {
 				t.Fatalf("lead %v", f.inbox("t1", "lead"))
 			}
-			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.path("t1", "seats", tc.seat, "inbox") + "/: " + mail[0] + "."}, nil)
+			f.notice("t1", ends[0], []string{"messages to t1/" + tc.seat + " are undelivered: " + tc.why, "Never read, in " + f.path("t1", "seats", tc.seat, "inbox") + "/: " + mail[0] + " from lead."}, nil)
 		})
 	}
 }
@@ -4873,7 +4882,7 @@ func TestStopUnread(t *testing.T) {
 					}
 					var would []string
 					if tc.kind == "dry" && !tc.acked {
-						would = []string{fmt.Sprintf("t1/scribe-1 would never read, in %s/: %s", f.path("t1", "seats", "scribe-1", "inbox"), m)}
+						would = []string{fmt.Sprintf("t1/scribe-1 would never read, in %s/: %s from lead", f.path("t1", "seats", "scribe-1", "inbox"), m)}
 					}
 					if got := slices.DeleteFunc(warns, func(w string) bool { return !strings.Contains(w, "never read") }); !slices.Equal(got, would) {
 						t.Fatalf("dry run warnings %q, want %q", got, would)
@@ -4915,7 +4924,7 @@ func TestStopUnread(t *testing.T) {
 				inbox = f.path("boss", "seats", "captain-1", "inbox")
 			}
 			data, err := os.ReadFile(filepath.Join(inbox, k))
-			text := fmt.Sprintf("messages to %s/%s are undelivered: task %s was stopped. Never read, in %s/: %s.", id, seat, id, filepath.Join(rec.Dir, "seats", seat, "inbox"), m)
+			text := fmt.Sprintf("messages to %s/%s are undelivered: task %s was stopped. Never read, in %s/: %s from lead.", id, seat, id, filepath.Join(rec.Dir, "seats", seat, "inbox"), m)
 			if tc.acked != (err != nil) || !tc.acked && !strings.Contains(string(data), text) {
 				t.Fatalf("notice %s: %q, %v; want %q", k, data, err, text)
 			}
@@ -5460,5 +5469,5 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if len(tk.UnackedMail(reader)) != 1 || len(n) != lead+1 {
 		t.Fatalf("unacked %v, lead inbox %v", tk.UnackedMail(reader), n)
 	}
-	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.path("t1", "seats", reader, "inbox") + "/: " + f.load("t1").UnackedMail(reader)[0] + "."}, []string{"its pane is gone"})
+	f.notice("t1", n[len(n)-1], []string{"messages to t1/" + reader + " are undelivered: it belongs to ended round 1, which never runs again; its mail is not carried to a new round, so send it again to the new round's reader. Never read, in " + f.path("t1", "seats", reader, "inbox") + "/: " + f.load("t1").UnackedMail(reader)[0] + " from lead."}, []string{"its pane is gone"})
 }

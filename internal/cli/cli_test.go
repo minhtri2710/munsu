@@ -313,8 +313,11 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
-// notReady is R-97's step.
-const notReady = "munsu service install"
+// notReady is R-97's step, and unregistered its step in a home with no registration file.
+const (
+	notReady     = "munsu service install"
+	unregistered = notReady + ", or munsu watch in the foreground where no user manager should run it"
+)
 
 // noWatcher stops the fixture's watcher: watch.lock is free.
 func noWatcher(_ *testing.T, r *rig) { store.Unflock(r.lock) }
@@ -363,6 +366,12 @@ func entries(t *testing.T, r *rig) []string {
 // TestRefusals holds each cli refusal's blocking row and its nearest valid row. A row with a
 // seat runs as that seat of fix.login.
 func TestRefusals(t *testing.T) {
+	// warns are tokens of a valid row's output: a send or hand-in that only queues says so.
+	warns := map[string][]string{
+		"send with no ready watcher":                           {"the home's watcher is stopped, so the message waits for it; install its service with munsu service install"},
+		"a seat's send beside held mail with no ready watcher": {"so the message waits for it; it moves once a watcher runs", `"held": 1`},
+		"a seat's hand-in with no ready watcher":               {"so the hand-in waits for it; it moves once a watcher runs"},
+	}
 	for _, c := range []struct {
 		name, host, seat string
 		args             []string
@@ -424,8 +433,15 @@ func TestRefusals(t *testing.T) {
 				}
 				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
 			}},
+		{"start on a dirty primary names a multi-line -m as a brief file, on a TTY", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "fix\nlogin"},
+			"then run munsu start new1 --brief FILE --project app, FILE holding the text you gave -m", func(t *testing.T, r *rig) {
+				if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
+					t.Fatal(err)
+				}
+				write(t, filepath.Join(startable(t, r), "new.txt"), []byte{})
+			}},
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
-		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; stop watcher pid %d, then munsu service install", os.Getpid()), staleWatcher},
+		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then "+unregistered, os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
@@ -435,10 +451,12 @@ func TestRefusals(t *testing.T) {
 			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost: r.host}, nil }
 		}},
 		{"send with no ready watcher", "tmux", "", []string{"send", "fix.login/soldier-1", "hi"}, "", noWatcher},
+		{"a seat's send beside held mail with no ready watcher", "tmux", "soldier-1", []string{"send", "lead", "hi"}, "", noWatcher},
+		{"a seat's hand-in with no ready watcher", "tmux", "soldier-1", []string{"done"}, "", noWatcher},
 		{"inbox with no ready watcher", "tmux", "", []string{"inbox"}, "", noWatcher},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRig(t, false)
+			r := newRig(t, strings.HasSuffix(c.name, "on a TTY"))
 			r.fixture(t)
 			if c.seat != "" {
 				t.Setenv("MUNSU_TASK", "fix.login")
@@ -458,6 +476,11 @@ func TestRefusals(t *testing.T) {
 			}
 			if c.refusal != "" && (code != 1 || len(r.managed) != 0 || !slices.Equal(entries(t, r), before)) {
 				t.Errorf("exit %d, want 1; user manager calls %q; tasks and seats %q, were %q", code, r.managed, entries(t, r), before)
+			}
+			for _, w := range warns[c.name] {
+				if !strings.Contains(r.out.String()+got, w) {
+					t.Errorf("want %q in %s%s", w, r.out.String(), got)
+				}
 			}
 		})
 	}
@@ -736,13 +759,13 @@ func TestStopStopped(t *testing.T) {
 	}
 }
 
-// TestStopUnread: a whole-task stop names, per seat it ends, the mail that seat never read, in
-// JSON and on a TTY, and a dry run names what would go unread; mail that was read, and a retired
-// seat's, whose mail was named when it was retired, is not named. The lead's stop of a root task
-// gives its trees' release notices in its JSON, and prints them on a TTY.
+// TestStopUnread: a whole-task stop names, per seat it ends, and a --seat stop for the seat it
+// retires, the mail that seat never read with each sender, in JSON and on a TTY, and a dry run
+// names what would go unread; mail that was read, and a retired seat's, whose mail was named
+// when it was retired, is not named. The lead's stop of a root task gives its trees' release
+// notices in its JSON, and prints them on a TTY.
 func TestStopUnread(t *testing.T) {
 	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
-	l, _ := layout.Load("solo", "")
 	for _, c := range []struct {
 		name, args string
 		tty        bool
@@ -750,9 +773,11 @@ func TestStopUnread(t *testing.T) {
 		retired    bool
 		want       []string
 	}{
-		{"unread", "stop lone --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + `, 1 notice from munsu"`}},
-		{"unread on a TTY", "stop lone", true, false, false, []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
-		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + ", 1 notice from munsu\n"}},
+		{"unread", "stop lone --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
+		{"unread on a TTY", "stop lone", true, false, false, []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
+		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
+		{"a seat --seat retires", "stop lone --seat soldier-2 --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/lone/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
+		{"a seat --seat retires, dry run", "stop lone --seat soldier-2 --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
 		{"all read", "stop lone --json", false, true, false, []string{`"unread": []`}},
 		{"retired seat", "stop lone --json", false, false, true, []string{`"unread": []`}},
 		{"release notice", "stop lone --discard --json", false, true, false, []string{`"unread": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
@@ -778,6 +803,11 @@ func TestStopUnread(t *testing.T) {
 				k.Plugins, s.Provider, s.Tree = []string{"tree"}, "tree", worktree.Tree{Path: tree}
 			}
 			write(t, filepath.Join(d, "task.yaml"), k)
+			name := "solo"
+			if strings.Contains(c.args, "--seat") {
+				name = "squad" // its soldier is not the hand-in seat, so --seat can retire it
+			}
+			l, _ := layout.Load(name, "")
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
 			for _, n := range []string{m, "exit_lone_u3_soldier-2_1"} {

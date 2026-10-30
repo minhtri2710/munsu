@@ -84,7 +84,16 @@ func Spawn(e Env, id, role, text, by, req string) (string, error) {
 	case depth > maxDepth:
 		return "", &refusal{fmt.Sprintf("a seat spawned by %s would be at spawn depth %d, past max_depth %d of layout %s", by, depth, maxDepth, t.Layout.Name), fmt.Sprintf("spawn it as the lead with munsu spawn %s %s, at depth 1", id, role)}
 	}
-	if err := e.headroom("munsu spawn " + id + " " + role); err != nil {
+	again := "munsu spawn " + id + " " + role
+	switch {
+	case text == "":
+	case by != "lead" || strings.Contains(text, "\n"):
+		// A seat's text stays out of the watcher's log, and a TTY indents each line of an error.
+		again += " -m TEXT, TEXT being the text given to -m"
+	default:
+		again += " -m " + ShellArg(text)
+	}
+	if err := e.headroom(again); err != nil {
 		return "", err
 	}
 	host, err := e.Host(t.Host)

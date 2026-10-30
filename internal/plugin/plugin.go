@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -133,7 +134,7 @@ func (p *Host) load(name string) (*Manifest, error) {
 	}
 	m := &Manifest{sum: sum(data)}
 	if err := store.DecodeYAML(data, m); err != nil {
-		return nil, broken{fmt.Errorf("plugin %s manifest: %w", name, err)}
+		return nil, broken{fmt.Errorf("plugin %s manifest: %w", name, store.PlaceKeys(err, []store.Place{{T: reflect.TypeFor[Manifest](), Where: "in plugin.yaml"}}))}
 	}
 	if m.dir, err = filepath.EvalSymlinks(dir); err != nil {
 		return nil, err

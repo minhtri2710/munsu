@@ -509,9 +509,9 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	case !slices.Contains(projects, o.Project):
 		return nil, fmt.Errorf("project %s is not in children.projects %v; start the child in one of those", o.Project, projects)
 	case live >= cmp.Or(ch.Max, 4):
-		return nil, fmt.Errorf("%d live descendants of task %s fill children.max %d; %s", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4), Step(p.Layout.Up(seat), "ask %s to stop one"))
+		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d live descendants of task %s fill children.max %d", live, chain[len(chain)-1].ID, cmp.Or(ch.Max, 4)))
 	case len(ts) >= e.Config.MaxTasks:
-		return nil, fmt.Errorf("%d tasks fill max_tasks %d; %s", len(ts), e.Config.MaxTasks, Step(p.Layout.Up(seat), "ask %s to stop one"))
+		return nil, stopOne(e, p, seat, ts, fmt.Sprintf("%d tasks fill max_tasks %d", len(ts), e.Config.MaxTasks))
 	case len(chain) > depth:
 		return nil, fmt.Errorf("a child of %s would be at depth %d, past children.depth %d; ask the lead to start it", by, len(chain), depth)
 	}
@@ -522,6 +522,26 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	o.parent, o.seatHarness = by, s.Harness
 	e.Sys.beforeStart()
 	return Start(e, o)
+}
+
+// stopOne is the refusal why of a child start by seat of task p that a stop would lift, out of
+// the live tasks ts. A seat whose role may manage stop names the stops it can request itself: of
+// its descendants with no live child, since a seat's stop never takes --children. Any other seat
+// asks the seat it reports to.
+func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
+	by := p.ID + "/" + seat
+	role, _ := p.Layout.SeatRole(seat)
+	var stops []string
+	for _, t := range ts {
+		if slices.Contains(p.Layout.Roles[role].CanManage, "stop") && Descends(e, t.ID, by) &&
+			!slices.ContainsFunc(ts, func(c *Task) bool { return strings.HasPrefix(c.Parent, t.ID+"/") }) {
+			stops = append(stops, "munsu stop "+t.ID)
+		}
+	}
+	if len(stops) == 0 {
+		return fmt.Errorf("%s; %s", why, Step(p.Layout.Up(seat), "ask %s to stop one"))
+	}
+	return &OwnStep{why, "stop one of yours whose work is done with " + strings.Join(stops, " or ")}
 }
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
@@ -682,7 +702,7 @@ func (t *Task) primaryFree(e Env, again string) error {
 	} else if err != nil {
 		return &refusal{fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
 	}
-	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {
+	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain", "--untracked-files=normal"); err != nil || out != "" {
 		return cmp.Or[error](err, &refusal{fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
 	}
 	return t.shared(e)

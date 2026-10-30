@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -25,6 +26,10 @@ var builtin embed.FS
 // Codes is the closed set of attention codes (§7).
 var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
 	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit"}
+
+// places are where the types an adapter file decodes into sit in it.
+var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
+	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"}}
 
 type Adapter struct {
 	Name          string   `yaml:",omitempty"`
@@ -83,7 +88,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	}
 	a := &Adapter{}
 	if err := store.DecodeYAML(data, a); err != nil {
-		return nil, fmt.Errorf("%s: %w", at, err)
+		return nil, fmt.Errorf("%s: %w", at, store.PlaceKeys(err, places))
 	}
 	if a.Name != name {
 		return nil, fmt.Errorf("%s: file names %q", at, a.Name)

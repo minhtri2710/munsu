@@ -2,6 +2,7 @@ package task
 
 import (
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
@@ -9,6 +10,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/minhtri2710/munsu/internal/plugin"
+	"github.com/minhtri2710/munsu/internal/store"
 )
 
 // UUIDName is the form of a name the lead's send gives a message.
@@ -44,10 +48,15 @@ func (t *Task) UnackedMail(seat string) []string {
 	return names
 }
 
-// UnreadMail names the sent mail, named by a uuid, and counts munsu's notices, whose keys may
-// carry a seat's text.
-func UnreadMail(mail []string) string {
-	names := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return !UUIDName.MatchString(m) })
+// UnreadMail names the sent mail in inbox, named by a uuid, each with its sender, and counts
+// munsu's notices, whose keys may carry a seat's text.
+func UnreadMail(inbox string, mail []string) string {
+	var names []string
+	for _, m := range mail {
+		if UUIDName.MatchString(m) {
+			names = append(names, m+sender(filepath.Join(inbox, m)))
+		}
+	}
 	switch n := len(mail) - len(names); {
 	case n == 1:
 		names = append(names, "1 notice from munsu")
@@ -55,6 +64,24 @@ func UnreadMail(mail []string) string {
 		names = append(names, fmt.Sprintf("%d notices from munsu", n))
 	}
 	return strings.Join(names, ", ")
+}
+
+// sender is " from <sender>" for the message at path, as its header's from line names it, or
+// "" when it names none.
+func sender(path string) string {
+	f, err := store.OpenNoFollow(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, 4<<10))
+	head, _, _ := strings.Cut(string(data), "\n\n")
+	for _, l := range strings.Split(head, "\n") {
+		if v, ok := strings.CutPrefix(l, "from: "); ok {
+			return " from " + plugin.Strip(v)
+		}
+	}
+	return ""
 }
 
 // Unread is the mail seat Seat, "<task>/<seat>", never read, as UnreadMail names it, and the
@@ -83,7 +110,7 @@ func (t *Task) neverRead(ss map[string]*Seat) []Unread {
 			continue
 		}
 		if mail := t.UnackedMail(name); len(mail) > 0 {
-			us = append(us, Unread{Seat: t.tag(name), Inbox: t.seatDir(name, "inbox"), Mail: UnreadMail(mail)})
+			us = append(us, Unread{Seat: t.tag(name), Inbox: t.seatDir(name, "inbox"), Mail: UnreadMail(t.seatDir(name, "inbox"), mail)})
 		}
 	}
 	return us

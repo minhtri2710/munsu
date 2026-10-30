@@ -41,6 +41,21 @@ func Step(up, how string) string {
 	return fmt.Sprintf(how, who) + " with munsu send " + up + " TEXT"
 }
 
+// ShellArg is s as one shell word: bare when it holds only characters no shell reads, else in
+// single quotes. A leading = is quoted too, which zsh expands to a command's path.
+func ShellArg(s string) string {
+	if s != "" && s[0] != '=' && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// OwnStep is a refusal whose step the requesting seat runs itself, such as munsu stop of a
+// descendant under its can_manage stop, so its answer keeps that step in place of asking up.
+type OwnStep struct{ Why, Step string }
+
+func (o *OwnStep) Error() string { return o.Why + "; " + o.Step }
+
 // Send writes a message into the sender's outbox for the watcher to route (§6 Messages): a
 // from and a to line, a blank line, then the whole body. dryRun only explains the route.
 func Send(e Env, to string, body []byte, dryRun bool) (string, error) {

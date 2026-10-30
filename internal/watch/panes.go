@@ -635,7 +635,7 @@ func (w *watcher) undelivered(b box, why string, live, end bool) {
 	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
 	if end {
-		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(mail))
+		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(w.inbox(b), mail))
 	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()

@@ -643,11 +643,21 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 	for _, n := range strays {
 		add("stray_entry", "move it out of "+e.Home.Path("tasks"), "%s is not a task, which is a dir holding task.yaml, so munsu skips it", e.Home.Path("tasks", n))
 	}
+	if !watching && len(ts) > 0 {
+		ids := make([]string, len(ts))
+		for i, t := range ts {
+			ids[i] = t.ID
+		}
+		which := "task " + ids[0] + " is"
+		if len(ids) > 1 {
+			which = "tasks " + strings.Join(ids, ", ") + " are"
+		}
+		add("no_watcher", ServiceStep(w, b.Ident.PID, registered), "%s live and %s%s", which, none, waitingOnWatcher(ts))
+	}
 	for _, t := range ts {
 		live[t.ID] = true
 		start := "munsu start " + t.ID
 		if !watching {
-			add("no_watcher", ServiceStep(w, b.Ident.PID, registered), "task %s is live and %s%s", t.ID, none, t.waitingOnWatcher())
 			fi, err := os.Stat(filepath.Join(t.dir, "round"))
 			if r, open := t.CurrentRound(); open && err == nil && time.Since(fi.ModTime()) > t.Layout.Watch.ReviewTimeout {
 				add("round_timeout", start, "round %d of task %s is open past review_timeout %s", r.N, t.ID, t.Layout.Watch.ReviewTimeout)
@@ -744,21 +754,25 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 }
 
 // waitingOnWatcher names, as "; waiting for it: ...", the seat hand-ins, verdicts, outbox
-// messages and unconsumed requests in t's files that only a watcher moves on, or is empty when
-// there are none.
-func (t *Task) waitingOnWatcher() string {
-	count := func(elem ...string) int {
-		m, _ := filepath.Glob(filepath.Join(append([]string{t.dir, "seats", "*"}, elem...)...))
-		return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
-	}
-	var handins, verdicts int
-	dones, _ := filepath.Glob(filepath.Join(t.dir, "seats", "*", "rw", "done"))
-	for _, p := range dones {
-		if _, r, _ := t.role(filepath.Base(filepath.Dir(filepath.Dir(p)))); r.Access == "read" {
-			verdicts++
-		} else {
-			handins++
+// messages and unconsumed requests in the files of ts that only a watcher moves on, or is empty
+// when there are none.
+func waitingOnWatcher(ts []*Task) string {
+	var handins, verdicts, outbox, reqs int
+	for _, t := range ts {
+		count := func(elem ...string) int {
+			m, _ := filepath.Glob(filepath.Join(append([]string{t.dir, "seats", "*"}, elem...)...))
+			return len(slices.DeleteFunc(m, func(p string) bool { return strings.HasPrefix(filepath.Base(p), ".tmp-") }))
 		}
+		dones, _ := filepath.Glob(filepath.Join(t.dir, "seats", "*", "rw", "done"))
+		for _, p := range dones {
+			if _, r, _ := t.role(filepath.Base(filepath.Dir(filepath.Dir(p)))); r.Access == "read" {
+				verdicts++
+			} else {
+				handins++
+			}
+		}
+		outbox += count("rw", "outbox", "*") + count("outbox", "*")
+		reqs += count("rw", "req", "*")
 	}
 	var parts []string
 	for _, c := range []struct {
@@ -767,8 +781,8 @@ func (t *Task) waitingOnWatcher() string {
 	}{
 		{handins, "seat hand-in"},
 		{verdicts, "verdict"},
-		{count("rw", "outbox", "*") + count("outbox", "*"), "outbox message"},
-		{count("rw", "req", "*"), "request"},
+		{outbox, "outbox message"},
+		{reqs, "request"},
 	} {
 		if c.n > 0 {
 			parts = append(parts, fmt.Sprintf("%d %s%s", c.n, c.what, map[bool]string{true: "s"}[c.n != 1]))
@@ -821,14 +835,19 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 
 // ServiceStep is the step for a watcher in state that is not ready: a stale one of a registered
 // service is restarted; a stale one with no registration, which install could never replace
-// while it holds watch.lock, is stopped by its pid first; any other is installed, which also
-// starts a registered service.
+// while it holds watch.lock, is ended by its pid first, by the caller, since munsu signals no
+// watcher, and a stopped process takes a TERM only once continued; any other is installed, which
+// also starts a registered service. With no registration, a foreground munsu watch is named too.
 func ServiceStep(state string, pid int, registered bool) string {
 	switch {
 	case state == WatcherStale && registered:
 		return "munsu service restart"
-	case state == WatcherStale:
-		return fmt.Sprintf("stop watcher pid %d, then munsu service install", pid)
+	case registered:
+		return "munsu service install"
 	}
-	return "munsu service install"
+	step := "munsu service install, or munsu watch in the foreground where no user manager should run it"
+	if state == WatcherStale {
+		step = fmt.Sprintf("end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then %s", pid, step)
+	}
+	return step
 }

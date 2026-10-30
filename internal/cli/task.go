@@ -47,33 +47,27 @@ func startWaits(c *cobra.Command, wait bool, l *layout.Layout) bool {
 }
 
 // startAgain is the start c ran for id with every flag its caller set, each value quoted for a
-// shell, so a refusal's step runs as written.
-func startAgain(c *cobra.Command, id string) string {
-	out := "munsu start " + shellArg(id)
+// shell, then more, so a refusal's step runs as written. On a TTY, which indents each line of an
+// error, a -m text of more than one line is named as a --brief file instead.
+func (a *app) startAgain(c *cobra.Command, id string, more ...string) string {
+	out, file := "munsu start "+task.ShellArg(id), ""
 	c.Flags().Visit(func(f *pflag.Flag) {
 		name := "--" + f.Name
 		if f.Shorthand != "" {
 			name = "-" + f.Shorthand
 		}
 		switch v := f.Value.String(); {
+		case f.Name == "message" && a.tty && strings.Contains(v, "\n"):
+			out, file = out+" --brief FILE", ", FILE holding the text you gave -m"
 		case f.Value.Type() != "bool":
-			out += " " + name + " " + shellArg(v)
+			out += " " + name + " " + task.ShellArg(v)
 		case v == "true":
 			out += " " + name
 		default:
 			out += " " + name + "=" + v
 		}
 	})
-	return out
-}
-
-// shellArg is s as one shell word: bare when it holds only characters no shell reads, else in
-// single quotes.
-func shellArg(s string) string {
-	if s != "" && strings.Trim(s, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789@%+=:,./_-") == "" {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return strings.Join(append([]string{out}, more...), " ") + file
 }
 
 func (a *app) startCmd() *cobra.Command {
@@ -98,6 +92,10 @@ func (a *app) startCmd() *cobra.Command {
 				return errors.New("--timeout has nothing to bound with --dry-run; drop --timeout")
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
+			case timeout < 0:
+				neg := dur(timeout)
+				c.Flags().Set("timeout", dur(startWait))
+				return fmt.Errorf("--timeout %s is negative; run %s", neg, a.startAgain(c, as[0]))
 			}
 			o.Gate = func(t *task.Task) error {
 				if t.Parent != "" {
@@ -109,7 +107,7 @@ func (a *app) startCmd() *cobra.Command {
 						return errors.New(parented + "--timeout")
 					}
 				} else if timeoutSet && !startWaits(c, wait, t.Layout) {
-					return fmt.Errorf("layout %s does not wait by default; run munsu start %s --wait --timeout %s", t.Layout.Name, o.ID, dur(timeout))
+					return fmt.Errorf("layout %s does not wait by default; run %s", t.Layout.Name, a.startAgain(c, o.ID, "--wait"))
 				}
 				return nil
 			}
@@ -131,7 +129,7 @@ func (a *app) startCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			o.Again = startAgain(c, o.ID)
+			o.Again = a.startAgain(c, o.ID)
 			if o.Project == "" && strings.TrimSpace(o.Brief) != "" {
 				o.Project, _, _ = a.repoProject()
 			}
@@ -281,7 +279,7 @@ func outcomeStep(t *task.Task, msgs []task.Message) (step string, ok bool) {
 	}
 	switch held.Outcome {
 	case string(task.RoundPass):
-		return fmt.Sprintf("round %d passed; integrate the passed sha %s, not the branch, as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
+		return fmt.Sprintf("round %d passed; integrate the passed sha %s as the notice says, then munsu stop %s", held.N, held.Sha, t.ID), true
 	case string(task.RoundStalled):
 		return fmt.Sprintf("round %d stalled; open a new round with munsu review %s, or munsu stop %s", held.N, t.ID, t.ID), true
 	}
@@ -336,6 +334,20 @@ func (a *app) serviceStep(w string, b task.Beat) string {
 	return task.ServiceStep(w, b.Ident.PID, a.registered())
 }
 
+// queued warns, as what waits, when the home's watcher is not ready, so what a command queued
+// waits for it: the lead with the step of R-97, a seat, which can run none, with what follows.
+func (a *app) queued(what string) {
+	w, b := task.Readiness(a.e, time.Now())
+	if w == task.WatcherReady {
+		return
+	}
+	step := "it moves once a watcher runs"
+	if a.e.Seat == "" {
+		step = stepClause(a.serviceStep(w, b))
+	}
+	a.warn(fmt.Sprintf("the home's watcher is %s, so %s for it; %s", w, what, step))
+}
+
 // registered is whether the file munsu service would own for this home exists. A home that does
 // not exist has none, and its root is not created to find out. A service that cannot be resolved
 // has none either, so the step is install, which reports why.
@@ -357,7 +369,8 @@ func (a *app) registered() bool {
 
 // stepClause names a step of task.ServiceStep as a clause.
 func stepClause(step string) string {
-	if verb, ok := strings.CutPrefix(step, "munsu service "); ok {
+	if rest, ok := strings.CutPrefix(step, "munsu service "); ok {
+		verb, _, _ := strings.Cut(rest, ",")
 		return verb + " its service with " + step
 	}
 	return step
@@ -433,10 +446,18 @@ func (a *app) sendCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			res, note := map[string]any{"to": as[0], "route": why, "sent": !dry}, ""
+			res, note, held := map[string]any{"to": as[0], "route": why, "sent": !dry}, "", ""
 			if !dry {
 				if note = a.e.DeadNote(as[0]); note != "" {
 					res["note"] = note
+				}
+				a.queued("the message waits")
+				// The cap counts in the watcher, so a seat's send knows only what it holds now.
+				if a.e.Seat != "" {
+					if hs, _ := os.ReadDir(a.e.Home.Path("tasks", a.e.Task, "seats", a.e.Seat, "held")); len(hs) > 0 {
+						res["held"] = len(hs)
+						held = fmt.Sprintf("the mail cap holds %d of your messages until the lead releases them, and holds this one too if it is over the cap", len(hs))
+					}
 				}
 			}
 			a.emit(res, func(w io.Writer) {
@@ -448,12 +469,18 @@ func (a *app) sendCmd() *cobra.Command {
 				if note != "" {
 					fmt.Fprintln(w, ui.Dim(note))
 				}
+				if held != "" {
+					fmt.Fprintln(w, ui.Warn(held))
+				}
 			})
 			return nil
 		}}
 	c.Flags().BoolVar(&dry, "dry-run", false, "explain the route only")
 	return c
 }
+
+// inboxWait is how long inbox --wait blocks by default.
+const inboxWait = 10 * time.Minute
 
 // exitTimeout is the exit code of inbox --wait when nothing arrived; other errors exit 1.
 const exitTimeout = 3
@@ -486,13 +513,14 @@ func (a *app) inboxCmd() *cobra.Command {
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}
+			if timeout < 0 {
+				return fmt.Errorf("--timeout %s is negative; run %s --wait --timeout %s", dur(timeout), again, dur(inboxWait))
+			}
 			var msgs []task.Message
 			var err error
 			if wait {
 				if a.e.Seat == "" && task.CheckInbox(a.e, id, "") == nil {
-					if w, b := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
-						a.warn(fmt.Sprintf("the home's watcher is %s, so hand-ins and seat mail wait for it; %s", w, stepClause(a.serviceStep(w, b))))
-					}
+					a.queued("hand-ins and seat mail wait")
 				}
 				msgs, err = task.WaitInbox(a.e, id, "", all, timeout, a.inboxPoll, false, nil)
 				if errors.Is(err, task.ErrNoMessage) {
@@ -512,7 +540,7 @@ func (a *app) inboxCmd() *cobra.Command {
 		}}
 	c.Flags().BoolVar(&all, "all", false, "include acked messages")
 	c.Flags().BoolVar(&wait, "wait", false, "block until a message is unacked, then print and ack")
-	c.Flags().DurationVar(&timeout, "timeout", 10*time.Minute, "with --wait, give up after this long and exit 3")
+	c.Flags().DurationVar(&timeout, "timeout", inboxWait, "with --wait, give up after this long and exit 3")
 	return c
 }
 
@@ -562,6 +590,7 @@ func (a *app) doneCmd() *cobra.Command {
 			if err := task.Done(a.e, strings.Join(as, ""), []byte(msg)); err != nil {
 				return err
 			}
+			a.queued(map[bool]string{true: "the verdict waits", false: "the hand-in waits"}[len(as) > 0])
 			a.emit(map[string]bool{"done": true}, func(w io.Writer) { fmt.Fprintln(w, ui.Good("handed in")+ui.Dim("; the watcher records it")) })
 			return nil
 		}}
@@ -702,7 +731,7 @@ func (a *app) stopCmd() *cobra.Command {
 			maps.Copy(reparented, r.Reparented)
 			res := map[string]any{"stopped": what, "already_stopped": r.Already, "applied": append([]string{}, r.Applied...), "pending_apply": append([]string{}, r.Pending...),
 				"stopped_children": append([]string{}, kids...), "deleted": append([]task.Deleted{}, r.Deleted...), "kept": append([]task.Kept{}, r.Kept...),
-				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...)}
+				"reparented": reparented, "unread": append([]task.Unread{}, r.Unread...), "dry_run": o.DryRun, "notices": jsonNotices(r.Notices), "unpassed": append([]string{}, r.Unpassed...), "switched": r.Switched}
 			a.emit(res, func(w io.Writer) {
 				if o.DryRun && !r.Already {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(what), ui.Warn("would stop"))
@@ -741,6 +770,9 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				for _, b := range r.Branches() {
 					fmt.Fprintln(w, ui.Dim(b))
+				}
+				if r.Switched != "" {
+					fmt.Fprintln(w, ui.Dim(r.Switched))
 				}
 				for _, k := range slices.Sorted(maps.Keys(reparented)) {
 					fmt.Fprintf(w, "%s %s\n", ui.Bold(k), ui.Dim("handed to "+reparented[k]))

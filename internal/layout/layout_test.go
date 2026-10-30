@@ -56,7 +56,7 @@ func TestValidateRefusals(t *testing.T) {
 		{"negative max_seats", roles(w, rd) + "limits: {max_seats: -1}\n", "max_seats and max_depth must not be negative"},
 		{"negative max_depth", roles(w, rd) + "limits: {max_depth: -1}\n", "max_seats and max_depth must not be negative"},
 		{"unset limits", roles(w, rd) + "limits: {max_seats: 0, max_depth: 0}\n", ""},
-		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "field handin not found"},
+		{"unknown key", roles(w, "r: {harness: a, count: 1, access: read, handin: true}\n"), "handin is not a key in a role"},
 		{"unknown key ok", roles(w, rd), ""},
 		{"two hand-in roles", roles(w, "x: {harness: a, count: 1, access: write, hand_in: true}\n", rd), "2 hand_in roles; at most one"},
 		{"one hand-in role", roles(w, "x: {harness: a, count: 1, access: write}\n", rd), ""},
