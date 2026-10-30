@@ -911,20 +911,26 @@ func TestReviewRounds(t *testing.T) {
 }
 
 // TestReviewRefusals: a layout without a hand-in seat has nothing to open a round on, and the
-// refusal says how its task ends: a council when the lead reads its notice. A hand-in head still
-// at the base sha opens nothing; one commit past it opens a round before any done.
+// refusal says how its task ends: an open council names the advisors it waits for, and a dead
+// one's step and absent time, and only a concluded one names its notice. A hand-in head still at
+// the base sha opens nothing; one commit past it opens a round before any done.
 func TestReviewRefusals(t *testing.T) {
 	t.Parallel()
 	scout := "name: board\nroles:\n  scout: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	for _, tc := range []struct {
 		name, layout string
-		work         bool
+		prep         func(*fixture, *Task)
 		err          string
 	}{
-		{"a council", board, false, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
-		{"readers only", scout, false, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
-		{"hand-in head at the base sha", duo, false, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
-		{"hand-in head committed before done", duo, true, ""},
+		{"an open council", board, nil, "task t1 has no hand-in seat to review; council t1's round 1 is open and waits for advisor-1.r1, advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion"},
+		{"an open council with a dead advisor", board, func(f *fixture, tk *Task) {
+			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("PASS ok\n"), 0o600)
+			f.host.state["t1/advisor-2.r1"] = pane.Dead
+		}, "waits for advisor-2.r1; advisor-2.r1 is dead, and unless it is restarted the round counts it absent at %t: revive it with munsu restart t1/advisor-2.r1"},
+		{"a concluded council", board, func(f *fixture, tk *Task) { endRound(f, tk) }, "task t1 has no hand-in seat to review; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
+		{"readers only", scout, nil, "task t1 has no hand-in seat to review; end the task with munsu stop t1"},
+		{"hand-in head at the base sha", duo, nil, "the head of t1/soldier-1 is still the task's base sha %s, so there is nothing to review; have it commit its work (munsu send t1/soldier-1 TEXT), then run munsu review t1 again"},
+		{"hand-in head committed before done", duo, func(f *fixture, tk *Task) { f.work(tk) }, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -934,13 +940,17 @@ func TestReviewRefusals(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tc.work {
-				f.work(tk)
+			if tc.prep != nil {
+				tc.prep(f, tk)
+			}
+			at := ""
+			if fi, err := os.Stat(filepath.Join(tk.dir, "round")); err == nil {
+				at = fi.ModTime().Add(tk.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339)
 			}
 			before, _ := tk.Rounds()
 			spawned := len(f.host.spawned)
 			_, _, err = Review(f.e, "t1", "")
-			want(t, err, strings.ReplaceAll(tc.err, "%s", tk.BaseSha))
+			want(t, err, strings.NewReplacer("%s", tk.BaseSha, "%t", at).Replace(tc.err))
 			if rs, _ := tk.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
 				t.Fatalf("rounds %v, spawned %v", rs, f.host.spawned[spawned:])
 			}

@@ -155,6 +155,8 @@ type Task struct {
 	Lead       string   `yaml:"lead,omitempty"`
 	Parent     string   `yaml:"parent,omitempty"`
 	Plugins    []string `yaml:"plugins"`
+	// Harness is start's --harness when it gave a role its harness, so a rerun passes it again.
+	Harness string `yaml:"harness,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
 	Dynamic map[string]int `yaml:"dynamic,omitempty"`
 

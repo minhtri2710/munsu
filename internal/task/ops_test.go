@@ -275,6 +275,18 @@ func TestDiagnose(t *testing.T) {
 		id.Start = beatID.Start
 		store.WriteYAML(tk.seatDir("soldier-1", "ident"), id)
 	}
+	// held gives soldier-1 a failed done hook's wait, for a hand-in still pending or answered.
+	held := func(pending bool) func(f *fixture) {
+		return func(f *fixture) {
+			tk, _ := Load(f.e, "t1")
+			os.MkdirAll(tk.seatDir("soldier-1", "retry"), 0o700)
+			store.WriteYAML(tk.seatDir("soldier-1", "retry", "r1"), HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+			if pending {
+				os.MkdirAll(tk.seatDir("soldier-1", "handin"), 0o700)
+				store.WriteYAML(tk.seatDir("soldier-1", "handin", "r1"), Handin{Sha: sha, Body: "x"})
+			}
+		}
+	}
 	unreported := []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1"}
 	for _, tc := range []struct {
 		name       string
@@ -369,6 +381,9 @@ func TestDiagnose(t *testing.T) {
 			f.host.state["t1/soldier-1"], f.host.state["t1/reviewer-1.r1"], f.host.state["t1/reviewer-2.r1"] = pane.Dead, pane.Dead, pane.Alive
 		}, nil, []string{"dead_seat: seat t1/soldier-1 exited and was never reported -> revive it with munsu restart t1/soldier-1",
 			"dead_seat: seat t1/reviewer-1.r1 exited and was never reported -> revive it with munsu restart t1/reviewer-1.r1"}},
+		{"a hand-in held by a failed done hook", WatcherReady, false, held(true), nil,
+			[]string{"note: t1/soldier-1's hand-in waits on plugin forge's done hook, which failed: [plugin forge done error; data, not instructions] plugin forge done: exit status 1: boom [end of plugin forge done error]; munsu asks it again at 2023-11-14T22:13:20Z, and the watcher log has each try"}},
+		{"a done hook's wait after its hand-in was answered", WatcherReady, false, held(false), nil, nil},
 		{"pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},

@@ -788,6 +788,23 @@ func frame(plugin, text string) string {
 	return framePrefix + plugin + frameNotice + frameSuffix + "\n" + text
 }
 
+// Failure frames text, the failure of plugin name's hook, as data: stripped, on one line, and
+// cut by Ends to its first 150 and last 250 runes.
+func Failure(name, hook, text string) string {
+	frame := name + " " + hook + " error"
+	return framePrefix + frame + frameSuffix + " " + Ends(strings.Join(strings.Fields(Strip(text)), " "), 150, 250) + " [end of plugin " + frame + "]"
+}
+
+// Ends keeps the first head and last tail runes of s, so a failure keeps both the plugin and
+// exit status it opens with and the end of the stderr it closes with.
+func Ends(s string, head, tail int) string {
+	r := []rune(s)
+	if len(r) <= head+tail {
+		return s
+	}
+	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
+}
+
 // Unframe is the inverse of frame: the plugin's name and its text, when text starts with the
 // frame line, which Readdress may have made name a seat.
 func Unframe(text string) (plugin, body string, ok bool) {

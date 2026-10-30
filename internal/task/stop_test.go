@@ -1124,8 +1124,9 @@ func TestStopSeatRetires(t *testing.T) {
 	}
 }
 
-// TestStopApplyRetry: a failed apply leaves the pending-apply record, start refuses the id,
-// and stop <id> retries only the failed plugin's apply and names it.
+// TestStopApplyRetry: a failed apply leaves the pending-apply record and names the hook's error,
+// framed and capped, start refuses the id, and stop <id> retries only the failed plugin's apply
+// and names it.
 func TestStopApplyRetry(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1137,7 +1138,7 @@ func TestStopApplyRetry(t *testing.T) {
 	before := f.heads()
 	r, err := Stop(f.e, "t1", StopOpts{Discard: true})
 	gone := r.Deleted
-	want(t, err, "stop apply failed for forge; retry it with munsu stop t1")
+	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]")
 	if f.wantGone(before, gone); len(gone) != 1 {
 		t.Fatalf("a failed apply after a discard reports %+v, want the discarded branch", gone)
 	}
@@ -1151,8 +1152,12 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
+	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)
 	_, err = Stop(f.e, "t1", StopOpts{})
-	want(t, err, "stop apply failed for forge")
+	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: xxx")
+	if want(t, err, "xtail [end of plugin forge stop error]"); strings.Contains(err.Error(), strings.Repeat("x", 600)) || strings.Contains(err.Error(), "\x1b") {
+		t.Fatalf("an uncapped or unstripped error: %d bytes", len(err.Error()))
+	}
 	os.Remove(filepath.Join(badDir, "stop.out"))
 	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")

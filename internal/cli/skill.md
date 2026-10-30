@@ -167,7 +167,8 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu hold"}}
    ```
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
-   on it. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
+   on it; while a plugin's `done` hook holds the hand-in, `munsu ls <id>` and `munsu doctor`
+   name the hook, its last error and the next try. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round, whose readers do not see the earlier reasons: to have them check what failed, send the
    reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
    stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
@@ -179,10 +180,13 @@ nothing reaches the remote or your session unless you act.
    A council's notice to you carries the tally and each advisor's verdict and reason, with the
    cause of an absent advisor. Weigh the evidence, not the votes: advisors on one model agreeing
    is weak evidence. Read the texts once, last advisor first, then state the decision, the
-   dissent, and what would reopen it. Once you read that notice, munsu stops the council
+   dissent, and what would reopen it. A council has no round to review, and its notice waits
+   for every advisor's verdict, or `review_timeout`, even once a majority is in: restart a dead
+   advisor with `munsu restart <id>/<seat>`, or `munsu stop <id>` ends it with no concluding
+   notice. Once you read that notice, munsu stops the council
    itself, whatever its outcome, so it needs no `munsu stop`; to run it again, start the same id
    afresh with `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`,
-   `<record>` being the record path `munsu ls <id>` prints.
+   plus `--harness H` if it started with one, `<record>` being the record path `munsu ls <id>` prints.
    ```sh
 {{ex "munsu review"}}
    ```
@@ -216,7 +220,9 @@ nothing reaches the remote or your session unless you act.
    stopping and deleting nothing. The cwd
    check runs only on the real stop, and a `--seat` dry run in a clone task fetches the hand-in
    seat's branch into the primary.
-   A stop whose `stop` apply hook failed still leaves the task stopped, with its apply pending;
+   A stop whose apply failed, the plugins' `stop` hook that runs once per task after the
+   cleanup, still leaves the task stopped, with its apply pending, and names the hook's error, as
+   do the answer to a managed stop, a seat's `stop` request under `can_manage`, and the watcher's log;
    `munsu stop <id>` runs that apply again and names it, under `applied` in `--json`;
    `munsu ls <id>` shows the pending apply, and `--dry-run` names it under `pending_apply`.
    Otherwise a stop of a stopped task, or `--seat` of a seat already retired, changes nothing
@@ -275,8 +281,8 @@ nothing reaches the remote or your session unless you act.
   the project's checkout and accept, then `munsu review <id>`. A council has no round to review:
   end it now with `munsu stop <id>`, as its trust-gate notice says, or wait for its concluding
   notice, which stops it once you read it; then start it again with
-  `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`, `<record>`
-  being the record path `munsu ls <id>` prints. A `clone` reader is its
+  `munsu start <id> --layout <layout> --project <project> --brief <record>/brief.md`, plus
+  `--harness H` if it started with one, `<record>` being the record path `munsu ls <id>` prints. A `clone` reader is its
   own repo root, which that trust never covers: give its role `worktree: git-worktree` with
   `munsu layout edit <layout> --file PATH`, PATH holding the whole new file. Only tasks started
   after the edit get it; a running task's next round still gets a clone reader.

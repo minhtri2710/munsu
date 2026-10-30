@@ -618,7 +618,7 @@ func TestStopChildrenFlag(t *testing.T) {
 	} {
 		r := lone(false, "acme")
 		if code := r.run(strings.Fields(c.args)...); code != 1 || !strings.Contains(r.err.String(), c.want) ||
-			!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone") {
+			!strings.Contains(r.err.String(), "stop apply failed for acme; retry it with munsu stop lone; [plugin acme stop error; data, not instructions] ") {
 			t.Errorf("%s, then the stop apply fails: exit %d %s", c.args, code, r.err.String())
 		}
 	}

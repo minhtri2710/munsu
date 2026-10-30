@@ -1449,16 +1449,20 @@ func cwdFree(e Env, trees []string, again string) error {
 // apply runs the stop apply hooks of p.Plugins, adding their notices to sr, returns the plugins
 // whose apply ran and succeeded, then keeps only the calls that did not finish in the
 // pending-apply record. Its failure leads with the stopped task and that record, which a seat's
-// request result, cut at its first "; ", keeps.
+// request result, cut at its first "; ", keeps; each failed hook's error, as plugin text, follows
+// its step.
 func apply(e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
-	var ran, failed []string
+	var ran, failed, why []string
 	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
-		if r.OK {
+		switch {
+		case r.OK:
 			ran = append(ran, r.Plugin)
-		} else {
-			failed = append(failed, r.Plugin)
+		case r.Failed != nil:
+			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, "stop", r.Failed.Error()))
+		default:
+			failed, why = append(failed, r.Plugin), append(why, plugin.Failure(r.Plugin, "stop", "refused: "+r.Refuse))
 		}
 	}
 	rec := filepath.Join(done, "pending-apply.yaml")
@@ -1468,7 +1472,7 @@ func apply(e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]strin
 	} else {
 		p.Plugins = failed
 		if err = store.WriteYAML(rec, p); err == nil {
-			err = &refusal{fmt.Sprintf("stop apply failed for %s", strings.Join(failed, ", ")), "retry it with munsu stop " + t.ID}
+			err = &refusal{"stop apply failed for " + strings.Join(failed, ", "), "retry it with munsu stop " + t.ID + "; " + strings.Join(why, " ")}
 		}
 	}
 	if err != nil {

@@ -408,6 +408,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 			continue
 		} else if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			h.Result = "duplicate"
+			w.unhold(t, s, req)
 		} else {
 			if b := w.backs[req]; b == nil || !w.sys.now().Before(b.next) {
 				w.job(t.UUID, p, func() { w.done(t, s, req, h.Handin) })
@@ -586,7 +587,7 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	w.locked(t, func(t *task.Task) {
 		if rs, _ := t.Rounds(); len(rs) > 0 && rs[len(rs)-1].Sha == h.Sha {
 			dup = true
-			delete(w.backs, req)
+			w.unhold(t, s, req)
 			w.record(t, w.seatPath(t, s, "handin", req), handin{h, "duplicate"})
 		}
 	})
@@ -594,7 +595,7 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 		return
 	}
 	refusal, retry := "", false
-	var failed []plugin.Result
+	var held []plugin.Result
 	var notices []plugin.Notice
 	summary := w.seatPath(t, s, "files", req+".md")
 	w.off(func() {
@@ -614,8 +615,8 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 					refusal = fmt.Sprintf("plugin %s refused hand-in %s: %q", r.Plugin, h.Sha, plugin.Strip(r.Refuse))
 				}
 				retry = retry || r.Retry
-				if r.Failed != nil && r.Retry {
-					failed = append(failed, r)
+				if r.Retry {
+					held = append(held, r)
 				}
 			}
 		}
@@ -624,14 +625,23 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 		w.locked(t, func(t *task.Task) {
 			w.pluginNotices(t, notices)
 			w.retry(t, s, req)
-			for _, r := range failed {
-				w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, endsOf(plugin.Strip(r.Failed.Error()), 150, 250), w.backs[req].next.UTC().Format(time.RFC3339)))
+			next := w.backs[req].next.UTC().Truncate(time.Second)
+			for _, r := range held {
+				hw := task.HandinWait{Plugin: r.Plugin, Next: next}
+				if r.Failed != nil {
+					hw.Error = plugin.Ends(plugin.Strip(r.Failed.Error()), 150, 250)
+					w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, hw.Error, next.Format(time.RFC3339)))
+				}
+				if err := cmp.Or(os.MkdirAll(w.seatPath(t, s, "retry"), 0o700), store.WriteYAML(w.seatPath(t, s, "retry", req), hw)); err != nil {
+					w.once(t.ID, "retry "+req, fmt.Sprintf("%s/%s hand-in: keep its wait: %v", id, s, err))
+				}
 			}
 		})
 		return
 	}
 	delete(w.backs, req)
 	w.locked(t, func(t *task.Task) {
+		w.unhold(t, s, req)
 		w.pluginNotices(t, notices)
 		p := w.seatPath(t, s, "handin", req)
 		if refusal != "" {
@@ -712,14 +722,11 @@ func (w *watcher) seatsFailed(by *task.Task, id string, n int, err error) string
 	return strings.Join(seats, ", ") + " did not start and task " + id + " did not open its round cleanly, and the lead has the causes and the steps"
 }
 
-// endsOf keeps the first head and last tail runes of s, so a failure keeps both the plugin and
-// exit status it opens with and the end of the stderr it closes with.
-func endsOf(s string, head, tail int) string {
-	r := []rune(s)
-	if len(r) <= head+tail {
-		return s
-	}
-	return string(r[:head]) + " ... " + string(r[len(r)-tail:])
+// unhold drops the backoff of seat s's hand-in req and the wait ls shows for it. The caller
+// holds the flock.
+func (w *watcher) unhold(t *task.Task, s, req string) {
+	delete(w.backs, req)
+	os.Remove(w.seatPath(t, s, "retry", req))
 }
 
 // retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
@@ -1153,6 +1160,7 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		var pend string
 		if r.Moved != nil && err != nil {
 			pend, err = oneLine(err), nil
+			w.log(fmt.Sprintf("managed stop of %s by %s: %s", id, req, pend))
 		}
 		if r.Already {
 			did := "stop of " + what + ": already stopped"

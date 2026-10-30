@@ -177,7 +177,8 @@ munsu plugin enable notify
 #               and close, and seat_text is the notice's text, which can hold seat screens and
 #               repo content; a seat that exits while it shows a code other than usage_limit is
 #               kind attention, its key ending _exit, not exit; it prints ok, and no notices
-#   stop        ok or refuse
+#   stop        ok or refuse; the stop's apply step, run once per task after the cleanup
+#               of your stop or of a managed stop, a seat's stop request under can_manage
 #   doctor      checks, a list of lines
 #   worktree    is chosen at acquire, for a seat whose role, project or defaults set
 #               worktree: <plugin>, and the seat keeps it for inspect and release;
