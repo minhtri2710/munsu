@@ -4,6 +4,10 @@
     "SessionStart": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=idle\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "Stop": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=done\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
-    "StopFailure": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=failed\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}]
+    "StopFailure": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=failed\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
+    "Notification": [
+      {"matcher": "elicitation_dialog", "hooks": [{"type": "command", "command": "printf 'gen=%s state=waiting\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]},
+      {"matcher": "elicitation_response", "hooks": [{"type": "command", "command": "printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}
+    ]
   }
 }
