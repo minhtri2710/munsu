@@ -1735,34 +1735,53 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 // ignores a process there, and switches back to the home branch only when that is safe.
 func TestStopDirect(t *testing.T) {
 	t.Parallel()
+	const none = "no round of t1 passed, so no round passed the commits on feat since it started ("
 	for _, tc := range []struct {
 		name  string
 		setup func(f *fixture) StopOpts
 		head  string
 		warns []string
+		// unpassed are the tokens of the warning of commits no round passed, PASSED standing for
+		// the last passed sha; nil wants none.
+		unpassed []string
 	}{
-		{"committed work", func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{} }, "main", nil},
+		{"committed work", func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{} }, "main", nil, []string{none, `"b.txt")`}},
+		{"a commit past the passed sha", func(f *fixture) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(f.primary, "b.txt"), "PASS")
+			f.commit(f.primary, "c.txt")
+			r, err := Stop(f.e, "t1", StopOpts{DryRun: true})
+			if want(f.t, err, ""); len(r.Unpassed) != 1 || !slices.Contains(f.warns, r.Unpassed[0]) || !strings.Contains(r.Unpassed[0], `"c.txt"`) {
+				f.t.Fatalf("dry run unpassed %q, warns %q", r.Unpassed, f.warns)
+			}
+			return StopOpts{}
+		}, "main", nil, []string{"feat has commits past PASSED, the sha round 1 of t1 passed, that no round passed (", `"c.txt"); integrate PASSED, not the branch, as in git push origin PASSED:refs/heads/feat`}},
+		{"the passed sha at the tip", func(f *fixture) StopOpts {
+			tk, _ := Load(f.e, "t1")
+			f.round(tk, f.commit(f.primary, "b.txt"), "PASS")
+			return StopOpts{}
+		}, "main", nil, nil},
 		{"uncommitted work", func(f *fixture) StopOpts {
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			return StopOpts{}
 		}, "feat",
-			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}},
+			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}, nil},
 		{"uncommitted change to a file the task changed", func(f *fixture) StopOpts {
 			f.commit(f.primary, "a.txt")
 			os.WriteFile(filepath.Join(f.primary, "a.txt"), []byte("dirty\n"), 0o644)
 			return StopOpts{}
 		}, "feat",
-			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}},
+			[]string{"uncommitted changes in %s stay for the Human", "the primary stays off main: it has uncommitted changes; commit the changes, or stash them with git -C %s stash -u, then switch it with git -C %s switch main"}, []string{none, `"a.txt")`}},
 		{"discard with commits", func(f *fixture) StopOpts { f.commit(f.primary, "b.txt"); return StopOpts{Discard: true} }, "main",
-			[]string{"stay on feat; undo by hand (git revert)"}},
-		{"discard without commits", func(f *fixture) StopOpts { return StopOpts{Discard: true} }, "main", nil},
-		{"process with its cwd in the primary", func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil},
+			[]string{"stay on feat; undo by hand (git revert)"}, []string{none, `"b.txt")`}},
+		{"discard without commits", func(f *fixture) StopOpts { return StopOpts{Discard: true} }, "main", nil, nil},
+		{"process with its cwd in the primary", func(f *fixture) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, "main", nil, nil},
 		{"primary on another branch", func(f *fixture) StopOpts {
 			git(f.t, f.primary, "switch", "-q", "-c", "other")
 			f.commit(f.primary, "c.txt")
 			return StopOpts{}
 		}, "other",
-			[]string{`the primary stays off main: it is on "other", not the task's branch feat; switch it with git -C %s switch main`}},
+			[]string{`the primary stays off main: it is on "other", not the task's branch feat; switch it with git -C %s switch main`}, nil},
 		{"ignored file the home branch tracks", func(f *fixture) StopOpts {
 			git(f.t, f.primary, "switch", "-q", "main")
 			f.commit(f.primary, "cfg")
@@ -1774,7 +1793,7 @@ func TestStopDirect(t *testing.T) {
 			git(f.t, f.primary, "commit", "-q", "-m", "untrack cfg")
 			os.WriteFile(filepath.Join(f.primary, "cfg"), []byte("precious\n"), 0o644)
 			return StopOpts{}
-		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}},
+		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}, []string{none, `"untrack cfg" and `, `"cfg")`}},
 		{"a move to tasks/.done that fails after the readers' release, then the stop run again", func(f *fixture) StopOpts {
 			f.commit(f.primary, "b.txt")
 			if _, _, err := Review(f.e, "t1", ""); err != nil {
@@ -1787,9 +1806,9 @@ func TestStopDirect(t *testing.T) {
 			want(f.t, err, "the seats of t1 are stopped, the trees of t1/reviewer-1.r1 and t1/reviewer-2.r1 are released and every other tree is kept: rename ")
 			os.Chmod(done, 0o700)
 			return StopOpts{}
-		}, "main", nil},
-		{"config moved off direct after start", func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil},
-		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil},
+		}, "main", nil, []string{none, `"b.txt")`}},
+		{"config moved off direct after start", func(f *fixture) StopOpts { f.e.Config.Defaults.Worktree = "git-worktree"; return StopOpts{} }, "main", nil, nil},
+		{"primary back on home", func(f *fixture) StopOpts { git(f.t, f.primary, "switch", "-q", "main"); return StopOpts{} }, "main", nil, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1800,9 +1819,22 @@ func TestStopDirect(t *testing.T) {
 			tk := f.mustStart("t1")
 			o := tc.setup(f)
 			tip := git(t, f.primary, "rev-parse", "feat")
+			var passed string
+			if rs, _ := tk.Rounds(); len(rs) > 0 && rs[len(rs)-1].Outcome == "PASS" {
+				passed = rs[len(rs)-1].Sha
+			}
 			f.warns = nil
-			_, err := Stop(f.e, "t1", o)
+			r, err := Stop(f.e, "t1", o)
 			want(t, err, "")
+			ok := len(r.Unpassed) == min(len(tc.unpassed), 1)
+			for _, w := range tc.unpassed {
+				ok = ok && strings.Contains(r.Unpassed[0], strings.ReplaceAll(w, "PASSED", passed))
+			}
+			rest := slices.DeleteFunc(slices.Clone(f.warns), func(w string) bool { return slices.Contains(r.Unpassed, w) })
+			if !ok || len(f.warns)-len(rest) != len(r.Unpassed) {
+				t.Fatalf("unpassed %q, want %q with PASSED %s; warns %q", r.Unpassed, tc.unpassed, passed, f.warns)
+			}
+			f.warns = rest
 			var warns []string
 			for _, w := range tc.warns {
 				warns = append(warns, strings.ReplaceAll(w, "%s", f.primary))

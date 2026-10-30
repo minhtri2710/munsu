@@ -2664,7 +2664,7 @@ func TestSidebar(t *testing.T) {
 }
 
 // TestRoundEnds: a PASS tells the lead which branch passed and to integrate it itself, a
-// direct task's already on its branch, and, once the primary's branch is past or off the passed
+// direct task's already on its branch, whose passed sha it pushes, and, once the primary's branch is past or off the passed
 // sha, to integrate that sha or review the new head, a clone's later commits not fetched; a BLOCKED reader is absent and its reasons reach the
 // lead; a reader's second verdict is late; a watcher that starts after a crash between the
 // deciding verdict and its tally concludes the round.
@@ -2681,7 +2681,7 @@ func TestRoundEnds(t *testing.T) {
 	}{
 		{"PASS", "", "PASS", "PASS", []string{branched}, "", false, ""},
 		{"PASS", "FAIL", "PASS", "PASS", []string{branched}, "", false, ""},
-		{"PASS", "", "PASS", "PASS", []string{"passed.\nIt is already on main in the primary. Integrate it with your own git, gh or gh-axi: push main from the primary PRIMARY, then open and merge a PR if main is not the target; munsu never pushes. Once it is merged, stop the task with munsu stop t1.\n"}, "direct", false, ""},
+		{"PASS", "", "PASS", "PASS", []string{"passed.\nIt is already on main in the primary.", "from the primary PRIMARY push SHA, not the branch, as in git push origin SHA:refs/heads/main", "stop the task with munsu stop t1.\n"}, "direct", false, ""},
 		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "amend"},
 		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "commit"},
 		{"PASS", "", "PASS", "PASS", []string{branched}, "clone", false, "commit"},

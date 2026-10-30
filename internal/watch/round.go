@@ -81,10 +81,13 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		st, _, _ := w.seat(t, hs)
 		direct := st.Provider == "direct"
 		switch {
-		case direct && moved:
-			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
 		case direct:
-			msg += fmt.Sprintf("It is already on %s in the primary. Integrate it with your own git, gh or gh-axi: push %s from the primary %s, then open and merge a PR if %s is not the target; munsu never pushes.", b, b, primary, b)
+			// The seat keeps working on the branch after the notice, so even an unmoved branch may
+			// carry commits no round passed by the time the lead pushes.
+			if !moved {
+				msg += fmt.Sprintf("It is already on %s in the primary. ", b)
+			}
+			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
 		case moved:
 			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
 		default:
