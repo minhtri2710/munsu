@@ -12,17 +12,19 @@
 │ model           --model {model}                                              │
 │ effort          --effort {effort}                                            │
 │ prompt arg      -- {prompt}                                                  │
-│ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, DISABLE_AUTOUPDATER    │
+│ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, CLAUDE_CODE_SEND_FEED… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Isolate ────────────────────────────────────────────────────────────────────╮
 │ argv   --setting-sources user --strict-mcp-config --mcp-config {asset:empty… │
 │ plant  {asset:claude-plant/}                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────╮
-│ login_required     Not logged in · Run /login                                │
-│ session_not_found  No conversation found                                     │
-│ trust_gate         Yes, I trust this folder                                  │
-│ usage_limit        You've hit your session limit · You've hit your weekly l… │
+│ bypass_consent_gate  Yes, I accept                                           │
+│ login_required       Not logged in · Run /login                              │
+│ mcp_gate             New MCP server found in this project · new MCP servers… │
+│ session_not_found    No conversation found                                   │
+│ trust_gate           Yes, I trust this folder                                │
+│ usage_limit          You've hit your session limit · You've hit your weekly… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  Live passes
 ╭───────────────────────────────────────╮

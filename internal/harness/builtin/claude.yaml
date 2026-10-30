@@ -16,11 +16,13 @@ model: [--model, "{model}"]
 effort: [--effort, "{effort}"]
 efforts: [low, medium, high, xhigh, max]
 prompt_arg: [--, "{prompt}"]
-env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
+env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_SEND_FEEDBACK: "0", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
 composer: {border: "", pending: []}
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]
+  mcp_gate: ["New MCP server found in this project", "new MCP servers found in this project"]
+  bypass_consent_gate: ["Yes, I accept"]
   session_not_found: ["No conversation found"]
   usage_limit: ["You've hit your session limit", "You've hit your weekly limit",
                 "You've hit your Opus limit", "You've hit your Sonnet limit",
