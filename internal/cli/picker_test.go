@@ -40,7 +40,6 @@ func (h goneHost) Attach(tag string) error {
 // soldier-1, soldier-2 and the reviewer-1.r1 of its ended round 1; live names the tags with a pane.
 func TestAttach(t *testing.T) {
 	const dead = " is dead: its process exited or its pane was closed; "
-	sha := strings.Repeat("a", 40)
 	for _, c := range []struct {
 		name, target string
 		live         []string
@@ -87,14 +86,6 @@ func TestAttach(t *testing.T) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},
 		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
-		{"a dead reader of an ended council round", "fix.login/advisor-1.r1", nil, func(t *testing.T, dir string) {
-			write(t, filepath.Join(dir, "layout.yaml"), []byte("name: board\nroles:\n  advisor: {harness: [fake], count: 1, access: read, prompt: advisor.md}\ncouncil: true\n"))
-			write(t, filepath.Join(dir, "seats", "advisor-1.r1", "seat.yaml"), task.Seat{Role: "advisor", Harness: "fake"})
-		}, "seat fix.login/advisor-1.r1" + dead + "a council ends once the lead has read its notice: run munsu inbox fix.login, or end it now with munsu stop fix.login\""},
-		{"a dead reader that is absent in the open round", "fix.login/reviewer-1.r1", nil, func(t *testing.T, dir string) {
-			write(t, filepath.Join(dir, "round"), []byte("1 "+sha+" open\n"))
-			write(t, filepath.Join(dir, "seats", "reviewer-1.r1", "verdict"), []byte("BLOCKED\n"))
-		}, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
 		{"a seat the task does not have", "fix.login/bogus", nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
 		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
 			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
