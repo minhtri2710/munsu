@@ -834,6 +834,13 @@ func (a *app) attachCmd() *cobra.Command {
 				if noIdent && task.Spawning(a.e.Home, id) {
 					return fmt.Errorf("seat %s is starting: munsu start has not spawned it yet; attach once munsu ls %[1]s reads it alive", tag)
 				}
+				// With no ident to prove one, each pane under the seat's label is named, never acted on.
+				if hl, ok := h.(pane.HuskLister); ok && noIdent {
+					husks, _ := hl.Husks(tag, ident)
+					for _, cmd := range husks {
+						a.warn(fmt.Sprintf("%s is left open and is not this seat's process; close it by hand: %s", tag, cmd))
+					}
+				}
 				why := "its process exited or its pane was closed"
 				var st task.Seat
 				if store.ReadYAML(a.e.Home.Path("tasks", id, "seats", seat, "seat.yaml"), 1<<20, &st) == nil && a.e.DeadWhy(t, seat, st.Gen, ident) == task.RunsOther {

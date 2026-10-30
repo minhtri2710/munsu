@@ -34,6 +34,24 @@ func (h goneHost) Attach(tag string, _ pane.Ident) error {
 	return nil
 }
 
+// herdrHost acts by ident as herdr does, so a seat with no ident has no pane to attach, and
+// lists each live pane under a tag its ident does not prove.
+type herdrHost struct{ goneHost }
+
+func (h herdrHost) Attach(tag string, id pane.Ident) error {
+	if id.PID == 0 {
+		return pane.ErrGone
+	}
+	return h.goneHost.Attach(tag, id)
+}
+
+func (h herdrHost) Husks(tag string, id pane.Ident) ([]string, error) {
+	if !h.live[tag] || id.PID != 0 {
+		return nil, nil
+	}
+	return []string{"herdr tab focus w1:t2"}, nil
+}
+
 // TestAttach: attach takes the lead by the tag the task recorded; a seat or lead with no pane
 // gets what it is and the next command, the one Restart's own rules allow, and ls only for a
 // seat that saved a screen. fix.login has
@@ -42,14 +60,16 @@ func TestAttach(t *testing.T) {
 	const dead = " is dead: its process exited or its pane was closed; "
 	for _, c := range []struct {
 		name, target string
-		live         []string
-		setup        func(t *testing.T, dir string)
-		want         string
+		// herdr acts by ident, as herdr does.
+		herdr bool
+		live  []string
+		setup func(t *testing.T, dir string)
+		want  string
 	}{
-		{"the lead by its recorded tag", "fix.login/lead", []string{"lead:%1"}, nil, "attached lead:%1"},
-		{"a seat with a pane", "fix.login/soldier-1", []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
-		{"a lead with no pane", "fix.login/lead", nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
-		{"a task with no lead recorded", "fix.login/lead", nil, func(t *testing.T, dir string) {
+		{"the lead by its recorded tag", "fix.login/lead", false, []string{"lead:%1"}, nil, "attached lead:%1"},
+		{"a seat with a pane", "fix.login/soldier-1", false, []string{"fix.login/soldier-1"}, nil, "attached fix.login/soldier-1"},
+		{"a lead with no pane", "fix.login/lead", false, nil, nil, "the lead pane of task fix.login is gone: its process exited or its pane was closed; see the task with munsu ls fix.login"},
+		{"a task with no lead recorded", "fix.login/lead", false, nil, func(t *testing.T, dir string) {
 			p := filepath.Join(dir, "task.yaml")
 			b, err := os.ReadFile(p)
 			if err != nil {
@@ -57,11 +77,11 @@ func TestAttach(t *testing.T) {
 			}
 			write(t, p, []byte(strings.Replace(string(b), "lead: lead:%1\n", "", 1)))
 		}, "task fix.login has no lead pane recorded; see the task with munsu ls fix.login"},
-		{"a dead seat that saved no screen", "fix.login/soldier-2", nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
-		{"a dead seat whose process runs another program", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead seat that saved no screen", "fix.login/soldier-2", false, nil, nil, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
+		{"a dead seat whose process runs another program", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "exit"), []byte("0 "+task.RunsOther+"\n"))
 		}, "dead: " + task.RunsOther},
-		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead seat whose pid runs another program, no reason kept", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			id, err := pane.Probe(os.Getpid())
 			if err != nil {
 				t.Fatal(err)
@@ -69,25 +89,26 @@ func TestAttach(t *testing.T) {
 			id.Program = "claude"
 			write(t, filepath.Join(dir, "seats", "soldier-2", "ident"), id)
 		}, "dead: " + task.RunsOther},
-		{"a dead seat with a saved screen", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead seat with a saved screen", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "last.txt"), []byte("cannot run ghostbin\n"))
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2; or read its last screen with munsu ls fix.login/soldier-2"},
-		{"a seat a start is still spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a seat a start is still spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			holdStart(t, store.Home{Root: filepath.Dir(filepath.Dir(dir))}, "fix.login")
 		}, "seat fix.login/soldier-2 is starting: munsu start has not spawned it yet; attach once munsu ls fix.login/soldier-2 reads it alive"},
-		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead seat while another command holds the task's flock", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			lk, err := store.LockTasks(store.Home{Root: filepath.Dir(filepath.Dir(dir))}, []string{"fix.login"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(lk.Unlock)
 		}, "seat fix.login/soldier-2" + dead + "revive it with munsu restart fix.login/soldier-2\""},
-		{"a dead seat whose state cannot be read", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead seat whose state cannot be read", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			write(t, filepath.Join(dir, "seats", "soldier-2", "seat.yaml"), []byte("{"))
 		}, "); check it with munsu ls fix.login/soldier-2"},
-		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
-		{"a seat the task does not have", "fix.login/bogus", nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
-		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", nil, func(t *testing.T, dir string) {
+		{"a dead reader of an ended round", "fix.login/reviewer-1.r1", false, nil, nil, "seat fix.login/reviewer-1.r1" + dead + "open a new round with munsu review fix.login\""},
+		{"a herdr seat with no ident whose label holds a pane", "fix.login/soldier-2", true, []string{"fix.login/soldier-2"}, nil, "seat fix.login/soldier-2" + dead},
+		{"a seat the task does not have", "fix.login/bogus", false, nil, nil, "fix.login/bogus is not a spawned seat; list the seats with munsu ls fix.login"},
+		{"a dynamic seat that never finished spawning", "fix.login/soldier-2", false, nil, func(t *testing.T, dir string) {
 			if err := os.Remove(filepath.Join(dir, "seats", "soldier-2", "seat.yaml")); err != nil {
 				t.Fatal(err)
 			}
@@ -104,7 +125,11 @@ func TestAttach(t *testing.T) {
 			for _, tag := range c.live {
 				live[tag] = true
 			}
-			r.a.host = func(string, string) (pane.Host, error) { return goneHost{fakeHost{}, live, &attached}, nil }
+			var h pane.Host = goneHost{fakeHost{}, live, &attached}
+			if c.herdr {
+				h = herdrHost{goneHost{fakeHost{}, live, &attached}}
+			}
+			r.a.host = func(string, string) (pane.Host, error) { return h, nil }
 			r.run("attach", c.target)
 			got := r.out.String() + r.err.String()
 			if attached != "" {
@@ -112,6 +137,10 @@ func TestAttach(t *testing.T) {
 			}
 			if !strings.Contains(got, c.want) {
 				t.Errorf("want %q in:\n%s", c.want, got)
+			}
+			// Each pane under the label of a seat with no ident is named beside its dead error, never attached.
+			if c.herdr && (attached != "" || !strings.Contains(got, c.target+" is left open") || !strings.Contains(got, "herdr tab focus w1:t2")) {
+				t.Errorf("attached %q; want the labelled pane named in:\n%s", attached, got)
 			}
 			if ref := "munsu ls " + c.target; strings.Count(got, ref) > 1 {
 				t.Errorf("%q named more than once in:\n%s", ref, got)

@@ -302,10 +302,12 @@ func TestMarkers(t *testing.T) {
 		{"omp", "usage_limit", "Claude usage limit reached — a short wrap-up allowance runs first, then extra usage.", false},
 		{"codex", "usage_limit", "■ You've hit your usage limit. Try again in 1 hour 35 minutes.", true},
 		{"codex", "usage_limit", "The usage limit docs say the 5h window resets on its own.", false},
-		{"claude", "bypass_consent_gate", "    Yes, I accept", true},
+		{"claude", "bypass_consent_gate", "  By proceeding, you accept all responsibility for actions taken while running in Bypass", true},
+		{"claude", "bypass_consent_gate", "Yes, I accept the finding and fixed it.", false},
 		{"claude", "bypass_consent_gate", "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents", false},
 		{"claude", "mcp_gate", "  New MCP server found in this project: probe", true},
 		{"claude", "mcp_gate", "  2 new MCP servers found in this project", true},
+		{"claude", "mcp_gate", " Space to select · Esc to reject all", true},
 		{"claude", "mcp_gate", "MCP server failed to connect recently; not retrying yet", false},
 	} {
 		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Ended: true})

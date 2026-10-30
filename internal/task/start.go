@@ -61,6 +61,24 @@ func taskExists(e Env, id string) error {
 	return fmt.Errorf("task %s exists%s (task ids are global); resume it with munsu start %s, or pick another id", id, in, id)
 }
 
+// retire stops council k, whose notice was read, or on a dry run says what that stop would do.
+func retire(e Env, k *Task, dryRun bool) error {
+	if !dryRun {
+		r, err := k.Retire(e)
+		e.PrintNotices(r.Notices)
+		for _, u := range r.Unread {
+			e.warn(u.String())
+		}
+		return err
+	}
+	e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", k.ID))
+	r, err := Stop(e, k.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
+	for _, u := range r.Unread {
+		e.warn(u.Would())
+	}
+	return err
+}
+
 // newLayout is the layout of the task o creates: --layout, else its project's, else the
 // defaults'.
 func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
@@ -79,8 +97,10 @@ func (o StartOpts) newLayout(e Env) (*layout.Layout, error) {
 }
 
 // Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write, except a direct task's re-check, which
-// removes what it wrote; a seat that fails to spawn after that is retried by resuming.
+// §5). Every refusal runs before the first write. A read council's stop is a write that only
+// the start hooks' refusals, a child's re-checks under its parent's flock and a direct task's
+// re-check, which removes what it wrote, follow; a seat that fails to spawn after that is
+// retried by resuming.
 func Start(e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
@@ -94,44 +114,20 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			lk.Unlock()
 		}
 	}
-	// A council whose notice was read is stopped first, so its id starts a new council.
-	retire := false
+	// A council whose notice was read is stopped, so its id starts a new council: a bare start
+	// stops it and says so, and a start with a brief stops it once the create has passed every
+	// check it can make before writing.
+	var council *Task
 	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
-		retire = true
-		// Gate judges the task the start would create, not k, before the retire writes.
-		if o.Brief != "" && o.Gate != nil {
-			l, err := o.newLayout(e)
-			if err == nil {
-				err = o.Gate(&Task{ID: o.ID, Parent: o.parent, Layout: l})
-			}
-			if err != nil {
-				return nil, err
-			}
-		}
-		if o.DryRun {
-			e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", o.ID))
-			r, err := Stop(e, o.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
-			for _, u := range r.Unread {
-				e.warn(u.Would())
-			}
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			r, err := k.Retire(e)
-			e.PrintNotices(r.Notices)
-			for _, u := range r.Unread {
-				e.warn(u.String())
-			}
-			if err != nil {
-				return nil, err
-			}
-		}
 		if o.Brief == "" {
+			if err := retire(e, k, o.DryRun); err != nil {
+				return nil, err
+			}
 			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
 		}
+		council = k
 	}
-	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil && !retire {
+	if _, err := os.Lstat(e.Home.Path("tasks", o.ID)); err == nil && council == nil {
 		if !IsTask(e.Home, o.ID) {
 			return nil, &refusal{fmt.Sprintf("%s is not a task, so task %s cannot start there", e.Home.Path("tasks", o.ID), o.ID), "munsu doctor names the step"}
 		}
@@ -159,8 +155,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
-	if dir, pend, err := pending(e.Home, o.ID); err != nil || pend {
-		return nil, cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop " + o.ID})
+	if err := refusePending(e.Home, o.ID); err != nil {
+		return nil, err
 	}
 	again := cmp.Or(o.Again, "munsu start "+o.ID+" again")
 	if err := e.headroom(again); err != nil {
@@ -170,8 +166,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if !ok || proj.Path == "" {
 		return nil, noProject(e, o.Project)
 	}
+	// t gets its dir once the council at its id, if any, is stopped.
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
-		Plugins: e.Plugins.Active(o.Project), dir: e.Home.Path("tasks", o.ID)}
+		Plugins: e.Plugins.Active(o.Project)}
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return nil, configHost(err)
@@ -268,6 +265,16 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
+	if council != nil {
+		if err := retire(e, council, o.DryRun); err != nil {
+			return nil, err
+		}
+		// The watcher may have stopped the council since the check above, its apply left pending.
+		if err := refusePending(e.Home, o.ID); err != nil {
+			return nil, err
+		}
+	}
+	t.dir = e.Home.Path("tasks", o.ID)
 	if o.DryRun {
 		return t, nil
 	}
@@ -701,7 +708,12 @@ func (t *Task) defaultProvider(e Env, role string) string {
 func (t *Task) direct(e Env) bool {
 	for _, s := range slices.Concat(t.Layout.Seats(), slices.Collect(maps.Keys(t.Dynamic))) {
 		role, r, _ := t.role(s)
-		if st, _ := t.seat(s); r.Access == "write" && cmp.Or(st.Provider, t.defaultProvider(e, role)) == "direct" {
+		// A task not yet written has no dir and no seat records.
+		st := &Seat{}
+		if t.dir != "" {
+			st, _ = t.seat(s)
+		}
+		if r.Access == "write" && cmp.Or(st.Provider, t.defaultProvider(e, role)) == "direct" {
 			return true
 		}
 	}
@@ -804,6 +816,14 @@ func isolates(e Env, h string) bool { return (&facts{e: e}).Isolates(h) }
 func (f *facts) Takes(h, key string) bool {
 	a := f.load(h)
 	return a != nil && a.Takes(key)
+}
+
+// refusePending refuses an id whose stopped task's stop apply is pending (§3 Start).
+func refusePending(h store.Home, id string) error {
+	if dir, pend, err := pending(h, id); err != nil || pend {
+		return cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), "retry it with munsu stop " + id})
+	}
+	return nil
 }
 
 // pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, with pend set,
