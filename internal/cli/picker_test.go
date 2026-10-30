@@ -17,7 +17,7 @@ type attachHost struct {
 	got *string
 }
 
-func (h attachHost) Attach(tag string) error { *h.got = tag; return nil }
+func (h attachHost) Attach(tag string, _ pane.Ident) error { *h.got = tag; return nil }
 
 // goneHost attaches only to the tags in live; any other tag has no pane.
 type goneHost struct {
@@ -26,7 +26,7 @@ type goneHost struct {
 	got  *string
 }
 
-func (h goneHost) Attach(tag string) error {
+func (h goneHost) Attach(tag string, _ pane.Ident) error {
 	if !h.live[tag] {
 		return pane.ErrGone
 	}
@@ -123,7 +123,7 @@ func TestAttach(t *testing.T) {
 // lookupHost is goneHost with a pane lookup; tmuxHost also hands the terminal over, as tmux does.
 type lookupHost struct{ goneHost }
 
-func (h lookupHost) AttachCmd(tag string) (string, error) {
+func (h lookupHost) AttachCmd(tag string, _ pane.Ident) (string, error) {
 	if !h.live[tag] {
 		return "", pane.ErrGone
 	}

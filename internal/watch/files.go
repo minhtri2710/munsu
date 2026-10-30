@@ -82,7 +82,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		}
 		hosts[t.Host] = host
 		for _, s := range w.seatNames(t) {
-			st, _, err := w.seat(t, s)
+			st, id, err := w.seat(t, s)
 			if err != nil || st.Retired {
 				continue
 			}
@@ -94,7 +94,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 				needs[t.Host]++
 				status.Text = "needs you: " + st.Attention
 			}
-			w.show(fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, status.Text, progress) })
+			w.show(fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) })
 		}
 	}
 	var showing []string

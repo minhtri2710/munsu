@@ -31,24 +31,30 @@ type Ident struct {
 	Program string
 }
 
+// Host is a pane host. A seat's pane is the pane tagged tag whose process has id's pid: herdr
+// can hold another pane under the same tag, as after its server restarts, and that pane is
+// never the seat's. When none matches, the seat has no pane (ErrGone). Before the seat wrote
+// its ident, id is the pid Spawn returned. tmux keeps one pane per tag and ignores id; a lead's
+// tag names its pane alone, and its id is the zero Ident.
 type Host interface {
-	// Spawn runs argv in a new pane tagged tag. tmux appends the pane's output to the file
-	// transcript; herdr keeps none.
-	Spawn(tag, cwd, transcript string, argv []string) error
-	PanePID(tag string) (int, error)
+	// Spawn runs argv in a new pane tagged tag and returns the pid of the pane's process, which
+	// the seat keeps through its exec. tmux appends the pane's output to the file transcript;
+	// herdr keeps none.
+	Spawn(tag, cwd, transcript string, argv []string) (int, error)
+	PanePID(tag string, id Ident) (int, error)
 	Alive(tag string, id Ident) State
 	// Read returns up to lines of the pane's scrollback, then its screen (§5 Screens).
-	Read(tag string, lines int) (Screen, error)
-	Ring(tag string) error
+	Read(tag string, id Ident, lines int) (Screen, error)
+	Ring(tag string, id Ident) error
 	Notify(tag, text string) error
 	// Report shows a seat's summary and progress beside its pane, and ReportNeeds how many
 	// seats need the Human beside munsu's workspace; "" clears one. Only herdr has a sidebar.
-	Report(tag, summary, progress string) error
+	Report(tag string, id Ident, summary, progress string) error
 	ReportNeeds(text string) error
 	Kill(tag string, id Ident) error
-	Attach(tag string) error
+	Attach(tag string, id Ident) error
 	// AttachCmd is the shell line that does what Attach does.
-	AttachCmd(tag string) (string, error)
+	AttachCmd(tag string, id Ident) (string, error)
 	Adopt() (tag string, err error)
 }
 
@@ -66,12 +72,19 @@ func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 // joined, as the program printed them. Read keeps the lines as drawn, which screen matching
 // relies on.
 type JoinedReader interface {
-	ReadJoined(tag string, lines int) ([]string, error)
+	ReadJoined(tag string, id Ident, lines int) ([]string, error)
+}
+
+// HuskLister is implemented by a host that can hold panes under a seat's tag whose process is
+// not the seat's: herdr (§8 herdr restart says how). Husks lists them, each as the shell line
+// that focuses it, so munsu can report them; it never touches them.
+type HuskLister interface {
+	Husks(tag string, id Ident) ([]string, error)
 }
 
 // TerminalAttacher is implemented by a host whose Attach hands the caller's terminal over, so
-// it needs stdin and stdout to be terminals. herdr's Attach focuses and zooms through its own
-// CLI and does not implement it.
+// it needs stdin and stdout to be terminals. herdr's Attach focuses the seat's tab through its
+// own CLI and does not implement it.
 type TerminalAttacher interface{ AttachHandsOverTerminal() }
 
 // Doorbell is the only line munsu types into a running pane (§6).

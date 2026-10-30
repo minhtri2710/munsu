@@ -47,21 +47,25 @@ type fakeHost struct {
 	reports  []string // each sidebar call: "<tag> <summary>|<progress>", or "needs <text>"
 	report   error
 	start    time.Time
-	fail     string        // a tag whose spawn fails
-	killFail string        // a tag whose kill fails
-	readFail string        // a tag whose screen read fails
-	gone     []string      // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
-	failMsg  string        // appended to that spawn's error
-	crash    string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
-	crashed  chan struct{} // closed as it ends
-	onNeeds  func()        // runs once, inside the next ReportNeeds
+	fail     string   // a tag whose spawn fails
+	killFail string   // a tag whose kill fails
+	readFail string   // a tag whose screen read fails
+	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
+	// husk is the screen of a pane under a seat's tag whose process is not the seat's, as herdr
+	// restores after its server restarts. A call whose ident is not the seat's reaches it; with
+	// no husk, such a call finds no pane.
+	husk    map[string][]string
+	failMsg string        // appended to that spawn's error
+	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
+	crashed chan struct{} // closed as it ends
+	onNeeds func()        // runs once, inside the next ReportNeeds
 }
 
-func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
+func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if tag == h.fail {
-		return fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
+		return 0, fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
 	h.spawned = append(h.spawned, tag)
 	h.state[tag] = pane.Alive
@@ -72,17 +76,31 @@ func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) error {
 		close(h.crashed)
 		runtime.Goexit()
 	}
-	return err
+	return os.Getpid(), err
 }
-func (h *fakeHost) PanePID(string) (int, error) { return os.Getpid(), nil }
+func (h *fakeHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid(), nil }
+
+// proven reports that id is the ident in tag's seat dir, which picks the seat's pane; a lead's
+// tag names its pane alone.
+func (h *fakeHost) proven(tag string, id pane.Ident) bool {
+	t, seat, ok := strings.Cut(tag, "/")
+	var rec pane.Ident
+	return !ok || store.ReadYAML(h.f.e.Home.Path("tasks", t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.Start.Equal(id.Start)
+}
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.state[tag]
 }
-func (h *fakeHost) Read(tag string, _ int) (pane.Screen, error) {
+func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.proven(tag, id) {
+		if husk, ok := h.husk[tag]; ok {
+			return pane.Screen{Lines: husk, Visible: len(husk)}, nil
+		}
+		return pane.Screen{}, pane.ErrGone
+	}
 	if h.readFail != "" && strings.HasPrefix(tag, h.readFail) {
 		return pane.Screen{}, errors.New("pane unreadable")
 	}
@@ -91,9 +109,15 @@ func (h *fakeHost) Read(tag string, _ int) (pane.Screen, error) {
 	}
 	return pane.Screen{Lines: append(slices.Clone(h.scroll[tag]), h.screen[tag]...), Visible: len(h.screen[tag])}, nil
 }
-func (h *fakeHost) Ring(tag string) error {
+func (h *fakeHost) Ring(tag string, id pane.Ident) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.proven(tag, id) {
+		if _, ok := h.husk[tag]; !ok {
+			return pane.ErrGone
+		}
+		tag = "husk " + tag
+	}
 	h.rings = append(h.rings, tag)
 	return nil
 }
@@ -103,9 +127,15 @@ func (h *fakeHost) Notify(tag, text string) error {
 	h.notifies, h.notes = append(h.notifies, tag), append(h.notes, text)
 	return nil
 }
-func (h *fakeHost) Report(tag, summary, progress string) error {
+func (h *fakeHost) Report(tag string, id pane.Ident, summary, progress string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if !h.proven(tag, id) {
+		if _, ok := h.husk[tag]; !ok {
+			return pane.ErrGone
+		}
+		tag = "husk " + tag
+	}
 	h.reports = append(h.reports, tag+" "+summary+"|"+progress)
 	return h.report
 }
@@ -120,9 +150,9 @@ func (h *fakeHost) ReportNeeds(text string) error {
 	}
 	return err
 }
-func (h *fakeHost) Attach(string) error              { return nil }
-func (h *fakeHost) AttachCmd(string) (string, error) { return "", nil }
-func (h *fakeHost) Adopt() (string, error)           { return "lead:%1", nil }
+func (h *fakeHost) Attach(string, pane.Ident) error              { return nil }
+func (h *fakeHost) AttachCmd(string, pane.Ident) (string, error) { return "", nil }
+func (h *fakeHost) Adopt() (string, error)                       { return "lead:%1", nil }
 func (h *fakeHost) Kill(tag string, id pane.Ident) error {
 	// As tmux does, a pane whose process id runs another program is not closed.
 	if pane.Replaced(id, h.f.sys.probe) != "" {
@@ -2598,7 +2628,8 @@ func TestRemember(t *testing.T) {
 // TestSidebar: each seat's status and attention, and the count that needs the Human, reach the
 // host once per change, the count down to none once the host's last task ends; a failed call
 // logs one line and is not retried while the value holds, a host whose clear failed stays in
-// watch.needs until a clear succeeds, and a respawned seat gets its value again.
+// watch.needs until a clear succeeds, and a respawned seat gets its value again. A husk under
+// the seat's tag gets none of it.
 func TestSidebar(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2622,6 +2653,7 @@ func TestSidebar(t *testing.T) {
 	}
 	f := newFixture(t)
 	f.start("t1", "")
+	f.host.husk = map[string][]string{"t1/soldier-1": {"husk"}}
 	seat := f.path("t1", "seats", "soldier-1", "seat.yaml")
 	edit := func(fn func(st *task.Seat)) {
 		st := f.seat("t1", "soldier-1")
@@ -2924,7 +2956,8 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 
 // TestRingGuards: no ring before the first hook state or ready marker, while an attention
 // marker shows or its code is set, or while the composer is pending; the lead is never rung and
-// gets Notify.
+// gets Notify. A ready husk under the seat's tag, as herdr restores after its server restarts,
+// is never read or rung: the seat's ident picks its pane.
 func TestRingGuards(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2955,6 +2988,7 @@ func TestRingGuards(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "")
+			f.host.husk = map[string][]string{"t1/soldier-1": {"READY"}}
 			if tc.seat == "lead" {
 				f.host.screen["lead:%1"] = tc.screen
 				os.WriteFile(f.path("t1", "seats", "lead", "inbox", "m"), []byte("from: t1/soldier-1\n\nx"), 0o600)
@@ -2979,7 +3013,7 @@ func TestRingGuards(t *testing.T) {
 				os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte("from: lead\n\nx"), 0o600)
 			}
 			f.files()
-			if len(f.host.rings) != tc.ring || len(f.host.notifies) != tc.notify {
+			if len(f.host.rings) != tc.ring || len(f.host.notifies) != tc.notify || slices.ContainsFunc(f.host.rings, func(r string) bool { return strings.HasPrefix(r, "husk ") }) {
 				t.Fatalf("rings %v notifies %v", f.host.rings, f.host.notifies)
 			}
 		})

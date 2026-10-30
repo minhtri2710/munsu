@@ -647,6 +647,22 @@ func (r *rig) tmux(args ...string) string {
 // server starts a private herdr server and a lead pane in it. Every herdr call names this
 // server's socket, and it must start with no workspace, so no call reaches another server.
 func (r *rig) server() {
+	ws := r.serve()
+	if len(ws) != 0 {
+		r.t.Fatalf("the herdr CLI reached a server with %d workspaces, not the private one", len(ws))
+	}
+	var lead struct {
+		RootPane struct {
+			PaneID string `json:"pane_id"`
+		} `json:"root_pane"`
+	}
+	r.herdr(&lead, "workspace", "create", "--label", "lead", "--cwd", r.repo, "--no-focus")
+	r.env = append(r.env, "HERDR_PANE_ID="+lead.RootPane.PaneID)
+}
+
+// serve runs the rig's herdr server, recorded in the root so end kills it, and returns the
+// workspaces it answers with.
+func (r *rig) serve() []json.RawMessage {
 	c := exec.Command(r.path("bin", "herdr"), "server")
 	c.Env, c.Dir = r.env, r.home
 	c.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -660,16 +676,7 @@ func (r *rig) server() {
 	// The socket exists before the server accepts on it, so only an answer proves it ready.
 	var ws struct{ Workspaces []json.RawMessage }
 	r.waitFor("an answer from the herdr server", 10*time.Second, func() bool { return r.call(&ws, "workspace", "list") == nil })
-	if len(ws.Workspaces) != 0 {
-		r.t.Fatalf("the herdr CLI reached a server with %d workspaces, not the private one", len(ws.Workspaces))
-	}
-	var lead struct {
-		RootPane struct {
-			PaneID string `json:"pane_id"`
-		} `json:"root_pane"`
-	}
-	r.herdr(&lead, "workspace", "create", "--label", "lead", "--cwd", r.repo, "--no-focus")
-	r.env = append(r.env, "HERDR_PANE_ID="+lead.RootPane.PaneID)
+	return ws.Workspaces
 }
 
 func (r *rig) herdr(v any, args ...string) {

@@ -3,14 +3,11 @@ package e2e
 import (
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 
@@ -21,7 +18,8 @@ import (
 // TestHerdrLive is the §8 herdr live check, on a private herdr server: a pane's label
 // survives the pane's own OSC title writes, a token value keeps every '=', Alive and Kill
 // accept only the recorded program, a closed pane's id is never reused, and a workspace
-// merely labelled munsu is never used or touched.
+// merely labelled munsu is never used or touched. Each seat gets its own tab at the
+// workspace's full width; Attach focuses that tab, and Kill closes it.
 func TestHerdrLive(t *testing.T) {
 	present(t, "herdr")
 	r := hostRig(t, "herdr")
@@ -43,14 +41,15 @@ func TestHerdrLive(t *testing.T) {
 	const a, b = "live/a", "live/b"
 	spawn := func(tag, script string) pane.Ident {
 		t.Helper()
-		if err := host.Spawn(tag, r.root, "", []string{"sh", "-c", script + "; exec sleep 60"}); err != nil {
+		pid, err := host.Spawn(tag, r.root, "", []string{"sh", "-c", script + "; exec sleep 60"})
+		if err != nil {
 			t.Fatal(err)
 		}
 		var id pane.Ident
 		r.waitFor("pane "+tag+" running sleep", 15*time.Second, func() bool {
-			pid, err := host.PanePID(tag)
+			p, err := host.PanePID(tag, pane.Ident{PID: pid})
 			if err == nil {
-				id, err = pane.Probe(pid)
+				id, err = pane.Probe(p)
 			}
 			return err == nil && strings.HasPrefix(id.Program, "sleep ")
 		})
@@ -60,13 +59,13 @@ func TestHerdrLive(t *testing.T) {
 
 	id := spawn(a, `printf '\033]0;`+b+`\007\033]2;`+b+`\007'`)
 	pa := r.paneOf(a)
-	if pid, err := host.PanePID(a); err != nil || pid != id.PID {
+	if pid, err := host.PanePID(a, id); err != nil || pid != id.PID {
 		t.Fatalf("label %s after OSC title writes: pid %d, %v", a, pid, err)
 	}
-	if _, err := host.PanePID(b); err == nil {
+	if _, err := host.PanePID(b, id); err == nil {
 		t.Fatalf("an OSC title set to %s resolves as that label", b)
 	}
-	if pid, err := host.PanePID("lead:" + pa); err != nil || pid != id.PID {
+	if pid, err := host.PanePID("lead:"+pa, pane.Ident{}); err != nil || pid != id.PID {
 		t.Fatalf("lead:%s resolves to pid %d, %v", pa, pid, err)
 	}
 	if st := host.Alive(a, id); st != pane.Alive {
@@ -77,7 +76,7 @@ func TestHerdrLive(t *testing.T) {
 	if st := host.Alive(a, other); st != pane.Dead {
 		t.Fatalf("another program reads %v", st)
 	}
-	if err := host.Report(a, "k=v=w", ""); err != nil {
+	if err := host.Report(a, id, "k=v=w", ""); err != nil {
 		t.Fatal(err)
 	}
 	var tokens struct {
@@ -102,13 +101,84 @@ func TestHerdrLive(t *testing.T) {
 	if err := host.Kill(a, id); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := host.PanePID("lead:" + pa); err == nil {
+	if _, err := host.PanePID("lead:"+pa, pane.Ident{}); err == nil {
 		t.Fatalf("closed pane %s still resolves", pa)
 	}
 
-	spawn(b, "true")
+	idb := spawn(b, "true")
 	if pb := r.paneOf(b); pb == "" || pb == pa {
 		t.Fatalf("pane %q after %s closed", pb, pa)
+	}
+	const c = "live/c"
+	idc := spawn(c, "true")
+	type tabbed struct {
+		PaneID      string `json:"pane_id"`
+		WorkspaceID string `json:"workspace_id"`
+		TabID       string `json:"tab_id"`
+		Label       string
+	}
+	tabOf := func(tag string) (p tabbed) {
+		var ps struct{ Panes []tabbed }
+		r.herdr(&ps, "pane", "list")
+		for _, q := range ps.Panes {
+			if q.Label == tag {
+				p = q
+			}
+		}
+		return p
+	}
+	tb, tc := tabOf(b), tabOf(c)
+	for _, p := range []tabbed{tb, tc} {
+		var l struct {
+			Layout struct {
+				Area  struct{ Width int }
+				Panes []struct{ Rect struct{ Width int } }
+			}
+		}
+		r.herdr(&l, "pane", "layout", "--pane", p.PaneID)
+		if p.TabID == "" || tb.TabID == tc.TabID || len(l.Layout.Panes) != 1 || l.Layout.Panes[0].Rect.Width != l.Layout.Area.Width {
+			t.Fatalf("seat pane %+v is not alone at full width in its own tab: %+v", p, l.Layout)
+		}
+	}
+	tabs := func() (active string, ids []string) {
+		var ws struct {
+			Workspaces []struct {
+				WorkspaceID string `json:"workspace_id"`
+				Active      string `json:"active_tab_id"`
+				Focused     bool
+			}
+		}
+		r.herdr(&ws, "workspace", "list")
+		for _, w := range ws.Workspaces {
+			if w.WorkspaceID == tc.WorkspaceID && w.Focused {
+				active = w.Active
+			}
+		}
+		var ts struct {
+			Tabs []struct {
+				TabID string `json:"tab_id"`
+			}
+		}
+		r.herdr(&ts, "tab", "list", "--workspace", tc.WorkspaceID)
+		for _, x := range ts.Tabs {
+			ids = append(ids, x.TabID)
+		}
+		return active, ids
+	}
+	if err := host.Attach(c, idc); err != nil {
+		t.Fatal(err)
+	}
+	if active, _ := tabs(); active != tc.TabID {
+		t.Fatalf("Attach %s: the focused tab is %q, want %s", c, active, tc.TabID)
+	}
+	if err := host.Kill(c, idc); err != nil {
+		t.Fatal(err)
+	}
+	if _, ids := tabs(); slices.Contains(ids, tc.TabID) || !slices.Contains(ids, tb.TabID) {
+		t.Fatalf("after Kill %s the tabs are %v, want %s gone and %s kept", c, ids, tc.TabID, tb.TabID)
+	}
+	if st := host.Alive(b, idb); st != pane.Alive {
+		t.Fatalf("seat %s reads %v after %s was killed", b, st, c)
 	}
 	var ps struct {
 		Panes []struct {
@@ -122,11 +192,82 @@ func TestHerdrLive(t *testing.T) {
 	}
 }
 
+// TestHerdrRestart: a herdr server restart ends a live seat and restores its pane id and label
+// with a new shell, a husk. munsu restart then starts the seat in a new pane under the same
+// label: ls reads it alive, its doorbell reaches it and not the husk, and the husk stays open,
+// unsignalled, under its pane id and label, and restart names it.
+func TestHerdrRestart(t *testing.T) {
+	present(t, "herdr")
+	r := newRig(t, "herdr")
+	const tag = "rs1/soldier-1"
+	r.must("start", "rs1", "-m", "no steps")
+	shown := func(p string) string {
+		c := exec.Command(r.path("bin", "herdr"), "pane", "read", p, "--source", "visible")
+		c.Env = r.env
+		out, _ := c.Output()
+		return string(out)
+	}
+	r.waitFor("the seat ready", time.Minute, func() bool { return strings.Contains(shown(r.paneOf(tag)), "fake ready") })
+	husk := r.paneOf(tag)
+	old, err := readIdent(r.path("server"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := exec.Command(r.path("bin", "herdr"), "server", "stop")
+	stop.Env = r.env
+	if out, err := stop.CombinedOutput(); err != nil {
+		t.Fatalf("herdr server stop: %v: %s", err, out)
+	}
+	r.waitFor("the old server gone", 15*time.Second, func() bool { return state(old) == pane.Dead })
+	r.serve()
+	shell := func(p string) int {
+		var pi struct {
+			ProcessInfo struct {
+				ShellPID int `json:"shell_pid"`
+			} `json:"process_info"`
+		}
+		if r.call(&pi, "pane", "process-info", "--pane", p) != nil {
+			return 0
+		}
+		return pi.ProcessInfo.ShellPID
+	}
+	r.waitFor("the husk restored under "+husk, 15*time.Second, func() bool { return r.paneOf(tag) == husk && shell(husk) != 0 })
+	huskPID := shell(husk)
+	r.waitFor("the seat read dead", time.Minute, func() bool { tk, _ := r.task("rs1"); return len(tk.Seats) == 1 && tk.Seats[0].State == "dead" })
+	rc := exec.Command(r.path("bin", "munsu"), "restart", tag)
+	rc.Env, rc.Dir = r.env, r.repo
+	out, err := rc.CombinedOutput()
+	restarted := string(out)
+	if err != nil {
+		t.Fatalf("munsu restart %s: %v: %s", tag, err, restarted)
+	}
+	r.waitFor("the seat read alive", time.Minute, func() bool { tk, _ := r.task("rs1"); return len(tk.Seats) == 1 && tk.Seats[0].State == "alive" })
+	r.must("send", tag, "hello after restart")
+	r.waitFor("the doorbell answered", 2*time.Minute, func() bool { return read(r.fake("rs1", "soldier-1", "bells")) != "" })
+	var ps struct {
+		Panes []struct {
+			PaneID string `json:"pane_id"`
+			TabID  string `json:"tab_id"`
+			Label  string
+		}
+	}
+	r.herdr(&ps, "pane", "list")
+	labelled, named := 0, false
+	for _, p := range ps.Panes {
+		if p.Label == tag {
+			labelled++
+		}
+		named = named || p.PaneID == husk && strings.Contains(restarted, tag) && strings.Contains(restarted, "left open") && strings.Contains(restarted, "herdr tab focus "+p.TabID)
+	}
+	if labelled != 2 || !named || shell(husk) != huskPID || strings.Contains(shown(husk), pane.Doorbell) || !strings.Contains(read(r.fake("rs1", "soldier-1", "inbox")), "hello after restart") {
+		t.Fatalf("husk %s (pid %d, now %d), %d panes labelled %s, restart named it %v: %s, husk screen:\n%s\n%s", husk, huskPID, shell(husk), labelled, tag, named, restarted, shown(husk), r.evidence())
+	}
+}
+
 // TestSeatHerdrIsolated: a seat's own herdr call goes to <seat tmp>/herdr.sock, where no server
 // runs, so it fails with server_not_running naming that path: it neither falls back to
 // another socket nor starts a server. The private server's workspaces stay as they were. A
-// process the call left naming the seat's tmp is reported, and killed only when its command
-// is herdr.
+// process the call left holding that socket is reported and never signalled.
 func TestSeatHerdrIsolated(t *testing.T) {
 	present(t, "herdr")
 	r := newRig(t, "herdr")
@@ -159,38 +300,16 @@ func TestSeatHerdrIsolated(t *testing.T) {
 		strings.TrimSpace(read(rc)) == "rc=0" {
 		t.Errorf("the seat's herdr call (%s) should fail with server_not_running at %s, got: %s", strings.TrimSpace(read(rc)), sock, out)
 	}
-	seatLeftovers(t, seat.Tmp, sock)
+	seatLeftovers(t, sock)
 }
 
-// seatLeftovers reports each process that holds sock or names tmp in its command line, as pid and
-// command, and kills those whose command is herdr.
-func seatLeftovers(t *testing.T, tmp, sock string) {
+// seatLeftovers reports each process that holds sock, by pid and program, and signals none:
+// the run recorded no such process, and end ends only what it recorded.
+func seatLeftovers(t *testing.T, sock string) {
 	t.Helper()
-	command := func(pid string) string {
-		out, _ := exec.Command("ps", "-o", "command=", "-p", pid).Output()
-		return strings.TrimSpace(string(out))
-	}
-	pids := map[string]bool{}
 	held, _ := exec.Command("lsof", "-t", "--", sock).Output()
-	for _, f := range strings.Fields(string(held)) {
-		pids[f] = true
-	}
-	listing, _ := exec.Command("ps", "-axo", "pid=,command=").Output()
-	for l := range strings.Lines(string(listing)) {
-		if pid, cmd, _ := strings.Cut(strings.TrimSpace(l), " "); strings.Contains(cmd, tmp) {
-			pids[pid] = true
-		}
-	}
-	for _, pid := range slices.Sorted(maps.Keys(pids)) {
-		cmd := command(pid)
-		if cmd == "" {
-			continue
-		}
-		n, err := strconv.Atoi(pid)
-		herdr := err == nil && filepath.Base(strings.Fields(cmd)[0]) == "herdr"
-		if herdr {
-			syscall.Kill(n, syscall.SIGKILL)
-		}
-		t.Errorf("the seat's herdr call left pid %s: %s (killed: %v)", pid, cmd, herdr)
+	for _, pid := range strings.Fields(string(held)) {
+		prog, _ := exec.Command("ps", "-o", "comm=", "-p", pid).Output()
+		t.Errorf("the seat's herdr call left pid %s (%s) holding %s; not signalled, end it by hand", pid, strings.TrimSpace(string(prog)), sock)
 	}
 }

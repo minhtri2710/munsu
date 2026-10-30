@@ -924,12 +924,15 @@ turn is never `silent`.
 
 **Pane interface.** A host implements `Host` in `internal/pane`. Every call resolves the tag to
 a pane id first and, but `Attach`'s terminal hand-over, has 10 seconds to answer, or fails
-(W-85). `Kill` is identity-checked (§5 Process identity) and closes the pane.
+(W-85). On herdr a seat's tag resolves only to the pane under it whose process has the seat's
+ident pid, or, before the seat writes one, the pid of the pane its spawn made; another pane
+under the tag is never the seat's, and with none the seat has no pane. `Kill` is
+identity-checked (§5 Process identity) and closes the pane.
 
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
 | tmux | private socket `~/.munsu/tmux.sock` (`tmux -S`), one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
-| herdr | the recorded munsu workspace (`pane split`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `workspace focus`, `pane zoom` |
+| herdr | the recorded munsu workspace, one tab per seat (`tab create`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `tab focus` |
 
 tmux must be 3.3 or later, for `remain-on-exit-format` (§5); munsu does not check the version,
 and on an older tmux every seat fails at spawn with no `ident` (W-41).
@@ -957,8 +960,19 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   only the viewport, and a herdr seat's `last.txt` holds its screen alone. herdr reads the
   viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
   (§5 Screens) is what they see.
+- **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
+  screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
+- **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
+  every seat and restores each pane under its id and label with a new shell. That pane is not
+  the seat's, so the seat reads dead, and a restart spawns it in a new tab under the same label.
+  munsu never touches the old pane. munsu records no pane id, so it cannot see that a restart
+  made a pane; it reports only what it sees: closing the seat's pane (restart, retire, stop)
+  warns of each pane under the seat's tag that the seat's ident does not prove, and doctor
+  reports each one (a live seat's once it records an ident), as left open and not the seat's
+  process, with the line to focus it so the Human can close it by hand.
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
-  resist OSC output, and that pane ids are never reused.
+  resist OSC output, that a closed pane's id is never given to a new pane, and that after a
+  server restart the restarted seat, not the pane herdr restored, is read and rung.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
 
 **Worktree provider interface:** `Acquire`, `Release` and `Inspect` (the path, git dir and
@@ -1263,7 +1277,8 @@ plugin is quarantined (W-88). R-58.
 
 Checks the tools, host, provider, the layouts `config.yaml` names (§10 `check`) and every plugin's
 `doctor`, then stuck state; it changes nothing and only reads the pane hosts. Stuck state is an
-unreported exit, a pane of a stopped task or retired seat, a pending-apply record, each stray in `tasks/` (§5 Task entries), and,
+unreported exit, a pane of a stopped task or retired seat, a pane under a seat's tag that the
+seat's ident does not prove (§8 herdr restart), a pending-apply record, each stray in `tasks/` (§5 Task entries), and,
 with no ready watcher, the live tasks as one finding, each request with no result and each round past `review_timeout`. It
 judges the watcher's readiness (§6 Watcher) and waits on no lock. A failed check or finding
 exits non-zero; a seat's skipped pane checks do not change the exit (W-81, W-98). R-50.

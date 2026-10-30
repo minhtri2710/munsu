@@ -854,7 +854,7 @@ func (a *app) attachCmd() *cobra.Command {
 				if seat == "lead" {
 					noTerminal = fmt.Errorf("munsu attach on %s needs a terminal; run munsu attach %s/lead from one", t.Host, id)
 					// A lead pane that is gone keeps its message below.
-					switch _, err := h.AttachCmd(tag); {
+					switch _, err := h.AttachCmd(tag, ident); {
 					case err == nil:
 						return noTerminal
 					case !errors.Is(err, pane.ErrGone):
@@ -868,7 +868,7 @@ func (a *app) attachCmd() *cobra.Command {
 					return noTerminal
 				}
 			}
-			if err := h.Attach(tag); !errors.Is(err, pane.ErrGone) {
+			if err := h.Attach(tag, ident); !errors.Is(err, pane.ErrGone) {
 				return err
 			}
 			if seat == "lead" {
