@@ -305,7 +305,7 @@ func TestStopChildren(t *testing.T) {
 			b.Plugins = append(b.Plugins, "forge")
 			b.save()
 			return "boss", StopOpts{Children: "reparent"}
-		}, "task boss is stopped and its stop apply is pending in HOME/tasks/.done/boss.SECS/pending-apply.yaml, which munsu stop boss retries: stop apply failed for forge; retry it with munsu stop boss", []string{"kid"}, func(f *fixture, r StopResult) {
+		}, "task boss is stopped and its stop apply is pending in HOME/tasks/.done/boss.SECS/pending-apply.yaml, which munsu stop boss retries: stop apply failed for forge; retry it with munsu stop boss; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]", []string{"kid"}, func(f *fixture, r StopResult) {
 			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
 				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
 			}
@@ -322,7 +322,7 @@ func TestStopChildren(t *testing.T) {
 				k.save()
 			}
 			return "boss", StopOpts{Children: "stop"}
-		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; then run munsu stop boss --children stop again", []string{"boss"}, nil},
+		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]; then run munsu stop boss --children stop again", []string{"boss"}, nil},
 		{"a grandchild's stop apply fails in --children stop", func(f *fixture) (string, StopOpts) {
 			f.kid("boss/captain-1", "k1", "post")
 			f.kid("k1/captain-1", "gk", "duo")
@@ -331,7 +331,7 @@ func TestStopChildren(t *testing.T) {
 			k.Plugins = append(k.Plugins, "forge")
 			k.save()
 			return "boss", StopOpts{Children: "stop"}
-		}, "task gk is stopped and its stop apply is pending in HOME/tasks/.done/gk.SECS/pending-apply.yaml, which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; then run munsu stop boss --children stop again", []string{"boss", "k1", "kid"}, nil},
+		}, "task gk is stopped and its stop apply is pending in HOME/tasks/.done/gk.SECS/pending-apply.yaml, which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]; then run munsu stop boss --children stop again", []string{"boss", "k1", "kid"}, nil},
 		{"a child's stepped refusal names the rerun once", func(f *fixture) (string, StopOpts) {
 			k, _ := Load(f.e, "kid")
 			w, _ := k.seat("soldier-1")

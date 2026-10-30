@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 )
@@ -79,7 +80,7 @@ func Review(e Env, id, by string) (n int, superseded Round, err error) {
 	}
 	s := t.HandinSeat()
 	if s == "" {
-		return 0, Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep())
+		return 0, Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep(e.dead(t)))
 	}
 	sha, err := t.Tip(e, s)
 	if err != nil {
@@ -96,6 +97,23 @@ func Review(e Env, id, by string) (n int, superseded Round, err error) {
 		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, cmp.Or(rs[n-1].Outcome, "open"))
 	}
 	return t.OpenRound(e, sha)
+}
+
+// dead maps each reader of t's open round that reads dead, and has no verdict, to its step. A
+// seat reads no pane host, so from one it is empty.
+func (e Env) dead(t *Task) map[string]string {
+	r, open := t.CurrentRound()
+	host, err := e.Host(t.Host)
+	if !open || err != nil || e.Seat != "" {
+		return nil
+	}
+	dead := map[string]string{}
+	for _, s := range t.Readers(r.N) {
+		if id, err := t.ident(s); err == nil && !t.voted(s) && host.Alive(t.tag(s), id) == pane.Dead {
+			dead[s], _ = e.DeadStep(t, s)
+		}
+	}
+	return dead
 }
 
 // HandinSeat returns the hand-in seat, or "" when the layout has none.

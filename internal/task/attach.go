@@ -5,8 +5,10 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -143,13 +145,38 @@ func (t *Task) roundStep() string {
 	if t.HandinSeat() != "" {
 		return "open a new round with munsu review " + t.ID
 	}
-	return t.endStep()
+	return t.endStep(nil)
 }
 
-// endStep is how a task without a hand-in seat ends: a council when the lead reads its notice.
-func (t *Task) endStep() string {
-	if t.Layout.Council {
+// endStep is how a task without a hand-in seat ends: a council when the lead reads its notice,
+// which comes once its open round has every advisor's verdict or absence. dead maps each dead
+// advisor of that round to its step.
+func (t *Task) endStep(dead map[string]string) string {
+	if !t.Layout.Council {
+		return "end the task with munsu stop " + t.ID
+	}
+	r, open := t.CurrentRound()
+	if !open {
 		return fmt.Sprintf("a council ends once the lead has read its notice: run munsu inbox %s, or end it now with munsu stop %[1]s", t.ID)
 	}
-	return "end the task with munsu stop " + t.ID
+	at := ""
+	if fi, err := os.Stat(filepath.Join(t.dir, "round")); err == nil {
+		at = " at " + fi.ModTime().Add(t.Layout.Watch.ReviewTimeout).UTC().Format(time.RFC3339)
+	}
+	var waits, steps []string
+	for _, s := range t.Readers(r.N) {
+		if t.voted(s) {
+			continue
+		}
+		waits = append(waits, s)
+		if step, ok := dead[s]; ok {
+			steps = append(steps, fmt.Sprintf("%s is dead, and unless it is restarted the round counts it absent%s: %s", s, at, step))
+		}
+	}
+	head := fmt.Sprintf("council %s's round %d is open", t.ID, r.N)
+	if len(waits) > 0 {
+		head += " and waits for " + strings.Join(waits, ", ")
+	}
+	return strings.Join(append(append([]string{head}, steps...),
+		fmt.Sprintf("wait for its notice with munsu inbox %s --wait, or end it now with munsu stop %[1]s, which ends it with no conclusion", t.ID)), "; ")
 }

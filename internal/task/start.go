@@ -216,6 +216,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if err != nil {
 		return nil, err
 	}
+	if len(fell) > 0 {
+		t.Harness = o.Harness
+	}
 	for _, s := range t.Layout.Seats() {
 		if _, r, _ := t.role(s); r.Access == "write" {
 			if _, _, err := t.provider(e, "", s, t.deliver(e)); err != nil {

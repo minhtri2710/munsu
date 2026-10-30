@@ -125,7 +125,8 @@ refused in every command that takes a bare seat (R-5, W-97).
     `~/.munsu/spawn.lock` taken after the task flock, so two starts on one primary never both
     pass; that refusal removes the new task dir. Resume never checks them.
 - Under the task flock it writes `task.yaml` (a task uuid, project, base branch and base sha,
-  lead, and the enabled plugin set, §9 Snapshot), `brief.md` (the protocol, then the task),
+  lead, the `--harness` that gave a role its harness, and the enabled plugin set, §9 Snapshot),
+  `brief.md` (the protocol, then the task),
   `layout.yaml`, and `roles/<role>.md`: the role's prompt, then each `config.yaml` `prompts`
   file that names the role, from `~/.munsu/prompts/`; an unreadable one refuses (R-14). The
   lead is the caller's pane or `parent: <task>/<seat>`. The base branch is the project's
@@ -498,8 +499,8 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
   seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, screen.txt, exit,
-                               transcript, hold, brief.md, verdict, handin/, req/, answered/,
-                               inbox/, files/, held/, released/
+                               transcript, hold, brief.md, verdict, handin/, retry/, req/,
+                               answered/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
   seats/lead/                  the lead's outbox/, inbox/, ack/

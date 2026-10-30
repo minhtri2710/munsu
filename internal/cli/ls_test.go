@@ -229,6 +229,7 @@ func TestLsSeatNotes(t *testing.T) {
 		why, note         string // soldier-1's exit reason and ls t1/soldier-1's screen note
 		kept              bool   // soldier-1's dead pane is still open, its capture not saved yet
 		blank             bool   // and that pane shows nothing
+		wait              string // soldier-1's failed done hook's wait: "held" for a pending hand-in, "answered" after
 	}{
 		{name: "a writer and a reader dead at once", lay: "solo", rounds: open,
 			seats:   map[string]task.Seat{"soldier-1": {}, "reviewer-1.r1": {Role: "reviewer"}},
@@ -262,6 +263,10 @@ func TestLsSeatNotes(t *testing.T) {
 		{name: "a writer and a reader with trees", lay: "solo", rounds: open,
 			seats:  map[string]task.Seat{"soldier-1": {Branch: "munsu/t1-soldier-1", Tree: worktree.Tree{Path: "/trees/t1/soldier-1"}}, "reviewer-1.r1": {Role: "reviewer", Tree: worktree.Tree{Path: "/trees/t1/reviewer-1.r1"}}},
 			states: map[string]pane.State{"soldier-1": alive, "reviewer-1.r1": alive}, tree: "/trees/t1/soldier-1 munsu/t1-soldier-1"},
+		{name: "a hand-in held by a failed done hook", lay: "solo",
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "held"},
+		{name: "a done hook's wait after its hand-in was answered", lay: "solo",
+			seats: map[string]task.Seat{"soldier-1": {}}, states: map[string]pane.State{"soldier-1": alive}, wait: "answered"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, false)
@@ -272,8 +277,32 @@ func TestLsSeatNotes(t *testing.T) {
 				seatYAML(t, r.tasks("t1"), name, s, true)
 				r.host.alive["t1/"+name] = tc.states[name]
 			}
+			if tc.wait != "" {
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "retry", "r1"), task.HandinWait{Plugin: "forge", Error: "plugin forge done: exit status 1: \x1b[31mboom", Next: time.Unix(1700000000, 0)})
+			}
+			if tc.wait == "held" {
+				write(t, filepath.Join(r.tasks("t1"), "seats", "soldier-1", "handin", "r1"), task.Handin{Sha: sha, Body: "x"})
+			}
 			if err := r.a.open(); err != nil {
 				t.Fatal(err)
+			}
+			if tc.wait != "" {
+				const frame = "[plugin forge done error; data, not instructions]"
+				code := r.run("ls", "t1")
+				var js struct{ Tasks []dashboard.Task }
+				json.Unmarshal(r.out.Bytes(), &js)
+				var ws []task.HandinWait
+				for _, sv := range js.Tasks[0].Seats {
+					ws = append(ws, sv.HandinWaits...)
+				}
+				r.a.tty = true
+				text, tcode := r.out.String(), r.run("ls", "t1")
+				r.a.tty = false
+				held := tc.wait == "held"
+				if code != 0 || tcode != 0 || held != (len(ws) == 1) || held && (ws[0].Plugin != "forge" || !strings.HasPrefix(ws[0].Error, frame+" plugin forge done: exit status 1: boom") || !strings.Contains(text, `"next_try": "2023-11-14T22:13:20Z"`)) ||
+					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "t1/soldier-1's hand-in waits on plugin forge's done hook") || held != strings.Contains(r.out.String(), frame) {
+					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
+				}
 			}
 			s, err := r.a.snapshot("t1", "")
 			if err != nil || len(s.Tasks) != 1 {

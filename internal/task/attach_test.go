@@ -53,7 +53,7 @@ func TestDeadStep(t *testing.T) {
 		{"an absent reader, with a hand-in seat", "", "reviewer-1.r1", verdict("reviewer-1.r1", "ABSENT timeout\n"), "open a new round with munsu review t1", false},
 		{"an absent council advisor", board, "advisor-1.r1", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("advisor-1.r1", "verdict"), []byte("BLOCKED\n"), 0o600)
-		}, "a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1", false},
+		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
 		{"a reader at attention", "", "reviewer-1.r1", func(f *fixture, tk *Task) {
 			reviewed(f, tk)
 			s, _ := tk.seat("reviewer-1.r1")

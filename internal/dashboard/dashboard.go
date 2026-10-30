@@ -121,6 +121,8 @@ type Seat struct {
 	Status  string   `json:"status,omitempty"`
 	Percent *int     `json:"percent,omitempty"`
 	Next    []string `json:"next,omitempty"`
+	// HandinWaits are the done hooks that hold the seat's pending hand-ins.
+	HandinWaits []task.HandinWait `json:"handin_waits,omitempty"`
 	// The dashboard's spinner and silent timer, not in ls --json: Busy is the hook state busy,
 	// and a seat the watcher can call silent has been Quiet for so long out of SilentAfter.
 	Busy        bool          `json:"-"`

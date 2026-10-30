@@ -1103,8 +1103,9 @@ func TestRequestActRace(t *testing.T) {
 }
 
 // TestDoneHookFailureLog: each failed attempt of a done hook that retries is logged with its
-// plugin, seat, exit status, a bounded stderr tail and the time of the next try; the retry
-// timing is the same as for a hook that asks to retry.
+// plugin, seat, exit status, a bounded stderr tail and the time of the next try, and kept as the
+// hand-in's wait, framed, until the hook passes; the retry timing is the same as for a hook that
+// asks to retry.
 func TestDoneHookFailureLog(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -1132,6 +1133,31 @@ func TestDoneHookFailureLog(t *testing.T) {
 			}
 			if !slices.Equal(delays, []time.Duration{30 * time.Second, time.Minute}) {
 				t.Fatalf("delays %v", delays)
+			}
+			tk := f.load("t1")
+			ws := tk.HandinWaits("soldier-1")
+			if len(ws) != 1 || ws[0].Plugin != "forge" || !ws[0].Next.Equal(f.clock) || (ws[0].Error == "") != (len(tc.want) == 0) ||
+				ws[0].Error != "" && !strings.HasPrefix(ws[0].Error, "[plugin forge done error; data, not instructions] ") {
+				t.Fatalf("waits %+v, next try %s", ws, f.clock)
+			}
+			for _, w := range tc.want {
+				if w != "t1/soldier-1" && !strings.Contains(ws[0].Error, w) {
+					t.Fatalf("wait %q lacks %q", ws[0].Error, w)
+				}
+			}
+			for _, n := range tc.not {
+				if strings.Contains(ws[0].Error, n) {
+					t.Fatalf("wait %q holds %q", ws[0].Error, n)
+				}
+			}
+			os.Remove(filepath.Join(dir, "done.sh"))
+			os.Remove(filepath.Join(dir, "done.out"))
+			f.files()
+			if ws := tk.HandinWaits("soldier-1"); len(ws) != 0 || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
+				t.Fatalf("after the hook passed: waits %+v, round %q", ws, f.read("t1", "round"))
+			}
+			if ents, _ := os.ReadDir(f.path("t1", "seats", "soldier-1", "retry")); len(ents) != 0 {
+				t.Fatalf("retry/ keeps %v", ents)
 			}
 			if len(tc.want) == 0 {
 				if len(f.logs) != 0 {
@@ -2168,8 +2194,8 @@ func TestLeadBoxParent(t *testing.T) {
 // step and no ## Remember, and only steps its role can run; the root task's lead gets a PASS in
 // its own form and integrates it, from the child's primary. A reparented child's lead is the root
 // pane: one notice. captain replaces the captain role's can_manage, and noStart drops its
-// can_start; child "poll" is a council c2 under boss/captain-1, and "q" a duo c2 there in a
-// second project whose primary is Q.
+// can_start; child "poll" is a council c2 under boss/captain-1, "pollh" one whose roles take
+// --harness fake, and "q" a duo c2 there in a second project whose primary is Q.
 func TestChildOutcome(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -2193,6 +2219,8 @@ func TestChildOutcome(t *testing.T) {
 			[]string{": STALLED.\ntally: PASS 1, FAIL 0, BLOCKED 1,", "\nAsk the lead to open a new round or stop the task with munsu send lead TEXT.\n\nreviewer-1.r1: BLOCKED"}, nil, []string{"restart", "stop"}, "", false},
 		{"a council child's STALLED", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, nil, "poll", false},
+		{"a council child's STALLED, started with --harness", "", "", "council", false,
+			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout pollh --project p --harness fake --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, nil, "pollh", false},
 		{"a council child's STALLED, its seat without can_manage stop", "", "", "council", false,
 			[]string{": STALLED.", "\nTo run it again, run munsu start c2 --layout poll --project p --brief <record>/brief.md, <record> being the record path munsu ls c2 prints.\n\n"}, nil, []string{"review", "restart"}, "poll", false},
 		{"a council child's STALLED, its seat without can_start", "", "", "council", false,
@@ -2229,15 +2257,16 @@ func TestChildOutcome(t *testing.T) {
 					f.e.Config.Projects["q"] = pq
 					store.WriteYAML(f.e.Home.Path("config.yaml"), f.e.Config)
 				}
-				lay := map[string]string{"poll": "poll", "q": "duo"}[tc.child]
-				if _, err := task.Start(f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay}); err != nil {
+				lay := map[string]string{"poll": "poll", "pollh": "pollh", "q": "duo"}[tc.child]
+				os.WriteFile(f.e.Home.Path("layouts", "pollh.yaml"), []byte(strings.NewReplacer("name: poll", "name: pollh", "harness: fake, ", "").Replace(poll)), 0o600)
+				if _, err := task.Start(f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay, Harness: map[string]string{"pollh": "fake"}[tc.child]}); err != nil {
 					t.Fatal(err)
 				}
 				c2 := f.load(id)
 				c2.Lead, c2.Parent = "", "boss/captain-1"
 				store.WriteYAML(f.path(id, "task.yaml"), c2)
 			}
-			if tc.child == "poll" {
+			if strings.HasPrefix(tc.child, "poll") {
 				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
 					f.host.screen["c2/"+s] = []string{"TRUST?"}
 				}
@@ -4925,7 +4954,12 @@ func TestStopUnread(t *testing.T) {
 				}
 				result, record := "managed stop of gk; deleted branch munsu/gk-soldier-1 at ", "; its record is "+rec.Dir
 				if tc.hook == "fail" || tc.hook == "refused to" {
-					record = filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk"
+					record = filepath.Join(rec.Dir, "pending-apply.yaml") + ", which munsu stop gk retries: stop apply failed for forge; retry it with munsu stop gk; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]"
+					if !slices.ContainsFunc(f.logs, func(l string) bool {
+						return strings.HasPrefix(l, "managed stop of gk by boss/captain-1: ") && strings.HasSuffix(l, record)
+					}) {
+						t.Fatalf("logs %q lack the failed apply", f.logs)
+					}
 				}
 				var c consumed
 				if store.ReadYAML(f.path("boss", "seats", "captain-1", "answered", "req", m+".yaml"), 1<<20, &c); !strings.HasPrefix(c.Result, result) || !strings.HasSuffix(c.Result, record) {

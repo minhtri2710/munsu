@@ -432,6 +432,9 @@ func Steps(s Snapshot) []string {
 			if st.Held > 0 {
 				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, messages(st.Held), at))
 			}
+			for _, w := range st.HandinWaits {
+				out = append(out, w.Line(at))
+			}
 		}
 		if t.AllDeadNext != "" {
 			out = append(out, t.AllDeadNext)

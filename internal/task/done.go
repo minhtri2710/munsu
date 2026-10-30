@@ -5,10 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/worktree"
 	"go.yaml.in/yaml/v3"
@@ -21,6 +24,42 @@ type Handin struct {
 	Verdict string `yaml:"verdict,omitempty"`
 	Sha     string `yaml:"sha,omitempty"`
 	Body    string `yaml:"body"`
+}
+
+// HandinWait is the done hook that holds a pending hand-in: the plugin that asked to retry, the
+// failure of its last call, stripped and capped, if it failed, and when the watcher asks again.
+// The watcher keeps it in seats/<s>/retry/<request id> until the hooks pass (§3 Hand-in).
+type HandinWait struct {
+	Plugin string    `yaml:"plugin" json:"plugin"`
+	Error  string    `yaml:"error,omitempty" json:"error,omitempty"`
+	Next   time.Time `yaml:"next" json:"next_try"`
+}
+
+// HandinWaits are the waits of seat's hand-ins still pending, their errors framed as plugin text.
+func (t *Task) HandinWaits(seat string) []HandinWait {
+	var out []HandinWait
+	ents, _ := os.ReadDir(t.seatDir(seat, "handin"))
+	for _, d := range ents {
+		var h HandinWait
+		if store.ReadYAML(t.seatDir(seat, "retry", d.Name()), 1<<20, &h) != nil {
+			continue
+		}
+		if h.Error != "" {
+			h.Error = plugin.Failure(h.Plugin, "done", h.Error)
+		}
+		h.Next = h.Next.UTC()
+		out = append(out, h)
+	}
+	return out
+}
+
+// Line is the lead's line for w, which holds seat tag's hand-in.
+func (w HandinWait) Line(tag string) string {
+	why := "asked to retry"
+	if w.Error != "" {
+		why = "failed: " + w.Error
+	}
+	return fmt.Sprintf("%s's hand-in waits on plugin %s's done hook, which %s; munsu asks it again at %s, and the watcher log has each try", tag, w.Plugin, why, w.Next.Format(time.RFC3339))
 }
 
 // Done is the seat side of munsu done: it writes rw/done for the watcher to consume.

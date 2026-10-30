@@ -659,6 +659,11 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 				}
 			}
 		}
+		if s := t.HandinSeat(); s != "" {
+			for _, hw := range t.HandinWaits(s) {
+				notes = append(notes, hw.Line(t.tag(s)))
+			}
+		}
 		host, err := e.Host(t.Host)
 		if err != nil {
 			continue
