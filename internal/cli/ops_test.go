@@ -234,7 +234,7 @@ func TestCheck(t *testing.T) {
 		{"valid layout and harness", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"warnings": []`},
 		{"config does not parse", map[string]string{"config.yaml": "projects: [\n"}, 1, `"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content"`},
 		{"unknown config key", map[string]string{"config.yaml": "max_lode: 1\n"}, 1,
-			`"$HOME/.munsu/config.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/config.yaml:   line 1: field max_lode not found`},
+			`"$HOME/.munsu/config.yaml: yaml: unmarshal errors:",` + "\n    " + `"$HOME/.munsu/config.yaml:   line 1: max_lode is not a key at the top level"`},
 		{"verified.yaml does not parse", map[string]string{"verified.yaml": "rows: [\n"}, 1, `"$HOME/.munsu/verified.yaml: yaml: line 1: did not find expected node content"`},
 		{"invalid layout", map[string]string{"layouts/mine.yaml": strings.Replace(layout, "count: 1, access: read", "count: 0, access: read", 1),
 			"harnesses/fake.yaml": fake, "verified.yaml": passed}, 1, "mine.yaml: role reviewer: count must be at least 1"},

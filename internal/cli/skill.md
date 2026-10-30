@@ -167,8 +167,8 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu hold"}}
    ```
 5. **Review.** When the hand-in seat hands in, munsu checks its sha and opens a review round
-   on it; while a plugin's `done` hook holds the hand-in, `munsu ls <id>` and `munsu doctor`
-   name the hook, its last error and the next try. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
+   on it; while a plugin's `done` hook holds the hand-in, `munsu ls <id>`, the dashboard and
+   `munsu doctor` name the hook, its last error and the next try. A FAIL goes back to the writer with every reason, and the next hand-in opens a new
    round, whose readers do not see the earlier reasons: to have them check what failed, send the
    reasons to each reader once its round opens. Outside a council, a round ends as soon as a majority decides it: its other readers
    stop, a verdict sent after that is ignored though its `done` still answers `done: true`, and
@@ -348,7 +348,10 @@ and the primary to push it from. `max_tasks` (default 16) caps only those child 
 your own `munsu start`, and counts every task in `~/.munsu/tasks`, finished ones not yet
 stopped included; a captain it refuses asks the seat it reports to. `max_load`, unset by
 default, is a 1-minute load average per CPU over which every `start` of a new task and every
-`spawn`, yours included, refuses as `host_busy`. A seat's `start`, `spawn`, `review`, `restart` and `stop` are requests: the answer or
+`spawn`, yours included, refuses as `host_busy`; nothing queues, and the refusal names the
+start to run again with every flag you gave. Both are top-level keys of `config.yaml`, beside
+`defaults`, not under it, and `munsu config show` lists them there. A seat's `start`, `spawn`,
+`review`, `restart` and `stop` are requests: the answer or
 the refusal arrives later in that seat's inbox. The `fleet` captain sets no harness, so it runs
 yours; to pin one, copy it with `munsu layout new mine --from fleet`, set `harness:` on
 `captain` in a copy of its YAML, apply it with `munsu layout edit mine --file PATH`, and start

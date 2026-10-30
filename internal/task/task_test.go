@@ -190,10 +190,10 @@ type fixture struct {
 	warns   []string
 	// endedGroups are the pids the fixture's killGroup was asked to end.
 	endedGroups []int
-	// harness, layout and pick are start --harness, --layout and the TTY pick of
-	// TestStartRefusals' starts.
-	harness, layout string
-	pick            func([]string) (string, error)
+	// harness, layout, again and pick are start --harness, --layout, the command that repeats
+	// it and the TTY pick of TestStartRefusals' starts.
+	harness, layout, again string
+	pick                   func([]string) (string, error)
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -548,7 +548,8 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"model: [--model, \"{model}\"]\n"), 0o600)
 			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "prompt: soldier.md", "prompt: soldier.md, model: m1", 1)), 0o600)
 		}, "t1", ""},
-		{"host over max_load", func(f *fixture) { f.load(1, 2, nil) }, "t1", "host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu start t1 again"},
+		{"host over max_load", func(f *fixture) { f.load(1, 2, nil); f.again = "munsu start t1 --brief 'a b.md' --wait" }, "t1",
+			"host_busy: load 2.00 per CPU is over max_load 1; wait for the host to quiet down, then run munsu start t1 --brief 'a b.md' --wait"},
 		{"host under max_load", func(f *fixture) { f.load(1, 0.5, nil) }, "t1", ""},
 		{"load unreadable with max_load set", func(f *fixture) { f.load(1, 0, errors.New("no sysctl")) }, "t1", "host_busy: the load average is unreadable (no sysctl) and max_load is 1"},
 		{"load unreadable with max_load unset", func(f *fixture) { f.load(0, 0, errors.New("no sysctl")) }, "t1", ""},
@@ -612,7 +613,7 @@ func TestStartRefusals(t *testing.T) {
 			// The start runs on the home its dry run left.
 			for _, dry := range []bool{true, false} {
 				t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
-					_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Pick: f.pick})
+					_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Again: f.again, Pick: f.pick})
 					// start hooks run on creation only, so a dry run never meets their refusal.
 					wantErr := tc.err
 					if dry && tc.name == "start hook refuses" {

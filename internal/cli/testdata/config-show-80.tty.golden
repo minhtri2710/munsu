@@ -1,14 +1,16 @@
  munsu  config   ~/.munsu/config.yaml                                           
 
 ╭─ Defaults ───────────────────────────────────────────────────────────────────╮
-│ host             tmux                      [set]                             │
-│ worktree         direct                    [default]                         │
-│ layout           solo                      [set]                             │
-│ lead label       general                   [set]                             │
-│ max tasks        16 (child starts)         [default]                         │
-│ max load         2 per CPU                 [set]                             │
-│ prompt rules.md  soldier                   [set]                             │
-│ role reviewer    pi, claude · effort high  [set]                             │
+│ host           tmux                      [set]                               │
+│ worktree       direct                    [default]                           │
+│ layout         solo                      [set]                               │
+│ role reviewer  pi, claude · effort high  [set]                               │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Top level ──────────────────────────────────────────────────────────────────╮
+│ lead label       general            [set]                                    │
+│ max tasks        16 (child starts)  [default]                                │
+│ max load         2 per CPU          [set]                                    │
+│ prompt rules.md  soldier            [set]                                    │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ project app  ~/src/app ─────────────────────────────────────────────────────╮
 │ host      tmux    [default]                                                  │

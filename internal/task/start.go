@@ -29,6 +29,10 @@ type StartOpts struct {
 	BriefGiven bool
 	// Harness is start --harness: the harness of roles that resolve to none (§3 Start).
 	Harness string
+	// Again is the command that repeats this start as its caller gave it, for the step of a
+	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
+	// without the step.
+	Again string
 	// Pick asks the Human to choose one of choices; nil when there is no terminal.
 	Pick   func(choices []string) (string, error)
 	DryRun bool
@@ -131,7 +135,8 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if dir, pend, err := pending(e.Home, o.ID); err != nil || pend {
 		return nil, cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", o.ID, dir), "retry it with munsu stop " + o.ID})
 	}
-	if err := e.headroom("munsu start " + o.ID + " again"); err != nil {
+	again := cmp.Or(o.Again, "munsu start "+o.ID+" again")
+	if err := e.headroom(again); err != nil {
 		return nil, err
 	}
 	proj, ok := e.Config.Projects[o.Project]
@@ -169,14 +174,14 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	ctx, g := context.Background(), e.Git(proj.Path, proj.CacheEnv)
 	direct := t.direct(e)
 	if direct {
-		if err := t.primaryFree(e); err != nil {
+		if err := t.primaryFree(e, again); err != nil {
 			return nil, err
 		}
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		// -q makes a detached HEAD alone exit with no message; any other failure prints one.
 		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
 			return nil, &refusal{fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path),
-				fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run munsu start again", proj.Path, o.Project, EditConfig)}
+				fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
 		} else if err != nil {
 			return nil, t.gone(e, err)
 		}
@@ -666,18 +671,19 @@ func (t *Task) direct(e Env) bool {
 }
 
 // primaryFree is the creation check of a direct task (§3 Start): the primary is on a branch,
-// which becomes the task's base, it is clean, and no other live task writes in it.
-func (t *Task) primaryFree(e Env) error {
+// which becomes the task's base, it is clean, and no other live task writes in it. again is the
+// start to run once the primary is fixed.
+func (t *Task) primaryFree(e Env, again string) error {
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
 	g := e.Git(proj.Path, proj.CacheEnv)
 	var err error
 	if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.Is(err, worktree.ErrNoDir) {
 		return t.gone(e, err)
 	} else if err != nil {
-		return &refusal{fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run munsu start again", proj.Path)}
+		return &refusal{fmt.Sprintf("the primary %s has a detached HEAD, so a direct task has no branch to work on", proj.Path), fmt.Sprintf("check out one with git -C %s switch <branch>, then run %s", proj.Path, again)}
 	}
 	if out, err := g.Run(ctx, "--no-optional-locks", "status", "--porcelain"); err != nil || out != "" {
-		return cmp.Or[error](err, &refusal{fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run munsu start again", proj.Path)})
+		return cmp.Or[error](err, &refusal{fmt.Sprintf("the primary %s has uncommitted or untracked files, which direct writers would share", proj.Path), fmt.Sprintf("commit or remove them (git -C %s status), then run %s", proj.Path, again)})
 	}
 	return t.shared(e)
 }

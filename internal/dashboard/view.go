@@ -114,7 +114,8 @@ func taskLine(label func(string) string, t Task) string {
 
 // seatNode is a seat's lines, w wide: its mark, name, state and why it exited, role and
 // harness; then what needs the Human; then its progress and status, inline from 100 columns;
-// then its hold, held mail and unacked mail.
+// then its hold, held mail and unacked mail; then each done hook that holds its hand-in, its
+// next try first so a cut line keeps it, and the hook's framed error on a line of its own.
 func seatNode(label func(string) string, s Seat, mk, clock string, w int) string {
 	head := mk + " " + ui.Bold(s.Name)
 	switch s.State {
@@ -162,6 +163,16 @@ func seatNode(label func(string) string, s Seat, mk, clock string, w int) string
 	for _, l := range []string{strings.Join(urgent, "  "), progress, strings.Join(rest, "  ")} {
 		if l != "" {
 			lines = append(lines, l)
+		}
+	}
+	for _, hw := range s.HandinWaits {
+		why := "asked to retry"
+		if hw.Error != "" {
+			why = "failed"
+		}
+		lines = append(lines, ui.Badge(ui.Held, "HAND-IN HELD")+" "+fmt.Sprintf("next try %s · plugin %s's done hook %s", hw.Next.Format(time.RFC3339), hw.Plugin, why))
+		if hw.Error != "" {
+			lines = append(lines, ui.Dim(hw.Error))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -431,9 +442,6 @@ func Steps(s Snapshot) []string {
 			}
 			if st.Held > 0 {
 				out = append(out, fmt.Sprintf("%s has %s held: munsu release %s", at, messages(st.Held), at))
-			}
-			for _, w := range st.HandinWaits {
-				out = append(out, w.Line(at))
 			}
 		}
 		if t.AllDeadNext != "" {

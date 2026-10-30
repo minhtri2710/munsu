@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -291,11 +292,56 @@ func (e badConfig) Is(target error) bool {
 	return target == ErrBadConfig || e.next && target == ErrNextStep
 }
 
+// configPlace is where a type config.yaml decodes into sits in the file.
+type configPlace struct {
+	t     reflect.Type
+	place string
+}
+
+var configPlaces = []configPlace{
+	{reflect.TypeFor[Config](), "at the top level"}, {reflect.TypeFor[Defaults](), "under defaults"},
+	{reflect.TypeFor[Project](), "in a project"}, {reflect.TypeFor[Role](), "in a role"},
+	{reflect.TypeFor[Prompt](), "in a prompts entry"}, {reflect.TypeFor[PluginConfig](), "under plugins"},
+	{reflect.TypeFor[Pin](), "in a plugin pin"},
+}
+
+// placeKeys rewrites each unknown-key error of a config.yaml decode to name the key's place in
+// the file instead of a Go type, and where the key goes when another place takes it.
+func placeKeys(err error) error {
+	var te *yaml.TypeError
+	if !errors.As(err, &te) {
+		return err
+	}
+	out := &yaml.TypeError{Errors: slices.Clone(te.Errors)}
+	for i, e := range out.Errors {
+		line, rest, _ := strings.Cut(e, ": field ")
+		key, typ, ok := strings.Cut(rest, " not found in type ")
+		at := slices.IndexFunc(configPlaces, func(p configPlace) bool { return p.t.String() == typ })
+		if !ok || at < 0 {
+			continue
+		}
+		var goes []string
+		for _, p := range configPlaces {
+			for f := range p.t.Fields() {
+				name, _, _ := strings.Cut(f.Tag.Get("yaml"), ",")
+				if cmp.Or(name, strings.ToLower(f.Name)) == key {
+					goes = append(goes, p.place)
+				}
+			}
+		}
+		out.Errors[i] = fmt.Sprintf("%s: %s is not a key %s", line, key, configPlaces[at].place)
+		if len(goes) > 0 {
+			out.Errors[i] += "; it goes " + strings.Join(goes, " or ")
+		}
+	}
+	return out
+}
+
 // ParseConfig decodes data as the content of h's config.yaml.
 func ParseConfig(h Home, data []byte) (*Config, error) {
 	c := &Config{}
 	if err := DecodeYAML(data, c); err != nil && err != io.EOF {
-		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), err), false}
+		return nil, badConfig{fmt.Errorf("%s: %w", h.Path("config.yaml"), placeKeys(err)), false}
 	}
 	if c.MaxLoad < 0 || math.IsNaN(c.MaxLoad) || math.IsInf(c.MaxLoad, 0) {
 		return nil, badConfig{fmt.Errorf("%s: max_load %g is not a number >= 0; set a load per CPU such as 2, or remove it", h.Path("config.yaml"), c.MaxLoad), true}

@@ -300,7 +300,7 @@ func TestLsSeatNotes(t *testing.T) {
 				r.a.tty = false
 				held := tc.wait == "held"
 				if code != 0 || tcode != 0 || held != (len(ws) == 1) || held && (ws[0].Plugin != "forge" || !strings.HasPrefix(ws[0].Error, frame+" plugin forge done: exit status 1: boom") || !strings.Contains(text, `"next_try": "2023-11-14T22:13:20Z"`)) ||
-					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "t1/soldier-1's hand-in waits on plugin forge's done hook") || held != strings.Contains(r.out.String(), frame) {
+					held != strings.Contains(text, `"handin_waits"`) || held != strings.Contains(r.out.String(), "HAND-IN HELD  next try 2023-11-14T22:13:20Z") || held != strings.Contains(r.out.String(), frame) {
 					t.Errorf("exit %d %d, waits %+v: %s\nTTY: %s", code, tcode, ws, text, r.out.String())
 				}
 			}
