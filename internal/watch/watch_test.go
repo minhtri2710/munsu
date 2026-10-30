@@ -57,7 +57,7 @@ type fakeHost struct {
 	husk    map[string][]string
 	failMsg string        // appended to that spawn's error
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
-	crashed chan struct{} // closed as it ends
+	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
 	// onRead runs once, at the start of the next Read of onReadTag, outside mu.
 	onRead    func()
@@ -1881,6 +1881,12 @@ func TestRequestInterrupted(t *testing.T) {
 				f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
 				f.w.files()
 				<-f.host.crashed
+				// A crashed process holds no flock; the crashed job frees boss's in its defers.
+				lk, err := store.LockTasks(f.e.Home, []string{"boss"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				lk.Unlock()
 				f.host.crash = ""
 				f.w = newWatcher(f.e, f.sys)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
