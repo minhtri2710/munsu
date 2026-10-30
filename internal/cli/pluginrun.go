@@ -28,8 +28,9 @@ func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--jso
 // pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
 // task's project (§9 Invocation); unknown is cobra's error for the name, returned when no plugin
 // that config.yaml enables, in any project, declares it, with each such plugin whose manifest
-// does not load. A seat runs none (R-89), refused before config is read, and --help reads no
-// config either.
+// does not load. --help prints the usage for a declared name, or for any name while config.yaml
+// does not load, since then no refusal can be told; a seat runs none (R-89), refused before
+// config is read.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if a.getenv("MUNSU_SEAT") != "" {
 		up := "lead"
@@ -38,17 +39,21 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		}
 		return addTo(unknown, errors.New("a seat runs no plugin command; "+task.Step(up, "ask %s to run it")))
 	}
-	if len(as) > 0 && (as[0] == "-h" || as[0] == "--help") {
-		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", name, name)
-		return nil
-	}
-	if err := a.open(); err != nil {
+	help := len(as) > 0 && (as[0] == "-h" || as[0] == "--help")
+	err := a.open()
+	if err != nil && !help {
 		return err
 	}
-	if declared, unreadable := a.e.Plugins.Declares(name); !declared && len(unreadable) > 0 {
-		return addTo(unknown, fmt.Errorf("%s; see the plugins with munsu plugin list", plugin.Strip(strings.Join(unreadable, "; "))))
-	} else if !declared {
-		return unknown
+	if err == nil {
+		if declared, unreadable := a.e.Plugins.Declares(name); !declared && len(unreadable) > 0 {
+			return addTo(unknown, fmt.Errorf("%s; see the plugins with munsu plugin list", plugin.Strip(strings.Join(unreadable, "; "))))
+		} else if !declared {
+			return unknown
+		}
+	}
+	if help {
+		fmt.Fprintf(a.out, "usage: munsu %s <id> [args]\n\nRuns %s only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", name, name)
+		return nil
 	}
 	if len(as) == 0 || strings.HasPrefix(as[0], "-") {
 		return fmt.Errorf("%w: munsu %s <id> [args]", errPluginUsage, name)

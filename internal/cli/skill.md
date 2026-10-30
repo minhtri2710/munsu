@@ -62,7 +62,7 @@ nothing reaches the remote or your session unless you act.
    only after a turn's end. The adapter's `ready:` markers and `composer:` match the same bottom
    12 lines: the watcher rings no seat before its first hook state or ready match, nor while a
    `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
-   them, since that is text waiting to be sent. No
+   them, since that is text waiting to be sent. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
@@ -83,7 +83,8 @@ nothing reaches the remote or your session unless you act.
    but it sets no `reports_to`, so the sergeant and each soldier reach only you and cannot message one
    another; for that, copy it with `munsu layout new` and set `reports_to: sergeant` on `soldier`.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
-   layout with a `council:` key), copy `council`, `scout` or `advisor`. A role that sets no
+   layout with a `council:` key), copy `council`, `scout` or `advisor`. A role's `prompt:` names a file beside the layout, in `~/.munsu/layouts/`, or a built-in prompt; its seat reads `$MUNSU_ROLE`, the task's copy of it with the `config.yaml` `prompts` for the role appended, taken at start, so a later edit does not reach it.
+   A role that sets no
    harness runs yours, the agent running munsu, or the one `--harness` names, and every
    built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To pin a
    role, set `harness:` on it in a copy of the layout, or the role's in `config.yaml` with
@@ -215,7 +216,8 @@ nothing reaches the remote or your session unless you act.
    when it can, and says so, under `switched` in `--json`.
    A spawned seat with a clean tree and no commit outside the hand-in seat's branch and the base
    retires with `munsu stop <id> --seat <seat>`, no `--discard`, which, as its dry run, names the
-   mail the seat never read; a layout's own seats stop only with the task.
+   mail the seat never read; a layout's own seats stop only with the task. A worker with its own
+   commits retires once the hand-in seat merges its branch, which in a git-worktree task its hand-in notice and the refusal name; `munsu restart <id>/<seat>` revives a retired seat.
    ```sh
 {{ex "munsu stop"}}
    ```
@@ -223,7 +225,7 @@ nothing reaches the remote or your session unless you act.
    child's unmerged work or uncommitted changes refuse the whole stop until you run
    `munsu stop <child> --discard`, then the parent's stop again.
    Stop names each branch it deleted, the sha it pointed at and the `git branch` that restores
-   it; `--json` lists them under `deleted`, and the children a `--children stop` stopped under
+   it; `--json` lists them under `deleted`, each with that command as `restore`, and the children a `--children stop` stopped under
    `stopped_children`. `--dry-run` runs the checks before the kills and prints what the stop
    would stop, delete and hand off, or its refusal, which names every blocker those checks find,
    stopping and deleting nothing. The cwd
@@ -323,6 +325,7 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   seat asks the seat it reports to. `can_spawn` lists the roles a seat may add in its own
   task, such as `can_spawn: [soldier]`, never `true`. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
+  `limits.max_seats` counts every layout seat, readers included before their round opens, and each live spawned seat;
   `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
   A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with

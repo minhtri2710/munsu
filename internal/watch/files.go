@@ -493,14 +493,9 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	role, _ := t.Layout.SeatRole(s)
 	up := t.Layout.Roles[role].ReportsTo
 	hs := t.HandinSeat()
-	var st, hst task.Seat
+	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
-	store.ReadYAML(w.seatPath(t, hs, "seat.yaml"), 1<<20, &hst)
-	// merge is the step the hand-in seat runs in its own tree; a clone fetches the branch first.
-	merge := "git merge --no-ff --no-edit " + st.Branch
-	if hst.Provider == "clone" {
-		merge = fmt.Sprintf("git fetch origin %s && git merge --no-ff --no-edit FETCH_HEAD", st.Branch)
-	}
+	merge, toHandin := t.HandinMerge(st.Branch)
 	text := func(reader string) string {
 		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
 		switch {
@@ -510,7 +505,7 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 		case reader == hs:
 			head += "; merge it with " + merge
 		case reader == "lead" && hs != "":
-			head += fmt.Sprintf("; its branch is %s: name it to %s, the hand-in seat, with munsu send %s/%s TEXT, and %[2]s merges it with %[5]s", st.Branch, hs, t.ID, hs, merge)
+			head += fmt.Sprintf("; its branch is %s: %s", st.Branch, toHandin)
 		default:
 			head += "; its branch is " + st.Branch
 		}

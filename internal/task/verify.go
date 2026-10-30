@@ -67,14 +67,14 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	if err != nil {
 		return nil, configHost(err)
 	}
-	a, err := harness.Load(h, e.Home.Path("harnesses"))
-	if err != nil && !errors.Is(err, harness.ErrNoHarness) {
-		return nil, fmt.Errorf("%w; fix it, then run munsu check", err)
-	}
+	a, err := loadHarness(e, h)
 	if err != nil {
 		return nil, err
 	}
 	l, err := layout.Load(cmp.Or(layoutName, proj.Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+	if err != nil && !errors.Is(err, layout.ErrNoLayout) {
+		return nil, fmt.Errorf("%w; %s", err, fixCheck)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -494,7 +494,7 @@ func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 		if errors.Is(err, layout.ErrNoLayout) {
 			return nil, fmt.Errorf("project %s: %w", p, err)
 		} else if err != nil {
-			return nil, fmt.Errorf("project %s: %w; fix it, then run munsu check", p, err)
+			return nil, fmt.Errorf("project %s: %w; %s", p, err, fixCheck)
 		}
 		l.Apply(e.Config, p)
 		t := &Task{Project: p, Layout: l}

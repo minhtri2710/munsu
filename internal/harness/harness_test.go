@@ -182,7 +182,7 @@ func TestLoad(t *testing.T) {
 		name, file, body, want string
 	}{
 		{"valid file", "fake", base + "attention: {trust_gate: [x]}\n", ""},
-		{"unknown key", "fake", base + "colour: red\n", "fake.yaml: yaml: unmarshal errors:\n  line 4: colour is not a key at the top level"},
+		{"unknown key", "fake", base + "colour: red\n", "fake.yaml: yaml: line 4: colour is not a key at the top level"},
 		{"attention code in the set", "fake", base + "attention: {mcp_gate: [x]}\n", ""},
 		{"attention code outside the set", "fake", base + "attention: {cost_gate: [x]}\n", `unknown attention code "cost_gate"`},
 		{"name matches file", "fake", base, ""},

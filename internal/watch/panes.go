@@ -504,7 +504,8 @@ func ended(b box, st *task.Seat) string {
 
 // gone is why seat b's process is gone: as its exit notice said, or, before its exit is
 // handled, as its pane reads; that first read decides for the generation, so the exit notice
-// gives the same reason. It is false, deciding nothing, while another holds b's task flock.
+// gives the same reason. It is false, deciding nothing, while another holds b's task flock, and
+// for a seat retired since the caller read it, as a stop that killed its pane retires it.
 func (w *watcher) gone(b box, gen int) (string, bool) {
 	if why := b.t.ExitWhy(b.seat, gen); why != "" {
 		return why, true
@@ -514,8 +515,15 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	if err == nil {
 		_, err = host.Read(b.addr(), id, 1)
 	}
-	why := w.whyFrom(err, id)
-	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
+	why, retired := w.whyFrom(err, id), false
+	ok := w.try(b.t, func(t *task.Task) {
+		if st, _, _ := w.seat(t, b.seat); st.Retired {
+			retired = true
+			return
+		}
+		w.keep(t, b.seat, gen, why)
+	})
+	return why, ok && !retired
 }
 
 // keep records why seat s's generation gen stopped, false when it cannot. The caller holds the

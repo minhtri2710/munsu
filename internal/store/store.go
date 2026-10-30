@@ -308,12 +308,12 @@ var configPlaces = []Place{
 // PlaceKeys rewrites each unknown-key error of a decode into places to name the key's place in
 // the file instead of a Go type, and where the key goes when another place takes it.
 func PlaceKeys(err error, places []Place) error {
-	var te *yaml.TypeError
+	var te typeErrors
 	if !errors.As(err, &te) {
 		return err
 	}
-	out := &yaml.TypeError{Errors: slices.Clone(te.Errors)}
-	for i, e := range out.Errors {
+	out := slices.Clone(te)
+	for i, e := range out {
 		line, rest, _ := strings.Cut(e, ": field ")
 		key, typ, ok := strings.Cut(rest, " not found in type ")
 		at := slices.IndexFunc(places, func(p Place) bool { return p.T.String() == typ })
@@ -329,9 +329,9 @@ func PlaceKeys(err error, places []Place) error {
 				}
 			}
 		}
-		out.Errors[i] = fmt.Sprintf("%s: %s is not a key %s", line, key, places[at].Where)
+		out[i] = fmt.Sprintf("%s: %s is not a key %s", line, key, places[at].Where)
 		if len(goes) > 0 {
-			out.Errors[i] += "; it goes " + strings.Join(goes, " or ")
+			out[i] += "; it goes " + strings.Join(goes, " or ")
 		}
 	}
 	return out
@@ -559,7 +559,23 @@ func indentOf(root *yaml.Node) int {
 func DecodeYAML(data []byte, v any) error {
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	return dec.Decode(v)
+	err := dec.Decode(v)
+	if te := (*yaml.TypeError)(nil); errors.As(err, &te) {
+		return typeErrors(te.Errors)
+	}
+	return err
+}
+
+// typeErrors are a decode's type errors, each "line N: ...", which read one per line as
+// yaml's other errors do, so each counts once.
+type typeErrors []string
+
+func (t typeErrors) Error() string {
+	lines := make([]string, len(t))
+	for i, e := range t {
+		lines[i] = "yaml: " + e
+	}
+	return strings.Join(lines, "\n")
 }
 
 // ReadYAML decodes the regular file at path, read without following links, into v.

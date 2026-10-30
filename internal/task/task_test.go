@@ -411,8 +411,17 @@ func want(t *testing.T, err error, sub string) {
 	if sub == "" && err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if sub != "" && (err == nil || !strings.Contains(err.Error(), sub)) {
-		t.Fatalf("err %v, want %q", err, sub)
+	if sub == "" {
+		return
+	}
+	// sub's tokens, split at "…", appear in err in order.
+	rest := fmt.Sprint(err)
+	for _, tok := range strings.Split(sub, "…") {
+		i := strings.Index(rest, tok)
+		if err == nil || i < 0 {
+			t.Fatalf("err %v, want %q", err, sub)
+		}
+		rest = rest[i+len(tok):]
 	}
 }
 
@@ -615,6 +624,12 @@ func TestStartRefusals(t *testing.T) {
 		{"project layout names no layout", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Layout = "nosuch"; f.e.Config.Projects["p"] = p }, "t1",
 			`projects.p.layout in config.yaml: no layout "nosuch" in `},
 		{"defaults layout names no layout", func(f *fixture) { f.e.Config.Defaults.Layout = "nosuch" }, "t1", `defaults.layout in config.yaml: no layout "nosuch" in `},
+		{"user layout with an unknown key", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(duo+"colour: red\n"), 0o600)
+		}, "t1", ".munsu/layouts/duo.yaml: yaml: line 5:…munsu check"},
+		{"adapter with an unknown key", func(f *fixture) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"colour: red\n"), 0o600)
+		}, "t1", ".munsu/harnesses/fake.yaml: yaml: line 9:…munsu check"},
 		{"project layout a user layout over a defaults layout that names none", func(f *fixture) {
 			f.e.Config.Defaults.Layout = "nosuch"
 			p := f.e.Config.Projects["p"]
