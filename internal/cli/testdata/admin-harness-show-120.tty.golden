@@ -15,10 +15,12 @@
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, … │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ login_required     Not logged in · Run /login                                                                        │
-│ session_not_found  No conversation found                                                                             │
-│ trust_gate         Yes, I trust this folder                                                                          │
-│ usage_limit        You've hit your session limit · You've hit your weekly limit · You've hit your Opus limit · You'… │
+│ bypass_consent_gate  Yes, I accept                                                                                   │
+│ login_required       Not logged in · Run /login                                                                      │
+│ mcp_gate             New MCP server found in this project · new MCP servers found in this project                    │
+│ session_not_found    No conversation found                                                                           │
+│ trust_gate           Yes, I trust this folder                                                                        │
+│ usage_limit          You've hit your session limit · You've hit your weekly limit · You've hit your Opus limit · Yo… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Live passes
 ╭───────────────────────────────────────╮

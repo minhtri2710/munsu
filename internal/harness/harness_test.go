@@ -283,29 +283,34 @@ func TestAttention(t *testing.T) {
 	}
 }
 
-// TestUsageLimitMarkers: each built-in's usage_limit markers match the screen line its bundle
-// prints for a spent quota, and not the nearest line that does not stop the seat.
-func TestUsageLimitMarkers(t *testing.T) {
+// TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
+// it, and not the nearest line that does not stop the seat.
+func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
-		harness, line string
-		want          bool
+		harness, code, line string
+		want                bool
 	}{
-		{"claude", "  ⎿  You've hit your session limit · resets 3pm (Asia/Saigon)", true},
-		{"claude", "You've hit your weekly limit · resets Oct 25", true},
-		{"claude", "You've hit your limit · resets 9pm", true},
-		{"claude", "You're out of extra usage · resets 9pm", true},
-		{"claude", "You've hit your fast limit · resets in 5m", false},
-		{"pi", "Error: You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", true},
-		{"pi", "Error: 429 insufficient_quota: You exceeded your current quota", true},
-		{"pi", "Error: 429 rate limit exceeded, retrying", false},
-		{"omp", "Error: You have hit your ChatGPT usage limit (pro plan). Try again in ~20 min.", true},
-		{"omp", "Claude usage limit reached — a short wrap-up allowance runs first, then extra usage.", false},
-		{"codex", "■ You've hit your usage limit. Try again in 1 hour 35 minutes.", true},
-		{"codex", "The usage limit docs say the 5h window resets on its own.", false},
+		{"claude", "usage_limit", "  ⎿  You've hit your session limit · resets 3pm (Asia/Saigon)", true},
+		{"claude", "usage_limit", "You've hit your weekly limit · resets Oct 25", true},
+		{"claude", "usage_limit", "You've hit your limit · resets 9pm", true},
+		{"claude", "usage_limit", "You're out of extra usage · resets 9pm", true},
+		{"claude", "usage_limit", "You've hit your fast limit · resets in 5m", false},
+		{"pi", "usage_limit", "Error: You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.", true},
+		{"pi", "usage_limit", "Error: 429 insufficient_quota: You exceeded your current quota", true},
+		{"pi", "usage_limit", "Error: 429 rate limit exceeded, retrying", false},
+		{"omp", "usage_limit", "Error: You have hit your ChatGPT usage limit (pro plan). Try again in ~20 min.", true},
+		{"omp", "usage_limit", "Claude usage limit reached — a short wrap-up allowance runs first, then extra usage.", false},
+		{"codex", "usage_limit", "■ You've hit your usage limit. Try again in 1 hour 35 minutes.", true},
+		{"codex", "usage_limit", "The usage limit docs say the 5h window resets on its own.", false},
+		{"claude", "bypass_consent_gate", "    Yes, I accept", true},
+		{"claude", "bypass_consent_gate", "  ⏵⏵ bypass permissions on (shift+tab to cycle) · ← for agents", false},
+		{"claude", "mcp_gate", "  New MCP server found in this project: probe", true},
+		{"claude", "mcp_gate", "  2 new MCP servers found in this project", true},
+		{"claude", "mcp_gate", "MCP server failed to connect recently; not retrying yet", false},
 	} {
-		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Hooked: true, Ended: true})
-		if ok != tc.want || ok && code != "usage_limit" {
-			t.Errorf("%s %q: %q %v, want usage_limit %v", tc.harness, tc.line, code, ok, tc.want)
+		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Ended: true})
+		if ok != tc.want || ok && code != tc.code {
+			t.Errorf("%s %q: %q %v, want %s %v", tc.harness, tc.line, code, ok, tc.code, tc.want)
 		}
 	}
 }
@@ -468,7 +473,7 @@ func TestPrepare(t *testing.T) {
 		assets  []string
 		env     map[string]string
 	}{
-		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
+		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
 		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
 		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
 	} {

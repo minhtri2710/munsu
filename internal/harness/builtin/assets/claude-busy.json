@@ -1,4 +1,5 @@
 {
+  "feedbackDrafts": "off",
   "hooks": {
     "SessionStart": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=idle\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
     "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "printf 'gen=%s state=busy\\n' \"$MUNSU_GEN\" > \"$MUNSU_BUSY\""}]}],
