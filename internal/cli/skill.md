@@ -53,13 +53,13 @@ nothing reaches the remote or your session unless you act.
    closes that pane and starts the seat again. If that pane was closed by hand, the pid may run
    on in the seat's tree; munsu names it and never signals it: end it, then restart. Its
    `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
-   service started first has only the service's env, so its seats get none of them. The
-   adapter's `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
+   service started first has only the service's env, so its seats get none of them. The adapter's
+   `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
    `hook_trust_gate`, `update_gate`, `login_required`, `mcp_gate`, `bypass_consent_gate`,
-   `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`); a marker matches only
+   `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`, `needs_input`); a marker matches only
    in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
-   only after a turn's end. The adapter's `ready:` markers and `composer:` match the same bottom
+   only after a turn's end; `needs_input` has no marker: claude's hook sets it while an MCP elicitation waits for a person, and the watcher rings no seat then. The adapter's `ready:` markers and `composer:` match the same bottom
    12 lines: the watcher rings no seat before its first hook state or ready match, nor while a
    `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
    them, since that is text waiting to be sent. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`. No

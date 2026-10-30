@@ -2987,6 +2987,7 @@ func TestRingGuards(t *testing.T) {
 		{"no first state", "soldier-1", "", []string{"hi"}, 0, 0, nil, false, nil},
 		{"hook state", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 0, nil, false, nil},
 		{"ready marker", "soldier-1", "", []string{"READY"}, 1, 0, nil, false, nil},
+		{"ready marker, waiting before any pane poll", "soldier-1", "gen=1 state=waiting", []string{"READY"}, 0, 0, nil, false, nil},
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false, nil},
 		{"a quota line after a turn's end", "soldier-1", "gen=1 state=done", []string{"QUOTA"}, 0, 0, nil, false, nil},
 		{"a quota line before any turn ends", "soldier-1", "gen=1 state=idle", []string{"QUOTA"}, 1, 0, nil, false, nil},
@@ -3963,7 +3964,12 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	}
-	turn := state("gen=1 state=busy")
+	turn, waiting := state("gen=1 state=busy"), state("gen=1 state=waiting")
+	acked := func(f *fixture) {
+		p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
+		os.WriteFile(p, nil, 0o600)
+		os.Chtimes(p, f.clock, f.clock)
+	}
 	ack := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
 			p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
@@ -4015,11 +4021,7 @@ func TestPanes(t *testing.T) {
 		{"a code still showing after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "trust_gate", 1, 0},
 		{"a code whose marker is gone, with no hook state since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a code whose marker is gone, after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(), []string{"working"}}}, "", 1, 1},
-		{"a code whose marker is gone, after an ack since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) {
-			p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
-			os.WriteFile(p, nil, 0o600)
-			os.Chtimes(p, f.clock, f.clock)
-		}), []string{"working"}}}, "", 1, 1},
+		{"a code whose marker is gone, after an ack since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(acked), []string{"working"}}}, "", 1, 1},
 		{"a code whose marker is gone, after a failed turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(state("gen=1 state=failed")), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a trust gate that turns into a login gate in the window", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"LOGIN?"}}}, "login_required", 2, 0},
 		{"a trust gate that turns into a login gate in the window, seat.yaml unwritable", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn, func(f *fixture) { unwritable(f, "soldier-1") }), []string{"LOGIN?"}}, {writable("login_required"), []string{"LOGIN?"}}}, "login_required", 3, 0},
@@ -4027,6 +4029,9 @@ func TestPanes(t *testing.T) {
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
 		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a second code in one generation", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(state("gen=1 state=done")), []string{"QUOTA"}}}, "usage_limit", 2, 1},
+		{"needs_input once busy follows waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(turn), []string{"working"}}}, "", 1, 1},
+		{"needs_input after an ack since, still waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(acked), []string{"working"}}}, "needs_input", 1, 0},
+		{"a waiting state closes the window", waiting, []string{"working"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "needs_input", 1, 0},
 		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -4056,10 +4061,13 @@ func TestPanes(t *testing.T) {
 				switch {
 				case strings.HasPrefix(k, ans):
 					cleared++
-					if !slices.Contains(n, pre+strings.TrimPrefix(k, ans)) {
+					set := pre + strings.TrimPrefix(k, ans)
+					_, code, _ := strings.Cut(f.read("t1", "seats", "lead", "inbox", set), " shows ")
+					code, _, _ = strings.Cut(code, ".")
+					if !slices.Contains(n, set) || code == "" {
 						t.Fatalf("%s answers no code: lead %v", k, n)
 					}
-					f.notice("t1", k, []string{"t1/soldier-1", "trust_gate", "cleared"}, nil)
+					f.notice("t1", k, []string{"t1/soldier-1", code, "cleared"}, nil)
 				case strings.HasPrefix(k, pre):
 					set++
 				}

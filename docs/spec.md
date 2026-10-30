@@ -680,8 +680,9 @@ body.
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
 **Ring guards.** No pane is rung before its first hook state or ready marker, while an
-attention marker shows or its seat's code is set, while its composer is proven pending, or
-while its seat is on hold (below). The lead pane is never rung: it always gets `Notify`,
+attention marker shows, its hook state is `waiting` (§7 Busy state), which holds it as a
+showing marker does (W-127), or its seat's code is set, while its composer is proven pending,
+or while its seat is on hold (below). The lead pane is never rung: it always gets `Notify`,
 whatever the adapters. The lead pane is never scanned for attention.
 
 This is a design choice, not a gap (W-21, W-22). munsu does not know which harness runs
@@ -813,7 +814,7 @@ exposure (§2; W-42, W-43).
 
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
-`model_unavailable` and `usage_limit` (W-58).
+`model_unavailable`, `usage_limit` (W-58) and `needs_input` (W-127).
 - Markers match only in the bottom 12 lines of the screen (§5 Screens). They match from spawn
   through the first poll that sees a hook state, ready match or ack, which still matches its own
   screen, and once more at exit (W-35). `usage_limit` is the exception: a spent quota shows
@@ -822,26 +823,36 @@ exposure (§2; W-42, W-43).
   the start window and exit included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
+- `needs_input` is a dialog that waits for a person, which the harness's hook reports and no
+  marker needs to. It shows on any pane poll whose hook state is this generation's `waiting`
+  (§7 Busy state), the start window included, and never at exit; a code whose marker shows
+  wins over it, and the state holds rings (§6 Ring guards). A reader that shows it goes absent
+  like any other code (§3 Review round), though an isolated reader loads no MCP server to raise
+  one (W-127).
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
   the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
   gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
   (W-31). `restart` is for a seat that exited, a code its pane cannot answer, or a wanted
   relaunch.
 - A live writer's code stays watched, for an exit and a later code. It clears on a pane poll
-  that shows no code's marker in the bottom 12 lines, whatever the window, once the latest hook
-  state the seat has written since the code was set is of its generation and not `failed`, or it
-  has written an ack since, so the turn's end that set `usage_limit` never clears it. The lead is
-  told once per code set and under `answered` once it clears. A code munsu cannot record in
-  `seat.yaml` is told once per generation and code and retried each poll. A writer that exits with
-  no code on its screen loses its code and gets `exit`. A reader's code stays: its absence is
-  final (§3 Review round) (W-98).
+  that shows no code's marker in the bottom 12 lines, nor `needs_input`, whatever the window,
+  once the latest hook state the seat has written since the code was set is of its generation
+  and not `failed`, or it has written an ack since, so the turn's end that set `usage_limit`
+  never clears it. The lead is told once per code set and under `answered` once it clears. A
+  code munsu cannot record in `seat.yaml` is told once per generation and code and retried each
+  poll. A writer that exits with no code on its screen loses its code and gets `exit`. A
+  reader's code stays: its absence is final (§3 Review round) (W-98).
 - munsu never sends bare keys. Modals are disabled in config.
 
-**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`: `idle`
-at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
+**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed|waiting`:
+`idle` at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
 foreign `gen`, or missing data, reads as unknown, and unknown is never idle. Distinctive
 `ready:` markers are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API
 error ended, such as a spent quota; its hook writes `failed`, which reads as unknown (W-58).
+claude's `Notification` hook writes `waiting` when it shows an MCP elicitation dialog, which
+reads as unknown, and `busy` once that elicitation is answered; `waiting` holds until the
+seat's next hook state. An elicitation needs an MCP server, which loads only for a writer with
+`project_config: true`: an isolated seat gets munsu's empty MCP config (§7 Isolation) (W-127).
 
 **Verification.**
 - `start` refuses a version below `min_version`, or a harness with no live pass (R-43). A pass at
@@ -1558,4 +1569,5 @@ they approve.
 | W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |
 | W-124 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-29 | "A: Cũng từ chối `review` (Recommended)" | §6 Watcher |
 | W-125 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-30 | "Từ chối giá trị âm (Recommended)" | §6 Doorbell and ack |
+| W-127 | Human, via Supervisor, 2026-10-30 | "Thêm nếu chứng minh được (Recommended)" | §6 Ring guards, §7 Attention codes, §7 Busy state |
 | W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |
