@@ -189,7 +189,7 @@ func TestHarnessShowStale(t *testing.T) {
 	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
 	for _, c := range []struct{ command, stale string }{
 		{"fakeagent", ""},
-		{"ghostbin", "no layout role's args under fake's command and version_cmd give its fingerprint " + fp + ", so start refuses it"},
+		{"ghostbin", "no layout role's args under fake's spawn keys give its fingerprint " + fp + ", so start refuses it"},
 	} {
 		t.Run(c.command, func(t *testing.T) {
 			r := newRig(t, false)

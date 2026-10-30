@@ -602,6 +602,7 @@ func TestNeeds(t *testing.T) {
 	need := func(provider string, args ...string) Need {
 		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, args...)}}
 	}
+	noiso := strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)
 	for _, tc := range []struct {
 		name, layout string
 		want         []Need
@@ -610,7 +611,7 @@ func TestNeeds(t *testing.T) {
 		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
 		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), nil},
 		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), []Need{need("git-worktree", "--x"), need("git-worktree")}},
-		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
+		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso)}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -619,7 +620,7 @@ func TestNeeds(t *testing.T) {
 			h := "fake"
 			if strings.HasPrefix(tc.name, "a reader") {
 				h = "noiso"
-				os.WriteFile(f.e.Home.Path("harnesses", "noiso.yaml"), []byte(strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)), 0o600)
+				os.WriteFile(f.e.Home.Path("harnesses", "noiso.yaml"), []byte(noiso), 0o600)
 			}
 			a, err := harness.Load(h, f.e.Home.Path("harnesses"))
 			if err != nil {

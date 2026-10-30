@@ -107,7 +107,7 @@ refused in every command that takes a bare seat (R-5, W-97).
     checks nothing, and loading `config.yaml` refuses a `max_load` below 0, NaN or infinite
     (R-10);
   - a `start` hook refuses (§9);
-  - a role's harness has no live pass for the role's args fingerprint (§7 Verification) (R-44);
+  - a role's harness has no live pass for the role's spawn fingerprint (§7 Verification) (R-44);
   - a role needs the lead's harness, and `start` runs under no agent, without a TTY and without
     `--harness`; `--harness` names no adapter; or, on a TTY, no installed adapter has a live
     pass to pick (R-11);
@@ -797,7 +797,8 @@ later file winning per key (read in omp's bundled `cli.js`), so a role's `--conf
 undo the deny or isolate overlays.
 
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
-`{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A spawn whose role sets
+`{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A file with another
+placeholder, or an `{asset:f}` naming no asset, does not load (R-11). A spawn whose role sets
 a `model` or `effort` the adapter has no key for is refused (R-29). The floor is a fresh spawn
 with the brief plus a restart line. `session_dir` is a path template that must hold a session
 file before a resume. `models_cmd` (bounded at 5s) and `efforts` only feed suggestions;
@@ -845,13 +846,15 @@ error ended, such as a spent quota; its hook writes `failed`, which reads as unk
 **Verification.**
 - `start` refuses a version below `min_version`, or a harness with no live pass (R-43). A pass at
   another version only warns.
-- A pass covers a role's provider and args fingerprint: the first 12 hex
-  digits of a sha256 over the adapter's `command` and `version_cmd` and the role's `args`.
-  `start` accepts only a pass whose fingerprint matches, so changing a role's `args`, or the
-  adapter's `command` or `version_cmd`, needs a new pass; `model` and `effort` are not part of
-  it. The fingerprint covers the argv, not the content of a file the args name (R-44).
+- A pass covers a role's provider and spawn fingerprint: the first 12 hex digits of a sha256
+  over the role's `args` and the adapter keys that shape the spawned process: `command`,
+  `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`,
+  `deny_tools`, `isolate` (`argv`, `plant`, `env`), `env` and `env_pass`, maps in key order.
+  `start` accepts only a pass whose fingerprint matches, so an edit to any of them needs a new
+  pass; the role's `model` and `effort` and the adapter's other keys are not part of it. The
+  fingerprint covers the argv and env, not the content of a file they name (R-44, W-128).
 - `munsu harness verify <name>` runs the adapter in a scratch repo, once per provider and
-  args fingerprint of the roles that run it in the layout `--layout` names,
+  spawn fingerprint of the roles that run it in the layout `--layout` names,
   default the project's layout, after §4 Config roles, with that role's `args`, `model` and
   `effort`, and refuses when no role runs it (R-47). A role with no harness runs every adapter,
   since any lead's harness may run it.
@@ -1262,8 +1265,8 @@ name (R-64).
 Lists and shows adapter files and their passes, and runs `verify` (§7 Verification). **`harness
 list`** says, for each provider and fingerprint a configured project needs, what the §7
 start gate would refuse or warn. **`harness show`** holds only the keys the file sets, and marks
-stale a pass whose fingerprint no layout role's args give under the adapter's current `command`
-and `version_cmd`, since that gate refuses it. An
+stale a pass whose fingerprint no layout role's args give under the adapter's current spawn
+keys, since that gate refuses it. An
 adapter file that does not load is named by path in every command that loads it (W-97). R-45,
 R-47, R-49.
 
@@ -1388,7 +1391,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
 | R-43 | a harness below `min_version`, or with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-1 |
-| R-44 | a role whose args, `command` or `version_cmd` fingerprint has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82, W-115 |
+| R-44 | a role whose spawn fingerprint, over its `args` and the adapter's spawn keys, has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82, W-115, W-128 |
 | R-45 | `harness verify` on a held lock, a `verify` link, or an earlier run it cannot read, reach or tear down | §7 Verification | Human | TestVerifyRefusals | W-56 |
 | R-46 | a task whose `task.yaml` holds another id | §7 Verification | Human | TestLoadTaskID, TestSeatInboxTaskID | W-56, W-84 |
 | R-47 | `harness verify` of a harness no role of the layout runs | §7 Verification | Human | TestVerify, TestRefusals | W-46 |
@@ -1555,3 +1558,4 @@ they approve.
 | W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |
 | W-124 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-29 | "A: Cũng từ chối `review` (Recommended)" | §6 Watcher |
 | W-125 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-30 | "Từ chối giá trị âm (Recommended)" | §6 Doorbell and ack |
+| W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |

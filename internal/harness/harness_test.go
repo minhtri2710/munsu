@@ -193,6 +193,9 @@ func TestLoad(t *testing.T) {
 		{"command and version_cmd present", "fake", "name: fake\nversion_cmd: [fake]\ncommand: [fake]\n", ""},
 		{"command missing", "fake", "name: fake\nversion_cmd: [fake]\n", "fake.yaml: command and version_cmd are required"},
 		{"version_cmd missing", "fake", "name: fake\ncommand: [fake]\n", "command and version_cmd are required"},
+		{"placeholders in the set, asset present", "fake", base + "session_new: [\"{session}\"]\nenv: {A: \"{cfg}\"}\nisolate: {plant: \"{asset:pi-plant/}\"}\nargs: [\"{asset:empty-mcp.json}\"]\n", ""},
+		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml: harness fake: {sesion}: unknown placeholder"},
+		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -421,7 +424,7 @@ func TestCheckRefusals(t *testing.T) {
 		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
 		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
 		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone", ""},
-		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with args, command and version_cmd fingerprint " + a.ArgsKey([]string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with spawn fingerprint " + a.ArgsKey([]string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
 		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version"},
 	}
 	for _, tt := range tests {

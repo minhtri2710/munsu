@@ -38,7 +38,7 @@ type Check struct {
 	Why  string `json:"why,omitempty"`
 }
 
-// Pass is one live pass of a harness for one provider and args fingerprint, and its §7 checks.
+// Pass is one live pass of a harness for one provider and spawn fingerprint, and its §7 checks.
 type Pass struct {
 	Harness  string  `json:"harness"`
 	Version  string  `json:"version"`
@@ -53,8 +53,8 @@ func (p Pass) OK() bool {
 }
 
 // Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
-// args fingerprint of the roles that list h in layout layoutName, default the project's, runs the four
-// checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
+// spawn fingerprint of the roles that list h in layout layoutName, default the project's, runs
+// the four checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
 // trees and a scratch repo carrying the plant that stands in for the project's primary. The
 // paths never change, so the Human trusts each seat cwd once, and verify.lock keeps a second
 // verify out of them. No watcher takes part.
@@ -183,7 +183,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 }
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one
-// per provider and args among the roles that run a.
+// per provider and spawn fingerprint among the roles that run a.
 func (t *Task) verifyRoles(e Env, a *harness.Adapter) map[string]harness.Key {
 	keys := map[string]harness.Key{}
 	for _, name := range slices.Sorted(maps.Keys(t.Layout.Roles)) {

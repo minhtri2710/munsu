@@ -19,18 +19,19 @@ type VerifiedRow struct {
 }
 
 // Key is what a live pass covers besides harness and version: the role's worktree provider,
-// and its args fingerprint.
+// and its spawn fingerprint.
 type Key struct{ Provider, Args string }
 
 // Describe names k as the §7 start gate does.
 func (k Key) Describe() string {
-	return fmt.Sprintf("%s with args, command and version_cmd fingerprint %s", k.Provider, k.Args)
+	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
 }
 
-// ArgsKey is a role's args fingerprint under a: the first 12 hex digits of the sha256 of a's
-// command and version_cmd and the role's args, each word quoted.
+// ArgsKey is a role's spawn fingerprint under a: the first 12 hex digits of the sha256 of a's
+// spawn fields and the role's args, each word quoted and each map sorted by key.
 func (a *Adapter) ArgsKey(args []string) string {
-	sum := sha256.Sum256(fmt.Appendf(nil, "%q", [][]string{a.Command, a.VersionCmd, args}))
+	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []any{a.Command, a.VersionCmd, a.SessionNew, a.SessionResume, a.PromptArg,
+		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, args}))
 	return hex.EncodeToString(sum[:])[:12]
 }
 

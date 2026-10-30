@@ -770,7 +770,8 @@ func (t *Task) shared(e Env) error {
 }
 
 // verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
-// for the role's provider and args; a pass at another version only warns, once per warning.
+// for the role's provider and spawn fingerprint; a pass at another version only warns, once per
+// warning.
 func (t *Task) verify(e Env, fell map[string]string) error {
 	v, err := harness.LoadVerified(e.Home)
 	if err != nil {
