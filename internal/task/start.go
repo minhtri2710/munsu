@@ -166,7 +166,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if !ok || proj.Path == "" {
 		return nil, noProject(e, o.Project)
 	}
-	// t gets its dir once the council at its id, if any, is stopped.
+	// t gets its dir once the council at its id, if any, is stopped; a dry run's never does.
 	t := &Task{ID: o.ID, UUID: NewUUID(), Project: o.Project, Host: cmp.Or(proj.Host, e.Config.Defaults.Host), Parent: o.parent,
 		Plugins: e.Plugins.Active(o.Project)}
 	host, err := e.Host(t.Host)
@@ -274,10 +274,10 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
-	t.dir = e.Home.Path("tasks", o.ID)
 	if o.DryRun {
 		return t, nil
 	}
+	t.dir = e.Home.Path("tasks", o.ID)
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}

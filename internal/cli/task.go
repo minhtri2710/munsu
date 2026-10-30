@@ -144,10 +144,8 @@ func (a *app) startCmd() *cobra.Command {
 			if a.prompt {
 				o.Pick = a.pick
 			}
-			if !o.DryRun {
-				if err := a.ready(); err != nil {
-					return err
-				}
+			if err := a.ready(); err != nil {
+				return err
 			}
 			var t *task.Task
 			err := a.spin(map[bool]string{true: "validating ", false: "starting "}[o.DryRun]+o.ID, func() (err error) {

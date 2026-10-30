@@ -5082,8 +5082,12 @@ func TestCouncilRerun(t *testing.T) {
 				if _, err := task.Start(e, task.StartOpts{ID: "t1", DryRun: true}); err == nil || !strings.HasSuffix(err.Error(), step) {
 					t.Fatalf("a dry run with no brief: %v, want the step %q", err, step)
 				}
-				if _, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true}); err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
+				d, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true})
+				if err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
 					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
+				}
+				if seats := d.Spawns(); !slices.Equal(seats, []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"}) {
+					t.Fatalf("a dry run of the rerun lists seats %v", seats)
 				}
 				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {
 					t.Fatalf("a dry run retired the council: %+v: %v", k, err)
