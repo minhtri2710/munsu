@@ -118,7 +118,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !full {
 		return
 	}
-	rd, err := host.Read(tag, 200)
+	rd, err := host.Read(tag, id, 200)
 	if err != nil {
 		if reader {
 			w.lapsed(t, s, "review_timeout")
@@ -199,7 +199,7 @@ func silentAfter(t *task.Task) time.Duration {
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
 func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
-	rd, err := host.Read(t.ID+"/"+s, 200)
+	rd, err := host.Read(t.ID+"/"+s, id, 200)
 	last := rd.Shown()
 	why, kept := t.ExitWhy(s, st.Gen), true
 	if why == "" {
@@ -459,7 +459,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			continue
 		}
 		if bl.rings == rings {
-			_, _, s := w.alive(b)
+			_, _, _, s := w.alive(b)
 			w.undelivered(b, "rung four times without an ack", s == pane.Alive, false)
 			bl.rings++
 			continue
@@ -512,7 +512,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	_, id, _ := w.seat(b.t, b.seat)
 	host, err := w.e.Host(b.t.Host)
 	if err == nil {
-		_, err = host.Read(b.addr(), 1)
+		_, err = host.Read(b.addr(), id, 1)
 	}
 	why := w.whyFrom(err, id)
 	return why, w.try(b.t, func(t *task.Task) { w.keep(t, b.seat, gen, why) })
@@ -557,7 +557,7 @@ func (w *watcher) held(b box) bool {
 	if _, err := os.Lstat(w.seatPath(b.t, b.seat, "hold")); err != nil {
 		return false
 	}
-	_, st, s := w.alive(b)
+	_, st, _, s := w.alive(b)
 	return !st.Retired && s != pane.Dead
 }
 
@@ -574,7 +574,7 @@ func (w *watcher) ring(b box) ringState {
 		}
 		return rang
 	}
-	host, st, s := w.alive(b)
+	host, st, id, s := w.alive(b)
 	switch {
 	case s == pane.Dead:
 		return dead
@@ -587,7 +587,7 @@ func (w *watcher) ring(b box) ringState {
 		return busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
-	rd, rerr := host.Read(b.addr(), 0)
+	rd, rerr := host.Read(b.addr(), id, 0)
 	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
 		return wait
@@ -599,24 +599,24 @@ func (w *watcher) ring(b box) ringState {
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return wait
 	}
-	if a.Pending(screen) || host.Ring(b.addr()) != nil {
+	if a.Pending(screen) || host.Ring(b.addr(), id) != nil {
 		return wait
 	}
 	return rang
 }
 
-// alive is the state of seat b's pane; Unknown when its seat or host cannot be read, or the
-// seat is retired.
-func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.State) {
+// alive is the state of seat b's pane, with the ident that proves it; Unknown when its seat or
+// host cannot be read, or the seat is retired.
+func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.Ident, pane.State) {
 	st, id, err := w.seat(b.t, b.seat)
 	if err != nil || st.Retired {
-		return nil, st, pane.Unknown
+		return nil, st, id, pane.Unknown
 	}
 	host, err := w.e.Host(b.t.Host)
 	if err != nil {
-		return nil, st, pane.Unknown
+		return nil, st, id, pane.Unknown
 	}
-	return host, st, host.Alive(b.addr(), id)
+	return host, st, id, host.Alive(b.addr(), id)
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the

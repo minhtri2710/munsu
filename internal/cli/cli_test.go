@@ -46,13 +46,13 @@ func (f fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	}
 	return f.alive[tag]
 }
-func (f fakeHost) Read(tag string, _ int) (pane.Screen, error) {
+func (f fakeHost) Read(tag string, _ pane.Ident, _ int) (pane.Screen, error) {
 	if f.alive[tag] != pane.Alive && !f.kept[tag] {
 		return pane.Screen{}, pane.ErrGone
 	}
 	return pane.Screen{Lines: f.screen, Visible: len(f.screen)}, nil
 }
-func (f fakeHost) PanePID(tag string) (int, error) {
+func (f fakeHost) PanePID(tag string, _ pane.Ident) (int, error) {
 	if f.alive[tag] != pane.Alive && !f.kept[tag] {
 		return 0, pane.ErrGone
 	}
@@ -844,12 +844,12 @@ type spawnHost struct {
 	home string
 }
 
-func (h spawnHost) Spawn(tag, _, _ string, _ []string) error {
+func (h spawnHost) Spawn(tag, _, _ string, _ []string) (int, error) {
 	id, seat, _ := strings.Cut(tag, "/")
-	return store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
+	return os.Getpid(), store.WriteYAML(filepath.Join(h.home, ".munsu", "tasks", id, "seats", seat, "ident"), pane.Ident{PID: os.Getpid()})
 }
-func (spawnHost) PanePID(string) (int, error) { return os.Getpid(), nil }
-func (spawnHost) Adopt() (string, error)      { return "lead:%1", nil }
+func (spawnHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid(), nil }
+func (spawnHost) Adopt() (string, error)                  { return "lead:%1", nil }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check, opens round 2 and reaches its reader's spawn.
@@ -909,7 +909,9 @@ func TestSpawnLead(t *testing.T) {
 // failSpawnHost fails every reader spawn, as a harness that does not start.
 type failSpawnHost struct{ spawnHost }
 
-func (failSpawnHost) Spawn(string, string, string, []string) error { return errors.New("spawn failed") }
+func (failSpawnHost) Spawn(string, string, string, []string) (int, error) {
+	return 0, errors.New("spawn failed")
+}
 
 // TestReviewSupersedes: munsu review, with the home's watcher ready, over an open round prints
 // the round it ended and, in JSON, superseded, even when a reader then fails to spawn; over an

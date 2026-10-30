@@ -284,10 +284,10 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	}
 	// Spawns take a home-wide lock: first-time tmux session creation and the herdr workspace
 	// record race across tasks and processes.
-	err = func() error {
+	pid, err := func() (int, error) {
 		lf, err := lockSpawn(e)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		defer store.Unflock(lf)
 		return host.Spawn(t.tag(name), sp.Cwd, t.seatDir(name, "transcript"), []string{"munsu", "exec-seat", t.ID, name})
@@ -295,7 +295,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	if err != nil {
 		return err
 	}
-	return t.awaitIdent(e, host, name)
+	return t.awaitIdent(e, host, name, pane.Ident{PID: pid})
 }
 
 // lockSpawn takes the home-wide spawn.lock; store.Unflock releases it.
@@ -551,23 +551,23 @@ func Unspawned(err error) []error {
 	return []error{err}
 }
 
-// awaitIdent checks the ident exec-seat writes against the host's pane pid (§6). A seat
-// whose process has already exited is the watcher's to report as an exit (§7). One whose pane
-// died with no ident never ran its harness: exec-seat refused, and the pane's last screen, its
-// wrapped lines joined where the host can, holds why, and is saved as the seat's last.txt, the
-// screen ls reads. The pane, asked at most every panePoll, is read before the ident, so a seat
-// that wrote one and then exited is not taken for one that never ran; an ident found is
-// checked against a fresh ask.
-func (t *Task) awaitIdent(e Env, host pane.Host, name string) error {
+// awaitIdent checks the ident exec-seat writes against the pid of spawned, the pane Spawn made
+// (§6). A seat whose process has already exited is the watcher's to report as an exit (§7). One
+// whose pane died with no ident never ran its harness: exec-seat refused, and the pane's last
+// screen, its wrapped lines joined where the host can, holds why, and is saved as the seat's
+// last.txt, the screen ls reads. The pane, asked at most every panePoll, is read before the
+// ident, so a seat that wrote one and then exited is not taken for one that never ran; an ident
+// found is checked against a fresh ask.
+func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned pane.Ident) error {
 	var died bool
 	var asked time.Time
 	for end := time.Now().Add(e.Sys.identWait); ; time.Sleep(50 * time.Millisecond) {
 		if time.Since(asked) >= panePoll {
-			pid, err := host.PanePID(t.tag(name))
+			pid, err := host.PanePID(t.tag(name), spawned)
 			died, asked = errors.Is(err, pane.ErrGone) || err == nil && pid == 0, time.Now()
 		}
 		if id, err := t.ident(name); err == nil {
-			pid, err := host.PanePID(t.tag(name))
+			pid, err := host.PanePID(t.tag(name), spawned)
 			if err == nil && pid != id.PID {
 				err = fmt.Errorf("seat %s/%s: ident pid %d is not the pane pid %d", t.ID, name, id.PID, pid)
 			}
@@ -579,11 +579,14 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string) error {
 			return err
 		}
 		if died {
-			read := func(tag string, n int) ([]string, error) { s, err := host.Read(tag, n); return s.Lines, err }
+			read := func(tag string, id pane.Ident, n int) ([]string, error) {
+				s, err := host.Read(tag, id, n)
+				return s.Lines, err
+			}
 			if j, ok := host.(pane.JoinedReader); ok {
 				read = j.ReadJoined
 			}
-			screen, err := read(t.tag(name), 200)
+			screen, err := read(t.tag(name), spawned, 200)
 			if err != nil || len(screen) == 0 {
 				return fmt.Errorf("seat %s/%s exited before it wrote its ident, and its pane closed with it, so munsu could not read why", t.ID, name)
 			}
@@ -595,7 +598,11 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string) error {
 			return fmt.Errorf("seat %s/%s exited before it wrote its ident:%s", t.ID, name, ev)
 		}
 		if time.Now().After(end) {
-			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with munsu attach %s/%s", t.ID, name, e.Sys.identWait, t.ID, name)
+			look, err := host.AttachCmd(t.tag(name), spawned)
+			if err != nil {
+				look = "munsu attach " + t.tag(name)
+			}
+			return fmt.Errorf("seat %s/%s wrote no ident within %s; look with %s", t.ID, name, e.Sys.identWait, look)
 		}
 	}
 }
@@ -695,12 +702,18 @@ func (t *Task) proof(e Env, host pane.Host, name string) (pane.Ident, bool, erro
 
 // closePane saves the screen and closes the seat's pane when id, its proof, matches the pane's
 // process. A dead seat, or one that wrote no ident, only has a kept pane closed: an empty ident
-// matches no live process, and a pane running another process is left open with a warning. An
-// unknown one refuses.
+// matches no live process, and a pane running another process is left open with a warning, as
+// is any other pane under the seat's tag. An unknown one refuses.
 func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) error {
 	state := pane.Dead
 	if id.PID != 0 {
 		state = host.Alive(t.tag(name), id)
+	}
+	if hl, ok := host.(pane.HuskLister); ok && state != pane.Unknown {
+		husks, _ := hl.Husks(t.tag(name), id)
+		for _, cmd := range husks {
+			e.warn(fmt.Sprintf("seat %s: %s is left open and is not this seat's process; close it by hand: %s", t.tag(name), t.tag(name), cmd))
+		}
 	}
 	switch state {
 	case pane.Dead:
@@ -712,7 +725,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) erro
 		if err := host.Kill(t.tag(name), id); !errors.Is(err, pane.ErrMismatch) {
 			return err
 		}
-		cmd, err := host.AttachCmd(t.tag(name))
+		cmd, err := host.AttachCmd(t.tag(name), id)
 		if err != nil {
 			cmd = err.Error()
 		}
@@ -721,7 +734,7 @@ func (t *Task) closePane(e Env, host pane.Host, name string, id pane.Ident) erro
 	case pane.Unknown:
 		return fmt.Errorf("seat %s/%s: identity unknown; nothing signalled or deleted", t.ID, name)
 	}
-	if s, err := host.Read(t.tag(name), 200); err == nil {
+	if s, err := host.Read(t.tag(name), id, 200); err == nil {
 		store.WriteFile(t.seatDir(name, "last.txt"), []byte(strings.Join(s.Lines, "\n")+"\n"), 0o600)
 	}
 	return host.Kill(t.tag(name), id)

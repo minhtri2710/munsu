@@ -616,15 +616,31 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		fs = append(fs, Finding{kind, fmt.Sprintf(format, a...), next})
 	}
 	probed := map[string]bool{}
-	orphan := func(host pane.Host, tag, why string) {
+	// husks reports each pane under tag that id does not prove (§8 herdr restart), once per tag,
+	// and says whether this call probed tag.
+	husks := func(host pane.Host, tag string, id pane.Ident) bool {
 		if probed[tag] {
-			return
+			return false
 		}
 		probed[tag] = true
-		if _, err := host.PanePID(tag); err != nil {
+		if hl, ok := host.(pane.HuskLister); ok {
+			hs, _ := hl.Husks(tag, id)
+			for _, cmd := range hs {
+				add("orphan_pane", cmd, "%s is left open and is not this seat's process; close it by hand", tag)
+			}
+		}
+		return true
+	}
+	// orphan reports the pane of a seat that should have none, the one its ident proves, and
+	// its husks.
+	orphan := func(host pane.Host, tag string, id pane.Ident, why string) {
+		if !husks(host, tag, id) {
 			return
 		}
-		next, err := host.AttachCmd(tag)
+		if _, err := host.PanePID(tag, id); err != nil {
+			return
+		}
+		next, err := host.AttachCmd(tag, id)
 		if err != nil {
 			next = "find the pane by hand"
 		}
@@ -690,10 +706,10 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		probed := 0
 		for _, s := range t.seats() {
 			st, err := t.seat(s)
-			if err == nil && st.Retired {
-				orphan(host, t.tag(s), "seat "+t.tag(s)+" is retired")
-			}
 			id, ierr := t.ident(s)
+			if err == nil && st.Retired {
+				orphan(host, t.tag(s), id, "seat "+t.tag(s)+" is retired")
+			}
 			_, verr := os.Lstat(t.seatDir(s, "verdict"))
 			nerr := os.ErrNotExist
 			if inbox != "" {
@@ -702,6 +718,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 			if err != nil || ierr != nil || st.Retired {
 				continue
 			}
+			husks(host, t.tag(s), id)
 			probed++
 			if host.Alive(t.tag(s), id) != pane.Dead {
 				continue
@@ -746,7 +763,9 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		seats, _ := os.ReadDir(filepath.Join(dir, "seats"))
 		for _, s := range seats {
 			if err == nil && s.Name() != "lead" {
-				orphan(host, id+"/"+s.Name(), "task "+id+" is stopped")
+				var ident pane.Ident
+				store.ReadYAML(filepath.Join(dir, "seats", s.Name(), "ident"), 1<<20, &ident)
+				orphan(host, id+"/"+s.Name(), ident, "task "+id+" is stopped")
 			}
 		}
 	}

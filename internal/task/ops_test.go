@@ -112,11 +112,11 @@ type goneHost struct {
 	live map[string]bool
 }
 
-func (g goneHost) PanePID(tag string) (int, error) {
+func (g goneHost) PanePID(tag string, id pane.Ident) (int, error) {
 	if !g.live[tag] {
 		return 0, pane.ErrGone
 	}
-	return g.fakeHost.PanePID(tag)
+	return g.fakeHost.PanePID(tag, id)
 }
 
 // watching holds f's watch.lock until the test ends, as a running watcher does.
@@ -397,6 +397,12 @@ func TestDiagnose(t *testing.T) {
 		{"pane of a stopped task", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
 			[]string{"orphan_pane: a pane is tagged t0/soldier-1, but task t0 is stopped -> fake-attach t0/soldier-1, then close the pane"}},
 		{"stopped task, pane gone", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},
+		{"live seat with a husk under its tag", WatcherReady, false, func(f *fixture) { f.host.husk = "t1/soldier-1" }, nil,
+			[]string{"orphan_pane: t1/soldier-1 is left open and is not this seat's process; close it by hand -> fake-focus husk t1/soldier-1"}},
+		{"stopped task, its pane gone and a husk under its tag", WatcherReady, false, func(f *fixture) {
+			f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident")
+			f.host.husk = "t0/soldier-1"
+		}, nil, []string{"orphan_pane: t0/soldier-1 is left open and is not this seat's process; close it by hand -> fake-focus husk t0/soldier-1"}},
 		{"pane of a retired seat", WatcherReady, false, retired, []string{"t1/soldier-2"},
 			[]string{"orphan_pane: a pane is tagged t1/soldier-2, but seat t1/soldier-2 is retired -> fake-attach t1/soldier-2, then close the pane"}},
 		{"retired seat, pane gone", WatcherReady, false, retired, nil, nil},

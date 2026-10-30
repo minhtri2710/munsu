@@ -378,10 +378,15 @@ func reason(body string) string {
 
 // screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir, else
 // the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
-// and empty when nothing is shown. kept reports that a dead seat's open pane was read.
+// and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
+// ident in dir picks its pane (§8).
 func screen(dir, tag, state string, host pane.Host) (lines []string, kept bool) {
+	var id pane.Ident
+	if host != nil {
+		store.ReadYAML(filepath.Join(dir, "ident"), 1<<20, &id)
+	}
 	if state == "alive" {
-		s, _ := host.Read(tag, 200)
+		s, _ := host.Read(tag, id, 200)
 		lines = s.Lines
 	}
 	if lines == nil {
@@ -391,7 +396,7 @@ func screen(dir, tag, state string, host pane.Host) (lines []string, kept bool) 
 		}
 	}
 	if lines == nil && state == "dead" && host != nil {
-		s, err := host.Read(tag, 200)
+		s, err := host.Read(tag, id, 200)
 		lines, kept = s.Lines, err == nil
 	}
 	if !shown(lines) {

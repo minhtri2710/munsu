@@ -346,7 +346,7 @@ func (e Env) RestartStep(t *Task, seat, step string) string {
 // munsu's sight, and is never signalled. It is "" otherwise. open is whether the seat's pane
 // holds that pid.
 func (e Env) left(t *Task, host pane.Host, seat string, id pane.Ident) (string, bool) {
-	pid, err := host.PanePID(t.tag(seat))
+	pid, err := host.PanePID(t.tag(seat), id)
 	open := err == nil && pid == id.PID
 	r := pane.Replaced(id, e.Sys.probe)
 	if open || r == "" || err != nil && !errors.Is(err, pane.ErrGone) {

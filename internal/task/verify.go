@@ -311,13 +311,14 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	gated, warned := false, false
 	wait := func(done func() bool) error {
 		err := waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
-			s, _ := host.Read(t.tag(name), 0)
+			id, ierr := t.ident(name)
+			s, _ := host.Read(t.tag(name), id, 0)
 			screen = s.Shown()
 			code, ok := a.Attention(screen, harness.Window{})
 			if gated = ok && code == "trust_gate"; ok && !gated {
 				return false, fmt.Errorf("attention code %s", code)
 			}
-			if id, err := t.ident(name); err != nil || host.Alive(t.tag(name), id) == pane.Dead {
+			if err := ierr; err != nil || host.Alive(t.tag(name), id) == pane.Dead {
 				if r := pane.Replaced(id, e.Sys.probe); err == nil && r != "" {
 					return false, fmt.Errorf("the seat's %s; %s", r, CommandRule)
 				}
@@ -325,7 +326,7 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			}
 			if gated && !warned {
 				warned = true
-				cmd, err := host.AttachCmd(t.tag(name))
+				cmd, err := host.AttachCmd(t.tag(name), id)
 				if err != nil {
 					cmd = err.Error()
 				}
@@ -345,8 +346,12 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 	if add("idle", idle) {
 		msg := NewUUID()
 		err := store.WriteFile(t.seatDir(name, "inbox", msg), fmt.Appendf(nil, "from: lead\nto: %s\n\n%s", t.tag(name), verifyAsk), 0o600)
+		var id pane.Ident
 		if err == nil {
-			err = host.Ring(t.tag(name))
+			id, err = t.ident(name)
+		}
+		if err == nil {
+			err = host.Ring(t.tag(name), id)
 		}
 		if err == nil {
 			err = wait(func() bool {

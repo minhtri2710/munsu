@@ -84,30 +84,35 @@ func pipeTo(p string) string {
 	return strings.ReplaceAll(fmt.Sprintf("exec /usr/bin/head -c %d >> %s", transcriptCap, quote(p)), "#", "##")
 }
 
-func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) error {
+func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 	// A dead pane left under this tag would shadow the new one.
 	if p, err := t.resolve(tag); err == nil && p.dead {
 		if _, err := t.tm(p.srv, "kill-pane", "-t", p.id); err != nil {
-			return err
+			return 0, err
 		}
 	}
 	// The last new-window covers another process creating the session between our two tries.
 	var out []byte
 	var err error
 	for _, create := range [][]string{{"new-window", "-t", "munsu:"}, {"new-session", "-s", "munsu"}, {"new-window", "-t", "munsu:"}} {
-		args := append(create, "-d", "-P", "-F", "#{pane_id}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, t.sock, pipeTo(transcript))
+		args := append(create, "-d", "-P", "-F", "#{pane_id} #{pane_pid}", "-c", cwd, "--", "/bin/sh", "-c", keep, t.bin, t.sock, pipeTo(transcript))
 		if out, err = t.tm(t.seats(), append(args, argv...)...); err == nil {
 			break
 		}
 	}
 	if err != nil {
-		return err
+		return 0, err
 	}
-	_, err = t.tm(t.seats(), "set-option", "-p", "-t", strings.TrimSpace(string(out)), "@munsu_seat", tag)
-	return err
+	id, p, _ := strings.Cut(strings.TrimSpace(string(out)), " ")
+	pid, err := strconv.Atoi(p)
+	if err != nil {
+		return 0, fmt.Errorf("tmux pane %s has pid %q", id, p)
+	}
+	_, err = t.tm(t.seats(), "set-option", "-p", "-t", id, "@munsu_seat", tag)
+	return pid, err
 }
 
-func (t *tmux) PanePID(tag string) (int, error) {
+func (t *tmux) PanePID(tag string, _ Ident) (int, error) {
 	p, err := t.resolve(tag)
 	return p.pid, err
 }
@@ -119,7 +124,7 @@ func (t *tmux) Alive(tag string, id Ident) State {
 
 // Read takes the pane's height and its capture in one tmux call, so no resize falls between
 // them. capture-pane prints every visible row, blank ones too, after the scrollback.
-func (t *tmux) Read(tag string, lines int) (Screen, error) {
+func (t *tmux) Read(tag string, _ Ident, lines int) (Screen, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return Screen{}, err
@@ -138,7 +143,7 @@ func (t *tmux) Read(tag string, lines int) (Screen, error) {
 
 // ReadJoined reads with capture-pane -J, which joins wrapped lines and keeps trailing spaces;
 // those are trimmed.
-func (t *tmux) ReadJoined(tag string, lines int) ([]string, error) {
+func (t *tmux) ReadJoined(tag string, _ Ident, lines int) ([]string, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return nil, err
@@ -154,7 +159,7 @@ func (t *tmux) ReadJoined(tag string, lines int) ([]string, error) {
 	return l, nil
 }
 
-func (t *tmux) Ring(tag string) error {
+func (t *tmux) Ring(tag string, _ Ident) error {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return err
@@ -166,8 +171,8 @@ func (t *tmux) Ring(tag string) error {
 	return err
 }
 
-func (*tmux) Report(string, string, string) error { return nil }
-func (*tmux) ReportNeeds(string) error            { return nil }
+func (*tmux) Report(string, Ident, string, string) error { return nil }
+func (*tmux) ReportNeeds(string) error                   { return nil }
 
 func (t *tmux) Notify(tag, text string) error {
 	p, err := t.resolve(tag)
@@ -196,7 +201,7 @@ func (t *tmux) Kill(tag string, id Ident) error {
 	return err
 }
 
-func (t *tmux) Attach(tag string) error {
+func (t *tmux) Attach(tag string, _ Ident) error {
 	cmds, err := t.attach(tag)
 	if err != nil {
 		return err
@@ -210,7 +215,7 @@ func (t *tmux) Attach(tag string) error {
 
 func (t *tmux) AttachHandsOverTerminal() {}
 
-func (t *tmux) AttachCmd(tag string) (string, error) { return shellLine(t.attach(tag)) }
+func (t *tmux) AttachCmd(tag string, _ Ident) (string, error) { return shellLine(t.attach(tag)) }
 
 func (t *tmux) attach(tag string) ([][]string, error) {
 	p, err := t.resolve(tag)

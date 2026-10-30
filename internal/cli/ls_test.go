@@ -851,8 +851,11 @@ func TestSeatPaneRefusals(t *testing.T) {
 // orphanHost counts the PanePID calls of doctor's orphan check in asked, under "pane <tag>".
 type orphanHost struct{ fakeHost }
 
-func (h orphanHost) PanePID(tag string) (int, error)    { h.asked["pane "+tag]++; return 1, nil }
-func (orphanHost) AttachCmd(tag string) (string, error) { return "attach " + tag, nil }
+func (h orphanHost) PanePID(tag string, _ pane.Ident) (int, error) {
+	h.asked["pane "+tag]++
+	return 1, nil
+}
+func (orphanHost) AttachCmd(tag string, _ pane.Ident) (string, error) { return "attach " + tag, nil }
 
 // TestSeatAsksNoPaneHost: from inside a seat, ls and doctor ask no pane host, since Env.Host
 // refuses in a seat. A seat with a pane reads unknown

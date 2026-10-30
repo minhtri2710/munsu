@@ -402,6 +402,7 @@ func TestStopRefusals(t *testing.T) {
 			os.Remove(f.e.Home.Path("tasks", "t1", "seats", "soldier-1", "ident"))
 			return StopOpts{}
 		}, ""},
+		{"husk under the seat's tag", func(f *fixture, w *Seat) StopOpts { f.host.husk = "t1/soldier-1"; return StopOpts{} }, ""},
 		{"process with its cwd in a tree", func(f *fixture, w *Seat) StopOpts { f.sleepIn(w.Tree.Path); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: a process has its cwd in a tree (pid "},
 		{"process with its cwd elsewhere", func(f *fixture, w *Seat) StopOpts { f.sleepIn(f.primary); return StopOpts{} }, ""},
@@ -618,10 +619,10 @@ func TestStopRefusals(t *testing.T) {
 				return
 			}
 			f.wantGone(before, gone)
-			var warns []string
-			if tc.name == "no ident, pane alive" {
-				warns = []string{"seat t1/soldier-1: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: fake-attach t1/soldier-1"}
-			}
+			warns := map[string][]string{
+				"no ident, pane alive":      {"seat t1/soldier-1: its pane runs a process that is not the seat's, so munsu left the pane open; close it by hand: fake-attach t1/soldier-1"},
+				"husk under the seat's tag": {"seat t1/soldier-1: t1/soldier-1 is left open and is not this seat's process; close it by hand: fake-focus husk t1/soldier-1"},
+			}[tc.name]
 			if !slices.Equal(f.warns, warns) {
 				t.Fatalf("warns %q, want %q", f.warns, warns)
 			}

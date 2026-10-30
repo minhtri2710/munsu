@@ -58,7 +58,7 @@ type simHost struct {
 	crash bool
 }
 
-func (h *simHost) Read(tag string, n int) (pane.Screen, error) {
+func (h *simHost) Read(tag string, id pane.Ident, n int) (pane.Screen, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.crash {
@@ -67,10 +67,10 @@ func (h *simHost) Read(tag string, n int) (pane.Screen, error) {
 	if h.reads[tag]++; h.answer > 0 && h.reads[tag] > h.answer {
 		return pane.Screen{Lines: []string{"last screen"}, Visible: 1}, nil
 	}
-	return h.fakeHost.Read(tag, n)
+	return h.fakeHost.Read(tag, id, n)
 }
 
-func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) error {
+func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.cwds = append(h.cwds, cwd)

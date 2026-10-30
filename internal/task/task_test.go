@@ -55,16 +55,20 @@ type fakeHost struct {
 	spawning func(tag string)
 	// adopting runs as a start adopts the lead's pane.
 	adopting func()
+	// husk is the tag of a pane left open whose process is not the seat's.
+	husk string
+	// attachPID makes AttachCmd find only the pane whose process has that pid, as herdr does.
+	attachPID int
 }
 
-func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
+func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 	lf, err := os.Open(f.e.Home.Path("spawn.lock"))
 	if err == nil {
 		defer lf.Close()
 		err = syscall.Flock(int(lf.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
 	}
 	if !errors.Is(err, syscall.EWOULDBLOCK) {
-		return fmt.Errorf("spawn of %s outside spawn.lock: %v", tag, err)
+		return 0, fmt.Errorf("spawn of %s outside spawn.lock: %v", tag, err)
 	}
 	if f.spawning != nil {
 		f.spawning(tag)
@@ -75,14 +79,14 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
 		f.state[tag] = pane.Dead
 	}
 	if !slices.Equal(argv[:2], []string{"munsu", "exec-seat"}) || tag != argv[2]+"/"+argv[3] {
-		return &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
+		return 0, &os.PathError{Op: "spawn", Path: strings.Join(argv, " "), Err: os.ErrInvalid}
 	}
 	if t, err := Load(*f.e, argv[2]); err != nil || transcript != t.seatDir(argv[3], "transcript") {
-		return fmt.Errorf("spawn of %s: transcript %q, %v", tag, transcript, err)
+		return 0, fmt.Errorf("spawn of %s: transcript %q, %v", tag, transcript, err)
 	}
 	delete(f.died, tag)
 	if f.silent {
-		return nil
+		return f.pid, nil
 	}
 	if err := ExecSeat(*f.e, argv[2], argv[3]); err != nil {
 		f.state[tag] = pane.Dead
@@ -93,9 +97,9 @@ func (f *fakeHost) Spawn(tag, cwd, transcript string, argv []string) error {
 			f.died[tag] = []string{"", "  " + err.Error()}
 		}
 	}
-	return nil
+	return f.pid, nil
 }
-func (f *fakeHost) PanePID(tag string) (int, error) {
+func (f *fakeHost) PanePID(tag string, _ pane.Ident) (int, error) {
 	f.asked++
 	if f.flaky > 0 {
 		f.flaky--
@@ -114,7 +118,7 @@ func (f *fakeHost) Alive(tag string, id pane.Ident) pane.State {
 	}
 	return f.state[tag]
 }
-func (f *fakeHost) Read(tag string, _ int) (pane.Screen, error) {
+func (f *fakeHost) Read(tag string, _ pane.Ident, _ int) (pane.Screen, error) {
 	l, err := f.lines(tag)
 	return pane.Screen{Lines: l, Visible: len(l)}, err
 }
@@ -136,18 +140,29 @@ func (f *fakeHost) lines(tag string) ([]string, error) {
 	}
 	return []string{"last screen"}, nil
 }
-func (f *fakeHost) ReadJoined(tag string, _ int) ([]string, error) {
+func (f *fakeHost) ReadJoined(tag string, _ pane.Ident, _ int) ([]string, error) {
 	if screen, ok := f.died[tag]; ok && screen != nil {
 		return screen, nil
 	}
 	return f.lines(tag)
 }
-func (f *fakeHost) Ring(string) error                    { return nil }
-func (f *fakeHost) Notify(string, string) error          { return nil }
-func (f *fakeHost) Report(string, string, string) error  { return nil }
-func (f *fakeHost) ReportNeeds(string) error             { return nil }
-func (f *fakeHost) Attach(string) error                  { return nil }
-func (f *fakeHost) AttachCmd(tag string) (string, error) { return "fake-attach " + tag, nil }
+func (f *fakeHost) Ring(string, pane.Ident) error                   { return nil }
+func (f *fakeHost) Notify(string, string) error                     { return nil }
+func (f *fakeHost) Report(string, pane.Ident, string, string) error { return nil }
+func (f *fakeHost) ReportNeeds(string) error                        { return nil }
+func (f *fakeHost) Attach(string, pane.Ident) error                 { return nil }
+func (f *fakeHost) AttachCmd(tag string, id pane.Ident) (string, error) {
+	if f.attachPID != 0 && id.PID != f.attachPID {
+		return "", pane.ErrGone
+	}
+	return "fake-attach " + tag, nil
+}
+func (f *fakeHost) Husks(tag string, _ pane.Ident) ([]string, error) {
+	if tag != f.husk {
+		return nil, nil
+	}
+	return []string{"fake-focus husk " + tag}, nil
+}
 func (f *fakeHost) Kill(tag string, id pane.Ident) error {
 	if f.killErr != nil && (f.killAt == "" || f.killAt == tag) {
 		return f.killErr
@@ -838,8 +853,9 @@ func TestExecSeatRefusals(t *testing.T) {
 // TestSpawnChecksIdentAgainstPanePID: a pane pid other than the ident's refuses while that
 // process lives; once it has exited (a dead pane reads pid 0) the spawn stands, for the
 // watcher to report the exit. A live pane with no ident is asked about at most every
-// panePoll until identWait ends; an ident found is checked against a fresh ask, so an earlier
-// host error does not fail a seat that runs.
+// panePoll until identWait ends, and the refusal names the host's line to look at the pane the
+// spawn made, or munsu attach when the host finds none; an ident found is checked against a
+// fresh ask, so an earlier host error does not fail a seat that runs.
 func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -847,18 +863,21 @@ func TestSpawnChecksIdentAgainstPanePID(t *testing.T) {
 		pid          int
 		gone, silent bool
 		flaky        int
+		attach       int
 		err          string
 	}{
-		{"pane pid differs", 1, false, false, 0, "ident pid"},
-		{"pane pid matches", os.Getpid(), false, false, 0, ""},
-		{"pane pid matches after a host error", os.Getpid(), false, false, 1, ""},
-		{"seat process exited before the check", 0, true, false, 0, ""},
-		{"live pane that writes no ident", os.Getpid(), false, true, 0, "seat t1/soldier-1 wrote no ident within 1.1s; look with munsu attach t1/soldier-1"},
+		{"pane pid differs", 1, false, false, 0, 0, "ident pid"},
+		{"pane pid matches", os.Getpid(), false, false, 0, 0, ""},
+		{"pane pid matches after a host error", os.Getpid(), false, false, 1, 0, ""},
+		{"seat process exited before the check", 0, true, false, 0, 0, ""},
+		{"live pane that writes no ident", os.Getpid(), false, true, 0, 0, "seat t1/soldier-1 wrote no ident within 1.1s; look with fake-attach t1/soldier-1"},
+		{"live pane that writes no ident, found by the pid its spawn returned", os.Getpid(), false, true, 0, os.Getpid(), "look with fake-attach t1/soldier-1"},
+		{"live pane that writes no ident, which the host cannot find", os.Getpid(), false, true, 0, 1, "look with munsu attach t1/soldier-1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.host.pid, f.host.silent, f.host.flaky = tc.pid, tc.silent, tc.flaky
+			f.host.pid, f.host.silent, f.host.flaky, f.host.attachPID = tc.pid, tc.silent, tc.flaky, tc.attach
 			if tc.silent {
 				f.e.Sys.identWait = 1100 * time.Millisecond
 			}
