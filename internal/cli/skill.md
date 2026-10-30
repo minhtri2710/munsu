@@ -130,7 +130,8 @@ nothing reaches the remote or your session unless you act.
    tree, before you start. With `git-worktree` or `clone`, each writer gets its own tree and branch,
    off the project's `base`, or with none the branch the primary has checked out, so a start
    refuses a primary on a detached HEAD.
-   `direct` has its own `munsu harness verify` pass, and a start refuses a dirty primary.
+   `direct` has its own `munsu harness verify` pass, and a start of a task with a `direct` writer
+   refuses a dirty primary; a council has no writer, so it starts on one.
    Task ids are global across projects: `munsu start <id>` resumes a task of any project, and a
    brief for a taken id is refused. `prompts` entries in `config.yaml` apply to tasks started
    afterwards, since a task keeps its copy, and `munsu config edit` accepts one only when its

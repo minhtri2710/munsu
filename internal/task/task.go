@@ -399,6 +399,10 @@ type Round struct {
 // Rounds parses the round file: "n sha open" opens round n, and the first "n sha OUTCOME"
 // line after it ends it.
 func (t *Task) Rounds() ([]Round, error) {
+	// A task not yet written, as a dry run's, has no dir and no round file.
+	if t.dir == "" {
+		return nil, nil
+	}
 	data, err := os.ReadFile(filepath.Join(t.dir, "round"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil

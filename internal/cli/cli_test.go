@@ -418,6 +418,8 @@ func TestRefusals(t *testing.T) {
 		{"service uninstall in a seat", "tmux", "soldier-1", []string{"service", "uninstall"}, "a seat cannot manage the watcher service; ask your lead", nil},
 		{"service status in a seat", "tmux", "soldier-1", []string{"service", "status"}, "", nil},
 		{"start with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, notReady, noWatcher},
+		// TestStartEmptyBrief's "-m text" row is its nearest valid row: a dry run with a ready watcher.
+		{"start --dry-run with no ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x", "--dry-run"}, notReady, noWatcher},
 		{"start with a ready watcher", "tmux", "", []string{"start", "new1", "--project", "app", "-m", "x"}, "", func(t *testing.T, r *rig) {
 			// fix.login's direct writer would hold the new task's primary.
 			if err := os.RemoveAll(filepath.Join(r.home, ".munsu", "tasks", "fix.login")); err != nil {
@@ -1097,6 +1099,7 @@ func TestStartEmptyBrief(t *testing.T) {
 func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
+	r.watcher(t)
 	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: 4938677602d0}\n"+
 		"- {harness: fake, version: \"0.9\", provider: direct, args: 4938677602d0}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
