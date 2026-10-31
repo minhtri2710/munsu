@@ -2524,7 +2524,7 @@ func TestReportUp(t *testing.T) {
 		commit              bool
 		want                string // its %s is the sha
 		merge               string // the step the reader runs in its tree, or ""
-		screen              string // helper-1's pane at the hand-in: "" shows a token, "dead" is dead, "long" shows over 2 KiB
+		screen              string // helper-1's pane at the hand-in: "" shows a token, "dead" is dead, "long" and "cut" show over 2 KiB
 	}{
 		{"the hand-in seat in a git worktree", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "git merge --no-ff --no-edit munsu/t1-helper-1", ""},
 		{"the hand-in seat in a clone", clone, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git fetch origin munsu/t1-helper-1 && git merge --no-ff --no-edit FETCH_HEAD.\n",
@@ -2536,6 +2536,7 @@ func TestReportUp(t *testing.T) {
 		{"the base sha", trio, "soldier-1", false, "t1/helper-1 handed in %s, the task's base sha: helper-1 has no commit since the task started, so there is nothing to merge.\n", "", ""},
 		{"a dead pane", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "dead"},
 		{"a screen over 2 KiB", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "long"},
+		{"a 2 KiB cut inside a redacted token", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "cut"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -2553,6 +2554,9 @@ func TestReportUp(t *testing.T) {
 			case "long":
 				// The 2 KiB cut lands inside an é, so the tail starts at the space after it.
 				screen, tail = []string{"x" + strings.Repeat("é ", 1100)}, task.ScreenFrame+" "+strings.Repeat("é ", 682)
+			case "cut":
+				// The cut lands inside [redacted]; one made before redaction would keep 123secret.
+				screen, tail = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted]\n"+strings.Repeat("- ", 1019)
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")
@@ -2578,7 +2582,7 @@ func TestReportUp(t *testing.T) {
 				t.Fatalf("results %v hand-in notices %v, want one to %s", rs, n, tc.reader)
 			}
 			if body := f.read("t1", "seats", n[0]); !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) ||
-				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "abc123secret") {
+				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") || strings.Contains(body, "abc123") {
 				t.Fatalf("notice %q", body)
 			}
 			if _, err := os.Stat(f.path("t1", "round")); err == nil {
@@ -4842,8 +4846,8 @@ func TestRunIdleClears(t *testing.T) {
 }
 
 // TestCouncilVote: a council's round stays open past its majority until every advisor is in,
-// by a vote or an absence, then the lead gets council with the majority outcome, every reason
-// and the stop line. A watcher that starts after a crash between the last verdict and its tally
+// by a vote or an absence, then the lead gets council with the majority outcome, every reason,
+// the advisors' screens and the stop line. A watcher that starts after a crash between the last verdict and its tally
 // concludes the round.
 func TestCouncilVote(t *testing.T) {
 	t.Parallel()
@@ -4873,6 +4877,7 @@ func TestCouncilVote(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "poll")
+			f.host.screen["t1/advisor-1.r1"] = []string{"on screen"}
 			base := git(t, f.primary, "rev-parse", "main")
 			f.vote("t1", "advisor-1.r1", "PASS")
 			f.vote("t1", "advisor-2.r1", "PASS")
@@ -4885,7 +4890,7 @@ func TestCouncilVote(t *testing.T) {
 				t.Fatalf("round %q", r)
 			}
 			n := f.read("t1", "seats", "lead", "inbox", f.key("council", "t1", "1"))
-			want := append(tc.want, ": PASS.\ntally: ", " of N=3; PASS needs 2 of 3, FAIL needs 2")
+			want := append(tc.want, ": PASS.\ntally: ", " of N=3; PASS needs 2 of 3, FAIL needs 2", "\n\nadvisor-1.r1:"+task.ScreenFrame+"on screen\n\nThe council has concluded")
 			for _, seat := range []string{"advisor-1.r1", "advisor-2.r1"} {
 				want = append(want, seat+": PASS\n[t1/"+seat+"'s text", "reasons of "+seat+"\n[whole text: ")
 			}
