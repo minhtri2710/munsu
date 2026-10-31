@@ -139,8 +139,7 @@ func sender(path string) string {
 	return ""
 }
 
-// Steered reports whether any of mail, seat's unacked mail as UnackedMail lists it, was sent
-// with send --steer.
+// Steered reports whether any of mail, messages in seat's inbox, was sent with send --steer.
 func (t *Task) Steered(seat string, mail []string) bool {
 	return slices.ContainsFunc(mail, func(m string) bool { return slices.Contains(headLines(filepath.Join(t.Inbox(seat), m)), steerLine) })
 }

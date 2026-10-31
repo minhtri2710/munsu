@@ -68,9 +68,6 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if steer && seat == "lead" {
-		return "", fmt.Errorf("--steer rings a seat mid-turn, and the lead's pane is rung only at an idle, empty composer; send it with munsu send %s TEXT", to)
-	}
 	t, err := Load(e, id)
 	if err != nil {
 		if r, _ := Stopped(e, id); r != nil {
@@ -85,6 +82,9 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 			err = fmt.Errorf("%s; send to %s instead", why, e.Up())
 		}
 		return "", err
+	}
+	if steer && seat == "lead" && t.Parent == "" {
+		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead pane is rung only at an idle, empty composer; send it with munsu send %s TEXT", to)
 	}
 	from, fromAddr, out := "lead", "lead", t.seatDir("lead", "outbox")
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat

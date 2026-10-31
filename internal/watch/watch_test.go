@@ -3588,28 +3588,30 @@ func TestRetiredClimb(t *testing.T) {
 	}
 }
 
-// TestBusyHold: a busy seat is not rung, except once for steer mail that the ring guards pass,
-// and its mail escalates after silent_after.
+// TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
+// pass, and its mail escalates after silent_after.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		row, seat, why string
-		// steer sends the mail with --steer, shown is the busy seat's screen, and rings is how
-		// often it is rung while busy.
-		steer bool
-		shown []string
-		rings int
-		end   func(f *fixture)
+		// steer sends the mail with --steer, shown is the busy seat's screen, plain sends plain
+		// mail next, once shown is gone, and rings is how often it is rung while busy.
+		steer, plain bool
+		shown        []string
+		rings        int
+		end          func(f *fixture)
 	}{
-		{"live", "soldier-1", "", false, nil, 0, func(*fixture) {}},
-		{"live, steer", "soldier-1", "", true, nil, 1, func(*fixture) {}},
-		{"live, steer, attention showing", "soldier-1", "", true, []string{"TRUST?"}, 0, func(*fixture) {}},
-		{"then retired", "soldier-1", "it is retired.", false, nil, 0, func(f *fixture) {
+		{"live", "soldier-1", "", false, false, nil, 0, func(*fixture) {}},
+		{"live, steer", "soldier-1", "", true, false, nil, 1, func(*fixture) {}},
+		{"live, steer, then plain mail", "soldier-1", "", true, true, nil, 1, func(*fixture) {}},
+		{"live, steer, attention showing", "soldier-1", "", true, false, []string{"TRUST?"}, 0, func(*fixture) {}},
+		{"live, steer held by attention, then plain mail", "soldier-1", "", true, true, []string{"TRUST?"}, 1, func(*fixture) {}},
+		{"then retired", "soldier-1", "it is retired.", false, false, nil, 0, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
 		}},
-		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, nil, 0, func(f *fixture) {
+		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, false, nil, 0, func(f *fixture) {
 			f.vote("t1", "reviewer-1.r1", "PASS")
 			f.vote("t1", "reviewer-2.r1", "PASS")
 		}},
@@ -3630,6 +3632,13 @@ func TestBusyHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.files()
+			if tc.plain {
+				delete(f.host.screen, "t1/"+tc.seat)
+				if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("y"), false, false); err != nil {
+					t.Fatal(err)
+				}
+				f.files()
+			}
 			lead := len(f.inbox("t1", "lead"))
 			f.clock = f.clock.Add(19 * time.Minute)
 			f.files()

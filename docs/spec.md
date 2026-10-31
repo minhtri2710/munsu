@@ -643,9 +643,9 @@ task with the same id.
 - A name that is no seat of the layout is refused (R-26, W-97).
 - A busy seat's mail waits for its turn to end. `send --steer` adds a `steer: yes` header line,
   kept on delivery, so its doorbell may ring during a running turn (§6 Re-ring ladder); only the
-  doorbell is typed, never the body (W-133). `send --steer` to `lead`, `--dry-run` included, is
-  refused and names the same send without `--steer`: the lead pane's ring needs an idle, empty
-  composer, which no running turn gives (R-101, W-134).
+  doorbell is typed, never the body (W-133). `send --steer` to the root task's `lead`,
+  `--dry-run` included, is refused and names the same send without `--steer`: the lead pane's
+  ring needs an idle, empty composer, which no running turn gives (R-101, W-134).
 
 **Doorbell and ack.** The watcher types one constant line into the pane:
 `: munsu message waiting, run munsu inbox`, then Enter. It contains no `;` and carries no
@@ -684,8 +684,9 @@ body.
   hook again, and new mail gives a new key (W-98).
 - The lead's ladder is `Notify` alone and never escalates. Its pane's ring (§6 Ring guards) is
   never rung again for a message it claimed; the ladder runs beside it unchanged.
-- A busy hold escalates after `silent_after`. A ladder's first ring passes the busy hold while
-  the unacked mail holds a `--steer` message; its re-rings keep it, and every ring guard stays.
+- A busy hold escalates after `silent_after`. A ladder's first ring passes the busy hold when
+  the mail new to that ladder holds a `--steer` message, or the ladder it replaced steered and
+  never rang; its re-rings keep it, and every ring guard stays.
 - A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: its
   pane is gone; else its process runs another program (§5 Process identity); else the seat
   exited on its own, the host having kept its pane. The watcher keeps
@@ -1508,7 +1509,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
 | R-97 | `start`, `spawn`, `restart`, `review` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123, W-124 |
 | R-98 | a negative `--timeout` on `start` and on `inbox` | §6 Doorbell and ack | Human | TestStartWaitRefusals, TestInboxWait | W-125 |
-| R-101 | `send --steer` to `lead`, `--dry-run` included | §6 Messages | Human | TestSendRoutes | W-134 |
+| R-101 | `send --steer` to the root task's `lead`, `--dry-run` included | §6 Messages | Human | TestSendRoutes | W-134 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.

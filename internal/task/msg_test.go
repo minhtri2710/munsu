@@ -71,8 +71,8 @@ func TestSendRoutes(t *testing.T) {
 	// notes are tokens of the lead's note on a send to a dead seat; every other send has none.
 	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1",
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
-	// steers are the rows sent with --steer; R-101 refuses it to lead.
-	steers := map[string]bool{"reader steers lead": true, "lead steers a seat": true}
+	// steers are the rows sent with --steer; R-101 refuses it to a root task's lead.
+	steers := map[string]bool{"reader steers lead": true, "lead steers a seat": true, "child's seat steers its lead": true}
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
@@ -102,6 +102,7 @@ func TestSendRoutes(t *testing.T) {
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
 		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
 		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
+		{"child's seat steers its lead", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
 		{"lead to an unspawned writer", "", "", "t1/soldier-9", "t1/soldier-9 is not a spawned seat; list the seats with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"lead to a reader of a round not yet open", "", "", "t1/reviewer-1.r2", "t1/reviewer-1.r2 is a reader of round 2, which has not opened; it spawns when round 2 opens; munsu ls t1 lists the open round's readers", "", "t1/seats/lead/outbox", nil},
 		{"hand-in seat to a sibling start has not spawned yet", "t4", "soldier-1", "t4/helper-1", "", "t4/soldier-1", "t4/seats/soldier-1/rw/outbox", func(f *fixture, tk *Task) {

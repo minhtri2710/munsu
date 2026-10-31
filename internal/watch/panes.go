@@ -411,6 +411,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
+	steer       bool // its first ring passes the busy hold (§6 Re-ring ladder)
 	first, next time.Time
 }
 
@@ -444,8 +445,12 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
-		if bl == nil || st.Gen != bl.gen || slices.ContainsFunc(mail, func(m string) bool { return !slices.Contains(bl.mail, m) }) {
-			bl = &bell{first: w.sys.now(), gen: st.Gen}
+		// It steers for steer mail new to it, or a steer the ladder it replaces never rang.
+		if bl == nil || st.Gen != bl.gen {
+			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
+			w.bells[b.addr()] = bl
+		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
+			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: bl.steer && bl.rings == 0 || b.t.Steered(b.seat, fresh)}
 			w.bells[b.addr()] = bl
 		}
 		bl.mail = mail
@@ -465,8 +470,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			continue
 		}
-		// Steer mail's first ring passes the busy hold; its re-rings keep it (§6 Re-ring ladder).
-		switch w.ring(b, bl.rings == 0 && b.t.Steered(b.seat, mail)) {
+		switch w.ring(b, bl.rings == 0 && bl.steer) {
 		case rang:
 			bl.rings++
 			bl.next = w.sys.now().Add(reRing)
