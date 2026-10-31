@@ -973,9 +973,9 @@ seat's next hook state. An elicitation needs an MCP server, which loads only for
 - Its only attention code is `usage_limit` (W-58): with `--continue` omp never prints its
   session errors, and a broad marker would match other errors and restart the seat fresh
   (W-28).
-- Every omp seat queues a message typed mid-turn until its running tool ends, instead of
-  interrupting that tool, so a steer doorbell (§6 Re-ring ladder) never cuts a tool short; a
-  role's own `--config` comes later in argv and can set it back (W-133).
+- Every omp seat queues a message typed mid-turn until its running tools end, so a steer
+  doorbell (§6 Re-ring ladder) never cuts short or backgrounds a working tool; omp still ends its
+  pure waits early. A role's own `--config` comes later in argv and can set it back (W-133).
 
 **Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
 harness CLI, which reads the Human's own config from its default place (the env allowlist
