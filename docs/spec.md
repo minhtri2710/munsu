@@ -56,10 +56,6 @@ code that runs as the Human when the watcher or the lead runs them (§9).
   child's lead never reaches that child's readers. Its mail to that child's writers is framed as
   their lead's direction, as its brief is their task, with any text it quotes still data (§6
   Doorbell and ack). A managed `review` cannot re-roll a FAIL.
-- `munsu lead` starts a harness as the lead only from the Human's terminal, never from a seat
-  (R-99), and adds only munsu's own lead assets as flags (§7 Harness config). The bell those assets
-  run reads only munsu's inbox, ack and claim dirs, and prints only the constant doorbell line,
-  never a body, sender or name, so seat text still reaches the lead only through `munsu inbox`.
 - **A seat never plants what munsu runs.** munsu runs git with hooks and fsmonitor off (§8),
   never execs from a seat-writable path, never runs a seat-written file, and passes seat text
   only as data. Every plugin must uphold the same rule (§9).
@@ -507,14 +503,13 @@ code path knows the words general, captain, sergeant or soldier.
 ~/.munsu/t/<8hex>/             seat TMPDIRs (short: some OSes cap socket paths at 104 B)
 ~/.munsu/tmux.sock             the tmux seat server's socket (§8)
 ~/.munsu/cache/, trees/        per-seat caches; git-worktree and clone trees (direct uses the primary)
-~/.munsu/lead/cfg/, wait/      munsu lead's assets; one lock per lead waiter (§6 Lead bell)
 ~/.munsu/tasks/<id>/           task.yaml, layout.yaml, brief.md, round, status/<plugin>, start.lock
   seats/<s>/                   watcher-owned: seat.yaml, ident, last.txt, screen.txt, exit,
                                transcript, hold, brief.md, verdict, handin/, retry/, req/,
                                answered/, inbox/, files/, held/, released/
   seats/<s>/cfg/, rw/, work/   seat-writable: munsu's assets and omp sessions; outbox/ ack/ req/
                                done busy status; an access: none cwd
-  seats/lead/                  the lead's outbox/, inbox/, ack/, and rung/, the bell's claims
+  seats/lead/                  the lead's outbox/, inbox/, ack/, and rung/, the ring's claims
 ```
 
 **Task entries.** A task is a name in `tasks/` without a leading dot that is a real dir, not a
@@ -649,10 +644,9 @@ body.
   the reader's lead's direction, with any text it quotes still data. Every other body a seat
   wrote is framed as seat-authored data. A munsu notice carries munsu's own frame. Every body is
   stripped of control bytes and capped at 2 KiB plus the file path.
-- The lead pane's ring (§6 Ring guards) and the lead bell (§6 Lead bell) share one claim per
-  unacked lead message, made by creating its name exclusively in the box's `rung/` dir before
-  any key, so a crash loses a ring and never doubles one, and each message rings one of them
-  once. A claim is not an ack: `inbox`, the ladder and `undelivered` read only `ack/`.
+- The lead pane's ring (§6 Ring guards) claims each unacked lead message once, by creating its
+  name exclusively in the box's `rung/` dir before any key, so a crash loses a ring and never
+  doubles one. A claim is not an ack: `inbox`, the ladder and `undelivered` read only `ack/`.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing
@@ -702,7 +696,7 @@ or while its seat is on hold (below).
 The lead has no hook state, so its pane's ring rests on proof read off its screen, and anything
 unproven types nothing (W-129). The watcher rings a lead pane at most once a pass, for the mail
 of every live root task it leads, only while all of these hold:
-- a task it leads has unacked mail no bell has claimed, and `start` recorded its lead process
+- a task it leads has unacked mail no ring has claimed, and `start` recorded its lead process
   (§3 Start);
 - that process runs, by pid, start time and program (§5 Process identity), on the recorded
   terminal and in its foreground process group, so keys reach it and not a shell, an editor or a stopped job;
@@ -715,35 +709,6 @@ of every live root task it leads, only while all of these hold:
 It then claims the mail (§6 Doorbell and ack) and types the doorbell in one host call that types
 nothing if the host sees the pane changed since the read (§8 Lead reads). A withheld ring is a guard, not a refusal. The lead
 pane is never scanned for attention.
-
-**Lead bell.** A lead that `munsu lead <harness>` started also learns of its mail through its own
-harness (W-126), and `Notify` and its pane's ring still run. Both paths stay until the Human
-decides otherwise: deleting `munsu lead` is a separate call, made only after the pane ring's
-proofs pass on tmux and herdr (W-129).
-The harness's lead asset runs the hidden `munsu lead bell` when a turn is about to end, and starts
-the waiter, `munsu lead bell --wait`, to wake an idle session: claude at session start and at each
-turn's end, ending it at its 24-hour hook timeout; pi and omp at session start and again after
-each ring. So a claude lead with no turn end for 24 hours has no idle wake until its next turn
-ends, and keeps `Notify` and `inbox --wait`. The bell claims the unacked mail of every lead box
-`munsu inbox` reads that no bell has claimed (§6 Doorbell and ack); when it claims any it prints
-the doorbell line on stderr and exits 2, which the asset maps onto its harness's own API: the turn
-goes on, or an idle session starts a turn. Otherwise it exits 0 silently; an error exits 1, which
-no harness treats as mail. One bell rings per message across every lead session of the home, and
-new mail rings again.
-- The asset reads two variables `munsu lead` sets: `MUNSU_BIN`, munsu's absolute path, and
-  `MUNSU_LEAD_PID`, the pid it keeps as it execs the harness. The seat env allowlist (§6 One spawn
-  path) passes neither to a seat.
-- Each lead process, by pid and start time, has one waiter; another returns at once, and the
-  waiter exits once that process is gone. Its lock file goes with it, and a starting waiter
-  removes any lock no live process or waiter holds, so they never pile up. The waiter claims only
-  mail unacked on two of its polls in a row, so mail a running `inbox --wait` takes rings nothing.
-- The waiter exits 1 only on an error at start: a bad `MUNSU_LEAD_PID`, a `config.yaml` that does
-  not load (R-72) or a home munsu cannot open. claude starts another at its next turn's end; a pi
-  or omp session then has no idle wake until it restarts. Any other error, such as a read racing
-  `munsu stop` or a failed `ps`, it tries again the next poll.
-- In a seat the bell prints nothing and exits 0.
-- No live pass gates `munsu lead`; `lead_min_version` does (§7 Harness adapter files), and a bell
-  that fails leaves `Notify` and `inbox --wait`.
 
 **Hold.** `munsu hold <id>/<seat>` puts a seat on hold so the Human can type in its pane, until
 `hold --off`. A held seat's live pane is never rung, and its unacked mail waits without
@@ -843,8 +808,7 @@ terminal (W-58).
 
 A harness is one YAML file, parsed with `KnownFields(true)`. The built-in files are claude,
 pi, omp and codex, in `internal/harness/builtin/`. A user file overrides a built-in of the same
-name. Every file needs a live pass on this machine before a seat uses it; `munsu lead` needs none
-(§6 Lead bell).
+name. Every file needs a live pass on this machine before use.
 
 **Argv** is `command`, the session flags, `approval`, `args`, the adapter's `model` and
 `effort` keys when the role sets them (W-58), the role's `args`, `deny_tools`, `isolate.argv`
@@ -860,16 +824,6 @@ a `model` or `effort` the adapter has no key for is refused (R-29). The floor is
 with the brief plus a restart line. `session_dir` is a path template that must hold a session
 file before a resume. `models_cmd` (bounded at 5s) and `efforts` only feed suggestions;
 validation enforces neither (W-83).
-
-`lead_args` follow `command` when `munsu lead` runs the harness as the lead, before the Human's own
-args. A lead has no session, cwd, prompt, model or effort, so they take only `{cfg}` and
-`{asset:f}`, and a file with any other does not load; `{cfg}` is `~/.munsu/lead/cfg/`, where their
-assets are written. claude, pi and omp ship `lead_args`; codex has none, so `munsu lead codex` is
-refused (R-100). `lead_min_version` is the lowest version a proof or a static read shows has the
-hook API the lead asset uses: for claude the lowest binary that holds the `asyncRewake` hook field,
-for pi and omp the version the proofs ran on. `munsu lead` refuses a harness below it or below
-`min_version` (R-43). Nothing else of the adapter applies to a lead: no session flags, `approval`,
-`deny_tools`, `isolate`, `env` or prompt.
 
 **Composer.** The keys answer two questions. A seat's ring rests on its hook state, and
 `composer.pending` holds it only when a draft is proven: a pending marker in the bottom 12 lines
@@ -1005,16 +959,13 @@ seat's next hook state. An elicitation needs an MCP server, which loads only for
   session errors, and a broad marker would match other errors and restart the seat fresh
   (W-28).
 
-**Harness config.** `munsu lead` is the one way munsu starts a harness session outside a seat: it
-applies `min_version` and `lead_min_version` (R-43), writes the lead assets, and execs the harness
-in the caller's terminal, which it then owns, so `start` adopts that pane as before. munsu prepares,
-copies and links nothing of a harness: it calls the harness CLI, which reads the Human's own config
-from its default place (the env allowlist drops variables that move it), and adds only its own
-assets as flags. It never logs a harness in or handles its auth. A failing command is reported: an
-exit sends the lead the `exit` notice, and a screen that waits on the Human is `attention_required`
-(W-34, W-27). munsu never skips claude's folder trust prompt, by flag, env or config write: every
-claude seat in an untrusted folder stops at it, the lead gets `trust_gate`, and the Human answers it
-(W-38).
+**Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
+harness CLI, which reads the Human's own config from its default place (the env allowlist
+drops variables that move it), and adds only its own assets as flags. It never logs a harness
+in or handles its auth. A failing command is reported: an exit sends the lead the `exit`
+notice, and a screen that waits on the Human is `attention_required` (W-34, W-27). munsu never
+skips claude's folder trust prompt, by flag, env or config write: every claude seat in an
+untrusted folder stops at it, the lead gets `trust_gate`, and the Human answers it (W-38).
 
 **codex** ships a file without a live pass, so `start` refuses it until the Human takes one
 (W-58). It has no `isolate`, so it never runs a reader (§4 Validation). It takes no preset
@@ -1286,7 +1237,7 @@ report, `start`'s result at exit 3, `harness verify`'s passes) or what really ha
 the error, and nothing when it refused before acting. Exit 3 means only that a wait timed
 out. A plugin command runs as `munsu <name> <id>` on that task, from the plugins active for
 its project (§9 Invocation); help and `skill` name no plugin's command. `exec-seat` and
-`plugin-run` are hidden, as is `lead bell`.
+`plugin-run` are hidden.
 
 **Pickers and spinners.** On a TTY the lead may leave out the target of `attach`, `send`, `stop`,
 `restart`, `review`, `hold`, `release` and `ls --transcript` and pick it; in a seat, with `--json`
@@ -1318,8 +1269,6 @@ skips the host, provider and plugin checks; `watch` starts (§6 Watcher).
 - **`hold`** and **`release`** pause a seat's rings and deliver its held mail (§6 Hold).
 - **`watch`** runs the watcher (§6 Watcher).
 - **`service`** installs, restarts, removes and reports the home's watcher service (§6 Watcher).
-- **`lead`** runs a harness as the lead, told of its mail through that harness (§6 Ring guards,
-  §7 Harness config).
 
 ### `init`
 
@@ -1509,7 +1458,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-40 | `inbox --timeout` without `--wait` | §6 Doorbell and ack | Human | TestInboxWait | W-76 |
 | R-41 | `hold` or `release` in a seat, or of a name that is no seat of the task | §6 Hold | Human | TestLeadOnly, TestRefusals | W-58 |
 | R-42 | `munsu watch` in a seat | §6 Watcher | council studies/council-trial5-2026-10-25.md 3/3 | TestWatchInSeat | W-98 |
-| R-43 | a harness below `min_version`, `munsu lead` of one below `lead_min_version`, or a seat's harness with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals, TestLeadOnly | W-1, W-126 |
+| R-43 | a harness below `min_version`, or with no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-1 |
 | R-44 | a role whose spawn fingerprint, over its `args` and the adapter's spawn keys, has no live pass | §7 Verification | Human | TestCheckRefusals, TestStartRefusals | W-82, W-115, W-128 |
 | R-45 | `harness verify` on a held lock, a `verify` link, or an earlier run it cannot read, reach or tear down | §7 Verification | Human | TestVerifyRefusals | W-56 |
 | R-46 | a task whose `task.yaml` holds another id | §7 Verification | Human | TestLoadTaskID, TestSeatInboxTaskID | W-56, W-84 |
@@ -1546,8 +1495,6 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
 | R-97 | `start`, `spawn`, `restart`, `review` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123, W-124 |
 | R-98 | a negative `--timeout` on `start` and on `inbox` | §6 Doorbell and ack | Human | TestStartWaitRefusals, TestInboxWait | W-125 |
-| R-99 | `munsu lead` in a seat | §2 Threat model | Human | TestLeadOnly | W-126 |
-| R-100 | `munsu lead` of a name that is no adapter, or of an adapter with no `lead_args` | §7 Harness adapter files | Human | TestLeadOnly | W-126 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1679,7 +1626,8 @@ they approve.
 | W-123 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-28 | "3: Không tạo seat khi watcher chưa sẵn sàng" | §6 Watcher |
 | W-124 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-29 | "A: Cũng từ chối `review` (Recommended)" | §6 Watcher |
 | W-125 | Human, picked in Supervisor 990aa35b's dialog (paseo), 2026-10-30 | "Từ chối giá trị âm (Recommended)" | §6 Doorbell and ack |
-| W-126 | Human, via Supervisor, 2026-10-30 | "munsu lead: cuối lượt + đánh thức khi idle (Recommended)" | §2 Threat model, §6 Ring guards, §7 Harness adapter files, §7 Harness config |
+| W-126 | Human, via Supervisor, 2026-10-30 | "munsu lead: cuối lượt + đánh thức khi idle (Recommended)" | none |
 | W-127 | Human, via Supervisor, 2026-10-30 | "Thêm nếu chứng minh được (Recommended)" | §6 Ring guards, §7 Attention codes, §7 Busy state |
 | W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |
-| W-129 | Human, via Supervisor 990aa35b, 2026-10-31 | "Chuông vào pane, đọc màn hình" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Lead bell, §7 Composer, §8 Lead reads |
+| W-129 | Human, via Supervisor 990aa35b, 2026-10-31 | "Chuông vào pane, đọc màn hình" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §7 Composer, §8 Lead reads |
+| W-130 | Human, via Supervisor, 2026-10-31 | "Chỉ D11, xóa munsu lead (Recommended)" | §6 Doorbell and ack, §6 Ring guards |

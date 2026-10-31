@@ -45,12 +45,7 @@ type Adapter struct {
 	DenyTools     []string `yaml:"deny_tools,omitempty"`
 	Isolate       Isolate  `yaml:",omitempty"`
 	Args          []string `yaml:",omitempty"`
-	// LeadArgs follow command when munsu lead runs the harness as the lead; they take only
-	// {cfg} and {asset:f}. LeadMinVersion is the lowest version munsu lead runs, besides
-	// min_version: the lowest with the hook API the lead asset uses.
-	LeadArgs       []string `yaml:"lead_args,omitempty"`
-	LeadMinVersion string   `yaml:"lead_min_version,omitempty"`
-	Model, Effort  []string `yaml:",omitempty"`
+	Model, Effort []string `yaml:",omitempty"`
 	// ModelsCmd prints the models the harness offers; Efforts are the effort tokens it takes.
 	// Both only feed the suggestions of munsu layout edit and config edit.
 	ModelsCmd    []string            `yaml:"models_cmd,omitempty"`
@@ -126,10 +121,6 @@ func Load(name, userDir string) (*Adapter, error) {
 	}
 	if err := a.templates(everyValue, slices.Concat(a.Command, a.SessionNew, a.SessionResume, a.Approval, a.Args, a.Model,
 		a.Effort, a.DenyTools, a.Isolate.Argv, a.PromptArg, env, []string{a.SessionDir, a.Isolate.Plant})); err != nil {
-		return nil, fmt.Errorf("%s: %w", at, err)
-	}
-	// A lead has a cfg dir but no session, cwd, prompt, model or effort.
-	if err := a.templates(Spawn{CfgDir: "c"}, a.LeadArgs); err != nil {
 		return nil, fmt.Errorf("%s: %w", at, err)
 	}
 	return a, nil
@@ -486,8 +477,8 @@ func (a *Adapter) Version() (string, error) {
 // no live pass for k, and warns when the only pass is at another version. verify is the
 // command that takes the pass.
 func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn string, err error) {
-	if err := a.CheckMin(version, false); err != nil {
-		return "", err
+	if a.MinVersion != "" && older(version, a.MinVersion) {
+		return "", fmt.Errorf("%s %s is below min_version %s; upgrade %s", a.Name, version, a.MinVersion, a.Name)
 	}
 	ok, other := v.Pass(a.Name, version, k)
 	switch {
@@ -497,17 +488,6 @@ func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn
 		return fmt.Sprintf("%s %s has no live pass; it passed at another version; run %s", a.Name, version, verify), nil
 	}
 	return "", fmt.Errorf("%s has no live pass for %s; run %s", a.Name, k.Describe(), verify)
-}
-
-// CheckMin refuses a version below min_version, or for munsu lead below lead_min_version too.
-func (a *Adapter) CheckMin(version string, lead bool) error {
-	if a.MinVersion != "" && older(version, a.MinVersion) {
-		return fmt.Errorf("%s %s is below min_version %s; upgrade %s", a.Name, version, a.MinVersion, a.Name)
-	}
-	if lead && a.LeadMinVersion != "" && older(version, a.LeadMinVersion) {
-		return fmt.Errorf("%s %s is below lead_min_version %s; upgrade %s", a.Name, version, a.LeadMinVersion, a.Name)
-	}
-	return nil
 }
 
 // Models runs models_cmd, bounded at 5s, and returns the models it lists: the selectors of a

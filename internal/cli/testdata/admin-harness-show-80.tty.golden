@@ -22,10 +22,6 @@
 │ argv   --setting-sources user --strict-mcp-config --mcp-config {asset:empty… │
 │ plant  {asset:claude-plant/}                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Lead ───────────────────────────────────────────────────────────────────────╮
-│ args         --settings {asset:claude-lead.json}                             │
-│ min version  2.1.306                                                         │
-╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────╮
 │ bypass_consent_gate  By proceeding, you accept all responsibility            │
 │ login_required       Not logged in · Run /login                              │
