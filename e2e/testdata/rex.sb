@@ -1,0 +1,43 @@
+;; Profile for every Rex process the rex e2e test and the rex-host proofs start: the private server and
+;; each client run under `sandbox-exec -D HUMAN_HOME=<the Human's login home> -f rex.sb`. It is a
+;; backstop behind the private HOME, REX_RUNTIME_DIR, XDG_RUNTIME_DIR and TMPDIR: a Rex process of a
+;; private server that touches the Human's own Rex fails closed instead of reaching it.
+;; This file is the only copy. The test and the proofs read the dirs they snapshot before and after a
+;; run from the (human "...") lines below, so a dir is added here and nowhere else.
+;; Without -D HUMAN_HOME the profile does not load.
+(version 1)
+(allow default)
+(define (human rel) (string-append (param "HUMAN_HOME") rel))
+
+;; Read and write refused. Where each path comes from:
+;; - Application Support/rex: the Human's default server dir (server.sock, host-id, servers/, terminal/,
+;;   tsnet/); REX_SERVER of a Rex terminal names its server.sock.
+(deny file* (subpath (human "/Library/Application Support/rex")))
+(deny network-outbound (remote unix-socket (subpath (human "/Library/Application Support/rex"))))
+;; - .config/rex: `rex config --help`, "$XDG_CONFIG_HOME/rex or ~/.config/rex on macOS and Linux".
+(deny file* (subpath (human "/.config/rex")))
+;; - .local/state/rex: the rex-fence probe's list, and `rex home --help` keeps home.json "in Rex's state
+;;   directory"; absent on this machine. .local/share/rex and .cache/rex: the rex binary names
+;;   XDG_DATA_HOME and XDG_CACHE_HOME; absent too.
+(deny file* (subpath (human "/.local/state/rex")))
+(deny file* (subpath (human "/.local/share/rex")))
+(deny file* (subpath (human "/.cache/rex")))
+;; - Library/Caches: os.UserCacheDir on macOS, which the rex binary calls; com.superlogical.rex exists.
+(deny file* (subpath (human "/Library/Caches/com.superlogical.rex")))
+(deny file* (subpath (human "/Library/Caches/rex")))
+;; - Library/Logs: the macOS log dirs of the app id and of rex; neither exists on this machine.
+(deny file* (subpath (human "/Library/Logs/com.superlogical.rex")))
+(deny file* (subpath (human "/Library/Logs/rex")))
+;; - Library/HTTPStorages and Library/Preferences: the app id's own files, which exist.
+(deny file* (subpath (human "/Library/HTTPStorages/com.superlogical.rex")))
+(deny file* (literal (human "/Library/Preferences/com.superlogical.rex.plist")))
+;; - Library/Tailscale: the rex binary names Library/Tailscale/tailscaled.state.
+(deny file* (subpath (human "/Library/Tailscale")))
+;; - Library/LaunchAgents: where a launchd-managed server (`rex server logs --help` names launchd) is
+;;   installed.
+(deny file* (subpath (human "/Library/LaunchAgents")))
+;; Writes refused, reads kept: Application Support/com.superlogical.rex holds the rex executable
+;; (RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex), which every process here runs.
+(deny file-write* (subpath (human "/Library/Application Support/com.superlogical.rex")))
+;; No launchd: the rex binary runs launchctl to install and start a persistent server.
+(deny process-exec (literal "/bin/launchctl") (literal "/usr/bin/launchctl"))

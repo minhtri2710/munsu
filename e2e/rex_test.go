@@ -4,9 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -16,13 +20,122 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 )
 
+// rexProfile is the sandbox profile every Rex process of the live check runs under; the rex-host
+// proofs read this same file.
+const rexProfile = "testdata/rex.sb"
+
+var humanDirs = regexp.MustCompile(`\(human "(/[^"]+)"\)`)
+
+// humanRexDirs lists the Human's own Rex dirs and files that the profile fences: its (human "...")
+// paths below home.
+func humanRexDirs(profile, home string) ([]string, error) {
+	data, err := os.ReadFile(profile)
+	if err != nil {
+		return nil, err
+	}
+	var dirs []string
+	for _, m := range humanDirs.FindAllSubmatch(data, -1) {
+		if d := home + string(m[1]); !slices.Contains(dirs, d) {
+			dirs = append(dirs, d)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil, errors.New(profile + " fences no Human dir")
+	}
+	return dirs, nil
+}
+
+// rexTree is the path, mtime and size of everything under dirs, and no contents. The tailscale logs
+// of the Human's own running server are left out: they change while it idles.
+func rexTree(dirs []string) (map[string]string, error) {
+	tree := map[string]string{}
+	for _, d := range dirs {
+		err := filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if strings.HasPrefix(e.Name(), "tailscaled.log") && strings.HasSuffix(p, ".txt") {
+				return nil
+			}
+			fi, err := e.Info()
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err == nil {
+				tree[p] = fmt.Sprintf("%d %d", fi.ModTime().Unix(), fi.Size())
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
+	return tree, nil
+}
+
+// shq quotes s for sh.
+func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+
 // TestRexLive is the §8 rex live check, on a private Rex server: a block's label survives its
 // program's OSC title writes, Alive and Kill accept only the recorded program, a closed block's
 // id never resolves again, a session labelled munsu without the record is never used or touched,
 // Kill closes the block, a kept dead block reads its last screen and pid 0, and Read's visible
-// part is the block's rows. It posts no notification.
+// part is the block's rows. It posts no notification. The server and every client, the pane host's
+// too, run under sandbox-exec with testdata/rex.sb, and the Human's own Rex dirs must be unchanged
+// at the end.
 func TestRexLive(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("the rex live check runs under darwin's sandbox-exec; it does not apply on " + runtime.GOOS)
+	}
 	present(t, "rex")
+	if _, err := exec.LookPath("sandbox-exec"); err != nil {
+		t.Fatalf("sandbox-exec is missing: %v; no Rex process runs outside it", err)
+	}
+	profile, err := filepath.Abs(rexProfile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	human, err := os.UserHomeDir()
+	if err == nil {
+		human, err = filepath.EvalSymlinks(human)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs, err := humanRexDirs(profile, human)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := rexTree(dirs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Registered first, so it runs last: after the server stopped and the root ended.
+	t.Cleanup(func() {
+		after, err := rexTree(dirs)
+		if err != nil {
+			t.Errorf("the Human's Rex dirs after the run: %v", err)
+		}
+		for _, p := range rexChanged(before, after) {
+			t.Errorf("the Human's Rex path %s changed during the run: before %q, after %q", p, before[p], after[p])
+		}
+	})
+	sandboxed := func(argv ...string) ([]byte, error) {
+		return exec.Command("sandbox-exec", append([]string{"-D", "HUMAN_HOME=" + human, "-f", profile}, argv...)...).CombinedOutput()
+	}
+	// The profile is in force: launchctl may not run, and the Human's server dir may not be read.
+	ctl := [][]string{{"/bin/launchctl", "help"}}
+	if _, err := os.Lstat(filepath.Join(human, "Library", "Application Support", "rex")); err == nil {
+		ctl = append(ctl, []string{"/bin/ls", filepath.Join(human, "Library", "Application Support", "rex")})
+	}
+	for _, argv := range ctl {
+		if out, err := sandboxed(argv...); err == nil || !strings.Contains(string(out), "not permitted") {
+			t.Fatalf("%s under %s: not refused (%v): %s", argv[0], rexProfile, err, out)
+		}
+	}
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
 		root, err = filepath.EvalSymlinks(root)
@@ -40,15 +153,29 @@ func TestRexLive(t *testing.T) {
 		}
 	})
 	home := filepath.Join(root, "h")
-	bin, _ := exec.LookPath("rex")
+	rexBin, _ := exec.LookPath("rex")
 	for _, err := range []error{os.MkdirAll(filepath.Join(home, ".munsu"), 0o700), os.MkdirAll(filepath.Join(root, "state"), 0o700),
+		os.MkdirAll(filepath.Join(root, "bin"), 0o700), os.MkdirAll(filepath.Join(root, "tmp"), 0o700),
+		os.MkdirAll(filepath.Join(root, "run"), 0o700), os.MkdirAll(filepath.Join(root, "xdg"), 0o700),
 		os.WriteFile(filepath.Join(root, "empty.lua"), nil, 0o600)} {
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	env := []string{"HOME=" + home, "PATH=/usr/bin:/bin:/usr/sbin:/sbin", "USER=" + os.Getenv("USER"), "LOGNAME=" + os.Getenv("USER"),
-		"SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8"}
+		"SHELL=/bin/sh", "TERM=xterm-256color", "LANG=en_US.UTF-8", "TMPDIR=" + filepath.Join(root, "tmp"),
+		"REX_RUNTIME_DIR=" + filepath.Join(root, "run"), "XDG_RUNTIME_DIR=" + filepath.Join(root, "xdg")}
+	// The one rex this test and the pane host run: sandboxed, with env alone. It execs, so the server's
+	// pid is the one Rex reports.
+	script := "#!/bin/sh\nexec /usr/bin/sandbox-exec -D " + shq("HUMAN_HOME="+human) + " -f " + shq(profile) + " /usr/bin/env -i"
+	for _, kv := range env {
+		script += " " + shq(kv)
+	}
+	bin := filepath.Join(root, "bin", "rex")
+	if err := os.WriteFile(bin, []byte(script+" "+shq(rexBin)+" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", filepath.Dir(bin)+":"+os.Getenv("PATH"))
 	srv := "unix://" + filepath.Join(root, "s.sock")
 	rex := func(args ...string) ([]byte, error) {
 		c := exec.Command(bin, append([]string{"-S", srv, "--autostart=false"}, args...)...)
@@ -98,6 +225,9 @@ func TestRexLive(t *testing.T) {
 	})
 
 	t.Setenv("REX_SERVER", srv)
+	if p, _ := exec.LookPath("rex"); p != bin {
+		t.Fatalf("the pane host would run %s, not the sandboxed %s", p, bin)
+	}
 	host, err := pane.New("rex", filepath.Join(home, ".munsu"))
 	if err != nil {
 		t.Fatal(err)
@@ -223,4 +353,21 @@ func TestRexLive(t *testing.T) {
 	if bs := blocks(decoy.SessionID); len(bs) != 1 || bs[0].BlockID != decoy.Windows[0].Blocks[0] || bs[0].Label != a {
 		t.Fatalf("the unrecorded munsu session %s was touched: %+v", decoy.SessionID, bs)
 	}
+}
+
+// rexChanged lists the paths whose mtime or size differs, or that appeared or vanished.
+func rexChanged(before, after map[string]string) []string {
+	var changed []string
+	for p, v := range before {
+		if after[p] != v {
+			changed = append(changed, p)
+		}
+	}
+	for p := range after {
+		if _, ok := before[p]; !ok {
+			changed = append(changed, p)
+		}
+	}
+	slices.Sort(changed)
+	return changed
 }
