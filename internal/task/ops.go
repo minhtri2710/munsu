@@ -128,7 +128,7 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 			store.ReadYAML(filepath.Join(p, "task.yaml"), 1<<20, &t) != nil || t.ID != id {
 			continue
 		}
-		if applyOf(e, p, false) != noApply {
+		if applyOf(p, nil) != noApply {
 			continue
 		}
 		if !dry {
@@ -755,7 +755,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if applyOf(e, dir, false) == applyPending {
+		if applyOf(dir, nil) == applyPending {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
 		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {

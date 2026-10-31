@@ -905,7 +905,11 @@ func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
 			continue
 		}
 		dir = h.Path("tasks", ".done", d.Name())
-		if applyOf(e, dir, wait) != noApply {
+		var before func()
+		if wait {
+			before = e.Sys.beforeApplyWait
+		}
+		if applyOf(dir, before) != noApply {
 			return dir, true, nil
 		}
 	}

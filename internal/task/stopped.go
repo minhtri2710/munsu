@@ -120,8 +120,12 @@ func whyText(reason, parent string) string {
 	return strings.ReplaceAll(whys[reason], "<parent>", pid)
 }
 
-// PendingApply is the plugins whose stop apply r's record holds pending, which munsu stop runs.
+// PendingApply is the plugins whose stop apply r's record holds pending, which munsu stop runs;
+// none while that apply runs.
 func (r *Record) PendingApply() []string {
+	if applyOf(r.Dir, nil) != applyPending {
+		return nil
+	}
 	p, _ := readPending(r.Dir)
 	return p.Plugins
 }

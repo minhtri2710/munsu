@@ -513,7 +513,7 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
-		{"stopped while its apply runs, which ends as the start waits on it", func(f *fixture) {
+		{"stopped with an apply that ends before the start looks again", func(f *fixture) {
 			rec := f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml")
 			os.MkdirAll(filepath.Dir(rec), 0o700)
 			os.WriteFile(rec, nil, 0o600)

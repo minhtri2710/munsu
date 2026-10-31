@@ -1167,6 +1167,18 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
+	// A dry run names a running apply's plugins without a wait on its flock.
+	lf, _ := lockRecord(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml"), syscall.LOCK_EX)
+	dry := make(chan StopResult, 1)
+	go func() { r, _ := Stop(f.e, "t1", StopOpts{DryRun: true}); dry <- r }()
+	select {
+	case r = <-dry:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a dry run waited on the running apply")
+	}
+	if store.Unflock(lf); !slices.Equal(r.Pending, []string{"forge"}) {
+		t.Fatalf("a dry run of a running apply names %v", r.Pending)
+	}
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)
 	_, err = Stop(f.e, "t1", StopOpts{})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: xxx")
@@ -1179,7 +1191,7 @@ func TestStopApplyRetry(t *testing.T) {
 	// A second retry runs whole after this one finds the record pending and before it flocks it.
 	var r2 StopResult
 	var err2 error
-	once(&f.e.Sys.beforeApplyWait, func() { r2, err2 = Stop(f.e, "t1", StopOpts{}) })
+	once(&f.e.Sys.beforeApplyLock, func() { r2, err2 = Stop(f.e, "t1", StopOpts{}) })
 	r, err = Stop(f.e, "t1", StopOpts{})
 	if want(t, err2, ""); !r2.Already || !slices.Equal(r2.Applied, []string{"forge"}) {
 		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r2.Already, r2.Applied)
