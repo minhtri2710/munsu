@@ -34,7 +34,7 @@ func (f *fixture) stoppedDir(name, id string, files ...string) string {
 	return dir
 }
 
-// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending apply,
+// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running apply,
 // another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
 // It names each record by its task id, with its stop time where two records share one.
 func TestGC(t *testing.T) {
@@ -66,6 +66,8 @@ func TestGC(t *testing.T) {
 			}
 			f.stoppedDir("new."+now, "new")
 			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
+			lf, _ := lockFile(filepath.Join(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml"), "pending-apply.yaml"))
+			defer store.Unflock(lf)
 			f.stoppedDir("acc1", "acc1")
 			f.stoppedDir("dbl1", "")
 			f.stoppedDir("other.1700000000", "else")
@@ -90,7 +92,7 @@ func TestGC(t *testing.T) {
 			for _, d := range ents {
 				left = append(left, d.Name())
 			}
-			names := []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000"}
+			names := []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000", "run.1700000000"}
 			if tc.dup {
 				names = append(names, "old.1600000000")
 			}
@@ -394,6 +396,10 @@ func TestDiagnose(t *testing.T) {
 		{"pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml") }, nil,
 			[]string{"pending_apply: stopped task t0 has a pending apply in %h/tasks/.done/t0.1700000000 -> munsu stop t0"}},
 		{"stopped without pending apply", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0") }, nil, nil},
+		{"stopped, its apply running", WatcherReady, false, func(f *fixture) {
+			lf, _ := lockFile(filepath.Join(f.stoppedDir("t0.1700000000", "t0", "pending-apply.yaml"), "pending-apply.yaml"))
+			f.t.Cleanup(func() { store.Unflock(lf) })
+		}, nil, nil},
 		{"pane of a stopped task", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, []string{"t0/soldier-1"},
 			[]string{"orphan_pane: a pane is tagged t0/soldier-1, but task t0 is stopped -> fake-attach t0/soldier-1, then close the pane"}},
 		{"stopped task, pane gone", WatcherReady, false, func(f *fixture) { f.stoppedDir("t0.1700000000", "t0", "seats/soldier-1/ident") }, nil, nil},

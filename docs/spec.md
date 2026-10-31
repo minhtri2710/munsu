@@ -286,9 +286,10 @@ hand-in seat (R-24); seat indices are never reused.
   3. refuses while a process has its cwd in a tree, never counting the primary;
   4. releases the trees;
   5. deletes local branches and caches without following links;
-  6. runs the `stop` apply hooks, passing `discard`;
-  7. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`,
-     the first second from then that no record of the id holds.
+  6. writes `stop-reason` in the task dir and moves the task to `tasks/.done/<id>.<UTC seconds>`,
+     the first second from then that no record of the id holds;
+  7. runs the `stop` apply hooks, passing `discard`. A running apply is not pending: a `start`
+     of the id waits for it to end, and only a crashed or failed apply leaves its record pending.
 - A failure after the first kill says which seats are stopped, whose kill or release failed and
   which trees are released or kept, a direct writer's primary always kept, and a later stop
   finishes the job; a failed apply says the task is stopped and its apply pending.

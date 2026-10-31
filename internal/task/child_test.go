@@ -583,17 +583,19 @@ func TestManageLock(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		// seat is the child's seat the managed stop names, retired before it; "" stops the
-		// whole child, stopped before it with a pending apply when apply is set.
-		seat          string
-		apply, retire bool
-		err           string
+		// whole child, stopped before it with a pending apply when apply is set. notifying runs a
+		// managed retry while that stop waits to notify the parent, holding the parent's flock.
+		seat                     string
+		apply, retire, notifying bool
+		err                      string
 	}{
-		{"a stopped child's pending apply, its requester retired", "", true, true, "the requesting seat is retired"},
-		{"a stopped child's pending apply, its requester live", "", true, false, ""},
-		{"a stopped child with no apply left, its requester retired", "", false, true, "the requesting seat is retired"},
-		{"a stopped child with no apply left, its requester live", "", false, false, ""},
-		{"a child's retired seat, its requester retired", "captain-2", false, true, "the requesting seat is retired"},
-		{"a child's retired seat, its requester live", "captain-2", false, false, ""},
+		{"a stopped child's pending apply, its requester retired", "", true, true, false, "the requesting seat is retired"},
+		{"a stopped child's pending apply, its requester live", "", true, false, false, ""},
+		{"a stopped child's pending apply retried as the stop notifies the parent", "", true, false, true, ""},
+		{"a stopped child with no apply left, its requester retired", "", false, true, false, "the requesting seat is retired"},
+		{"a stopped child with no apply left, its requester live", "", false, false, false, ""},
+		{"a child's retired seat, its requester retired", "captain-2", false, true, false, "the requesting seat is retired"},
+		{"a child's retired seat, its requester live", "captain-2", false, false, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -608,8 +610,22 @@ func TestManageLock(t *testing.T) {
 			}
 			if tc.seat == "" {
 				f.kid("boss/captain-2", "kid", "duo")
-				_, err := Stop(f.e, "kid", StopOpts{})
-				if tc.apply {
+				var rerr error
+				if tc.notifying {
+					once(&f.e.Sys.beforeParentLock, func() {
+						os.Remove(filepath.Join(forge, "stop.out"))
+						_, rerr = Stop(f.e, "kid", StopOpts{Requester: "boss/captain-2"})
+					})
+				}
+				stopped := make(chan error, 1)
+				go func() { _, err := Stop(f.e, "kid", StopOpts{}); stopped <- err }()
+				var err error
+				select {
+				case err = <-stopped:
+				case <-time.After(10 * time.Second):
+					t.Fatal("the stop and the requester's retry wait on each other's flocks")
+				}
+				if want(t, rerr, ""); tc.apply {
 					want(t, err, "stop apply failed for forge")
 					os.Remove(filepath.Join(forge, "stop.out"))
 				} else if err != nil {

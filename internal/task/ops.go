@@ -110,8 +110,8 @@ func doneName(name string) (id string, sec int64, ok bool) {
 	return name[:i], sec, err == nil && checkID(name[:i]) == nil
 }
 
-// GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending
-// apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
+// GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending or
+// running apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
 // and links, and returns the task id of each record it removed, with its stop time where two
 // share one; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
@@ -128,7 +128,7 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 			store.ReadYAML(filepath.Join(p, "task.yaml"), 1<<20, &t) != nil || t.ID != id {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(p, "pending-apply.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		if applyOf(p, nil) != noApply {
 			continue
 		}
 		if !dry {
@@ -755,7 +755,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+		if applyOf(dir, nil) == applyPending {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
 		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
