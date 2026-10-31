@@ -445,12 +445,16 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
-		// It steers for steer mail new to it, or a steer the ladder it replaces never rang.
+		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
+		// nor escalated, while that mail is unacked.
 		if bl == nil || st.Gen != bl.gen {
 			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
 		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
-			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: bl.steer && bl.rings == 0 || b.t.Steered(b.seat, fresh)}
+			if bl.steer && bl.rings == 0 {
+				fresh = mail
+			}
+			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
 			w.bells[b.addr()] = bl
 		}
 		bl.mail = mail

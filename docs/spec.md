@@ -686,7 +686,8 @@ body.
   never rung again for a message it claimed; the ladder runs beside it unchanged.
 - A busy hold escalates after `silent_after`. A ladder's first ring passes the busy hold when
   the mail new to that ladder holds a `--steer` message, or the ladder it replaced steered and
-  never rang; its re-rings keep it, and every ring guard stays.
+  neither rang nor escalated, and its `--steer` message is still unacked; its re-rings keep it,
+  and every ring guard stays.
 - A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: its
   pane is gone; else its process runs another program (§5 Process identity); else the seat
   exited on its own, the host having kept its pane. The watcher keeps
