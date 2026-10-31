@@ -66,16 +66,13 @@ type Isolate struct {
 	Env   map[string]string `yaml:",omitempty"`
 }
 
-// Composer is where a harness takes typed text. Pending marks a seat's draft. Empty, HerdrEmpty
-// and Busy prove a lead's composer empty (§6 Ring guards): Empty is its lines when empty as tmux
-// reads them and HerdrEmpty as herdr does, whole lines in order with no border line below them,
-// where an entry equal to Border stands for a line drawn only of Border and an entry holding an
-// escape sequence matches the line as read with SGR; Busy holds it wherever on the screen one
-// shows.
+// Composer is where a harness takes typed text. HerdrEmpty and Busy prove a lead's composer
+// empty on herdr (§7 Composer): HerdrEmpty is its lines when empty as herdr reads them, whole
+// lines in order with no border line below them, where an entry equal to Border stands for a
+// line drawn only of Border and an entry holding an escape sequence matches the line as read
+// with SGR; Busy holds it wherever on the screen one shows.
 type Composer struct {
 	Border     string   `yaml:",omitempty"`
-	Pending    []string `yaml:",omitempty"`
-	Empty      []string `yaml:",omitempty"`
 	HerdrEmpty []string `yaml:"herdr_empty,omitempty"`
 	Busy       []string `yaml:",omitempty"`
 }
@@ -324,31 +321,15 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 
 func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
 
-// Pending reads the composer region, the bottom 12 lines below the last border line, for the
-// adapter's pending markers.
-func (a *Adapter) Pending(screen []string) bool {
-	region := bottom(screen)
-	for i := len(region) - 1; i >= 0 && a.Composer.Border != ""; i-- {
-		if strings.Contains(region[i], a.Composer.Border) {
-			region = region[i+1:]
-			break
-		}
-	}
-	return anyMarker(region, a.Composer.Pending)
-}
-
-// Empty proves the composer empty on a lead's screen as host reads it with SGR: the host's empty
-// lines show in order as the last composer in the bottom 12, holding the cursor's row unless the
-// read has none (cursor < 0), and no Busy or attention marker shows anywhere on the screen. Lines
-// that end in a border line may have lines below them but no other border line; any others must
-// end the screen. herdr writes each styled run with its whole style after \e[0m and a run in the
-// default style with none, so each of its lines reads as opening with \e[0m. Anything else, a
-// draft, a suggestion, a dialog or a turn running, is not proof.
-func (a *Adapter) Empty(host string, screen []string, cursor int) bool {
-	want, open := a.Composer.Empty, ""
-	if host == "herdr" {
-		want, open = a.Composer.HerdrEmpty, "\x1b[0m"
-	}
+// Empty proves the composer empty on a lead's screen as herdr's visible read gives it with SGR:
+// HerdrEmpty shows in order as the last composer in the bottom 12, and no Busy or attention
+// marker shows anywhere on the screen. Lines that end in a border line may have lines below them
+// but no other border line; any others must end the screen. herdr writes each styled run with
+// its whole style after \e[0m and a run in the default style with none, so each of its lines
+// reads as opening with \e[0m. Anything else, a draft, a suggestion, a dialog or a turn running,
+// is not proof.
+func (a *Adapter) Empty(screen []string) bool {
+	want := a.Composer.HerdrEmpty
 	if len(want) == 0 {
 		return false
 	}
@@ -358,7 +339,7 @@ func (a *Adapter) Empty(host string, screen []string, cursor int) bool {
 	}
 	plain, raw, last := make([]string, len(screen)), make([]string, len(screen)), -1
 	for i, l := range screen {
-		plain[i], raw[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace), open+trimRaw(l)
+		plain[i], raw[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace), "\x1b[0m"+trimRaw(l)
 		for _, m := range holds {
 			if m != "" && strings.Contains(plain[i], m) {
 				return false
@@ -373,7 +354,7 @@ func (a *Adapter) Empty(host string, screen []string, cursor int) bool {
 	for i := last + 1 - n; i >= 0 && i > last-bottomLines; i-- {
 		if a.matches(want, plain[i:i+n], raw[i:i+n]) {
 			below := plain[i+n : last+1]
-			return (cursor < 0 || cursor >= i && cursor < i+n) && (len(below) == 0 || closed && !slices.ContainsFunc(below, a.border))
+			return len(below) == 0 || closed && !slices.ContainsFunc(below, a.border)
 		}
 	}
 	return false

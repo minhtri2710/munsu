@@ -15,7 +15,6 @@ models_cmd: [pi, --list-models]
 prompt_arg: [--, "{prompt}"]
 composer:
   border: "─"
-  empty: ["─", "", "─"]
   herdr_empty: ["─", "", "─"]
   busy: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 attention:

@@ -42,12 +42,11 @@ type sys struct {
 	now, stamp func() time.Time
 	sleep      func(time.Duration)
 	probe      func(pid int) (pane.Ident, error)
-	term       func(pid int) (pane.Term, error)
 	log        *log.Logger
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, term: pane.TermOf, log: log.Default()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, log: log.Default()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -64,11 +63,11 @@ type watcher struct {
 	undel  map[string]time.Time
 	backs  map[string]*backoff
 	seen   map[string]*seen
-	leads  map[string]leadQuiet
-	sent   map[string][]time.Time // each seat's capped sends in the last minute
-	shown  map[string]string      // each sidebar value last sent
-	noted  string                 // watch.needs as last read or written
-	posted time.Time              // the mtime of the last notice posted
+	leads  map[[2]string]leadQuiet // each lead pane's proven screen, by host and lead tag
+	sent   map[string][]time.Time  // each seat's capped sends in the last minute
+	shown  map[string]string       // each sidebar value last sent
+	noted  string                  // watch.needs as last read or written
+	posted time.Time               // the mtime of the last notice posted
 	// view is the config.yaml bytes w.e.Config and w.e.Plugins came from; viewed is false
 	// until the first pass reads them.
 	view   []byte
@@ -87,7 +86,7 @@ type watcher struct {
 
 func newWatcher(e task.Env, s *sys) *watcher {
 	w := &watcher{e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
 		refused: map[string]string{}}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }

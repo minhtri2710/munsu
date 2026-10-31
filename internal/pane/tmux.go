@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 )
 
 // tmux runs seats on a private server whose socket is in the munsu home, one window per seat
@@ -169,83 +168,6 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 		return err
 	}
 	_, err = t.tm(p.srv, "send-keys", "-t", p.id, "Enter")
-	return err
-}
-
-func (t *tmux) TTY(tag string) (string, error) {
-	p, err := t.resolve(tag)
-	if err != nil {
-		return "", err
-	}
-	out, err := t.tm(p.srv, "display-message", "-p", "-t", p.id, "#{pane_tty}")
-	return TTYName(string(out)), err
-}
-
-// leadMeta is what a lead read takes beside the screen; the guard re-checks the same fields. The
-// synchronized-output flag exists from tmux 3.7, so it is read as a conditional, 0 on an older
-// tmux, never "".
-const leadMeta = "#{pane_in_mode} #{?synchronized_output_flag,1,0} #{cursor_x} #{cursor_y} #{history_size} #{session_activity}"
-
-// leadScreen separates the clients' activity from the capture in a lead read's output.
-const leadScreen = "munsu:screen"
-
-// LeadRead takes, in one tmux call, the pane's mode, synchronized-output flag, cursor, history
-// size and session activity, the activity of each client on its session, and its screen with SGR.
-func (t *tmux) LeadRead(tag string) (LeadScreen, error) {
-	p, err := t.resolve(tag)
-	if err != nil {
-		return LeadScreen{}, err
-	}
-	if p.dead {
-		return LeadScreen{}, ErrGone
-	}
-	out, err := t.tm(p.srv, "display-message", "-p", "-t", p.id, leadMeta, ";", "list-clients", "-t", p.id, "-F", "#{client_activity}",
-		";", "display-message", "-p", "-t", p.id, leadScreen, ";", "capture-pane", "-p", "-e", "-t", p.id)
-	if err != nil {
-		return LeadScreen{}, err
-	}
-	meta, rest, _ := strings.Cut(string(out), "\n")
-	clients, text, ok := strings.Cut(rest, leadScreen+"\n")
-	f := strings.Fields(meta)
-	y, yerr := 0, error(nil)
-	if len(f) == 6 {
-		y, yerr = strconv.Atoi(f[3])
-	}
-	if !ok || len(f) != 6 || yerr != nil {
-		return LeadScreen{}, fmt.Errorf("tmux pane %s gave a lead read of %q", p.id, meta)
-	}
-	s := LeadScreen{Lines: screenLines(text), Cursor: y, paneID: p.id}
-	switch {
-	case f[0] != "0":
-		s.Held = "the pane is in a tmux mode"
-	case f[1] != "0":
-		s.Held = "the pane is mid-frame"
-	}
-	for _, c := range strings.Fields(clients) {
-		if n, err := strconv.ParseInt(c, 10, 64); err == nil && time.Unix(n, 0).After(s.Input) {
-			s.Input = time.Unix(n, 0)
-		}
-	}
-	s.guard = fmt.Sprintf("#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{?synchronized_output_flag,1,0},0},#{&&:#{==:#{cursor_x},%s},#{&&:#{==:#{cursor_y},%s},#{&&:#{==:#{history_size},%s},#{==:#{session_activity},%s}}}}}}", f[2], f[3], f[4], f[5])
-	return s, nil
-}
-
-// LeadRing types the doorbell and Enter behind if-shell -F, so the tmux server sends them only
-// while the pane's mode, flag, cursor, history size and session activity are still as s read
-// them.
-func (t *tmux) LeadRing(tag string, s LeadScreen) error {
-	p, err := t.resolve(tag)
-	if err != nil {
-		return err
-	}
-	if p.id != s.paneID || s.guard == "" {
-		return ErrHeld
-	}
-	keys := fmt.Sprintf("send-keys -t %s -l '%s' ; send-keys -t %[1]s Enter ; display-message -p rang", p.id, Doorbell)
-	out, err := t.tm(p.srv, "if-shell", "-F", "-t", p.id, s.guard, keys, "display-message -p held")
-	if err == nil && strings.TrimSpace(string(out)) != "rang" {
-		err = ErrHeld
-	}
 	return err
 }
 

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -338,63 +337,45 @@ func (h *herdr) Ring(tag string, id Ident) error {
 	return err
 }
 
-func (h *herdr) TTY(tag string) (string, error) {
-	p, _, err := h.resolve(tag, Ident{})
+// LeadRead holds unless herdr reads the agent it recognizes in the lead's pane idle or done, then
+// reads its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and
+// just after it: a viewer scrolled up moves what the visible read shows.
+func (h *herdr) LeadRead(tag string) (Lead, error) {
+	id, err := leadPane(tag)
 	if err != nil {
-		return "", err
-	}
-	pid, err := h.pid(p.PaneID)
-	if err != nil {
-		return "", err
-	}
-	out, err := h.run(false, "ps", "-o", "tty=", "-p", strconv.Itoa(pid))
-	return TTYName(string(out)), err
-}
-
-// LeadRead reads the agent herdr recognizes in a lead's pane, held unless it is idle or done, and
-// its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and just
-// after it: a viewer scrolled up moves what the visible read shows.
-func (h *herdr) LeadRead(tag string) (LeadScreen, error) {
-	p, _, err := h.resolve(tag, Ident{})
-	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
 	r, err := call[struct {
 		Agent struct {
 			Agent  *string `json:"agent"`
 			Status string  `json:"agent_status"`
 		} `json:"agent"`
-	}](h, "agent", "get", p.PaneID)
-	if err != nil {
-		return LeadScreen{}, err
-	}
-	s := LeadScreen{Cursor: -1, paneID: p.PaneID}
+	}](h, "agent", "get", id)
 	switch {
-	case r.Agent.Agent == nil:
-		s.Held = "herdr recognizes no agent in it"
+	case answered(err, "agent_not_found") || err == nil && r.Agent.Agent == nil:
+		return Lead{Held: "herdr recognizes no agent in it"}, nil
+	case err != nil:
+		return Lead{}, err
 	case r.Agent.Status != "idle" && r.Agent.Status != "done":
-		s.Held = "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")
+		return Lead{Held: "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")}, nil
 	}
-	if r.Agent.Agent != nil {
-		s.Agent = *r.Agent.Agent
-	}
-	before, err := h.offset(p.PaneID)
+	before, err := h.offset(id)
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "visible", "--format", "ansi")
+	out, err := h.run(false, "herdr", "pane", "read", id, "--source", "visible", "--format", "ansi")
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	after, err := h.offset(p.PaneID)
+	after, err := h.offset(id)
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	if s.Held == "" && (before != 0 || after != 0) {
-		s.Held = "a viewer has scrolled it"
+	l := Lead{Agent: *r.Agent.Agent, Lines: screenLines(string(out)), pane: id}
+	if before != 0 || after != 0 {
+		l.Held = "a viewer has scrolled it"
 	}
-	s.Lines = screenLines(string(out))
-	return s, nil
+	return l, nil
 }
 
 // offset is how far a viewer has scrolled pane id up from its bottom.
@@ -415,18 +396,26 @@ func (h *herdr) offset(id string) (int, error) {
 	return *r.Pane.Scroll.Offset, nil
 }
 
-// LeadRing submits the doorbell with agent prompt, which herdr refuses before any byte while the
-// agent waits at a dialog it recognizes.
-func (h *herdr) LeadRing(tag string, s LeadScreen) error {
-	p, _, err := h.resolve(tag, Ident{})
-	if err != nil {
-		return err
-	}
-	if p.PaneID != s.paneID {
+// LeadRing types the doorbell with agent prompt, which writes it and Enter as one submission and
+// refuses before any byte while the agent waits at a dialog herdr recognizes. It is never
+// retried: herdr says a timeout does not prove nothing was delivered.
+func (h *herdr) LeadRing(tag string, l Lead) error {
+	if id, err := leadPane(tag); err != nil || id != l.pane {
 		return ErrHeld
 	}
-	_, err = h.run(false, "herdr", "agent", "prompt", p.PaneID, Doorbell)
+	_, err := h.run(false, "herdr", "agent", "prompt", l.pane, Doorbell)
+	if answered(err, "agent_blocked") {
+		return ErrHeld
+	}
 	return err
+}
+
+// leadPane is the pane id in a lead's tag.
+func leadPane(tag string) (string, error) {
+	if id, ok := strings.CutPrefix(tag, leadPrefix); ok && id != "" {
+		return id, nil
+	}
+	return "", errBadTag
 }
 
 func (h *herdr) Notify(tag, text string) error {

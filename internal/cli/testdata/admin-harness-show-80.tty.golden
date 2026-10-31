@@ -14,7 +14,6 @@
 │ prompt arg      -- {prompt}                                                  │
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, CLAUDE_CODE_SEND_FEED… │
 │ composer        ─                                                            │
-│ empty           "─" "\x1b[39m❯" "─"                                          │
 │ herdr empty     "─" "\x1b[0m❯" "─"                                           │
 │ busy            esc to interrupt · Do you want to proceed? · Esc to cancel   │
 ╰──────────────────────────────────────────────────────────────────────────────╯
