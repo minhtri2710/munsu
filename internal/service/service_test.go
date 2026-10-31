@@ -39,7 +39,8 @@ func home(t *testing.T) task.Env {
 		t.Fatal(err)
 	}
 	return task.Env{Home: h, Sys: task.OS(), Environ: []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "LANG=C.UTF-8", "LC_ALL=C",
-		"FOO_TOKEN=secret", "TMUX=/tmp/x,1,0", "MUNSU_SEAT=soldier-1", "PATH=/opt/bin:/usr/bin"},
+		"FOO_TOKEN=secret", "TMUX=/tmp/x,1,0", "MUNSU_SEAT=soldier-1", "PATH=/opt/bin:/usr/bin",
+		"HERDR_SOCKET_PATH=/tmp/h.sock", "REX_SERVER=unix:///tmp/a%20b/rex.sock", "REX_BLOCK=block:1", "REX_SESSION=session:1"},
 		Host: func(string) (pane.Host, error) { return nil, os.ErrNotExist }}
 }
 
@@ -193,11 +194,13 @@ func TestRender(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantEnv := map[string]string{"HOME": filepath.Dir(odd), "PATH": "/opt/bin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C", "MUNSU_SERVICE": u.Label}
-		if u.Env[0][0] != "HOME" || u.Env[0][1] != filepath.Dir(e.Home.Root) {
+		wantEnv := map[string]string{"HOME": filepath.Dir(odd), "PATH": "/opt/bin:/usr/bin", "LANG": "C.UTF-8", "LC_ALL": "C", "MUNSU_SERVICE": u.Label,
+			"HERDR_SOCKET_PATH": "/tmp/h.sock", "REX_SERVER": "unix:///tmp/a%20b/rex.sock"}
+		i := slices.IndexFunc(u.Env, func(kv [2]string) bool { return kv[0] == "HOME" })
+		if i < 0 || u.Env[i][1] != filepath.Dir(e.Home.Root) {
 			t.Fatalf("%s: env %q", goos, u.Env)
 		}
-		u.Root, u.Argv[0], u.Env[0][1] = odd, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
+		u.Root, u.Argv[0], u.Env[i][1] = odd, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
 		f := parse(t, goos, s.m.render(u))
 		if !slices.Equal(f.argv, u.Argv) || !filepath.IsAbs(f.argv[0]) {
 			t.Errorf("%s: argv %q, want %q", goos, f.argv, u.Argv)

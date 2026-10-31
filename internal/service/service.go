@@ -117,7 +117,7 @@ func Label(uid int, root string) string {
 }
 
 // unit is e's home's registration: munsu's absolute path and watch, and only HOME, PATH, the
-// locale, HERDR_SOCKET_PATH when set and the service's name.
+// locale, HERDR_SOCKET_PATH and REX_SERVER when set and the service's name.
 func (s *Service) unit(e task.Env) (unit, error) {
 	if err := os.MkdirAll(e.Home.Root, 0o700); err != nil {
 		return unit{}, err
@@ -136,7 +136,7 @@ func (s *Service) unit(e task.Env) (unit, error) {
 	u := unit{Label: Label(s.uid, root), Root: root, Argv: []string{exe, "watch"}}
 	for _, kv := range e.Environ {
 		k, v, _ := strings.Cut(kv, "=")
-		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" {
+		if k == "HOME" || k == "PATH" || k == "LANG" || strings.HasPrefix(k, "LC_") || k == "HERDR_SOCKET_PATH" || k == "REX_SERVER" {
 			v, _ = store.LookupEnv(e.Environ, k)
 			u.Env = append(u.Env, [2]string{k, v})
 		}
