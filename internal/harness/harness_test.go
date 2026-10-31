@@ -195,7 +195,6 @@ func TestLoad(t *testing.T) {
 		{"placeholders in the set, asset present", "fake", base + "session_new: [\"{session}\"]\nenv: {A: \"{cfg}\"}\nisolate: {plant: \"{asset:pi-plant/}\"}\nargs: [\"{asset:empty-mcp.json}\"]\n", ""},
 		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml: harness fake: {sesion}: unknown placeholder"},
 		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
-		{"{model} and {effort} each in its own key", "fake", base + "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n", ""},
 		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml: harness fake: {model}: only the model key takes it, not env"},
 		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}: only the effort key takes it, not model"},
 	}

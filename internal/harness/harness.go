@@ -127,12 +127,6 @@ func Load(name, userDir string) (*Adapter, error) {
 		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
 		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}} {
 		x := &expander{a: a, s: everyValue, key: k.key}
-		switch k.key {
-		case "model":
-			x.s.Model = "m"
-		case "effort":
-			x.s.Effort = "e"
-		}
 		if x.all(k.tmpls); x.err != nil {
 			return nil, fmt.Errorf("%s: %w", at, x.err)
 		}
@@ -140,9 +134,9 @@ func Load(name, userDir string) (*Adapter, error) {
 	return a, nil
 }
 
-// everyValue gives every §7 placeholder but {model} and {effort} a value, so expanding a
-// template under it fails only on a placeholder outside that set or an asset the adapter lacks.
-var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c"}
+// everyValue gives every §7 placeholder a value, so expanding a template under it fails only
+// on a placeholder outside that set or an asset the adapter lacks.
+var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
 
 // ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.
 var ErrNoHarness = errors.New("no such harness")
@@ -165,10 +159,10 @@ type Spawn struct {
 
 var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
 
-// key is the adapter key Load expands; a spawn leaves it empty.
 type expander struct {
-	a      *Adapter
-	s      Spawn
+	a *Adapter
+	s Spawn
+	// key is the adapter key Load expands; a spawn leaves it empty.
 	key    string
 	assets []string
 	err    error
@@ -189,7 +183,7 @@ func (x *expander) expand(tmpl string) string {
 func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
 	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
 	if v, ok := plain[kind]; ok && !hasArg {
-		if v == "" && x.key != "" {
+		if (kind == "model" || kind == "effort") && x.key != "" && x.key != kind {
 			return "", fmt.Errorf("only the %s key takes it, not %s", kind, x.key)
 		}
 		if v == "" {
