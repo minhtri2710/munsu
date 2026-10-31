@@ -136,10 +136,14 @@ func (r *rex) resolve(tag string, id Ident) (rblock, error) {
 			dead = &b
 		}
 	}
+	// A block whose process could not be read may be the live seat.
+	if failed != nil {
+		return rblock{}, failed
+	}
 	if dead != nil {
 		return *dead, nil
 	}
-	return rblock{}, cmp.Or(failed, ErrGone)
+	return rblock{}, ErrGone
 }
 
 // proven is resolve with the block's pid, which resolve does not read for a lead's tag.
@@ -210,7 +214,9 @@ func (r *rex) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 			return 0, errors.New("rex new made no block")
 		}
 		b = rblock{session: n.SessionID, id: n.Windows[0].Blocks[0]}
+		// The seat already runs; unlabelled, nothing could find or end it.
 		if _, err := r.rx("block", "rename", "-s", b.session, b.id, tag); err != nil {
+			r.rx("kill", b.session)
 			return 0, err
 		}
 	}
@@ -296,9 +302,9 @@ func (r *rex) rows(b rblock) (int, error) {
 const rexReply = 983040
 
 // format returns the last rexReply bytes of the block's output in req's format, without the
-// first line when the cut fell before it.
+// first line when the cut fell before it. The first call asks only for the output's size.
 func (r *rex) format(b rblock, req map[string]any) (string, error) {
-	req["max_bytes"] = rexReply
+	req["max_bytes"] = 1
 	f, err := method[struct {
 		Content string `json:"content"`
 		ID      *int   `json:"id"`
@@ -309,22 +315,36 @@ func (r *rex) format(b rblock, req map[string]any) (string, error) {
 	}
 	start := max(0, f.Total-rexReply)
 	var out strings.Builder
-	for off := start; off < f.Total; {
+	off := start
+	for off < f.Total {
 		p, err := method[struct {
 			Data string `json:"data"`
 			EOF  bool   `json:"eof"`
 		}](r, b, "blob_read", map[string]int{"id": *f.ID, "offset": off, "max_bytes": rexReply})
-		if err == nil && p.Data == "" && !p.EOF {
-			err = fmt.Errorf("rex block %s: blob_read at %d of %d returned nothing", b.id, off, f.Total)
-		}
 		if err != nil {
 			return "", err
 		}
+		raw := len(p.Data)
+		if off == start && start > 0 {
+			// A cut inside a character reads each of its stray bytes as one U+FFFD.
+			stray := 0
+			for stray < 3 && strings.HasPrefix(p.Data[stray*3:], "\uFFFD") {
+				stray++
+			}
+			raw -= 2 * stray
+		}
+		if raw == 0 && !p.EOF {
+			return "", fmt.Errorf("rex block %s: blob_read at %d of %d returned nothing", b.id, off, f.Total)
+		}
 		out.WriteString(p.Data)
-		off += len(p.Data)
+		off += raw
 		if p.EOF {
 			break
 		}
+	}
+	// Offsets past a misread cut drop or repeat bytes, so only a read that ends at total holds.
+	if off != f.Total {
+		return "", fmt.Errorf("rex block %s: read %d bytes of its output to %d, not its %d", b.id, off-start, off, f.Total)
 	}
 	s := out.String()
 	if start > 0 {

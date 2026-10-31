@@ -108,8 +108,12 @@ func (t *tmux) Spawn(tag, cwd, transcript string, argv []string) (int, error) {
 	if err != nil {
 		return 0, fmt.Errorf("tmux pane %s has pid %q", id, p)
 	}
-	_, err = t.tm(t.seats(), "set-option", "-p", "-t", id, "@munsu_seat", tag)
-	return pid, err
+	// The seat already runs; untagged, nothing could find or end it.
+	if _, err := t.tm(t.seats(), "set-option", "-p", "-t", id, "@munsu_seat", tag); err != nil {
+		t.tm(t.seats(), "kill-pane", "-t", id)
+		return 0, err
+	}
+	return pid, nil
 }
 
 func (t *tmux) PanePID(tag string, _ Ident) (int, error) {

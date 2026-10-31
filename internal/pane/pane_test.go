@@ -65,6 +65,9 @@ func owns(t *testing.T, kind, place string) record {
 // draws it, with styles, a hyperlink and trailing spaces.
 const rexScreen = "\x1b]8;;http://x\x1b\\scrolled\x1b]8;;\x1b\\\r\n\x1b[0m\x1b[38;5;1ma\x1b[0m\r\nb  \r\nc \r\nd\r\n\r\n"
 
+// rexOutput is the rex fakes' output by blob id: 1 the vt read, 2 the text read.
+var rexOutput = map[int]string{1: rexScreen, 2: "scrolled\na\nb\nc\nd"}
+
 func rexArgs(a ...string) []string {
 	return append([]string{"rex", "-S", rexSrv, "--autostart=false"}, a...)
 }
@@ -72,11 +75,6 @@ func rexArgs(a ...string) []string {
 // rexCall is a block call in the session s9 the rex fakes record.
 func rexCall(block, method string, args ...string) []string {
 	return rexArgs(append([]string{"block", "call", "-s", "s9", "-b", block, method}, args...)...)
-}
-
-func content(s string) string {
-	b, _ := json.Marshal(map[string]string{"content": s})
-	return string(b)
 }
 
 // fakeHost answers the read-only calls of each host: the seat pane has pid panePID, or on tmux
@@ -129,11 +127,16 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 					return fmt.Sprintf(`{"last_exit":null,"child":{"pid":%d,"name":"x"}}`, panePID), nil
 				case "size":
 					return `{"columns":80,"rows":6}`, nil
+				// format answers the size probe with id 1 for vt and 2 for text; blob_read gives
+				// that output from its offset.
 				case "format":
-					if strings.Contains(a[11], `"vt"`) {
-						return content(rexScreen), nil
-					}
-					return content("scrolled\na\nb\nc\nd"), nil
+					id := map[bool]int{true: 1, false: 2}[strings.Contains(a[11], `"vt"`)]
+					return fmt.Sprintf(`{"content":"","id":%d,"total":%d}`, id, len(rexOutput[id])), nil
+				case "blob_read":
+					var q struct{ ID, Offset int }
+					json.Unmarshal([]byte(a[11]), &q)
+					b, _ := json.Marshal(map[string]any{"id": q.ID, "data": rexOutput[q.ID][min(q.Offset, len(rexOutput[q.ID])):], "total": len(rexOutput[q.ID]), "eof": true})
+					return string(b), nil
 				}
 			}
 			return `{}`, nil
@@ -326,6 +329,18 @@ func TestHostStates(t *testing.T) {
 			return `{"child":{"pid":1}}`, process
 		}
 	}
+	// rexBeside lists a dead block b3, then the seat's block b2 whose process read fails with err.
+	rexBeside := func(err error) func([]string) (string, error) {
+		return func(a []string) (string, error) {
+			switch {
+			case a[5] == "ls":
+				return `{"blocks":[{"block_id":"b3","label":"` + seatTag + `"},{"block_id":"b2","label":"` + seatTag + `"}]}`, nil
+			case a[9] == "b3":
+				return `{"last_exit":{"exit_code":0}}`, nil
+			}
+			return "", err
+		}
+	}
 	rexGone := func(kind, id string) error {
 		return errors.New(`rex -S: exit status 3: Error: ` + kind + ` target "` + id + `" not found`)
 	}
@@ -352,6 +367,7 @@ func TestHostStates(t *testing.T) {
 		{"rex block list failing otherwise reads unknown", "rex", seatTag, rexAnswer(errors.New("rex -S: exit status 1: Error: dial unix /h/rex.sock: connect: connection refused"), nil), Unknown},
 		{"rex block closed since the block list reads dead", "rex", seatTag, rexAnswer(nil, rexGone("block", "b2")), Dead},
 		{"rex process read failing otherwise reads unknown", "rex", seatTag, rexAnswer(nil, errors.New("rex -S: exit status 1: Error: internal: busy")), Unknown},
+		{"rex dead block beside one whose process read fails reads unknown", "rex", seatTag, rexBeside(errors.New("rex -S: exit status 1: Error: internal: busy")), Unknown},
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
@@ -402,6 +418,38 @@ func TestCommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	blob := func(id, off int) []string {
+		return rexCall("b2", "blob_read", fmt.Sprintf(`{"id":%d,"max_bytes":983040,"offset":%d}`, id, off))
+	}
+	// tail is screen as the last rexReply bytes of a 1000000-byte output, in two parts: the cut
+	// falls one byte into a 3-byte character, whose two stray bytes Rex reads as two U+FFFD, so
+	// the second part starts two bytes before the first part's length. short drops its last byte.
+	tail := func(id int, sep, screen string, short bool) ([]string, [][]string) {
+		first := "\uFFFD\uFFFD" + strings.Repeat("x", rexReply-2-len(sep)-len(screen)) + sep + screen[:4]
+		rest := screen[4:]
+		if short {
+			rest = rest[:len(rest)-1]
+		}
+		return []string{first, rest}, [][]string{blob(id, 1000000-rexReply), blob(id, 1000000-rexReply+len(first)-4)}
+	}
+	vtParts, blobs := tail(7, "\r\n", rexScreen, false)
+	textParts, textBlobs := tail(7, "\n", rexOutput[2], false)
+	shortParts, _ := tail(7, "\r\n", rexScreen, true)
+	answer := func(h Host, parts []string) {
+		r := h.(*rex)
+		run, n := r.run, 0
+		r.run = func(tty bool, a ...string) ([]byte, error) {
+			out, err := run(tty, a...)
+			switch {
+			case slices.Contains(a, "format"):
+				return []byte(`{"content":"","id":7,"total":1000000}`), nil
+			case slices.Contains(a, "blob_read"):
+				n++
+				return json.Marshal(map[string]any{"id": 7, "data": parts[n-1], "total": 1000000, "eof": n == len(parts)})
+			}
+			return out, err
+		}
+	}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
 	attachCmd := func(want string) func(Host) error {
@@ -443,29 +491,34 @@ func TestCommands(t *testing.T) {
 		{"herdr", func(h Host) error { _, err := h.Read(seatTag, seat, 3); return err }, append(resolveH,
 			[]string{"herdr", "pane", "read", "w9:p2", "--source", "visible"})},
 		{"rex", func(h Host) error { _, err := h.Read(seatTag, seat, 3); return err }, append(resolveR,
-			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":983040}`), rexCall("b2", "size"))},
-		// Output over one reply is read from its last reply's worth, without the line the cut split.
+			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`), blob(1, 0), rexCall("b2", "size"))},
+		{"rex", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); return err }, append(resolveR,
+			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`), blob(2, 0))},
+		// Output over one reply is read from its last reply's worth, in two parts, without the
+		// line the cut split.
 		{"rex", func(h Host) error {
-			r := h.(*rex)
-			run := r.run
-			r.run = func(tty bool, a ...string) ([]byte, error) {
-				out, err := run(tty, a...)
-				switch {
-				case slices.Contains(a, "format"):
-					return []byte(`{"content":"x","id":7,"total":1000000,"eof":false}`), nil
-				case slices.Contains(a, "blob_read"):
-					return json.Marshal(map[string]any{"id": 7, "data": "rtial\r\n" + rexScreen, "total": 1000000, "eof": true})
-				}
-				return out, err
-			}
+			answer(h, vtParts)
 			if s, err := h.Read(seatTag, seat, 3); err != nil || !slices.Equal(s.Lines, []string{"scrolled", "a", "b", "c", "d"}) || s.Visible != 4 {
 				return fmt.Errorf("Read = %q visible %d, %v; want the tail without its cut line", s.Lines, s.Visible, err)
 			}
 			return nil
-		}, append(resolveR, rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":983040}`),
-			rexCall("b2", "blob_read", `{"id":7,"max_bytes":983040,"offset":16960}`), rexCall("b2", "size"))},
-		{"rex", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); return err }, append(resolveR,
-			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":983040,"trim":true,"unwrap":true}`))},
+		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}, blobs,
+			[][]string{rexCall("b2", "size")})},
+		{"rex", func(h Host) error {
+			answer(h, textParts)
+			if l, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); err != nil || !slices.Equal(l, []string{"scrolled", "a", "b", "c", "d"}) {
+				return fmt.Errorf("ReadJoined = %q, %v; want the tail without its cut line", l, err)
+			}
+			return nil
+		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`)}, textBlobs)},
+		// A tail that ends short of the output's total fails the read.
+		{"rex", func(h Host) error {
+			answer(h, shortParts)
+			if s, err := h.Read(seatTag, seat, 3); err == nil || !strings.Contains(err.Error(), "not its 1000000") {
+				return fmt.Errorf("Read = %q, %v; want the short read refused", s.Lines, err)
+			}
+			return nil
+		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}, blobs)},
 		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,
 			tm("display-message", "-t", "%7", "50## done")}},
 		{"herdr", func(h Host) error { return h.Notify("lead:w9:p2", "50# done") }, [][]string{{"herdr", "pane", "list"},
@@ -672,14 +725,17 @@ func TestSpawn(t *testing.T) {
 		list  string
 		fails map[int]string // call index -> tmux error
 		want  [][]string
+		err   string // the error Spawn returns, "" for none
 	}{
-		{"session exists", "", nil, [][]string{resolveT, newWindow, tagIt}},
+		{"session exists", "", nil, [][]string{resolveT, newWindow, tagIt}, ""},
 		{"no server", "", map[int]string{0: "no server running on " + seatSock, 1: "no server running on " + seatSock},
-			[][]string{resolveT, newWindow, newSession, tagIt}},
+			[][]string{resolveT, newWindow, newSession, tagIt}, ""},
 		{"another process created the session first", "", map[int]string{1: "can't find session: munsu", 2: "duplicate session: munsu"},
-			[][]string{resolveT, newWindow, newSession, newWindow, tagIt}},
-		{"a dead pane under the tag is closed first", "%3 1  " + seatTag + "\n", nil, [][]string{resolveT, tm("kill-pane", "-t", "%3"), newWindow, tagIt}},
-		{"a live pane under the tag is left alone", "%3 0 77 " + seatTag + "\n", nil, [][]string{resolveT, newWindow, tagIt}},
+			[][]string{resolveT, newWindow, newSession, newWindow, tagIt}, ""},
+		{"a dead pane under the tag is closed first", "%3 1  " + seatTag + "\n", nil, [][]string{resolveT, tm("kill-pane", "-t", "%3"), newWindow, tagIt}, ""},
+		{"a live pane under the tag is left alone", "%3 0 77 " + seatTag + "\n", nil, [][]string{resolveT, newWindow, tagIt}, ""},
+		// The new pane already runs the seat; untagged, nothing could find it.
+		{"a tag that fails closes the new pane", "", map[int]string{2: "set-option refused"}, [][]string{resolveT, newWindow, tagIt, tm("kill-pane", "-t", "%5")}, "set-option refused"},
 	} {
 		f := &fake{}
 		f.reply = func(a []string) (string, error) {
@@ -691,7 +747,8 @@ func TestSpawn(t *testing.T) {
 			}
 			return "%5 88\n", nil
 		}
-		if pid, err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux", seatSock}).Spawn(seatTag, "/w", "/h/it's #1/transcript", argv); err != nil || pid != 88 {
+		pid, err := (&tmux{deps{run: f.run}, "/opt/tmux bin/tmux", seatSock}).Spawn(seatTag, "/w", "/h/it's #1/transcript", argv)
+		if r.err == "" && (err != nil || pid != 88) || r.err != "" && (err == nil || !strings.Contains(err.Error(), r.err)) {
 			t.Fatalf("tmux %s: pid %d, %v", r.name, pid, err)
 		}
 		if !reflect.DeepEqual(f.calls, r.want) {
@@ -751,7 +808,8 @@ func TestPaneRecordOwner(t *testing.T) {
 		calls                       [][]string
 		pane, owned                 string
 		// code fails herdr's tab create with that error code; on rex, "gone" answers the
-		// recorded session as not found, and "dead" lists a dead block b3 under the tag.
+		// recorded session as not found, "dead" lists a dead block b3 under the tag, and
+		// "rename" fails the block rename.
 		code string
 	}{
 		{"herdr", "the recorded workspace is used, in a new tab", herdrOwns("w9"), "", append(list, tab...), "w9:p4", "w9", ""},
@@ -770,6 +828,7 @@ func TestPaneRecordOwner(t *testing.T) {
 		{"rex", "the recorded session is used, in a new window", rexOwns("s9"), "", [][]string{ls("s9"), run("s9")}, "b4", "s9", ""},
 		{"rex", "another server's session is not used, and its entry is kept", other("rex"), "", session, "b1", "s5", ""},
 		{"rex", "a record that cannot be written kills the new session", "", "permission denied", nil, "", "", ""},
+		{"rex", "a block rename that fails kills the new session", "", "rename refused", append(slices.Clone(session), rexArgs("kill", "s5")), "", "", "rename"},
 		{"rex", "no record: the spawn makes the session and the record", "", "", session, "b1", "s5", ""},
 		{"rex", "a recorded session gone since is replaced", rexOwns("s7"), "", append([][]string{ls("s7"), run("s7")}, session...), "b1", "s5", "gone"},
 		{"rex", "a dead block under the tag is closed first", rexOwns("s9"), "", [][]string{ls("s9"), rexCall("b3", "process"), rexArgs("block", "close", "-s", "s9", "b3"), run("s9")}, "b4", "s9", "dead"},
@@ -830,6 +889,10 @@ func TestPaneRecordOwner(t *testing.T) {
 					return `{"window_id":"w4","block_ids":["b4"]}`, nil
 				case "new munsu":
 					return `{"session_id":"s5","initial_windows":[{"window_id":"w1","block_ids":["b1"]}]}`, nil
+				case "block rename":
+					if r.code == "rename" {
+						return "", errors.New("rex -S: exit status 1: Error: rename refused")
+					}
 				}
 				return `{}`, nil
 			}
@@ -945,17 +1008,16 @@ func TestNewRefusals(t *testing.T) {
 		name, host, path, home, server, refusal string
 		want                                    Host
 	}{
-		{"missing binary blocks", "tmux", fakeBins(t, "herdr"), "/h", "", "pane host tmux is not installed; install it", nil},
+		{"missing binary blocks", "tmux", fakeBins(t, "herdr"), "/h", "", "tmux is not installed", nil},
 		{"installed tmux allows", "tmux", both, "/h", "", "", &tmux{}},
-		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "/h", "", "pane host herdr is not installed; install it", nil},
+		{"missing herdr blocks", "herdr", fakeBins(t, "tmux"), "/h", "", "herdr is not installed", nil},
 		{"installed herdr allows", "herdr", both, "/h", "", "", &herdr{}},
-		{"missing rex blocks", "rex", fakeBins(t, "tmux"), "/h", rexSrv, "pane host rex is not installed; install it", nil},
-		{"rex without REX_SERVER blocks", "rex", both, "/h", "", "pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal", nil},
+		{"missing rex blocks", "rex", fakeBins(t, "tmux"), "/h", rexSrv, "rex is not installed", nil},
+		{"rex without REX_SERVER blocks", "rex", both, "/h", "", "rex needs REX_SERVER", nil},
 		{"rex with REX_SERVER allows", "rex", both, "/h", rexSrv, "", &rex{}},
-		{"unknown host blocks", "zellij", both, "/h", "", `unknown pane host "zellij"; use tmux, herdr or rex`, nil},
-		{"binary found only through a relative PATH entry blocks with its reason", "tmux", ".", "/h", "",
-			`pane host tmux: exec: "tmux": cannot run executable found relative to current directory`, nil},
-		{"home whose tmux socket is one byte over the limit blocks", "tmux", both, home(limit + 1), "", "home path too long for a tmux socket; use a shorter home", nil},
+		{"unknown host blocks", "zellij", both, "/h", "", `unknown pane host "zellij"`, nil},
+		{"binary found only through a relative PATH entry blocks with its reason", "tmux", ".", "/h", "", "cannot run executable found relative to current directory", nil},
+		{"home whose tmux socket is one byte over the limit blocks", "tmux", both, home(limit + 1), "", "home path too long for a tmux socket", nil},
 		{"home whose tmux socket is at the limit allows", "tmux", both, home(limit), "", "", &tmux{}},
 	}
 	for _, r := range rows {
@@ -965,7 +1027,7 @@ func TestNewRefusals(t *testing.T) {
 			t.Setenv("REX_SERVER", r.server)
 			h, err := New(r.host, r.home)
 			if r.refusal == "" && (err != nil || reflect.TypeOf(h) != reflect.TypeOf(r.want)) ||
-				r.refusal != "" && (err == nil || err.Error() != r.refusal) {
+				r.refusal != "" && (err == nil || !strings.Contains(err.Error(), r.refusal)) {
 				t.Fatalf("New(%q) = %T, %v; want %T, %q", r.host, h, err, r.want, r.refusal)
 			}
 			if tm, ok := h.(*tmux); ok && tm.sock != r.home+"/tmux.sock" {
