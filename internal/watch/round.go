@@ -48,11 +48,12 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 // instead. The caller holds the flock.
 func (w *watcher) tally(t *task.Task, rd task.Round) {
 	readers := t.Readers(rd.N)
-	pass, fail, in, reasons := w.count(t, readers)
+	pass, fail, in, _ := t.Votes(readers)
 	out := task.Tally(len(readers), pass, fail, in == len(readers))
 	if out == task.RoundOpen || t.Layout.Council && in < len(readers) {
 		return
 	}
+	reasons := w.reasons(t, readers)
 	data, err := os.ReadFile(w.path(t, "round"))
 	if err == nil {
 		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
@@ -222,10 +223,10 @@ func (w *watcher) kill(t *task.Task, seats ...string) {
 	}
 }
 
-// count reads the readers' verdicts: the PASS and FAIL counts, how many are in, and each
-// reason with a preview of its text.
-func (w *watcher) count(t *task.Task, readers []string) (pass, fail, in int, reasons []string) {
-	pass, fail, in, verdicts := t.Votes(readers)
+// reasons is each reader's verdict with a preview of its text, read before the readers are
+// killed.
+func (w *watcher) reasons(t *task.Task, readers []string) (reasons []string) {
+	_, _, _, verdicts := t.Votes(readers)
 	for i, f := range verdicts {
 		if len(f) == 0 {
 			continue
@@ -236,7 +237,7 @@ func (w *watcher) count(t *task.Task, readers []string) (pass, fail, in int, rea
 			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
 		}
 	}
-	return pass, fail, in, reasons
+	return reasons
 }
 
 func exists(p string) bool {
