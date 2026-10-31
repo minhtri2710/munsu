@@ -605,7 +605,10 @@ depends on the seat is ever typed. The hidden `exec-seat`:
      `REX_HOME` to `unix:///dev/null/rex.sock` and `REX_RUNTIME_DIR` to `/dev/null/rex`, where
      none can listen. rex falls back from an unreachable `REX_SERVER` to the server under its
      runtime dir, and `rex hosts` always asks that server too, so all three are needed: a seat's
-     own tmux, herdr or rex call finds none instead of the Human's;
+     own tmux, herdr or rex call finds none instead of the Human's. A rex call starts a missing
+     server through launchd unless told not to, and no env turns that off; under `/dev/null/rex`
+     it names a socket no server can have and starts none, so the runtime dir is also what keeps
+     a seat's rex away from launchd;
    - `GIT_CONFIG_NOSYSTEM=1`, with `GIT_CONFIG_GLOBAL` pointing at a munsu-made gitconfig
      that carries the Human's identity and aliases, with `credential.helper` reset;
    - for a writer, the git author and committer set to its own identity,
