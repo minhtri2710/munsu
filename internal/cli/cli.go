@@ -104,6 +104,13 @@ func (a *app) run(args []string) int {
 			return fmt.Errorf("unknown command %s for %s; see %s --help", c.Flags().Arg(0), c.CommandPath(), c.CommandPath())
 		}
 	}
+	// cobra's help prints its usage for a name no command has, and exits 0; that name is
+	// munsu <name> --help.
+	if err == nil && c.Name() == "help" && c.Parent() == root && c.ParseFlags(rest) == nil && c.Flags().NArg() > 0 {
+		if _, _, herr := root.Find(c.Flags().Args()); herr != nil {
+			c, err, args = root, herr, []string{c.Flags().Arg(0), "--help"}
+		}
+	}
 	// Find fails on a first word that names no core command, a plugin command's name, and on
 	// cobra's completion commands, which it adds only at Execute.
 	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
@@ -152,16 +159,6 @@ func (a *app) root() *cobra.Command {
 	// help reads no config, so a config.yaml that does not load never stops it.
 	h, _, _ := root.Find([]string{"help"})
 	h.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
-	// cobra's help prints its usage for a name no command has, and exits 0; that name is
-	// munsu <name> --help.
-	help := h.Run
-	h.Run, h.RunE = nil, func(c *cobra.Command, as []string) error {
-		if _, _, err := root.Find(as); err != nil {
-			return a.pluginCommand(err, as[0], []string{"--help"})
-		}
-		help(c, as)
-		return nil
-	}
 	describe(root)
 	return root
 }
