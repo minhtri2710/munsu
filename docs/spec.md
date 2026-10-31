@@ -598,9 +598,12 @@ on the seat is ever typed. The hidden `exec-seat`:
      and `-modcacherw`; a missing private module fails closed;
    - the adapter's `env`, `env_pass` and isolate env. `env_pass` reads the pane server's env, so a
      tmux seat server the service's watcher started first passes its seats none;
-   - after those, so munsu's value wins, `TMUX_TMPDIR` set to the seat's TMPDIR and
-     `HERDR_SOCKET_PATH` to `<TMPDIR>/herdr.sock`, where no server runs: a seat's own tmux or
-     herdr call finds none instead of the Human's;
+   - after those, so munsu's value wins, `TMUX_TMPDIR` set to the seat's TMPDIR,
+     `HERDR_SOCKET_PATH` to `<TMPDIR>/herdr.sock`, where no server runs, `REX_SERVER` and
+     `REX_HOME` to `unix:///dev/null/rex.sock` and `REX_RUNTIME_DIR` to `/dev/null/rex`, where
+     none can listen. rex falls back from an unreachable `REX_SERVER` to the server under its
+     runtime dir, and `rex hosts` always asks that server too, so all three are needed: a seat's
+     own tmux, herdr or rex call finds none instead of the Human's;
    - `GIT_CONFIG_NOSYSTEM=1`, with `GIT_CONFIG_GLOBAL` pointing at a munsu-made gitconfig
      that carries the Human's identity and aliases, with `credential.helper` reset;
    - for a writer, the git author and committer set to its own identity,
