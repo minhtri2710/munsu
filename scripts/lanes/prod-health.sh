@@ -5,7 +5,7 @@
 # consumers. The containers live on the docker context colima and are listed, outside the repo, in
 # ~/.config/munsu-lanes/prod-containers: one container name per line, blank lines and text after
 # a # ignored. A missing or empty list, a line with more than one name, or a name with characters
-# other than letters, digits, . _ or -, fails closed with exit 2, so chain.sh runs no heavy local
+# other than letters, digits, . _ or -, fails closed with exit 2, so chain.sh runs no local
 # lane.
 set -u
 set -f

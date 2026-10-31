@@ -1,5 +1,5 @@
 # Body of darwin.sh, run by darwin-wrap.pl in the snapshot dir: sh -c BODY body <part> <sha> <outdir>.
-# The same selections as chain.sh; darwin-wrap.pl has already set the private env.
+# The e2e selections are those of chain.sh; darwin-wrap.pl has already set the private env.
 set -u
 PART=$1 SHA=$2 O=$3 F=0
 ld() { printf '%s %s load%s\n' "$(date -u +%TZ)" "$1" "$(sysctl -n vm.loadavg | tr -d '{}')" >> "$O/load.txt"; }

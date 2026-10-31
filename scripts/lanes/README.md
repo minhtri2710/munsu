@@ -2,16 +2,16 @@
 
 The heavy verification lanes for one exact SHA. Run them from a checkout of merged main; each lane
 tests a `git archive` of the SHA, never the checkout itself. State stays outside the repo:
-snapshots and lane 2 logs in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
+snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 `~/.paseo/locks/`.
 
 | Script | What it is |
 |---|---|
-| `chain.sh <checkout> <full 40-hex sha> <tag> [e2e\|mac\|linux]` | Mac lane 1+2 here, the linux lane on beos-max, then e2e tmux/herdr/gate here. A 4th argument runs one part. |
+| `chain.sh <checkout> <full 40-hex sha> <tag> [e2e\|linux]` | The linux lane on beos-max, then e2e tmux/herdr/gate here. A 4th argument runs one part. |
 | `linux.sh <sha> [e2e\|e2e-lead] \| --sweep` | The linux lane in colima profile `ci` on beos-max: lane 1 + lane 2, or lane 1 + the e2e tmux and gate selections, or lane 1 + `TestDoorbellLadder/tmux/lead`. `--sweep` stops `ci` once no live holder is left. |
-| `darwin.sh <sha> [mac\|e2e\|all] [tag]` | The darwin lanes natively on beos-max under `~/munsu-lanes`, with the chain's selections and log names. |
+| `darwin.sh <sha> [mac\|e2e\|all] [tag]` | The darwin lanes natively on beos-max under `~/munsu-lanes`, mac lane 1+2 and the e2e selections of `chain.sh`. |
 | `darwin-wrap.pl`, `darwin-body.sh` | The remote half of `darwin.sh`, shipped over ssh on each run. |
-| `prod-health.sh <label>` | Production health and free disk, checked around each heavy local lane. |
+| `prod-health.sh <label>` | Production health and free disk, checked around the local e2e run. |
 | `snap-sweep.sh` | Removes chain snapshots whose holder is gone. |
 | `json-text.sh`, `json-slow.sh` | `go test -json` to text, and the slowest tests. |
 
@@ -22,7 +22,7 @@ snapshots and lane 2 logs in `~/.cache`, reports in `~/.paseo/reports/munsu/`, l
 `prod-health.sh` reads `~/.config/munsu-lanes/prod-containers`, which is never in the repo: one
 container name on the docker context `colima` per line; blank lines and text after `#` are
 ignored. A missing or empty file, a line with more than one name, or a line that is not a
-container name fails closed (exit 2), and `chain.sh` then runs no heavy local lane.
+container name fails closed (exit 2), and `chain.sh` then runs no local e2e.
 
 ## beos-max scope
 
