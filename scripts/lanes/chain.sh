@@ -1,14 +1,14 @@
 #!/bin/zsh
-# chain.sh <checkout> <full sha> <tag> [e2e|mac|linux]: mac lane 1+2, linux lane, e2e tmux/herdr/gate
-# for one exact SHA (lane 1 also vets and builds for GOOS=linux; the full linux lane runs on beos-max
-# once per delivery at the merge head), run in a git-archive snapshot so the checkout may keep
+# chain.sh <checkout> <full sha> <tag> [e2e|linux]: the linux lane on beos-max, then e2e
+# tmux/herdr/gate here, for one exact SHA, run in a git-archive snapshot so the checkout may keep
 # moving. Its helpers come from the dir it lives in. Chains may run at once (grants.md "Heavy-run
-# limits lifted (2026-10-27)"); prod-health.sh is checked around each run and an unhealthy or
-# unconfigured production stops the chain before a heavy local lane. Each e2e run owns its mktemp
+# limits lifted (2026-10-27)"); prod-health.sh is checked around the local e2e run and an unhealthy or
+# unconfigured production stops the chain before it. Each e2e run owns its mktemp
 # root (main 6c376c0, #122), so e2e runs need no lock. A 4th argument runs only that part.
 set -u
 H=${0:A:h}
 C=$1; SHA=$2; TAG=$3; ONLY=${4:-}; S7=${SHA[1,7]}
+case $ONLY in (""|e2e|linux) ;; (*) echo "usage: chain.sh <checkout> <full sha> <tag> [e2e|linux]"; exit 2;; esac
 [ "$(git -C "$C" rev-parse --verify -q "$SHA^{commit}")" = "$SHA" ] || { echo "NO SUCH COMMIT"; exit 9; }
 $H/snap-sweep.sh
 mkdir -p "$HOME/.cache" && W=$(mktemp -d $HOME/.cache/munsu-snap.XXXXXX) || exit 9; T=
@@ -23,20 +23,7 @@ cd "$W" || exit 9
 # the shared ~/Library/Caches/go-build kept a copy per chain and filled the disk (2026-10-27).
 export GOCACHE=$W/.gocache
 PH=$H/prod-health.sh
-if [ "$ONLY" != e2e ]; then
-if [ "$ONLY" != linux ]; then
-L=$HOME/.cache/lane2-$TAG-$S7.txt
-$PH "before mac $S7" || { echo "PROD UNHEALTHY before mac; stopped"; cd / && rm -rf "$W"; exit 8; }
-{ echo "snapshot of $SHA from checkout $C (git archive into $W)"; echo "lane2: go test -json -race -count=1 -p 2 -timeout 30m <every package but ./e2e>, no -run filter"
-  env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH sh -c 'go build ./... && go vet ./... && test -z "$(gofmt -l .)" && GOOS=linux go vet ./... && GOOS=linux go build ./...'; echo "LANE1 EXIT=$?"
-  env -u HERDR_ENV -u HERDR_SOCKET_PATH -u HERDR_PANE_ID -u HERDR_WORKSPACE_ID -u HERDR_TAB_ID -u HERDR_BIN_PATH perl -e 'alarm 2400; exec @ARGV' go test -json -race -count=1 -p 2 -timeout 30m $(go list ./... | grep -v /e2e) > $L.json 2>$L.stderr; R=$?
-  cat $L.stderr; $H/json-text.sh $L.json; echo "LANE2 EXIT=$R"
-  } > $L 2>&1
-$H/json-slow.sh $L.json > $L.slow
-echo "mac $L"; grep -E "^LANE[12] EXIT" $L
-fi
-if [ "$ONLY" != mac ]; then $H/linux.sh $SHA >/dev/null 2>&1; echo "LINUX EXIT=$? log ~/.paseo/reports/munsu/linux/$S7.log"; fi
-fi
+if [ "$ONLY" != e2e ]; then $H/linux.sh $SHA >/dev/null 2>&1; echo "LINUX EXIT=$? log ~/.paseo/reports/munsu/linux/$S7.log"; fi
 [ -n "$ONLY" ] && [ "$ONLY" != e2e ] && { cd / && rm -rf "$W"; echo "removed snapshot"; exit 0; }
 D=$HOME/.paseo/reports/munsu/e2e-2026-10-22/$S7-$TAG
 $PH "before e2e $S7" || { echo "PROD UNHEALTHY before e2e; stopped"; cd / && rm -rf "$W"; exit 8; }
