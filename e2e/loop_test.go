@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -277,7 +278,12 @@ func leadRing(t *testing.T, r *rig, row string) {
 	if host == "tmux" {
 		r.tmux("-S", sock, "respawn-pane", "-k", "-t", lead, "-c", r.repo, "exec fakelead "+dir)
 	} else {
-		r.herdr(nil, "pane", "run", lead, "exec fakelead "+dir)
+		// pane run prints nothing on success, so r.herdr, which decodes a result, cannot run it.
+		c := exec.Command(r.path("bin", "herdr"), "pane", "run", lead, "exec fakelead "+dir)
+		c.Env = r.env
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("herdr pane run %s: %v\n%s", lead, err, out)
+		}
 	}
 	r.waitFor("fakelead's composer", time.Minute, func() bool { _, err := os.Lstat(filepath.Join(dir, "ready")); return err == nil })
 	if tk := read(r.path("h", ".munsu", "tasks", "lead1", "task.yaml")); !strings.Contains(tk, "lead_proc:") || !strings.Contains(tk, "harness: fakelead") {
