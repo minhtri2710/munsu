@@ -68,6 +68,8 @@ func TestPluginCommand(t *testing.T) {
 		{"help", false, true, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]\n\nRuns land only if a plugin enabled for the task's project declares it; munsu plugin list names the plugins' commands.\n", 0, false},
 		{"help for a name no plugin has", false, false, false, []string{"admin", "--help"}, "", 1, `unknown command \"admin\" for \"munsu\"`, "", 0, false},
 		{"help for a declared name", false, false, false, []string{"land", "--help"}, "", 0, "", "usage: munsu land <id> [args]\n", 0, false},
+		{"help topic no command has", false, false, false, []string{"help", "nosuch"}, "", 1, `unknown command \"nosuch\" for \"munsu\"`, "", 0, false},
+		{"help topic a plugin declares", false, false, false, []string{"help", "land"}, "", 0, "", "usage: munsu land <id> [args]\n", 0, false},
 		{"no plugin has it", false, false, false, []string{"stp", "--json"}, "", 1, `"error": "unknown command \"stp\" for \"munsu\"\n\nDid you mean this?\n\tstop\n"`, "", 0, false},
 		{"no plugin has it, with an id", false, false, false, []string{"sart", "nosuch", "--json"}, "", 1, `"error": "unknown command \"sart\" for \"munsu\"\n\nDid you mean this?\n\tstart\n"`, "", 0, false},
 		{"declared only in another project", false, false, false, []string{"land", "fix.login", "--json"}, "", 1, `"error": "no plugin enabled for project app has the command \"land\"; see the plugins' commands with munsu plugin list"`, "", 0, false},

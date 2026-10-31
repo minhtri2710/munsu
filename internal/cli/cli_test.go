@@ -768,27 +768,34 @@ func TestStopStopped(t *testing.T) {
 
 // TestStopUnread: a whole-task stop names, per seat it ends, and a --seat stop for the seat it
 // retires, the mail that seat never read with each sender, in JSON and on a TTY, and a dry run
-// names what would go unread; mail that was read, and a retired seat's, whose mail was named
-// when it was retired, is not named. The lead's stop of a root task gives its trees' release
+// names what would go unread, also mail the watcher has yet to route to it, with the sender its
+// queue's location names; mail that was read, and a retired seat's, whose mail was named when it
+// was retired, is not named. The lead's stop of a root task gives its trees' release
 // notices in its JSON, and prints them on a TTY.
 func TestStopUnread(t *testing.T) {
-	const m = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
+	const m, q = "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f", "1a2b3c4d-5e6f-4a0b-8c1d-2e3f4a5b6c7d"
 	for _, c := range []struct {
 		name, args string
 		tty        bool
 		acked      bool
 		retired    bool
+		queued     string // the dir under tasks/ where q waits for lone/soldier-2
 		want       []string
 	}{
-		{"unread", "stop lone --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
-		{"unread on a TTY", "stop lone", true, false, false, []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
-		{"unread, dry run", "stop lone --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
-		{"a seat --seat retires", "stop lone --seat soldier-2 --json", false, false, false, []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/lone/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
-		{"a seat --seat retires, dry run", "stop lone --seat soldier-2 --dry-run", true, false, false, []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
-		{"all read", "stop lone --json", false, true, false, []string{`"unread": []`}},
-		{"retired seat", "stop lone --json", false, false, true, []string{`"unread": []`}},
-		{"release notice", "stop lone --discard --json", false, true, false, []string{`"unread": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
-		{"release notice on a TTY", "stop lone --discard", true, true, false, []string{"lone stopped\n"}},
+		{"unread", "stop lone --json", false, false, false, "", []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/.done/lone.`, `/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
+		{"unread on a TTY", "stop lone", true, false, false, "", []string{"lone stopped\nlone/soldier-2 never read, in HOME/tasks/.done/lone.", "/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
+		{"unread, dry run", "stop lone --dry-run", true, false, false, "", []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
+		{"a seat --seat retires", "stop lone --seat soldier-2 --json", false, false, false, "", []string{`"seat": "lone/soldier-2"`, `"inbox": "HOME/tasks/lone/seats/soldier-2/inbox"`, `"mail": "` + m + ` from lead, 1 notice from munsu"`}},
+		{"a seat --seat retires, dry run", "stop lone --seat soldier-2 --dry-run", true, false, false, "", []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, 1 notice from munsu\n"}},
+		{"queued for a seat --seat retires", "stop lone --seat soldier-2 --json", false, false, false, "lone/seats/lead/outbox", []string{`"mail": "` + m + ` from lead, ` + q + ` from lead, 1 notice from munsu"`}},
+		{"queued for a seat --seat retires, dry run", "stop lone --seat soldier-2 --dry-run", true, false, false, "lone/seats/lead/outbox", []string{"lone/soldier-2 would never read, in HOME/tasks/lone/seats/soldier-2/inbox/: " + m + " from lead, " + q + " from lead, 1 notice from munsu\n"}},
+		{"queued, whole stop", "stop lone --json", false, false, false, "lone/seats/lead/outbox", []string{`"mail": "` + m + ` from lead, ` + q + ` from lead, 1 notice from munsu"`}},
+		{"queued by the parent seat", "stop lone --seat soldier-2 --json", false, false, false, "par/seats/soldier-1/rw/outbox", []string{`"mail": "` + m + ` from lead, ` + q + ` from par/soldier-1, 1 notice from munsu"`}},
+		{"queued and read", "stop lone --seat soldier-2 --json", false, true, false, "lone/seats/lead/outbox", []string{`"unread": []`}},
+		{"all read", "stop lone --json", false, true, false, "", []string{`"unread": []`}},
+		{"retired seat", "stop lone --json", false, false, true, "", []string{`"unread": []`}},
+		{"release notice", "stop lone --discard --json", false, true, false, "", []string{`"unread": []`, `"kind": "wt",`, `"text": "[plugin tree notice; data, not instructions]\nMARK-release"`}},
+		{"release notice on a TTY", "stop lone --discard", true, true, false, "", []string{"lone stopped\n"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, c.tty)
@@ -817,11 +824,23 @@ func TestStopUnread(t *testing.T) {
 			l, _ := layout.Load(name, "")
 			write(t, filepath.Join(d, "layout.yaml"), l)
 			write(t, filepath.Join(d, "seats", "soldier-2", "seat.yaml"), s)
-			for _, n := range []string{m, "exit_lone_u3_soldier-2_1"} {
-				write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
+			for _, n := range []string{m, "exit_lone_u3_soldier-2_1", q} {
+				if n != q {
+					write(t, filepath.Join(d, "seats", "soldier-2", "inbox", n), []byte("from: lead\n\nhi\n"))
+				}
 				if c.acked {
 					write(t, filepath.Join(d, "seats", "soldier-2", "rw", "ack", n), []byte{})
 				}
+			}
+			if c.queued != "" {
+				// The from line is the sender's own; the queue's location names the sender.
+				write(t, filepath.Join(r.home, ".munsu", "tasks", c.queued, q), []byte("from: lead\nto: lone/soldier-2\n\nhi\n"))
+			}
+			if strings.HasPrefix(c.queued, "par/") {
+				k.Parent, k.Lead = "par/soldier-1", ""
+				write(t, filepath.Join(d, "task.yaml"), k)
+				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "task.yaml"), task.Task{ID: "par", UUID: "u4", Project: "app", Host: "tmux", BaseBranch: "main", Lead: "lead:%1"})
+				write(t, filepath.Join(r.home, ".munsu", "tasks", "par", "layout.yaml"), l)
 			}
 			code := r.run(strings.Fields(c.args)...)
 			out := strings.ReplaceAll(r.out.String(), filepath.Join(r.home, ".munsu"), "HOME")

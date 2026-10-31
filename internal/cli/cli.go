@@ -152,6 +152,16 @@ func (a *app) root() *cobra.Command {
 	// help reads no config, so a config.yaml that does not load never stops it.
 	h, _, _ := root.Find([]string{"help"})
 	h.PersistentPreRunE = func(*cobra.Command, []string) error { return nil }
+	// cobra's help prints its usage for a name no command has, and exits 0; that name is
+	// munsu <name> --help.
+	help := h.Run
+	h.Run, h.RunE = nil, func(c *cobra.Command, as []string) error {
+		if _, _, err := root.Find(as); err != nil {
+			return a.pluginCommand(err, as[0], []string{"--help"})
+		}
+		help(c, as)
+		return nil
+	}
 	describe(root)
 	return root
 }

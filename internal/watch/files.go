@@ -133,23 +133,13 @@ func (w *watcher) show(k, v string, send func() error) bool {
 }
 
 // route links each outbox message into its recipient's inbox once its route checks (§6
-// Messages). The outbox's location names the sender, which deliver stamps as its from line. A
-// seat's outbox is capped; the lead's, and the messages the Human released, are not.
+// Messages). The outbox's location names the sender, which deliver stamps as its from line.
 func (w *watcher) route(t *task.Task) {
-	type out struct {
-		from   string
-		capped bool
-	}
-	outs := map[string]out{w.seatPath(t, "lead", "outbox"): {"lead", false}}
-	for _, s := range w.seatNames(t) {
-		outs[w.seatPath(t, s, "rw", "outbox")] = out{s, true}
-		outs[w.seatPath(t, s, "released")] = out{s, false}
-	}
-	for dir, o := range outs {
-		ents, _ := task.SendOrder(dir)
+	for _, o := range t.Outboxes() {
+		ents, _ := task.SendOrder(o.Dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
-				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
+				w.deliver(t, o.From, filepath.Join(o.Dir, d.Name()), o.Capped)
 			}
 		}
 	}
