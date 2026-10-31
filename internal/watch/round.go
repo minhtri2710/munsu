@@ -48,12 +48,12 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 // instead. The caller holds the flock.
 func (w *watcher) tally(t *task.Task, rd task.Round) {
 	readers := t.Readers(rd.N)
-	pass, fail, in, _ := t.Votes(readers)
+	pass, fail, in, verdicts := t.Votes(readers)
 	out := task.Tally(len(readers), pass, fail, in == len(readers))
 	if out == task.RoundOpen || t.Layout.Council && in < len(readers) {
 		return
 	}
-	reasons := w.reasons(t, readers)
+	reasons, screens := w.reasons(t, readers, verdicts)
 	data, err := os.ReadFile(w.path(t, "round"))
 	if err == nil {
 		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
@@ -129,13 +129,14 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if req := w.opened(t, hs, rd.Sha); req != "" {
 		body += w.remember(t, hs, req)
 	}
+	body += screens
 	k, tail := t.NoticeKey(kind, rd.N), ""
 	if t.Layout.Council {
 		k, _, _, _ = t.CouncilNotice(w.e)
 		tail = concluded(t)
 	}
 	if lb, err := w.leadBox(t); err == nil && lb.seat != "lead" {
-		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons), tail))
+		w.notice(lb, k, capNotice(t, seatOutcome(lb, t, out, passed, leadHead+"\n"+w.tallyLine(t, readers), reasons)+screens, tail))
 		if out == task.RoundPass && hs != "" {
 			if root, err := w.rootLead(t); err != nil {
 				w.once(t.ID, "notice "+k, fmt.Sprintf("notice %s: no root lead gets it: %v", k, err))
@@ -150,7 +151,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		w.toLead(t, k, capNotice(t, leadHead+body, tail))
 	}
 	if out == task.RoundFail && hs != "" {
-		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg)
+		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg+screens)
 	}
 }
 
@@ -223,10 +224,9 @@ func (w *watcher) kill(t *task.Task, seats ...string) {
 	}
 }
 
-// reasons is each reader's verdict with a preview of its text, read before the readers are
-// killed.
-func (w *watcher) reasons(t *task.Task, readers []string) (reasons []string) {
-	_, _, _, verdicts := t.Votes(readers)
+// reasons is each reader's verdict with a preview of its text, and screens the tail of each
+// reader whose verdict has a text, read before the readers are killed.
+func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string) (reasons []string, screens string) {
 	for i, f := range verdicts {
 		if len(f) == 0 {
 			continue
@@ -235,9 +235,12 @@ func (w *watcher) reasons(t *task.Task, readers []string) (reasons []string) {
 			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
 			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
+			if s := w.tail(t, readers[i]); s != "" {
+				screens += "\n\n" + readers[i] + ":" + s
+			}
 		}
 	}
-	return reasons
+	return reasons, screens
 }
 
 func exists(p string) bool {

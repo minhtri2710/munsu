@@ -176,9 +176,9 @@ bytes and drops a bad percent.
 `handin/<request id>` and, once it is answered, keeps in `answered/handin/`. A body of at most
 256 KiB is copied whole to `seats/<s>/files/<request id>.md`, and a notice carries a 2 KiB preview
 plus that path; verdict bodies take the same path and cap. A larger body refuses `done` (R-18).
-After each preview the notice adds the bottom 12 lines of that seat's screen as the watcher reads
-it while building the notice, as §7 evidence; a retired seat, or a pane that is not alive or
-cannot be read, adds none (W-131).
+A notice that carries previews adds, after them and any `## Remember`, each such seat's bottom 12
+screen lines as the watcher reads them while building it, as §7 evidence cut to its last 2 KiB; a
+retired seat, or a pane that is not alive or cannot be read, adds none (W-131).
 - A body's `## Next` lines are actions the lead may send back to that seat.
 - A body's `## Remember` section holds lessons for later seats, and only a pane lead gets it:
   each notice to the task's pane lead that carries a body, and the round's `decide`, `stalled` or
@@ -943,8 +943,8 @@ seat's next hook state. An elicitation needs an MCP server, which loads only for
      bound, for the Human to answer it at the seat (W-39);
   3. after a ring, it runs `munsu inbox`, touches a file and replies;
   4. no planted file runs.
-- A failed idle or ring check carries the bottom 12 lines of the seat's screen, at most 2 KiB;
-  a failure the harness prints there is the user's to fix in that harness's own config.
+- A failed idle or ring check carries the bottom 12 lines of the seat's screen; a failure the
+  harness prints there is the user's to fix in that harness's own config.
 - Every screen munsu passes on, in a check or a notice, has key-like strings redacted: a value
   after a key label that is quoted, mixes letters and digits in 6 or more characters, or runs
   16 or more; the value after a key flag, Bearer or Basic; a known key prefix with a digit in
@@ -1634,5 +1634,5 @@ they approve.
 | W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |
 | W-129 | Human, via Supervisor 990aa35b, 2026-10-31 | "Chuông vào pane, đọc màn hình" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §7 Composer, §8 Lead reads |
 | W-130 | Human, via Supervisor, 2026-10-31 | "Chỉ D11, xóa munsu lead (Recommended)" | §6 Doorbell and ack, §6 Ring guards |
-| W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in, §7 Verification |
-| W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §7 Verification |
+| W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in |
+| W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
