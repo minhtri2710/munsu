@@ -3119,9 +3119,9 @@ func TestRingGuards(t *testing.T) {
 					claims++
 				}
 			}
-			logged := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return tc.logged == "" || !strings.Contains(l, tc.logged) })
+			logged := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "the lead's") })
 			if len(f.host.rings) != tc.ring || claims != tc.claims || lh.reads != tc.reads || len(f.host.notifies) != tc.tasks ||
-				len(logged) != map[bool]int{true: 1}[tc.logged != ""] {
+				len(logged) != map[bool]int{true: 1}[tc.logged != ""] || tc.logged != "" && !strings.Contains(logged[0], tc.logged) {
 				t.Fatalf("rings %v, %d claims, %d reads, notifies %v, logs %q", f.host.rings, claims, lh.reads, f.host.notifies, f.logs)
 			}
 			if tc.ring == 0 || tc.tasks > 1 {

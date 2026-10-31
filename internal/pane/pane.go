@@ -77,12 +77,11 @@ type LeadRinger interface {
 	LeadRing(tag string, l Lead) error
 }
 
-// Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings. pane and
-// stamp are the host's own: the pane it read and what LeadRing may check again before it types.
+// Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings. pane is the
+// host's own: the pane it read.
 type Lead struct {
-	Held  string
-	pane  string
-	stamp string
+	Held string
+	pane string
 }
 
 // ErrHeld is LeadRing refused by the host: the host typed nothing.
