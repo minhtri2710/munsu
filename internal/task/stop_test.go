@@ -1167,7 +1167,7 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
-	// A dry run names a running apply's plugins without a wait on its flock.
+	// A dry run names no running apply pending, and waits on no flock.
 	lf, _ := lockRecord(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml"), syscall.LOCK_EX)
 	dry := make(chan StopResult, 1)
 	go func() { r, _ := Stop(f.e, "t1", StopOpts{DryRun: true}); dry <- r }()
@@ -1176,7 +1176,7 @@ func TestStopApplyRetry(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("a dry run waited on the running apply")
 	}
-	if store.Unflock(lf); !slices.Equal(r.Pending, []string{"forge"}) {
+	if store.Unflock(lf); len(r.Pending) != 0 {
 		t.Fatalf("a dry run of a running apply names %v", r.Pending)
 	}
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)

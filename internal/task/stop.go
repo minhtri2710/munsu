@@ -1713,6 +1713,9 @@ func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
 		return nil, nil
 	}
 	if o.DryRun {
+		if applyOf(dir, nil) != applyPending {
+			return nil, nil
+		}
 		p, err := readPending(dir)
 		r.Pending = p.Plugins
 		return nil, err
