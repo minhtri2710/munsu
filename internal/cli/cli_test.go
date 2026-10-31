@@ -895,7 +895,6 @@ func (h spawnHost) Spawn(tag, _, _ string, _ []string) (int, error) {
 }
 func (spawnHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid(), nil }
 func (spawnHost) Adopt() (string, error)                  { return "lead:%1", nil }
-func (spawnHost) TTY(string) (string, error)              { return "", nil }
 
 // TestLeadReviewRerolls: the lead's munsu review is not managed, so a FAIL on an unmoved head
 // passes the managed check, opens round 2 and reaches its reader's spawn.

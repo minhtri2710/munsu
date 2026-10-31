@@ -231,9 +231,6 @@ func TestShowJSONOmitsUnset(t *testing.T) {
 				t.Errorf("%s is empty", path)
 			}
 			for _, e := range v {
-				if e == "" && (strings.HasSuffix(path, ".composer.empty") || strings.HasSuffix(path, ".composer.herdr_empty")) {
-					continue // a blank composer line is a line the file sets
-				}
 				empty(path+"[]", e)
 			}
 		case map[string]any:

@@ -62,8 +62,6 @@ type fakeHost struct {
 	// onRead runs once, at the start of the next Read of onReadTag, outside mu.
 	onRead    func()
 	onReadTag string
-	leads     map[string]pane.LeadScreen // each lead pane's LeadRead
-	leadReads int
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
@@ -162,23 +160,6 @@ func (h *fakeHost) ReportNeeds(text string) error {
 	}
 	return err
 }
-func (h *fakeHost) TTY(string) (string, error) { return "ttys009", nil }
-func (h *fakeHost) LeadRead(tag string) (pane.LeadScreen, error) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.leadReads++
-	s, ok := h.leads[tag]
-	if !ok || s.Lines == nil {
-		return s, pane.ErrGone
-	}
-	return s, nil
-}
-func (h *fakeHost) LeadRing(tag string, _ pane.LeadScreen) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.rings = append(h.rings, tag)
-	return nil
-}
 func (h *fakeHost) Attach(string, pane.Ident) error              { return nil }
 func (h *fakeHost) AttachCmd(string, pane.Ident) (string, error) { return "", nil }
 func (h *fakeHost) Adopt() (string, error)                       { return "lead:%1", nil }
@@ -202,6 +183,30 @@ func (h *fakeHost) Kill(tag string, id pane.Ident) error {
 	return nil
 }
 
+// leadHost is fakeHost as a LeadRinger: each LeadRead answers lead and readErr, and each
+// LeadRing that types is a ring.
+type leadHost struct {
+	*fakeHost
+	lead             pane.Lead
+	readErr, ringErr error
+	reads            int
+}
+
+func (h *leadHost) LeadRead(string) (pane.Lead, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reads++
+	return h.lead, h.readErr
+}
+func (h *leadHost) LeadRing(tag string, _ pane.Lead) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.ringErr == nil {
+		h.rings = append(h.rings, tag)
+	}
+	return h.ringErr
+}
+
 const fakeHarness = `name: fake
 version_cmd: [echo, "1.0"]
 command: [fakeagent]
@@ -210,7 +215,6 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
 ready: [READY]
-composer: {border: "---", pending: [PENDING]}
 attention:
   trust_gate: ["TRUST?"]
   login_required: ["LOGIN?"]
@@ -335,16 +339,15 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	f := &fixture{t: t, primary: primary, clock: time.Date(2026, 10, 19, 12, 0, 0, 0, time.UTC)}
-	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}, scroll: map[string][]string{}, leads: map[string]pane.LeadScreen{}}
+	f.host = &fakeHost{f: f, state: map[string]pane.State{}, screen: map[string][]string{}, scroll: map[string][]string{}}
 	f.e = task.Env{Home: h, Config: c, Plugins: plugin.Open(h, c, environ), Environ: environ, Host: func(name string) (pane.Host, error) {
 		if name != "fake" {
 			return nil, os.ErrNotExist
 		}
 		return f.host, nil
-	}, Ancestry: func() ([]pane.Ancestor, error) { return nil, nil }, Sys: task.OS()}
+	}, Sys: task.OS()}
 	f.sys = realSys()
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
-	f.sys.term = func(int) (pane.Term, error) { return pane.Term{TTY: "ttys009", Foreground: true}, nil }
 	f.w = newWatcher(f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	t.Cleanup(func() { f.w.jobs.Wait() })
@@ -3015,13 +3018,12 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 	}
 }
 
-// TestRingGuards: no ring before the first hook state or ready marker, while an attention
-// marker shows or its code is set, or while the composer is pending. A ready husk under the
-// seat's tag, as herdr restores after its server restarts, is never read or rung: the seat's
-// ident picks its pane. The lead's pane is rung once for its unclaimed mail, its claim made
-// first, only while the process start recorded runs in its foreground and its screen, a capture
-// in testdata, proves the composer empty on two reads 10s apart with no input between; its
-// Notify ladder runs beside it.
+// TestRingGuards: no ring before the first hook state or ready marker, or while an attention
+// marker shows or its code is set. A ready husk under the seat's tag, as herdr restores after its
+// server restarts, is never read or rung: the seat's ident picks its pane. The lead's pane is read
+// once a pass and rung once for its unclaimed mail, its claim made first, only while its host is
+// a LeadRinger that reads the lead waiting for input; its Notify ladder runs beside it on every
+// host, and inbox still reads the claimed mail as unread.
 func TestRingGuards(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3039,8 +3041,6 @@ func TestRingGuards(t *testing.T) {
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false, nil},
 		{"a quota line after a turn's end", "soldier-1", "gen=1 state=done", []string{"QUOTA"}, 0, 0, nil, false, nil},
 		{"a quota line before any turn ends", "soldier-1", "gen=1 state=idle", []string{"QUOTA"}, 1, 0, nil, false, nil},
-		{"composer pending", "soldier-1", "gen=1 state=idle", []string{"---", "PENDING"}, 0, 0, nil, false, nil},
-		{"composer pending above the border", "soldier-1", "gen=1 state=idle", []string{"PENDING", "---", "> "}, 1, 0, nil, false, nil},
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
@@ -3077,94 +3077,41 @@ func TestRingGuards(t *testing.T) {
 			}
 		})
 	}
-	capture := func(name string, cursor int, plain bool) pane.LeadScreen {
-		b, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "lead", name+".txt"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		s := pane.LeadScreen{Lines: strings.Split(strings.TrimRight(string(b), "\n"), "\n"), Cursor: cursor}
-		if plain {
-			s.Cursor = -1
-			for i, l := range s.Lines {
-				s.Lines[i] = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]").ReplaceAllString(l, "")
-			}
-		}
-		return s
-	}
-	idle, idle2 := capture("claude-idle", 13, false), capture("claude-idle-2", 13, false)
-	held := func(why string) pane.LeadScreen { s := idle; s.Held = why; return s }
-	herdrIdle := capture("claude-herdr-idle", -1, false)
-	herdrIdle.Agent = "claude"
-	onHerdr := func(_ int, t *task.Task) { t.Host = "herdr" }
 	for _, tc := range []struct {
-		row, harness  string
-		first, second pane.LeadScreen
-		term          pane.Term
-		proc          func(i int, t *task.Task)
-		tasks, ring   int
-		claims        int
+		row                        string
+		held                       string
+		readErr, ringErr           error
+		bare, noClaim              bool // the host is no LeadRinger; rung/ is a file, so no claim lands
+		tasks, ring, claims, reads int
+		logged                     string
 	}{
-		{"the idle pair, read 10s apart", "claude", idle, idle2, pane.Term{}, nil, 1, 1, 1},
-		{"two tasks led from one pane", "claude", idle, idle2, pane.Term{}, nil, 2, 1, 2},
-		{"two lead processes in one pane", "claude", idle, idle2, pane.Term{}, func(i int, t *task.Task) {
-			if i == 1 {
-				t.LeadProc.Ident, _ = pane.Probe(os.Getppid())
-			}
-		}, 2, 1, 1},
-		{"no lead process recorded", "", idle, idle2, pane.Term{}, nil, 1, 0, 0},
-		{"the lead process gone", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Start = t.LeadProc.Start.Add(-time.Second) }, 1, 0, 0},
-		{"the lead process runs another program", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Program = "vim" }, 1, 0, 0},
-		{"the lead process on another terminal", "claude", idle, idle2, pane.Term{TTY: "ttys010", Foreground: true}, nil, 1, 0, 0},
-		{"the lead process in the background", "claude", idle, idle2, pane.Term{TTY: "ttys009"}, nil, 1, 0, 0},
-		{"a harness with no empty markers", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Harness = "fake" }, 1, 0, 0},
-		{"the pane unreadable", "claude", pane.LeadScreen{}, pane.LeadScreen{}, pane.Term{}, nil, 1, 0, 0},
-		{"the pane in copy mode", "claude", held("the pane is in a tmux mode"), held("the pane is in a tmux mode"), pane.Term{}, nil, 1, 0, 0},
-		{"herdr reads the agent blocked", "claude", held("herdr reads its agent blocked"), held("herdr reads its agent blocked"), pane.Term{}, nil, 1, 0, 0},
-		{"a draft", "claude", capture("claude-draft", 13, false), capture("claude-draft", 13, false), pane.Term{}, nil, 1, 0, 0},
-		{"a turn running", "claude", capture("claude-busy-late", 13, false), capture("claude-busy-late", 13, false), pane.Term{}, nil, 1, 0, 0},
-		{"a permission dialog", "claude", capture("claude-perm", 12, false), capture("claude-perm", 12, false), pane.Term{}, nil, 1, 0, 0},
-		{"the screen changed between the reads", "claude", capture("claude-fresh", 13, false), idle, pane.Term{}, nil, 1, 0, 0},
-		{"a key 5s before the second read", "claude", idle, func() pane.LeadScreen { s := idle2; s.Input = time.Date(2026, 10, 19, 12, 0, 5, 0, time.UTC); return s }(), pane.Term{}, nil, 1, 0, 0},
-		{"claude on herdr", "claude", herdrIdle, herdrIdle, pane.Term{}, onHerdr, 1, 1, 1},
-		{"pi on herdr", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "pi"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "pi"; return s }(), pane.Term{}, onHerdr, 1, 1, 1},
-		{"herdr recognizes another agent", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "omp"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "omp"; return s }(), pane.Term{}, onHerdr, 1, 0, 0},
+		{"read waiting for input", "", nil, nil, false, false, 1, 1, 1, 1, ""},
+		{"two tasks led from one pane", "", nil, nil, false, false, 2, 1, 2, 1, ""},
+		{"held", "herdr reads its agent working", nil, nil, false, false, 1, 0, 0, 2, ""},
+		{"a read error, logged once", "", errors.New("herdr down"), nil, false, false, 1, 0, 0, 2, "read the lead's pane of task t1"},
+		{"the host typed nothing", "", nil, pane.ErrHeld, false, false, 1, 0, 1, 1, ""},
+		{"a ring error, never retried", "", nil, errors.New("herdr agent prompt did not answer"), false, false, 1, 0, 1, 1, "ring the lead's pane of task t1"},
+		{"no claim, no ring", "", nil, nil, false, true, 1, 0, 0, 2, "claim the lead's mail of task t1"},
+		{"a host that is no LeadRinger", "", nil, nil, true, false, 1, 0, 0, 0, ""},
 	} {
-		t.Run(tc.row, func(t *testing.T) {
+		t.Run("lead: "+tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			if tc.harness != "" {
-				f.e.Ancestry = func() ([]pane.Ancestor, error) {
-					return []pane.Ancestor{{PID: 1, TTY: "ttys001", Command: "/bin/zsh"}, {PID: os.Getpid(), TTY: "ttys009", Command: tc.harness + " --resume x"}}, nil
-				}
-				f.sys.probe = func(pid int) (pane.Ident, error) {
-					id, err := pane.Probe(pid)
-					if pid == os.Getpid() {
-						id.Program = tc.harness + " --resume x"
-					}
-					return id, err
-				}
-			}
-			if tc.term != (pane.Term{}) {
-				f.sys.term = func(int) (pane.Term, error) { return tc.term, nil }
+			lh := &leadHost{fakeHost: f.host, lead: pane.Lead{Held: tc.held}, readErr: tc.readErr, ringErr: tc.ringErr}
+			if !tc.bare {
+				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
 			}
 			var ids []string
 			for i := range tc.tasks {
 				id := fmt.Sprintf("t%d", i+1)
 				ids = append(ids, id)
-				tk := f.start(id, "")
-				if tc.proc != nil {
-					tc.proc(i, tk)
-					if err := store.WriteYAML(f.path(id, "task.yaml"), tk); err != nil {
-						t.Fatal(err)
-					}
-				}
+				f.start(id, "")
 				os.WriteFile(f.path(id, "seats", "lead", "inbox", "m1"), []byte("from: "+id+"/soldier-1\n\nx"), 0o600)
+				if tc.noClaim {
+					os.WriteFile(f.path(id, "seats", "lead", "rung"), nil, 0o600)
+				}
 			}
-			f.w.e.Host = func(string) (pane.Host, error) { return f.host, nil }
-			f.host.leads["lead:%1"] = tc.first
 			f.files()
-			f.clock = f.clock.Add(10 * time.Second)
-			f.host.leads["lead:%1"] = tc.second
 			f.files()
 			claims := 0
 			for _, id := range ids {
@@ -3172,28 +3119,29 @@ func TestRingGuards(t *testing.T) {
 					claims++
 				}
 			}
-			logged := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "read the lead's pane of task t1") })
-			if len(f.host.rings) != tc.ring || claims != tc.claims || len(f.host.notifies) != tc.tasks || len(logged) != map[bool]int{true: 1}[tc.first.Lines == nil] {
-				t.Fatalf("rings %v, %d claims, notifies %v, logs %q", f.host.rings, claims, f.host.notifies, f.logs)
+			logged := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return tc.logged == "" || !strings.Contains(l, tc.logged) })
+			if len(f.host.rings) != tc.ring || claims != tc.claims || lh.reads != tc.reads || len(f.host.notifies) != tc.tasks ||
+				len(logged) != map[bool]int{true: 1}[tc.logged != ""] {
+				t.Fatalf("rings %v, %d claims, %d reads, notifies %v, logs %q", f.host.rings, claims, lh.reads, f.host.notifies, f.logs)
 			}
 			if tc.ring == 0 || tc.tasks > 1 {
 				return
 			}
-			reads := f.host.leadReads
 			for range 30 {
 				f.clock = f.clock.Add(10 * time.Second)
 				f.files()
 			}
-			if len(f.host.rings) != 1 || len(f.host.notifies) != 4 || f.host.leadReads != reads {
-				t.Fatalf("after the claim: rings %v notifies %v, %d more reads; want 1 ring, the 4 Notifies of the ladder and no read", f.host.rings, f.host.notifies, f.host.leadReads-reads)
+			if len(f.host.rings) != 1 || len(f.host.notifies) != 4 || lh.reads != 1 {
+				t.Fatalf("after the claim: rings %v notifies %v, %d reads; want 1 ring, the 4 Notifies of the ladder and no more reads", f.host.rings, f.host.notifies, lh.reads)
 			}
 			os.WriteFile(f.path("t1", "seats", "lead", "inbox", "m2"), []byte("from: t1/soldier-1\n\nx"), 0o600)
-			for _, want := range []int{1, 1, 2} {
-				f.files()
-				f.clock = f.clock.Add(5 * time.Second)
-				if len(f.host.rings) != want {
-					t.Fatalf("new mail, read every 5s: rings %v, want %d: one more once one screen showed 10s", f.host.rings, want)
-				}
+			f.files()
+			f.files()
+			if len(f.host.rings) != 2 || lh.reads != 2 {
+				t.Fatalf("new mail: rings %v, %d reads; want one more ring after one more read", f.host.rings, lh.reads)
+			}
+			if msgs, err := task.Inbox(f.e, "t1", false); err != nil || len(msgs) != 2 || msgs[0].Acked || msgs[1].Acked {
+				t.Fatalf("inbox after the claims: %+v, %v; want m1 and m2 unacked: a claim is no ack", msgs, err)
 			}
 		})
 	}

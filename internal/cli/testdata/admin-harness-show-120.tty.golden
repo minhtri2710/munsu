@@ -13,10 +13,6 @@
 │ effort          --effort {effort}                       │ │                                                          │
 │ prompt arg      -- {prompt}                             │ │                                                          │
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, … │ │                                                          │
-│ composer        ─                                       │ │                                                          │
-│ empty           "─" "\x1b[39m❯" "─"                     │ │                                                          │
-│ herdr empty     "─" "\x1b[0m❯" "─"                      │ │                                                          │
-│ busy            esc to interrupt · Do you want to proc… │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
 │ bypass_consent_gate  By proceeding, you accept all responsibility                                                    │

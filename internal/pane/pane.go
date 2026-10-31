@@ -52,12 +52,6 @@ type Host interface {
 	Report(tag string, id Ident, summary, progress string) error
 	ReportNeeds(text string) error
 	Kill(tag string, id Ident) error
-	// TTY is the terminal of a lead's pane, as ps names it.
-	TTY(tag string) (string, error)
-	// LeadRead reads a lead's pane for §6 Ring guards, and LeadRing types the doorbell into it
-	// in one host call that refuses before any byte when the pane is not as that read found it.
-	LeadRead(tag string) (LeadScreen, error)
-	LeadRing(tag string, s LeadScreen) error
 	Attach(tag string, id Ident) error
 	// AttachCmd is the shell line that does what Attach does.
 	AttachCmd(tag string, id Ident) (string, error)
@@ -74,22 +68,25 @@ type Screen struct {
 // Shown is the visible screen, the only part markers match (§5 Screens).
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
-// LeadScreen is one read of a lead's pane: its visible lines with SGR, and the cursor's
-// row in them, -1 where the host shows none. Held is why keys would not reach its composer now,
-// as the host shows it; Agent is the harness herdr recognizes in it; Input is the latest key a
-// client viewing it sent, zero where the host shows none.
-type LeadScreen struct {
-	Lines  []string
-	Cursor int
-	Held   string
-	Agent  string
-	Input  time.Time
-	guard  string
-	paneID string
+// LeadRinger is implemented by a host whose own API reads its lead waiting for input and types a
+// whole line; a host without it gives its lead Notify alone (§6 Ring guards). LeadRead holds,
+// Held "", only while the host's agent state reads the lead waiting for input; LeadRing types the
+// doorbell and Enter as one submission, ErrHeld when it typed nothing.
+type LeadRinger interface {
+	LeadRead(tag string) (Lead, error)
+	LeadRing(tag string, l Lead) error
 }
 
-// ErrHeld is LeadRing finding the pane changed since its read: nothing was typed.
-var ErrHeld = errors.New("the lead's pane changed since it was read; nothing typed")
+// Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings. pane and
+// stamp are the host's own: the pane it read and what LeadRing may check again before it types.
+type Lead struct {
+	Held  string
+	pane  string
+	stamp string
+}
+
+// ErrHeld is LeadRing refused by the host: the host typed nothing.
+var ErrHeld = errors.New("the host typed nothing")
 
 // JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
 // joined, as the program printed them. Read keeps the lines as drawn, which screen matching
@@ -261,17 +258,10 @@ func Procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-// Ancestor is one ancestor process: its pid, its controlling terminal ("" for none) and its
-// command line.
-type Ancestor struct {
-	PID     int
-	TTY     string
-	Command string
-}
-
-// Ancestry lists this process's ancestors, nearest first, from one read of the process table.
-func Ancestry() ([]Ancestor, error) {
-	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,tty=,command=")
+// Ancestry lists the commands of this process's ancestors, nearest first, from one read of
+// the process table.
+func Ancestry() ([]string, error) {
+	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := c.Output()
 	if err != nil {
@@ -280,78 +270,34 @@ func Ancestry() ([]Ancestor, error) {
 	return ancestry(os.Getppid(), out), nil
 }
 
-func ancestry(pid int, out []byte) []Ancestor {
+func ancestry(pid int, out []byte) []string {
 	type proc struct {
 		ppid int
-		Ancestor
+		cmd  string
 	}
 	procs := map[int]proc{}
 	for l := range strings.Lines(string(out)) {
 		f := strings.Fields(l)
-		if len(f) < 4 {
+		if len(f) < 3 {
 			continue
 		}
 		p, err := strconv.Atoi(f[0])
 		pp, perr := strconv.Atoi(f[1])
 		if err == nil && perr == nil {
-			procs[p] = proc{pp, Ancestor{p, TTYName(f[2]), strings.Join(f[3:], " ")}}
+			procs[p] = proc{pp, strings.Join(f[2:], " ")}
 		}
 	}
-	var as []Ancestor
+	var cmds []string
 	for seen := map[int]bool{}; !seen[pid]; {
 		p, ok := procs[pid]
 		if !ok {
 			break
 		}
 		seen[pid] = true
-		as = append(as, p.Ancestor)
+		cmds = append(cmds, p.cmd)
 		pid = p.ppid
 	}
-	return as
-}
-
-// TTYName is a terminal as ps names it, "" for none: tmux's /dev/ttys003 is ttys003.
-func TTYName(s string) string {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "/dev/")
-	if strings.Trim(s, "?-") == "" {
-		return ""
-	}
-	return s
-}
-
-// Term is a process's controlling terminal and whether it is in that terminal's foreground
-// process group, so keys typed there reach it.
-type Term struct {
-	TTY        string
-	Foreground bool
-}
-
-// TermOf reads pid's terminal and process groups from the process table.
-func TermOf(pid int) (Term, error) {
-	c := exec.Command("ps", "-o", "tty=,pgid=,tpgid=", "-p", strconv.Itoa(pid))
-	c.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := c.Output()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
-		return Term{}, ErrNoProcess
-	}
-	if err != nil {
-		return Term{}, fmt.Errorf("read process table: %w", err)
-	}
-	return parseTerm(out)
-}
-
-func parseTerm(out []byte) (Term, error) {
-	f := strings.Fields(string(out))
-	if len(f) != 3 {
-		return Term{}, fmt.Errorf("read process table: unexpected ps output %q", out)
-	}
-	pg, err := strconv.Atoi(f[1])
-	tp, terr := strconv.Atoi(f[2])
-	if err != nil || terr != nil {
-		return Term{}, fmt.Errorf("read process table: unexpected ps output %q", out)
-	}
-	return Term{TTYName(f[0]), pg > 0 && pg == tp}, nil
+	return cmds
 }
 
 func parsePS(pid int, out []byte) (Ident, error) {

@@ -667,7 +667,7 @@ func TestCheckLeadHarness(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.e.Ancestry = ancestors("fakeagent --session s")
+			f.e.Ancestry = func() ([]string, error) { return []string{"fakeagent --session s"}, nil }
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `[echo, "1.0"]`, tc.version, 1)), 0o600)
 			os.WriteFile(f.e.Home.Path("layouts", "open.yaml"), []byte(strings.NewReplacer("name: duo", "name: open", "soldier:  {harness: fake, ", "soldier:  {").Replace(duo)), 0o600)
 			if _, err := store.UpdateConfig(f.e.Home, func(c *store.Config) error {
