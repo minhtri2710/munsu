@@ -3,7 +3,8 @@ use warnings;
 use POSIX qw(:sys_wait_h strftime);
 # Remote half of darwin.sh on beos-max. Args `sweep`: end and remove what earlier runs left, then
 # exit (darwin.sh calls it under its lock, before the load gate, so an orphaned body adds no load
-# while the run waits). Args id part sha body-base64: sweep, then run; stdin is git archive of sha.
+# while the run waits); the sweep runs in its own process group, ended with its ssh like a body.
+# Args id part sha body-base64: run; stdin is git archive of sha.
 # One run dir ~/munsu-lanes/r/<id> and one TMPDIR <DARWIN_USER_TEMP_DIR>m.<runner pid>, whose
 # .runner record names the id: outside the real home, since scripts/pty-capture.sh refuses a temp
 # dir inside it, and short, since the e2e puts tmux sockets under MkdirTemp("") and a socket path
@@ -11,7 +12,7 @@ use POSIX qw(:sys_wait_h strftime);
 # body runs in its own process group with HOME, TMUX_TMPDIR (so the default herdr socket too) in
 # the run dir. The run's outputs leave as a tar on
 # stdout. A heartbeat on stderr every 2 s turns a dead ssh into SIGPIPE. Every exit, and the next
-# run for a wrapper that died without one, tears the run down: its process group, each tmux or
+# sweep for a wrapper that died without one, tears the run down: its process group, each tmux or
 # herdr server on a socket in the run dir or in an e2e root the run made, then the e2e suite's own
 # sweep of roots whose owner is gone.
 my ($id, $part, $sha, $body) = @ARGV;
@@ -104,33 +105,54 @@ sub remove {
 
 mkdir "$L/r";
 for ("$L/.metadata_never_index") { open my $h, '>>', $_ or die "$_: $!\n" }
-# A run's ids: its run dir's name, or the id in a temp dir's runner record when that id maps back to it.
-my %ids = map { (split m{/}, $_)[-1] => 1 } grep { -d && !-l } glob("$L/r/*");
-for my $t (grep { -d && !-l } glob("${UT}m.*")) { my $i = (readrec("$t/.runner"))[2] // ''; $ids{$i} = 1 if $i =~ $IDRE && tmp_of("$L/r/$i") eq $t }
-for my $i (grep { $_ =~ $IDRE } sort keys %ids) {
-  my $old = "$L/r/$i";
-  my ($w, $ws) = readrec("$old/wrapper");
-  ($w, $ws) = readrec(tmp_of($old) . "/.runner") unless $w;
-  # A temp dir with no run dir is ours only by its runner record.
-  next unless $w || -d $old;
-  for (1 .. 20) { last unless $w && lstart($w) eq $ws; sleep 1 }
-  # This run holds the runner's lock, so that run's runner is done or gone: a wrapper still here
-  # lost its ssh without a close (no SIGPIPE), and is ended by its recorded pid.
-  # wrapper: pid w is still the recorded wrapper, by start time and comm.
-  my $wrapper = sub { lstart($w) eq $ws && `/bin/ps -o comm= -p $w 2>/dev/null` =~ m{(\A|/)perl\s*\z} };
-  if ($w && $wrapper->()) {
-    note("orphan wrapper $w of $old: TERM");
-    kill 'TERM', $w;
-    for (1 .. 30) { last unless $wrapper->(); sleep 1 }
-    if ($wrapper->()) { note("orphan wrapper $w: KILL"); kill 'KILL', $w; sleep 1 }
-  } elsif ($w && lstart($w) eq $ws) {
-    note("pid $w of $old has its start time but is not perl: not signalled"); exit 3;
+# The sweep ignores SIGPIPE, so only the wrapper's heartbeat sees a dead ssh, and it ends the whole
+# sweep group, the e2e suite's go test included.
+if ($SWEEP) {
+  my $c = fork // die "fork: $!\n";
+  if (!$c) { setpgrp(0, 0); $SIG{PIPE} = 'IGNORE'; open STDIN, '<', '/dev/null'; sweep(); exit 0 }
+  my $cs = lstart($c);
+  note("wrapper $$, sweep group $c");
+  my $end = sub { $SIG{$_} = 'IGNORE' for qw(HUP TERM INT PIPE); note("$_[0]: ending the sweep"); group($c, $cs); exit $_[1] };
+  $SIG{HUP} = sub { $end->('HUP', 129) };
+  $SIG{TERM} = sub { $end->('TERM', 143) };
+  $SIG{INT} = sub { $end->('INT', 130) };
+  $SIG{PIPE} = sub { $end->('PIPE: the ssh is gone', 141) };
+  my ($n, $t) = (0, time + 300);
+  while (1) {
+    exit(($? & 127) ? 128 + ($? & 127) : $? >> 8) if waitpid($c, WNOHANG) > 0;
+    $end->('300s bound', 124) if time > $t;
+    select undef, undef, undef, 0.5;
+    print STDERR "hb\n" unless ++$n % 4;
   }
-  note("sweeping $old (its wrapper is gone)");
-  teardown($old);
-  remove($old);
 }
-exit 0 if $SWEEP;
+sub sweep {
+  # A run's ids: its run dir's name, or the id in a temp dir's runner record when that id maps back to it.
+  my %ids = map { (split m{/}, $_)[-1] => 1 } grep { -d && !-l } glob("$L/r/*");
+  for my $t (grep { -d && !-l } glob("${UT}m.*")) { my $i = (readrec("$t/.runner"))[2] // ''; $ids{$i} = 1 if $i =~ $IDRE && tmp_of("$L/r/$i") eq $t }
+  for my $i (grep { $_ =~ $IDRE } sort keys %ids) {
+    my $old = "$L/r/$i";
+    my ($w, $ws) = readrec("$old/wrapper");
+    ($w, $ws) = readrec(tmp_of($old) . "/.runner") unless $w;
+    # A temp dir with no run dir is ours only by its runner record.
+    next unless $w || -d $old;
+    for (1 .. 20) { last unless $w && lstart($w) eq $ws; sleep 1 }
+    # This run holds the runner's lock, so that run's runner is done or gone: a wrapper still here
+    # lost its ssh without a close (no SIGPIPE), and is ended by its recorded pid.
+    # wrapper: pid w is still the recorded wrapper, by start time and comm.
+    my $wrapper = sub { lstart($w) eq $ws && `/bin/ps -o comm= -p $w 2>/dev/null` =~ m{(\A|/)perl\s*\z} };
+    if ($w && $wrapper->()) {
+      note("orphan wrapper $w of $old: TERM");
+      kill 'TERM', $w;
+      for (1 .. 30) { last unless $wrapper->(); sleep 1 }
+      if ($wrapper->()) { note("orphan wrapper $w: KILL"); kill 'KILL', $w; sleep 1 }
+    } elsif ($w && lstart($w) eq $ws) {
+      note("pid $w of $old has its start time but is not perl: not signalled"); exit 3;
+    }
+    note("sweeping $old (its wrapper is gone)");
+    teardown($old);
+    remove($old);
+  }
+}
 my $kb = (split ' ', `/usr/bin/du -sk $L/cache 2>/dev/null` // '0')[0] || 0;
 if ($kb > $GOCAP_KB) { note("GOCACHE ${kb}KB over cap: go clean -cache"); my $p = fork // die; if (!$p) { env_for($R); exec 'go', 'clean', '-cache' or exit 127 } waitpid($p, 0) }
 length(tmp_of($R) . $SOCKTAIL) <= 100 or do { note("refused: TMPDIR " . tmp_of($R) . " leaves no room for $SOCKTAIL under 100 bytes"); exit 3 };

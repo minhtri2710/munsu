@@ -50,13 +50,21 @@ rel() { lock; [ "$(cat "$LK/holder" 2>/dev/null)" = "$ME" ] && rm -rf "$LK"; unl
 SSH='ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max'
 WRAP=$(base64 < "$H/darwin-wrap.pl" | tr -d '\n')
 BODY=$(base64 < "$H/darwin-body.sh" | tr -d '\n')
-# The sweep comes before the load gate, so an orphaned body from an earlier run adds no load
-# while this run waits.
-$SSH "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP sweep" < /dev/null 2>>"$O/remote.log" ||
-  { r=$?; say "ABORT: the sweep on beos-max failed (rc $r); see $O/remote.log"; rel; say "DARWIN EXIT=3"; exit 3; }
-say "swept earlier runs on beos-max"
+# G runs a command for runner r and ends it with TERM (exit 124) once r is gone, file s exists or
+# t seconds pass: a SIGKILLed runner skips its trap, so this ends its ssh within 1 s of its death.
+G='$r=shift; $s=shift; $t=time+shift; $p=fork; if(!$p){exec @ARGV or exit 127} while(1){ if(waitpid($p,1)>0){exit(($?&127)?128+($?&127):$?>>8)} if(!kill(0,$r) || -e $s || time>$t){kill("TERM",$p); waitpid($p,0); exit 124} sleep 1 }'
 # load prints beos-max's 1, 5 and 15 minute load average.
 load() { $SSH sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2, $3}'; }
+P=
+stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the remote run"; : > "$O/.stop"; [ -n "$P" ] && wait $P; say "load at end (1 5 15 min): $(load)"; rel; say "DARWIN EXIT=143"; exit 143; }
+trap stop TERM INT HUP
+# The sweep comes before the load gate, so an orphaned body from an earlier run adds no load
+# while this run waits. It is guarded like the run and bounded at 300 s; any failure aborts.
+perl -e "$G" $$ "$O/.stop" 300 $SSH "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP sweep" < /dev/null 2>>"$O/remote.log" &
+P=$!
+wait $P; r=$?; P=
+[ $r -eq 0 ] || { say "ABORT: the sweep on beos-max failed (rc $r; 124 is its 300s bound); see $O/remote.log"; rel; say "DARWIN EXIT=3"; exit 3; }
+say "swept earlier runs on beos-max"
 # Over 20 at the 1-minute mark the run waits up to 10 min for the load to drop, then starts anyway.
 n=0
 while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; do
@@ -65,11 +73,8 @@ while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; d
   n=$((n+1)); sleep 30
 done
 say "load at start (1 5 15 min): $(load)"
-P=
-stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the remote run"; : > "$O/.stop"; [ -n "$P" ] && wait $P; say "load at end (1 5 15 min): $(load)"; rel; say "DARWIN EXIT=143"; exit 143; }
-trap stop TERM INT HUP
 say "run on beos-max (bound 3600s), remote run dir ~/munsu-lanes/r/$S7-$$"
-( git -C "$M" archive "$SHA" | perl -e '$r=shift; $s=shift; $t=time+3660; $p=fork; if(!$p){exec @ARGV or exit 127} while(1){ if(waitpid($p,1)>0){exit(($?&127)?128+($?&127):$?>>8)} if(!kill(0,$r) || -e $s || time>$t){kill("TERM",$p); waitpid($p,0); exit 124} sleep 1 }' $$ "$O/.stop" \
+( git -C "$M" archive "$SHA" | perl -e "$G" $$ "$O/.stop" 3660 \
   $SSH \
   "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP $S7-$$ $PART $SHA $BODY" 2>>"$O/remote.log" | tar -x -C "$O" ) &
 P=$!

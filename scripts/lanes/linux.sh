@@ -70,6 +70,7 @@ say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG"; }
 # fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
 R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
 ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
+mkdir -p "$ST/reports/munsu/linux" || exit 2
 : > "$LOG"
 say "sha $SHA"
 say "host beos-max, colima profile ci"
@@ -77,7 +78,7 @@ R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the m
 LK=$ST/locks/colima-ci
 MX=$ST/locks/colima-ci.mutex
 SHARED="ci shared holders"
-mkdir -p $ST/locks
+mkdir -p "$ST/locks"
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; exit 3; }; sleep 1; done; }
 unlock() { rmdir "$MX"; }
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }

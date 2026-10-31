@@ -4,13 +4,16 @@
 # (Supervisor 2026-10-27: a full disk risks the colima default VM). On low disk it names the top
 # consumers. The containers live on the docker context colima and are listed, outside the repo, in
 # ~/.config/munsu-lanes/prod-containers: one container name per line, blank lines and text after
-# a # ignored. A missing or empty list, or a name with characters other than letters, digits, . _
-# or -, fails closed with exit 2, so chain.sh runs no heavy local lane.
+# a # ignored. A missing or empty list, a line with more than one name, or a name with characters
+# other than letters, digits, . _ or -, fails closed with exit 2, so chain.sh runs no heavy local
+# lane.
 set -u
 set -f
 F=$HOME/.config/munsu-lanes/prod-containers
 [ -f "$F" ] || { echo "blocked: no production container list at $F (one container name per line, # comments)"; exit 2; }
-N=$(awk '{ sub(/#.*/, ""); for (i = 1; i <= NF; i++) print $i }' "$F")
+N=$(awk '{ sub(/#.*/, "") } NF > 1 { exit 3 } NF { print $1 }' "$F"); r=$?
+[ $r -ne 3 ] || { echo "blocked: a line in $F names more than one container; one name per line"; exit 2; }
+[ $r -eq 0 ] || { echo "blocked: cannot read $F"; exit 2; }
 [ -n "$N" ] || { echo "blocked: $F names no container"; exit 2; }
 bad=$(printf '%s\n' "$N" | grep -v '^[A-Za-z0-9][A-Za-z0-9_.-]*$' | head -1)
 [ -z "$bad" ] || { echo "blocked: $F holds '$bad', not a container name"; exit 2; }
