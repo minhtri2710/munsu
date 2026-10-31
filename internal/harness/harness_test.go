@@ -440,9 +440,9 @@ func TestMarkers(t *testing.T) {
 	}{
 		{"claude idle after a turn", idle, true},
 		{"claude fresh, a placeholder dim after the prompt", read("claude-herdr-fresh"), false},
-		{"claude draft", at("❯\u00a0zqx draft 7731"), false},
-		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m"), false},
-		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m"), false},
+		{"claude draft", at("❯\u00a0zqx draft 7731\r"), false},
+		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m\r"), false},
+		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m\r"), false},
 	} {
 		for h, a := range adapters {
 			if got := a.Empty("herdr", r.screen, -1); got != (h == "claude" && r.want) {

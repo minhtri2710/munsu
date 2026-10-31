@@ -873,21 +873,22 @@ for pi and omp the version the proofs ran on. `munsu lead` refuses a harness bel
 
 **Composer.** The keys answer two questions. A seat's ring rests on its hook state, and
 `composer.pending` holds it only when a draft is proven: a pending marker in the bottom 12 lines
-below the last line holding `composer.border` (§6 Ring guards). A lead has no hook state, so
-its ring needs the composer proven empty: `composer.empty`, `composer.herdr_empty` and
+below the last line holding `composer.border` (§6 Ring guards). A lead has no hook state, so its
+ring needs the composer proven empty: `composer.empty`, `composer.herdr_empty` and
 `composer.busy` serve the lead alone. `composer.empty` lists a lead's composer lines when empty
-as tmux reads them and `composer.herdr_empty` as herdr does, whole lines in order
-that must be the last composer in the bottom 12 lines and, where the host reads the cursor, hold
-its row. An entry equal to `composer.border` stands for a line drawn only of it; an entry holding
-an escape sequence matches the line read with SGR exactly, and any other the line's text. herdr
-writes each styled run with its whole style after `\e[0m` and a run in the default style with
-none, so each herdr line reads as opening with `\e[0m`. Lines that end in a border line close
-the composer, and only lines not drawn of the border may follow them; any others must end the
-screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and every attention marker hold the ring
-wherever they show on the screen. The markers come from captures of each harness's screens: a
-running turn and each dialog the harness shows are holds, and pi's defaults have no approval gate,
-so no pi dialog exists to hold. An adapter without the list for its lead's host, codex's
-included, proves nothing there (§6 Ring guards, W-129).
+as tmux reads them and `composer.herdr_empty` as herdr does, whole lines in order that must be
+the last composer in the bottom 12 lines and, where the host reads the cursor, hold its row.
+Each line is first trimmed of trailing space and trailing SGR. An entry equal to
+`composer.border` stands for a line drawn only of it; an entry holding an escape sequence
+matches the line read with SGR, after the trims, and any other the line's text after the trims.
+herdr writes each styled run with its whole style after `\e[0m` and a run in the default style
+with none, so each herdr line reads as opening with `\e[0m`. Lines that end in a border line
+close the composer, and only lines not drawn of the border may follow them; any others must end
+the screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and
+every attention marker hold the ring wherever they show on the screen. The markers come from
+captures of each harness's screens: a running turn and each dialog the harness shows are holds,
+and pi's defaults have no approval gate, so no pi dialog exists to hold. An adapter without the
+list for its lead's host, codex's included, proves nothing there (§6 Ring guards, W-129).
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
@@ -1064,13 +1065,21 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
 - **Lead reads.** A lead ring reads its pane once and types in one call. tmux reads the pane's
   mode, synchronized-output flag, which a tmux before 3.7 lacks and reads as off, cursor,
   history size, session activity and clients' last key with its screen in SGR, holds a pane in a
-  mode, such as copy mode, or mid-frame, and types behind `if-shell -F`, which sends nothing once
-  any of those but the clients' last key changed. Session activity counts whole seconds, so a key
-  in the read's second still passes it. herdr shows no keys. herdr reads the agent it recognizes,
-  the pane's scroll offset, its visible screen with SGR and no cursor, and the offset again; it
-  holds unless that agent is the recorded harness, idle or done, and both offsets read 0, since a
-  viewer's scroll moves what the visible screen shows, and types through `agent prompt`, which
-  refuses a blocked agent before any byte (W-129).
+  mode, such as copy mode, or mid-frame, and types behind `if-shell -F`, which sends nothing
+  once any of those but the clients' last key changed. Session activity counts whole seconds, so
+  a key in the read's second still passes it. herdr shows no keys. herdr reads the agent it
+  recognizes, the pane's scroll offset, its visible screen with SGR and no cursor, and the
+  offset again; it holds unless that agent is the recorded harness, idle or done, and both
+  offsets read 0, since a viewer's scroll moves what the visible screen shows, and types through
+  `agent prompt`, which refuses a blocked agent before any byte. At the send herdr re-checks
+  only the pane id and, through `agent prompt`, that the agent is not blocked, never the screen
+  or the offset, so a key in the moment between the last read and the send still passes it, the
+  same accepted race as tmux's whole-second session activity. A pane where herdr recognizes no
+  agent answers `agent get` with `agent_not_found`, an error, so the read fails and the ring
+  holds; a reply that names no agent holds too. With prompt suggestions on, a fresh claude shows
+  a dim placeholder in its composer until its first turn, so by the whole-line rule (§7
+  Composer) a fresh claude lead, on tmux and herdr alike, gets only `Notify` before its first
+  turn; with them off its empty composer is proven and it rings (W-129).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
