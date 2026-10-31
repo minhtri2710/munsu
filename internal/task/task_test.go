@@ -765,26 +765,31 @@ func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 	}
 }
 
-// TestSeatHerdrSocket: the seat env carries <tmp>/herdr.sock whatever the spawner's
-// HERDR_SOCKET_PATH is, even when the adapter passes it through or sets another.
-func TestSeatHerdrSocket(t *testing.T) {
+// TestSeatServerFence: the seat env carries <tmp>/herdr.sock and a Rex endpoint where no
+// server can be made, whatever the spawner's values are, even when the adapter passes them
+// through or sets others.
+func TestSeatServerFence(t *testing.T) {
 	t.Parallel()
-	for _, c := range []struct{ name, spawner string }{
-		{"spawner socket set", "/spawner/herdr/herdr.sock"},
-		{"spawner socket unset", ""},
+	for _, c := range []struct{ name, herdr, rex string }{
+		{"spawner servers set", "/spawner/herdr/herdr.sock", "unix:///spawner/rex/server.sock"},
+		{"spawner servers unset", "", ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.setenv("HERDR_SOCKET_PATH", c.spawner)
-			adapter := strings.Replace(fakeHarness, "env: {", "env_pass: [HERDR_SOCKET_PATH]\nenv: {HERDR_SOCKET_PATH: /adapter/herdr.sock, ", 1)
+			f.setenv("HERDR_SOCKET_PATH", c.herdr)
+			f.setenv("REX_SERVER", c.rex)
+			f.setenv("REX_HOME", c.rex)
+			adapter := strings.Replace(fakeHarness, "env: {", "env_pass: [HERDR_SOCKET_PATH, REX_SERVER, REX_HOME]\nenv: {HERDR_SOCKET_PATH: /adapter/herdr.sock, REX_SERVER: unix:///adapter/rex.sock, REX_HOME: unix:///adapter/rex.sock, ", 1)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(adapter), 0o600)
 			v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
 			os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+argsKey(adapter)+"}\n"...), 0o600)
 			tk := f.mustStart("t1")
 			s, _ := tk.seat("soldier-1")
-			if got, want := f.execs["soldier-1"].env["HERDR_SOCKET_PATH"], filepath.Join(s.Tmp, "herdr.sock"); got != want {
-				t.Errorf("seat HERDR_SOCKET_PATH %q, want %q", got, want)
+			for k, want := range map[string]string{"HERDR_SOCKET_PATH": filepath.Join(s.Tmp, "herdr.sock"), "REX_SERVER": "unix:///dev/null/rex.sock", "REX_HOME": "unix:///dev/null/rex.sock"} {
+				if got := f.execs["soldier-1"].env[k]; got != want {
+					t.Errorf("seat %s %q, want %q", k, got, want)
+				}
 			}
 		})
 	}

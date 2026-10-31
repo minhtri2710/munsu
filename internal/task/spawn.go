@@ -430,6 +430,9 @@ func (t *Task) resumeErr(name string, err error) error {
 	return err
 }
 
+// noRex is a Rex endpoint where no server can be made, so a seat's own rex call never autostarts one.
+const noRex = "unix:///dev/null/rex.sock"
+
 var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
 
 // seatEnv is the one core seat env (§6 exec-seat 2): the spawner builds it to fail before the
@@ -467,6 +470,7 @@ func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harne
 	env["MUNSU_BUSY"] = t.seatDir(name, "rw", "busy")
 	env["TMPDIR"], env["TMUX_TMPDIR"] = s.Tmp, s.Tmp
 	env["HERDR_SOCKET_PATH"] = filepath.Join(s.Tmp, "herdr.sock")
+	env["REX_SERVER"], env["REX_HOME"] = noRex, noRex
 	env["GIT_CONFIG_NOSYSTEM"], env["GIT_CONFIG_GLOBAL"] = "1", t.seatDir(name, "gitconfig")
 	if t.Layout.Roles[s.Role].Access == "write" {
 		n, m := t.Identity(name)
