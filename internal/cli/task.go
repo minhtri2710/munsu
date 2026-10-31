@@ -408,7 +408,7 @@ func (a *app) spawnCmd() *cobra.Command {
 }
 
 func (a *app) sendCmd() *cobra.Command {
-	var dry bool
+	var dry, steer bool
 	c := &cobra.Command{Use: "send <to> <text|->", Short: "Send a message, or explain a route", Args: a.pickArgs(2, 2), Annotations: map[string]string{configOptional: configWarns},
 		RunE: func(_ *cobra.Command, as []string) error {
 			lone := len(as) == 1
@@ -424,7 +424,7 @@ func (a *app) sendCmd() *cobra.Command {
 				// ambiguous bare seat is picked from its hits first.
 				to, text := as[0], ""
 				if amb == nil && !dry {
-					if _, err := task.Send(a.e, to, nil, true); err != nil {
+					if _, err := task.Send(a.e, to, nil, true, steer); err != nil {
 						return err
 					}
 				}
@@ -448,7 +448,7 @@ func (a *app) sendCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			why, err := task.Send(a.e, as[0], body, dry)
+			why, err := task.Send(a.e, as[0], body, dry, steer)
 			if err != nil {
 				return err
 			}
@@ -482,6 +482,7 @@ func (a *app) sendCmd() *cobra.Command {
 			return nil
 		}}
 	c.Flags().BoolVar(&dry, "dry-run", false, "explain the route only")
+	c.Flags().BoolVar(&steer, "steer", false, "ring a busy seat mid-turn instead of at its turn's end")
 	return c
 }
 

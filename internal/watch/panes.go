@@ -465,7 +465,8 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			continue
 		}
-		switch w.ring(b) {
+		// Steer mail's first ring passes the busy hold; its re-rings keep it (§6 Re-ring ladder).
+		switch w.ring(b, bl.rings == 0 && b.t.Steered(b.seat, mail)) {
 		case rang:
 			bl.rings++
 			bl.next = w.sys.now().Add(reRing)
@@ -570,9 +571,9 @@ func (w *watcher) held(b box) bool {
 	return !st.Retired && s != pane.Dead
 }
 
-// ring rings b's pane behind the ring guards (§6). The lead's ladder is Notify; leadPanes rings
-// its pane.
-func (w *watcher) ring(b box) ringState {
+// ring rings b's pane behind the ring guards (§6), and, unless steer, only while its hook state
+// is not busy. The lead's ladder is Notify; leadPanes rings its pane.
+func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
 	if b.seat == "lead" {
 		host, err := w.e.Host(t.Host)
@@ -593,24 +594,29 @@ func (w *watcher) ring(b box) ringState {
 	}
 	data, _ := store.ReadNoFollow(w.seatPath(t, b.seat, "rw", "busy"), 256)
 	bz := harness.ParseBusy(data, st.Gen)
+	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
+	hold := wait
 	if bz == harness.Working {
-		return busy
+		if !steer {
+			return busy
+		}
+		hold = busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
 	rd, rerr := host.Read(b.addr(), id, 0)
 	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
-		return wait
+		return hold
 	}
 	sn := w.seen[fmt.Sprintf("%s.%d", b.addr(), st.Gen)]
 	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
-		return wait
+		return hold
 	}
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen), Waiting: harness.Waiting(data, st.Gen)}); ok {
-		return wait
+		return hold
 	}
 	if a.Pending(screen) || host.Ring(b.addr(), id) != nil {
-		return wait
+		return hold
 	}
 	return rang
 }

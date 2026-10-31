@@ -256,6 +256,8 @@ func TestPickers(t *testing.T) {
 		{"send asks again for an empty body", true, false, false, []string{"send", "soldier-1"}, "\nhello\n", "to: fix.login/soldier-1\n\nhello"},
 		{"send asks the body for a bare reader of an ended round", true, false, false, []string{"send", "reviewer-1.r1"}, "hello\n", "to: fix.login/reviewer-1.r1\n\nhello"},
 		{"send sends a typed - as the body", true, false, false, []string{"send", "fix.login/soldier-1"}, "-\n", "to: fix.login/soldier-1\n\n-"},
+		{"send --steer asks the body for a lone address", true, false, false, []string{"send", "fix.login/soldier-1", "--steer"}, "hello\n", "to: fix.login/soldier-1\nsteer: yes\n\nhello"},
+		{"send --steer to a lone lead asks nothing", true, false, false, []string{"send", "fix.login/lead", "--steer"}, "", "munsu send fix.login/lead TEXT"},
 		{"send to a lone address of no task asks nothing", true, false, false, []string{"send", "fix.nope/soldier-1"}, "", "no task fix.nope"},
 		{"send dry-run of a lone address asks nothing", true, false, false, []string{"send", "fix.login/soldier-1", "--dry-run"}, "", "route to fix.login/soldier-1:"},
 		{"send picks among the hits of an ambiguous seat", true, false, true, []string{"send", "soldier-1"}, "2\nhello\n", "\n1. fix.login/soldier-1\n2. fix.other/soldier-1\nEnter a number between 1 and 2"},

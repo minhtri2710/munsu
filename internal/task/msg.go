@@ -56,12 +56,20 @@ type OwnStep struct{ Why, Step string }
 
 func (o *OwnStep) Error() string { return o.Why + "; " + o.Step }
 
+// steerLine is the header line of a message sent with send --steer, whose seat's first ring
+// passes the busy hold (§6 Messages).
+const steerLine = "steer: yes"
+
 // Send writes a message into the sender's outbox for the watcher to route (§6 Messages): a
-// from and a to line, a blank line, then the whole body. dryRun only explains the route.
-func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
+// from and a to line, steer's line, a blank line, then the whole body. dryRun only explains
+// the route.
+func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	id, seat, err := ResolveSend(e, to)
 	if err != nil {
 		return "", err
+	}
+	if steer && seat == "lead" {
+		return "", fmt.Errorf("--steer rings a seat mid-turn, and the lead's pane is rung only at an idle, empty composer; send it with munsu send %s TEXT", to)
 	}
 	t, err := Load(e, id)
 	if err != nil {
@@ -129,7 +137,11 @@ func Send(e Env, to string, body []byte, dryRun bool) (string, error) {
 	if err := os.MkdirAll(out, 0o700); err != nil {
 		return "", err
 	}
-	msg := fmt.Appendf(nil, "from: %s\nto: %s/%s\n\n%s", fromAddr, id, seat, body)
+	head := fmt.Sprintf("from: %s\nto: %s/%s\n", fromAddr, id, seat)
+	if steer {
+		head += steerLine + "\n"
+	}
+	msg := fmt.Appendf(nil, "%s\n%s", head, body)
 	return why, store.WriteFile(filepath.Join(out, NewUUID()), msg, 0o600)
 }
 

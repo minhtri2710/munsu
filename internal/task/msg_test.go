@@ -71,6 +71,8 @@ func TestSendRoutes(t *testing.T) {
 	// notes are tokens of the lead's note on a send to a dead seat; every other send has none.
 	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1",
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
+	// steers are the rows sent with --steer; R-101 refuses it to lead.
+	steers := map[string]bool{"reader steers lead": true, "lead steers a seat": true}
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
@@ -94,6 +96,8 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a reader role's base name", "", "", "t1/reviewer-1", "reviewer-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1; reviewer is a reader role, and its readers are named reviewer-<i>.r<round>", "", "t1/seats/lead/outbox", nil},
 		{"lead to a name of no role", "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"reader steers lead", "t1", "reviewer-1.r1", "lead", "--steer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"lead steers a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
 		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
@@ -107,7 +111,7 @@ func TestSendRoutes(t *testing.T) {
 				if tag != "t4/soldier-1" {
 					return
 				}
-				if _, err := Send(e, "t4/helper-1", []byte("hi"), true); err != nil {
+				if _, err := Send(e, "t4/helper-1", []byte("hi"), true, false); err != nil {
 					f.t.Fatalf("send while start spawns t4/soldier-1: %v", err)
 				}
 			}
@@ -153,13 +157,13 @@ func TestSendRoutes(t *testing.T) {
 			e := f.e
 			e.Task, e.Seat = tc.task, tc.seat
 			body := strings.Repeat("x", MaxBody)
-			_, err := Send(e, tc.to, []byte(body), true)
+			_, err := Send(e, tc.to, []byte(body), true, steers[tc.name])
 			want(t, err, tc.err)
 			if tc.err != "" {
 				if tc.outbox == "" {
 					return
 				}
-				_, err := Send(e, tc.to, []byte(body), false)
+				_, err := Send(e, tc.to, []byte(body), false, steers[tc.name])
 				want(t, err, tc.err)
 				if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
 					t.Fatalf("refused send wrote %d files", len(ents))
@@ -169,7 +173,7 @@ func TestSendRoutes(t *testing.T) {
 			if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
 				t.Fatalf("dry run wrote %d files", len(ents))
 			}
-			if _, err := Send(e, tc.to, []byte(body), false); err != nil {
+			if _, err := Send(e, tc.to, []byte(body), false, steers[tc.name]); err != nil {
 				t.Fatal(err)
 			}
 			ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox))
@@ -181,7 +185,11 @@ func TestSendRoutes(t *testing.T) {
 			if !qualified {
 				id, seat = "t1", tc.to
 			}
-			if want := "from: " + tc.from + "\nto: " + id + "/" + seat + "\n\n" + body; string(data) != want {
+			head := "from: " + tc.from + "\nto: " + id + "/" + seat + "\n"
+			if steers[tc.name] {
+				head += "steer: yes\n"
+			}
+			if want := head + "\n" + body; string(data) != want {
 				t.Fatalf("message head %q, %d bytes, want %d", data[:min(len(data), 80)], len(data), len(want))
 			}
 			if got := strings.Join(f.warns, "\n"); got != warns[tc.name] {
