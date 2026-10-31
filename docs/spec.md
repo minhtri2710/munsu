@@ -176,6 +176,9 @@ bytes and drops a bad percent.
 `handin/<request id>` and, once it is answered, keeps in `answered/handin/`. A body of at most
 256 KiB is copied whole to `seats/<s>/files/<request id>.md`, and a notice carries a 2 KiB preview
 plus that path; verdict bodies take the same path and cap. A larger body refuses `done` (R-18).
+A notice that carries previews adds, after them and any `## Remember`, each such seat's bottom 12
+screen lines as the watcher reads them while building it, as §7 evidence cut to its last 2 KiB; a
+retired seat, or a pane that is not alive or cannot be read, adds none (W-131).
 - A body's `## Next` lines are actions the lead may send back to that seat.
 - A body's `## Remember` section holds lessons for later seats, and only a pane lead gets it:
   each notice to the task's pane lead that carries a body, and the round's `decide`, `stalled` or
@@ -1631,3 +1634,5 @@ they approve.
 | W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |
 | W-129 | Human, via Supervisor 990aa35b, 2026-10-31 | "Chuông vào pane, đọc màn hình" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §7 Composer, §8 Lead reads |
 | W-130 | Human, via Supervisor, 2026-10-31 | "Chỉ D11, xóa munsu lead (Recommended)" | §6 Doorbell and ack, §6 Ring guards |
+| W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in |
+| W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
