@@ -975,7 +975,8 @@ seat's next hook state. An elicitation needs an MCP server, which loads only for
   (W-28).
 - Every omp seat queues a message typed mid-turn until its running tools end, so a steer
   doorbell (§6 Re-ring ladder) never cuts short or backgrounds a working tool; omp still ends its
-  pure waits early. A role's own `--config` comes later in argv and can set it back (W-133).
+  pure waits early. The Human's own Enter in an attached omp seat waits the same way, and Esc
+  still aborts. A role's own `--config` comes later in argv and can set it back (W-133).
 
 **Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
 harness CLI, which reads the Human's own config from its default place (the env allowlist
@@ -1652,6 +1653,6 @@ they approve.
 | W-130 | Human, via Supervisor, 2026-10-31 | "Chỉ D11, xóa munsu lead (Recommended)" | §6 Doorbell and ack, §6 Ring guards |
 | W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in |
 | W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
-| W-133 | Human, via Supervisor, 2026-10-31 | "send --steer" | §6 Messages, §6 Re-ring ladder, §7 omp |
+| W-133 | Human, via Supervisor, 2026-10-31 | "send --steer"; "Chấp nhận (Recommended)" | §6 Messages, §6 Re-ring ladder, §7 omp |
 | W-134 | Human, via Supervisor, 2026-10-31 | "Từ chối, báo dùng send lead (Recommended)" | §6 Messages |
 | W-135 | Human, via Supervisor, 2026-10-31 | "Chỉ cho dùng trong khóa đó (Recommended)" | §7 Harness adapter files |
