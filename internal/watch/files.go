@@ -49,6 +49,7 @@ func (w *watcher) files() {
 		w.doorbells(t)
 		w.retire(t)
 	}
+	w.leadPanes(ts)
 	w.sidebar(ts)
 }
 

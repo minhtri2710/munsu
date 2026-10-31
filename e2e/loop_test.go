@@ -2,7 +2,9 @@ package e2e
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -191,9 +193,20 @@ func TestResumeMidWork(t *testing.T) {
 }
 
 // TestDoorbellLadder: a seat that never acks its mail is rung four times, 90s apart, then the
-// lead gets one undelivered notice. A seat that reads its mail is rung once.
+// lead gets one undelivered notice. A seat that reads its mail is rung once. The lead rows run
+// leadRing on rigs of their own.
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
+		rows := []string{"idle"}
+		if r.host == "tmux" {
+			rows = append(rows, "draft")
+		}
+		for _, row := range rows {
+			t.Run("lead "+row, func(t *testing.T) {
+				t.Parallel()
+				leadRing(t, newRig(t, r.host), row)
+			})
+		}
 		for _, id := range []string{"deaf1", "hear1"} {
 			r.must("start", id, "-m", "soldier: true")
 			r.waitFor(id+"'s step done", time.Minute, func() bool { return strings.Contains(read(r.fake(id, "soldier-1", "log")), " step 1 rc=0") })
@@ -229,6 +242,69 @@ func TestDoorbellLadder(t *testing.T) {
 			t.Fatalf("deaf1 rung at %v, hear1 at %v; lead inbox:\n%s\n%s", deaf, bells("hear1"), inbox, r.evidence())
 		}
 	})
+}
+
+// leadRing is a lead row: fakelead, a harness only the rig's home has an adapter for, runs as
+// the lead pane's process and starts lead1 as its child, so lead1 records it as the lead
+// process, and the soldier sends the lead one message once the rig's go file exists. The rig's
+// host binary logs each Notify of the lead in notes. On tmux, the empty composer gets one ring
+// and one claim; a draft typed before the mail gets none, only Notify. herdr recognizes no agent
+// in fakelead, so on herdr the idle composer gets only Notify too.
+func leadRing(t *testing.T, r *rig, row string) {
+	host, dir, rung := r.host, r.path("lead"), r.path("h", ".munsu", "tasks", "lead1", "seats", "lead", "rung")
+	hostBin, err := os.Readlink(r.path("bin", host))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrap := fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *'munsu: unread messages for task lead1'*) printf '%%s\\n' \"$*\" >> %s ;; esac\nexec %s \"$@\"\n", r.path("notes"), hostBin)
+	fake, err := os.ReadFile(filepath.Join("testdata", "fakelead"))
+	adapter, aerr := os.ReadFile(filepath.Join("testdata", "fakelead.yaml"))
+	for _, err := range []error{err, aerr, os.WriteFile(r.path("bin", "fakelead"), fake, 0o755), os.WriteFile(r.path("bin", host+".wrap"), []byte(wrap), 0o755),
+		os.Rename(r.path("bin", host+".wrap"), r.path("bin", host))} {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.write("h/.munsu/harnesses/fakelead.yaml", string(adapter))
+	r.write("lead/id", "lead1")
+	r.write("lead/brief", "soldier: while [ ! -e "+r.path("go")+" ]; do sleep 0.2; done; munsu send lead ping-lead1")
+	var lead string
+	for _, kv := range r.env {
+		if v, ok := strings.CutPrefix(kv, map[string]string{"tmux": "TMUX_PANE=", "herdr": "HERDR_PANE_ID="}[host]); ok {
+			lead = v
+		}
+	}
+	sock := r.path("tmux", "lead")
+	if host == "tmux" {
+		r.tmux("-S", sock, "respawn-pane", "-k", "-t", lead, "-c", r.repo, "exec fakelead "+dir)
+	} else {
+		// pane run prints nothing on success, so r.herdr, which decodes a result, cannot run it.
+		c := exec.Command(r.path("bin", "herdr"), "pane", "run", lead, "exec fakelead "+dir)
+		c.Env = r.env
+		if out, err := c.CombinedOutput(); err != nil {
+			t.Fatalf("herdr pane run %s: %v\n%s", lead, err, out)
+		}
+	}
+	r.waitFor("fakelead's composer", time.Minute, func() bool { _, err := os.Lstat(filepath.Join(dir, "ready")); return err == nil })
+	if tk := read(r.path("h", ".munsu", "tasks", "lead1", "task.yaml")); !strings.Contains(tk, "lead_proc:") || !strings.Contains(tk, "harness: fakelead") {
+		t.Fatalf("lead1 records no fakelead lead process:\n%s\nstart:\n%s\n%s", tk, read(filepath.Join(dir, "start")), r.evidence())
+	}
+	if row == "draft" {
+		r.tmux("-S", sock, "send-keys", "-t", lead, "-l", "keep me")
+	}
+	r.write("go", "")
+	rings := func() int { return len(strings.Fields(read(filepath.Join(dir, "bells")))) }
+	claims := func() int { ents, _ := os.ReadDir(rung); return len(ents) }
+	r.waitFor("the lead's Notify", time.Minute, func() bool { return strings.Contains(read(r.path("notes")), "lead1") })
+	want := 0
+	if host == "tmux" && row == "idle" {
+		want = 1
+		r.waitFor("the lead pane's ring", time.Minute, func() bool { return rings() > 0 })
+	}
+	time.Sleep(30 * time.Second)
+	if rings() != want || claims() != want || want == 1 && !strings.Contains(read(filepath.Join(dir, "inbox")), "ping-lead1") {
+		t.Fatalf("%s %s: %d rings and %d claims, want %d; inbox:\n%s\nnotes:\n%s\n%s", host, row, rings(), claims(), want, read(filepath.Join(dir, "inbox")), read(r.path("notes")), r.evidence())
+	}
 }
 
 // TestRepoMunsuIgnored: munsu never reads config, layouts, harnesses or plugins from a repo,

@@ -113,20 +113,48 @@ func leadBell(e Env, seen map[string]bool) (bool, map[string]bool, error) {
 			if now[path] = true; seen != nil && !seen[path] {
 				continue
 			}
-			if err := os.MkdirAll(rung, 0o700); err != nil {
-				return rang, now, err
-			}
-			err := store.WriteFileExcl(filepath.Join(rung, d.Name()), nil, 0o600)
-			if errors.Is(err, fs.ErrExist) {
-				continue
-			}
+			c, err := claim(rung, d.Name())
 			if err != nil {
 				return rang, now, err
 			}
-			rang = true
+			rang = rang || c
 		}
 	}
 	return rang, now, nil
+}
+
+// UnclaimedLead is the lead box's unacked mail no bell has claimed.
+func (t *Task) UnclaimedLead() []string {
+	return slices.DeleteFunc(t.UnackedMail("lead"), func(n string) bool {
+		_, err := os.Lstat(t.seatDir("lead", "rung", n))
+		return err == nil
+	})
+}
+
+// ClaimLead claims each of names in the lead box, as LeadBell does, and reports whether it
+// claimed any.
+func (t *Task) ClaimLead(names []string) (bool, error) {
+	claimed := false
+	for _, n := range names {
+		c, err := claim(t.seatDir("lead", "rung"), n)
+		if err != nil {
+			return claimed, err
+		}
+		claimed = claimed || c
+	}
+	return claimed, nil
+}
+
+// claim creates rung/name exclusively, false when another bell holds it.
+func claim(rung, name string) (bool, error) {
+	if err := os.MkdirAll(rung, 0o700); err != nil {
+		return false, err
+	}
+	err := store.WriteFileExcl(filepath.Join(rung, name), nil, 0o600)
+	if errors.Is(err, fs.ErrExist) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // LeadWait runs LeadBell every poll until it claims a message, and reports whether it did. It

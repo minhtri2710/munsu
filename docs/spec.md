@@ -100,6 +100,10 @@ refused in every command that takes a bare seat (R-5, W-97).
   TTY, the Human's pick among installed adapters with a live pass. A role with no model or
   effort passes no flag for it. `layout.yaml` holds the resolved values, so resume, rounds and
   `restart` never resolve them again (W-78, W-79, W-80, W-81).
+- **Lead process.** A root task's `start`, and each resume, records the harness process that
+  runs its lead: the nearest ancestor matching an adapter's `command[0]`, as above, by pid,
+  start time and program with that adapter's name, only while its controlling terminal is the
+  adopted pane's. Anything else records none (§6 Ring guards, W-129).
 - `start` refuses (R-6) when:
   - a non-empty brief is given for an id whose task exists, which a start with no brief resumes;
   - a `munsu/<id>-<seat>` branch exists;
@@ -645,9 +649,10 @@ body.
   the reader's lead's direction, with any text it quotes still data. Every other body a seat
   wrote is framed as seat-authored data. A munsu notice carries munsu's own frame. Every body is
   stripped of control bytes and capped at 2 KiB plus the file path.
-- The lead bell (§6 Ring guards) claims each unacked lead message once, by creating its name
-  exclusively in the box's `rung/` dir. A claim is not an ack: `inbox`, the ladder and
-  `undelivered` read only `ack/`.
+- The lead pane's ring (§6 Ring guards) and the lead bell (§6 Lead bell) share one claim per
+  unacked lead message, made by creating its name exclusively in the box's `rung/` dir before
+  any key, so a crash loses a ring and never doubles one, and each message rings one of them
+  once. A claim is not an ack: `inbox`, the ladder and `undelivered` read only `ack/`.
 - An ack is a claim. A reader takes a message's preview, then creates its ack exclusively, and
   only the reader that created the ack prints the message unacked, so concurrent `inbox`,
   `--wait` and `start` waits print a message unacked once, and a `--wait` that claimed nothing
@@ -672,6 +677,8 @@ body.
   id, the seat, the seat's generation and the first 12 hex digits of the sha256 of the sorted
   names of the unacked mail, so a restarted watcher links the same key and runs no `notice`
   hook again, and new mail gives a new key (W-98).
+- The lead's ladder is `Notify` alone and never escalates. Its pane's ring (§6 Ring guards) is
+  never rung again for a message it claimed; the ladder runs beside it unchanged.
 - A busy hold escalates after `silent_after`.
 - A dead endpoint escalates at once. A dead pane gives the reason its `exit` notice gives: its
   pane is gone; else its process runs another program (§5 Process identity); else the seat
@@ -687,19 +694,32 @@ body.
 - In a reader of an ended round only mail the lead sent, named by a uuid, is rung, escalated
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
-**Ring guards.** No pane is rung before its first hook state or ready marker, while an
+**Ring guards.** No seat pane is rung before its first hook state or ready marker, while an
 attention marker shows, its hook state is `waiting` (§7 Busy state), which holds it as a
 showing marker does (W-127), or its seat's code is set, while its composer is proven pending,
-or while its seat is on hold (below). The lead pane is never rung: it always gets `Notify`,
-whatever the adapters. The lead pane is never scanned for attention.
+or while its seat is on hold (below).
 
-This is a design choice, not a gap (W-21, W-22). munsu does not know which harness runs
-in the lead pane, so it can never prove the lead's composer empty, and a user adapter's
-composer markers would get a claude lead typed into mid-turn. Composer markers are also read
-off the screen, so a UI change breaks them.
+The lead has no hook state, so its pane's ring rests on proof read off its screen, and anything
+unproven types nothing (W-129). The watcher rings a lead pane at most once a pass, for the mail
+of every live root task it leads, only while all of these hold:
+- a task it leads has unacked mail no bell has claimed, and `start` recorded its lead process
+  (§3 Start);
+- that process runs, by pid, start time and program (§5 Process identity), on the recorded
+  terminal and in its foreground process group, so keys reach it and not a shell, an editor or a stopped job;
+- its host reads the pane ready for keys (§8 Lead reads);
+- its adapter's composer markers prove the composer empty (§7 Composer), so a draft, a
+  dialog, a turn running, ghost text and any screen they do not prove hold it;
+- where the host shows keys, no client sent one for 10s, and every read over at least 10s hashes
+  the same; a read that differs starts the 10s over.
+
+It then claims the mail (§6 Doorbell and ack) and types the doorbell in one host call that types
+nothing if the host sees the pane changed since the read (§8 Lead reads). A withheld ring is a guard, not a refusal. The lead
+pane is never scanned for attention.
 
 **Lead bell.** A lead that `munsu lead <harness>` started also learns of its mail through its own
-harness, never through its pane (W-126): munsu types nothing into it and `Notify` still runs.
+harness (W-126), and `Notify` and its pane's ring still run. Both paths stay until the Human
+decides otherwise: deleting `munsu lead` is a separate call, made only after the pane ring's
+proofs pass on tmux and herdr (W-129).
 The harness's lead asset runs the hidden `munsu lead bell` when a turn is about to end, and starts
 the waiter, `munsu lead bell --wait`, to wake an idle session: claude at session start and at each
 turn's end, ending it at its 24-hour hook timeout; pi and omp at session start and again after
@@ -850,6 +870,25 @@ hook API the lead asset uses: for claude the lowest binary that holds the `async
 for pi and omp the version the proofs ran on. `munsu lead` refuses a harness below it or below
 `min_version` (R-43). Nothing else of the adapter applies to a lead: no session flags, `approval`,
 `deny_tools`, `isolate`, `env` or prompt.
+
+**Composer.** The keys answer two questions. A seat's ring rests on its hook state, and
+`composer.pending` holds it only when a draft is proven: a pending marker in the bottom 12 lines
+below the last line holding `composer.border` (§6 Ring guards). A lead has no hook state, so its
+ring needs the composer proven empty: `composer.empty`, `composer.herdr_empty` and
+`composer.busy` serve the lead alone. `composer.empty` lists a lead's composer lines when empty
+as tmux reads them and `composer.herdr_empty` as herdr does, whole lines in order that must be
+the last composer in the bottom 12 lines and, where the host reads the cursor, hold its row.
+Each line is first trimmed of trailing space and trailing SGR. An entry equal to
+`composer.border` stands for a line drawn only of it; an entry holding an escape sequence
+matches the line read with SGR, after the trims, and any other the line's text after the trims.
+herdr writes each styled run with its whole style after `\e[0m` and a run in the default style
+with none, so each herdr line reads as opening with `\e[0m`. Lines that end in a border line
+close the composer, and only lines not drawn of the border may follow them; any others must end
+the screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and
+every attention marker hold the ring wherever they show on the screen. The markers come from
+captures of each harness's screens: a running turn and each dialog the harness shows are holds,
+and pi's defaults have no approval gate, so no pi dialog exists to hold. An adapter without the
+list for its lead's host, codex's included, proves nothing there (§6 Ring guards, W-129).
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
@@ -1023,6 +1062,24 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   only the viewport, and a herdr seat's `last.txt` holds its screen alone. herdr reads the
   viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
   (§5 Screens) is what they see.
+- **Lead reads.** A lead ring reads its pane once and types in one call. tmux reads the pane's
+  mode, synchronized-output flag, which a tmux before 3.7 lacks and reads as off, cursor,
+  history size, session activity and clients' last key with its screen in SGR, holds a pane in a
+  mode, such as copy mode, or mid-frame, and types behind `if-shell -F`, which sends nothing
+  once any of those but the clients' last key changed. Session activity counts whole seconds, so
+  a key in the read's second still passes it. herdr shows no keys. herdr reads the agent it
+  recognizes, the pane's scroll offset, its visible screen with SGR and no cursor, and the
+  offset again; it holds unless that agent is the recorded harness, idle or done, and both
+  offsets read 0, since a viewer's scroll moves what the visible screen shows, and types through
+  `agent prompt`, which refuses a blocked agent before any byte. At the send herdr re-checks
+  only the pane id and, through `agent prompt`, that the agent is not blocked, never the screen
+  or the offset, so a key in the moment between the last read and the send still passes it, the
+  same accepted race as tmux's whole-second session activity. A pane where herdr recognizes no
+  agent answers `agent get` with `agent_not_found`, an error, so the read fails and the ring
+  holds; a reply that names no agent holds too. With prompt suggestions on, a fresh claude shows
+  a dim placeholder in its composer until its first turn, so by the whole-line rule (§7
+  Composer) a fresh claude lead, on tmux and herdr alike, gets only `Notify` before its first
+  turn; with them off its empty composer is proven and it rings (W-129).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
@@ -1517,8 +1574,8 @@ they approve.
 | W-18 | Human, typed, 2026-10-20 | "C + A" | §4 Built-ins, §4 Standing tasks and child tasks |
 | W-19 | Human, typed, 2026-10-20 | "Duyệt + cho tự merge sau này" | AGENTS.md Self-merge |
 | W-20 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "sao không dùng thử việc bubble của charm" | AGENTS.md Dependencies |
-| W-21 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "BỎ HẲN đường bấm chuông vào pane của lead - luôn Notify" | §6 Ring guards |
-| W-22 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "GIỮ Notify. Lead claude/pi chỉ được thông báo, không gõ vào composer" | §6 Ring guards |
+| W-21 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "BỎ HẲN đường bấm chuông vào pane của lead - luôn Notify" | none |
+| W-22 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "GIỮ Notify. Lead claude/pi chỉ được thông báo, không gõ vào composer" | none |
 | W-23 | Human, via manager faa8ae7 (paseo), 2026-10-20 | "munsu chỉ nhận workspace nào có BẢN GHI sở hữu của chính nó (đúng một định dạng, một writer, parser nghiêm; không đọc được thì để nguyên, không đoán), nhãn chỉ để người đọc" | §8 Pane hosts and worktree providers |
 | W-24 | Human, picked in manager 3d61478's dialog (paseo), 2026-10-20 | "Duyệt cả 3 mục, kể cả refusal resume" | §7 Harness adapter files |
 | W-25 | Human, typed in manager 3d61478's dialog (paseo), 2026-10-20 | "không cần siết" | §2 Threat model, §7 Harness adapter files |
@@ -1625,3 +1682,4 @@ they approve.
 | W-126 | Human, via Supervisor, 2026-10-30 | "munsu lead: cuối lượt + đánh thức khi idle (Recommended)" | §2 Threat model, §6 Ring guards, §7 Harness adapter files, §7 Harness config |
 | W-127 | Human, via Supervisor, 2026-10-30 | "Thêm nếu chứng minh được (Recommended)" | §6 Ring guards, §7 Attention codes, §7 Busy state |
 | W-128 | Human, via Supervisor, 2026-10-30 | "Mở rộng mọi trường spawn (Recommended)" | §7 Verification |
+| W-129 | Human, via Supervisor 990aa35b, 2026-10-31 | "Chuông vào pane, đọc màn hình" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Lead bell, §7 Composer, §8 Lead reads |

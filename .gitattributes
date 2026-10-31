@@ -1,0 +1,2 @@
+# herdr ends each line of its visible read in \r; the lead fixtures keep it.
+internal/harness/testdata/lead/claude-herdr-*.txt -text

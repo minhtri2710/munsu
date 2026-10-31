@@ -1,0 +1,5 @@
+d11-shell% sh /tmp/work/go-d11-claude-a.sh
+
+[2mResume this session with:[0m
+[2mclaude --resume <id>[0m
+d11-shell%

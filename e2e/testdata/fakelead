@@ -1,0 +1,24 @@
+#!/bin/sh
+# fakelead is the e2e lead harness, run as the lead pane's own process with its dir: it runs
+# munsu start for DIR/id with the brief in DIR/brief as its own child, so the task records it as
+# the lead process, then draws an empty composer that fakelead.yaml's composer lines match, the
+# cursor on its prompt. Each doorbell it reads is timed in DIR/bells and answered by munsu inbox
+# into DIR/inbox. DIR/ready marks the composer drawn.
+if [ "$1" = --version ]; then
+	echo "fakelead 1.0.0"
+	exit 0
+fi
+dir=$1
+munsu start "$(cat "$dir/id")" -m "$(cat "$dir/brief")" --wait=false > "$dir/start" 2>&1
+draw() { printf '\033[2J\033[Hfakelead\n==========\n> \n==========\033[3;3H'; }
+draw
+: > "$dir/ready"
+while IFS= read -r line; do
+	case $line in
+	*"munsu message waiting"*)
+		date +%s >> "$dir/bells"
+		munsu inbox > "$dir/inbox" 2>&1
+		;;
+	esac
+	draw
+done

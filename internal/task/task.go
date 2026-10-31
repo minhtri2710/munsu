@@ -42,8 +42,8 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
-	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
-	Ancestry func() ([]string, error)
+	// Ancestry lists the caller's ancestors, nearest first; nil is pane.Ancestry.
+	Ancestry func() ([]pane.Ancestor, error)
 	Sys      *Sys
 }
 
@@ -146,15 +146,16 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
 type Task struct {
-	ID         string   `yaml:"id"`
-	UUID       string   `yaml:"uuid"`
-	Project    string   `yaml:"project"`
-	Host       string   `yaml:"host"`
-	BaseBranch string   `yaml:"base_branch"`
-	BaseSha    string   `yaml:"base_sha"`
-	Lead       string   `yaml:"lead,omitempty"`
-	Parent     string   `yaml:"parent,omitempty"`
-	Plugins    []string `yaml:"plugins"`
+	ID         string    `yaml:"id"`
+	UUID       string    `yaml:"uuid"`
+	Project    string    `yaml:"project"`
+	Host       string    `yaml:"host"`
+	BaseBranch string    `yaml:"base_branch"`
+	BaseSha    string    `yaml:"base_sha"`
+	Lead       string    `yaml:"lead,omitempty"`
+	LeadProc   *LeadProc `yaml:"lead_proc,omitempty"`
+	Parent     string    `yaml:"parent,omitempty"`
+	Plugins    []string  `yaml:"plugins"`
 	// Harness is start's --harness when it gave a role its harness, so a rerun passes it again.
 	Harness string `yaml:"harness,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
@@ -162,6 +163,14 @@ type Task struct {
 
 	Layout *layout.Layout `yaml:"-"`
 	dir    string
+}
+
+// LeadProc is the harness process start found running the lead in its pane, by its adapter and
+// terminal, which every lead ring checks again (§6 Ring guards).
+type LeadProc struct {
+	pane.Ident `yaml:",inline"`
+	Harness    string `yaml:"harness"`
+	TTY        string `yaml:"tty"`
 }
 
 // Seat is the watcher-owned seats/<s>/seat.yaml.

@@ -570,7 +570,8 @@ func (w *watcher) held(b box) bool {
 	return !st.Retired && s != pane.Dead
 }
 
-// ring rings b's pane behind the ring guards (§6). The lead pane is never rung: it gets Notify.
+// ring rings b's pane behind the ring guards (§6). The lead's ladder is Notify; leadPanes rings
+// its pane.
 func (w *watcher) ring(b box) ringState {
 	t := b.t
 	if b.seat == "lead" {
@@ -612,6 +613,110 @@ func (w *watcher) ring(b box) ringState {
 		return wait
 	}
 	return rang
+}
+
+// leadQuiet is the screen a lead pane's last read found, by hash, shown since since.
+type leadQuiet struct {
+	hash  [sha256.Size]byte
+	since time.Time
+}
+
+// quiet is how long a lead pane shows one screen, with no client input, before its ring.
+const quiet = 10 * time.Second
+
+// leadPanes rings each lead pane at most once a pass, behind §6 Ring guards, for the mail no bell
+// has claimed in the lead boxes of the live root tasks whose recorded lead process runs there. It
+// claims that mail before the keys, so a crash loses a ring and never doubles one.
+func (w *watcher) leadPanes(ts []*task.Task) {
+	groups := map[string][]*task.Task{}
+	var keys []string
+	for _, t := range ts {
+		if t.Parent != "" || t.Lead == "" || t.LeadProc == nil {
+			continue
+		}
+		k := fmt.Sprintf("%s %s %d %d", t.Host, t.Lead, t.LeadProc.PID, t.LeadProc.Start.UnixNano())
+		if groups[k] == nil {
+			keys = append(keys, k)
+		}
+		groups[k] = append(groups[k], t)
+	}
+	rung := map[string]bool{}
+	for _, k := range keys {
+		g := groups[k]
+		if p := g[0].Host + " " + g[0].Lead; !rung[p] && w.leadRing(k, g) {
+			rung[p] = true
+		}
+	}
+	for k := range w.leads {
+		if groups[k] == nil {
+			delete(w.leads, k)
+		}
+	}
+}
+
+// leadRing is leadPanes for tasks g, whose lead process is one, under key k; it reports a ring.
+// Anything unproven holds the keys and starts the quiet time over.
+func (w *watcher) leadRing(k string, g []*task.Task) bool {
+	t, now := g[0], w.sys.now()
+	host, s, mail, ok := w.leadRead(g)
+	if !ok {
+		delete(w.leads, k)
+		return false
+	}
+	h := sha256.Sum256([]byte(strings.Join(s.Lines, "\n")))
+	if q, ok := w.leads[k]; !ok || q.hash != h {
+		w.leads[k] = leadQuiet{h, now}
+		return false
+	} else if now.Sub(q.since) < quiet {
+		return false
+	}
+	delete(w.leads, k)
+	claimed := false
+	for i, t := range g {
+		c, err := t.ClaimLead(mail[i])
+		if err != nil {
+			w.once(t.ID, "lead claim "+t.ID, fmt.Sprintf("claim the lead's mail of task %s: %v", t.ID, err))
+		}
+		claimed = claimed || c
+	}
+	if !claimed {
+		return false
+	}
+	if err := host.LeadRing(t.Lead, s); err != nil && !errors.Is(err, pane.ErrHeld) {
+		w.once(t.ID, "lead ring "+t.ID, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
+	}
+	return true
+}
+
+// leadRead reads the pane of tasks g, whose lead process is one, with each task's unclaimed
+// mail; ok only when every guard but the quiet time holds.
+func (w *watcher) leadRead(g []*task.Task) (pane.Host, pane.LeadScreen, [][]string, bool) {
+	t, p := g[0], g[0].LeadProc
+	mail, unclaimed := make([][]string, len(g)), false
+	for i, t := range g {
+		mail[i] = t.UnclaimedLead()
+		unclaimed = unclaimed || len(mail[i]) > 0
+	}
+	host, err := w.e.Host(t.Host)
+	if !unclaimed || err != nil {
+		return nil, pane.LeadScreen{}, nil, false
+	}
+	a, err := harness.Load(p.Harness, w.e.Home.Path("harnesses"))
+	if err != nil {
+		return nil, pane.LeadScreen{}, nil, false
+	}
+	if pane.Running(p.Ident, w.sys.probe) != pane.Alive {
+		return nil, pane.LeadScreen{}, nil, false
+	}
+	if tm, err := w.sys.term(p.PID); err != nil || tm.TTY != p.TTY || !tm.Foreground {
+		return nil, pane.LeadScreen{}, nil, false
+	}
+	s, err := host.LeadRead(t.Lead)
+	if err != nil {
+		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
+	}
+	ok := err == nil && s.Held == "" && (s.Agent == "" || s.Agent == p.Harness) && a.Empty(t.Host, s.Lines, s.Cursor) && w.sys.now().Sub(s.Input) >= quiet
+	return host, s, mail, ok
 }
 
 // alive is the state of seat b's pane, with the ident that proves it; Unknown when its seat or
