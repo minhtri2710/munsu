@@ -103,6 +103,18 @@ func rexTree(dirs []string) (map[string]string, error) {
 	return tree, nil
 }
 
+var rexName = regexp.MustCompile(`(?i)rex|superlogical`)
+
+// topNames is the names directly in dir: nothing below them and no contents.
+func topNames(dir string) ([]string, error) {
+	ents, err := os.ReadDir(dir)
+	var names []string
+	for _, e := range ents {
+		names = append(names, e.Name())
+	}
+	return names, err
+}
+
 // shq quotes s for sh.
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
@@ -143,8 +155,30 @@ func TestRexLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tops := []string{bases["darwin-cache"], bases["darwin-temp"]}
+	topsBefore := map[string][]string{}
+	for _, d := range tops {
+		if topsBefore[d], err = topNames(d); err != nil {
+			t.Fatal(err)
+		}
+	}
 	// Registered first, so it runs last: after the server stopped and the root ended.
 	t.Cleanup(func() {
+		for _, d := range tops {
+			names, err := topNames(d)
+			if err != nil {
+				t.Errorf("the names in %s after the run: %v", d, err)
+			}
+			for _, n := range names {
+				switch {
+				case slices.Contains(topsBefore[d], n):
+				case rexName.MatchString(n):
+					t.Errorf("%s gained the entry %s, which is named rex or superlogical", d, n)
+				default:
+					t.Logf("info: %s gained %s; other processes write there", d, n)
+				}
+			}
+		}
 		after, err := rexTree(dirs)
 		if err != nil {
 			t.Errorf("the Human's Rex dirs after the run: %v", err)
