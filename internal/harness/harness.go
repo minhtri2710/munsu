@@ -340,8 +340,9 @@ func (a *Adapter) Pending(screen []string) bool {
 
 // Empty proves the composer empty on a lead's screen, read with or without SGR: the Empty lines
 // show in order as the last composer in the bottom 12, holding the cursor's row unless the read
-// has none (cursor < 0), and no Busy or attention marker shows anywhere on the screen. Anything
-// else, a draft, a suggestion, a dialog or a turn running, is not proof.
+// has none (cursor < 0), and no Busy or attention marker shows anywhere on the screen. Lines that
+// end in a border line may have lines below them but no other border line; any others must end
+// the screen. Anything else, a draft, a suggestion, a dialog or a turn running, is not proof.
 func (a *Adapter) Empty(screen []string, cursor int) bool {
 	if len(a.Composer.Empty) == 0 {
 		return false
@@ -363,9 +364,11 @@ func (a *Adapter) Empty(screen []string, cursor int) bool {
 		}
 	}
 	n := len(a.Composer.Empty)
+	closed := a.Composer.Border != "" && a.Composer.Empty[n-1] == a.Composer.Border
 	for i := last + 1 - n; i >= 0 && i > last-bottomLines; i-- {
 		if a.matches(plain[i:i+n], raw[i:i+n]) {
-			return (cursor < 0 || cursor >= i && cursor < i+n) && !slices.ContainsFunc(plain[i+n:last+1], a.border)
+			below := plain[i+n : last+1]
+			return (cursor < 0 || cursor >= i && cursor < i+n) && (len(below) == 0 || closed && !slices.ContainsFunc(below, a.border))
 		}
 	}
 	return false

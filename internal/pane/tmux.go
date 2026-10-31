@@ -181,14 +181,16 @@ func (t *tmux) TTY(tag string) (string, error) {
 	return TTYName(string(out)), err
 }
 
-// leadMeta is what a lead read takes beside the screen; the guard re-checks the same fields.
-const leadMeta = "#{pane_in_mode} #{synchronized_output_flag} #{cursor_x} #{cursor_y} #{history_size}"
+// leadMeta is what a lead read takes beside the screen; the guard re-checks the same fields. The
+// synchronized-output flag exists from tmux 3.7, so it is read as a conditional, 0 on an older
+// tmux, never "".
+const leadMeta = "#{pane_in_mode} #{?synchronized_output_flag,1,0} #{cursor_x} #{cursor_y} #{history_size} #{session_activity}"
 
 // leadScreen separates the clients' activity from the capture in a lead read's output.
 const leadScreen = "munsu:screen"
 
-// LeadRead takes, in one tmux call, the pane's mode, synchronized-output flag, cursor and history
-// size, the activity of each client on its session, and its screen with SGR.
+// LeadRead takes, in one tmux call, the pane's mode, synchronized-output flag, cursor, history
+// size and session activity, the activity of each client on its session, and its screen with SGR.
 func (t *tmux) LeadRead(tag string) (LeadScreen, error) {
 	p, err := t.resolve(tag)
 	if err != nil {
@@ -206,10 +208,10 @@ func (t *tmux) LeadRead(tag string) (LeadScreen, error) {
 	clients, text, ok := strings.Cut(rest, leadScreen+"\n")
 	f := strings.Fields(meta)
 	y, yerr := 0, error(nil)
-	if len(f) == 5 {
+	if len(f) == 6 {
 		y, yerr = strconv.Atoi(f[3])
 	}
-	if !ok || len(f) != 5 || yerr != nil {
+	if !ok || len(f) != 6 || yerr != nil {
 		return LeadScreen{}, fmt.Errorf("tmux pane %s gave a lead read of %q", p.id, meta)
 	}
 	s := LeadScreen{Lines: screenLines(text), Cursor: y, paneID: p.id}
@@ -224,12 +226,13 @@ func (t *tmux) LeadRead(tag string) (LeadScreen, error) {
 			s.Input = time.Unix(n, 0)
 		}
 	}
-	s.guard = fmt.Sprintf("#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{synchronized_output_flag},0},#{&&:#{==:#{cursor_x},%s},#{&&:#{==:#{cursor_y},%s},#{==:#{history_size},%s}}}}}", f[2], f[3], f[4])
+	s.guard = fmt.Sprintf("#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{?synchronized_output_flag,1,0},0},#{&&:#{==:#{cursor_x},%s},#{&&:#{==:#{cursor_y},%s},#{&&:#{==:#{history_size},%s},#{==:#{session_activity},%s}}}}}}", f[2], f[3], f[4], f[5])
 	return s, nil
 }
 
 // LeadRing types the doorbell and Enter behind if-shell -F, so the tmux server sends them only
-// while the pane's mode, flag, cursor and history size are still as s read them.
+// while the pane's mode, flag, cursor, history size and session activity are still as s read
+// them.
 func (t *tmux) LeadRing(tag string, s LeadScreen) error {
 	p, err := t.resolve(tag)
 	if err != nil {

@@ -168,7 +168,7 @@ func (h *fakeHost) LeadRead(tag string) (pane.LeadScreen, error) {
 	defer h.mu.Unlock()
 	h.leadReads++
 	s, ok := h.leads[tag]
-	if !ok {
+	if !ok || s.Lines == nil {
 		return s, pane.ErrGone
 	}
 	return s, nil
@@ -3085,9 +3085,11 @@ func TestRingGuards(t *testing.T) {
 		}, 2, 1, 1},
 		{"no lead process recorded", "", idle, idle2, pane.Term{}, nil, 1, 0, 0},
 		{"the lead process gone", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Start = p.Start.Add(-time.Second) }, 1, 0, 0},
+		{"the lead process runs another program", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Program = "vim" }, 1, 0, 0},
 		{"the lead process on another terminal", "claude", idle, idle2, pane.Term{TTY: "ttys010", Foreground: true}, nil, 1, 0, 0},
 		{"the lead process in the background", "claude", idle, idle2, pane.Term{TTY: "ttys009"}, nil, 1, 0, 0},
 		{"a harness with no empty markers", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Harness = "fake" }, 1, 0, 0},
+		{"the pane unreadable", "claude", pane.LeadScreen{}, pane.LeadScreen{}, pane.Term{}, nil, 1, 0, 0},
 		{"the pane in copy mode", "claude", held("the pane is in a tmux mode"), held("the pane is in a tmux mode"), pane.Term{}, nil, 1, 0, 0},
 		{"herdr reads the agent blocked", "claude", held("herdr reads its agent blocked"), held("herdr reads its agent blocked"), pane.Term{}, nil, 1, 0, 0},
 		{"a draft", "claude", capture("claude-draft", 13, false), capture("claude-draft", 13, false), pane.Term{}, nil, 1, 0, 0},
@@ -3105,6 +3107,13 @@ func TestRingGuards(t *testing.T) {
 			if tc.harness != "" {
 				f.e.Ancestry = func() ([]pane.Ancestor, error) {
 					return []pane.Ancestor{{PID: 1, TTY: "ttys001", Command: "/bin/zsh"}, {PID: os.Getpid(), TTY: "ttys009", Command: tc.harness + " --resume x"}}, nil
+				}
+				f.sys.probe = func(pid int) (pane.Ident, error) {
+					id, err := pane.Probe(pid)
+					if pid == os.Getpid() {
+						id.Program = tc.harness + " --resume x"
+					}
+					return id, err
 				}
 			}
 			if tc.term != (pane.Term{}) {
@@ -3134,8 +3143,9 @@ func TestRingGuards(t *testing.T) {
 					claims++
 				}
 			}
-			if len(f.host.rings) != tc.ring || claims != tc.claims || len(f.host.notifies) != tc.tasks {
-				t.Fatalf("rings %v, %d claims, notifies %v", f.host.rings, claims, f.host.notifies)
+			logged := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "read the lead's pane of task t1") })
+			if len(f.host.rings) != tc.ring || claims != tc.claims || len(f.host.notifies) != tc.tasks || len(logged) != map[bool]int{true: 1}[tc.first.Lines == nil] {
+				t.Fatalf("rings %v, %d claims, notifies %v, logs %q", f.host.rings, claims, f.host.notifies, f.logs)
 			}
 			if tc.ring == 0 || tc.tasks > 1 {
 				return

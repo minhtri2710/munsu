@@ -367,7 +367,8 @@ func TestMarkers(t *testing.T) {
 	}
 	ghost, running := read("claude-idle"), read("claude-busy-late")
 	running[13] = ghost[13]
-	boxed := read("pi-fresh")
+	boxed, emptied, picker := read("pi-fresh"), read("omp-multi"), append(read("omp-idle"), "  /model   Select model", "  /new     Start a new session")
+	emptied[13] = "\x1b[38;2;244;76;43m╰─ \x1b[39m"
 	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
 	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
 	for _, r := range []struct {
@@ -407,10 +408,13 @@ func TestMarkers(t *testing.T) {
 		{"omp draft", read("omp-draft"), 15, false, false},
 		{"omp wrapped draft", read("omp-wrap"), 15, false, false},
 		{"omp multi-line draft", read("omp-multi"), 15, false, false},
+		{"omp multi-line draft, its first line emptied, the caret on it", emptied, 13, false, false},
+		{"omp multi-line draft, its first line emptied, the caret on its last", emptied, 15, false, false},
+		{"omp picker below an empty composer", picker, 15, false, false},
 		{"omp turn running, early", read("omp-busy-early"), 15, false, false},
 		{"omp turn running, late", read("omp-busy-late"), 15, false, false},
 		{"omp approval dialog", read("omp-perm"), 15, false, false},
-		{"omp gone, its last frame above the shell", read("omp-shell"), 15, false, true},
+		{"omp gone, its last frame above the shell", read("omp-shell"), 15, false, false},
 	} {
 		plain := make([]string, len(r.screen))
 		for i, l := range r.screen {

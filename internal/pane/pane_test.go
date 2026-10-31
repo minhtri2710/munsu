@@ -368,16 +368,16 @@ func TestCommands(t *testing.T) {
 				return fmt.Errorf("LeadRing on a moved cursor = %v, want ErrHeld", err)
 			}
 			return nil
-		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%7", leadMeta, ";", "list-clients", "-t", "%7", "-F", "#{client_activity}",
+		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%7", "#{pane_in_mode} #{?synchronized_output_flag,1,0} #{cursor_x} #{cursor_y} #{history_size} #{session_activity}", ";", "list-clients", "-t", "%7", "-F", "#{client_activity}",
 			";", "display-message", "-p", "-t", "%7", "munsu:screen", ";", "capture-pane", "-p", "-e", "-t", "%7"},
-			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{synchronized_output_flag},0},#{&&:#{==:#{cursor_x},2},#{&&:#{==:#{cursor_y},5},#{==:#{history_size},10}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"},
-			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{synchronized_output_flag},0},#{&&:#{==:#{cursor_x},9},#{&&:#{==:#{cursor_y},5},#{==:#{history_size},10}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"}}},
+			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{?synchronized_output_flag,1,0},0},#{&&:#{==:#{cursor_x},2},#{&&:#{==:#{cursor_y},5},#{&&:#{==:#{history_size},10},#{==:#{session_activity},1793414140}}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"},
+			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{?synchronized_output_flag,1,0},0},#{&&:#{==:#{cursor_x},9},#{&&:#{==:#{cursor_y},5},#{&&:#{==:#{history_size},10},#{==:#{session_activity},1793414140}}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"}}},
 		{"tmux", func(h Host) error {
 			if s, err := h.LeadRead("lead:cd34:" + sock); err != nil || s.Held != "the pane is in a tmux mode" {
 				return fmt.Errorf("LeadRead of a pane in copy mode = %+v, %v; want it held", s, err)
 			}
 			return nil
-		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%8", leadMeta, ";", "list-clients", "-t", "%8", "-F", "#{client_activity}",
+		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%8", "#{pane_in_mode} #{?synchronized_output_flag,1,0} #{cursor_x} #{cursor_y} #{history_size} #{session_activity}", ";", "list-clients", "-t", "%8", "-F", "#{client_activity}",
 			";", "display-message", "-p", "-t", "%8", "munsu:screen", ";", "capture-pane", "-p", "-e", "-t", "%8"}}},
 		{"herdr", func(h Host) error {
 			if got, err := h.TTY("lead:w9:p2"); err != nil || got != "ttys004" {
@@ -422,9 +422,9 @@ func TestCommands(t *testing.T) {
 				case a[3] == "display-message" && a[len(a)-1] == "#{pane_tty}":
 					return "/dev/ttys003\n", nil
 				case a[3] == "display-message" && a[6] == "%8":
-					return "1 0 2 5 10\nmunsu:screen\n❯\n", nil
+					return "1 0 2 5 10 1793414140\nmunsu:screen\n❯\n", nil
 				case a[3] == "display-message":
-					return "0 0 2 5 10\n1793414100\n1793414143\nmunsu:screen\n\x1b[1m❯\x1b[0m\n\n", nil
+					return "0 0 2 5 10 1793414140\n1793414100\n1793414143\nmunsu:screen\n\x1b[1m❯\x1b[0m\n\n", nil
 				case a[3] == "if-shell" && strings.Contains(a[7], "#{==:#{cursor_x},2}"):
 					return "rang\n", nil
 				case a[3] == "if-shell":

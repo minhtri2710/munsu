@@ -704,16 +704,16 @@ unproven types nothing (W-129). The watcher rings a lead pane at most once a pas
 of every live root task it leads, only while all of these hold:
 - a task it leads has unacked mail no bell has claimed, and `start` recorded its lead process
   (§3 Start);
-- that process runs, by pid and start time (§5 Process identity), on the recorded terminal and
-  in its foreground process group, so keys reach it and not a shell, an editor or a stopped job;
+- that process runs, by pid, start time and program (§5 Process identity), on the recorded
+  terminal and in its foreground process group, so keys reach it and not a shell, an editor or a stopped job;
 - its host reads the pane ready for keys (§8 Lead reads);
 - its adapter's composer markers prove the composer empty (§7 Composer), so a draft, a
   dialog, a turn running, ghost text and any screen they do not prove hold it;
-- no client sent a key for 10s, and two reads at least 10s apart, with no other screen read
-  between, hash the same.
+- where the host shows keys, no client sent one for 10s, and every read over at least 10s hashes
+  the same; a read that differs starts the 10s over.
 
 It then claims the mail (§6 Doorbell and ack) and types the doorbell in one host call that types
-nothing if the pane changed since the read. A withheld ring is a guard, not a refusal. The lead
+nothing if the host sees the pane changed since the read (§8 Lead reads). A withheld ring is a guard, not a refusal. The lead
 pane is never scanned for attention.
 
 **Lead bell.** A lead that `munsu lead <harness>` started also learns of its mail through its own
@@ -876,10 +876,12 @@ for pi and omp the version the proofs ran on. `munsu lead` refuses a harness bel
 below the last line holding `composer.border` (§6 Ring guards). A lead has no hook state, so
 its ring needs the composer proven empty: `composer.empty` and `composer.busy` serve the lead
 alone. `composer.empty` lists a lead's composer lines when empty, whole lines in order
-that must be the last composer in the bottom 12 lines, with no border line below them and, where
-the host reads the cursor, holding its row. An entry equal to `composer.border` stands for a line
-drawn only of it; an entry holding an escape sequence matches only the line read with SGR, so a
-host that reads none never proves it. `composer.busy` and every attention marker hold the ring
+that must be the last composer in the bottom 12 lines and, where the host reads the cursor, hold
+its row. An entry equal to `composer.border` stands for a line drawn only of it; an entry holding
+an escape sequence matches only the line read with SGR, so a host that reads none never proves
+it. Lines that end in a border line close the composer, and only lines not drawn of the border
+may follow them; any others must end the screen, so a draft's further lines or a picker below
+them hold the ring. `composer.busy` and every attention marker hold the ring
 wherever they show on the screen. The markers come from captures of each harness's screens: a
 running turn and each dialog the harness shows are holds, and pi's defaults have no approval gate,
 so no pi dialog exists to hold. An adapter without `composer.empty`, codex's included, proves
@@ -1058,9 +1060,11 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
   (§5 Screens) is what they see.
 - **Lead reads.** A lead ring reads its pane once and types in one call. tmux reads the pane's
-  mode, synchronized-output flag, cursor, history size and clients' last key with its screen in
-  SGR, holds a pane in a mode, such as copy mode, or mid-frame, and types behind `if-shell -F`,
-  which sends nothing once any of those changed. herdr reads the agent it recognizes and its
+  mode, synchronized-output flag, which a tmux before 3.7 lacks and reads as off, cursor,
+  history size, session activity and clients' last key with its screen in SGR, holds a pane in a
+  mode, such as copy mode, or mid-frame, and types behind `if-shell -F`, which sends nothing once
+  any of those but the clients' last key changed. Session activity counts whole seconds, so a key
+  in the read's second still passes it. herdr shows no keys. herdr reads the agent it recognizes and its
   detection snapshot, which a viewer's scroll does not move and which carries no SGR or cursor;
   it holds unless that agent is the recorded harness, idle or done, and types through
   `agent prompt`, which refuses a blocked agent before any byte. A claude lead on herdr gets
