@@ -9,7 +9,7 @@ deny_tools: [--config, "{asset:omp-deny.yml}"]
 isolate:
   argv: [--no-extensions, --no-skills, --no-rules, --config, "{asset:omp-isolate.yml}"]
   plant: "{asset:omp-plant/}"
-args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}"]
+args: [--cwd, "{cwd}", -e, "{asset:omp-busy.ts}", --config, "{asset:omp-steer.yml}"]
 model: [--model, "{model}"]
 effort: [--thinking, "{effort}"]
 efforts: [off, minimal, low, medium, high, xhigh, max, auto]

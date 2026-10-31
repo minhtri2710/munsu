@@ -73,7 +73,7 @@ func TestArgvGolden(t *testing.T) {
 		if resume {
 			out = append(out, "--continue")
 		}
-		out = slices.Concat(out, []string{"--auto-approve", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--config", cfg + "/omp-deny.yml"})
+		out = slices.Concat(out, []string{"--auto-approve", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts", "--config", cfg + "/omp-steer.yml"}, role, []string{"--config", cfg + "/omp-deny.yml"})
 		if iso {
 			out = append(out, "--no-extensions", "--no-skills", "--no-rules", "--config", cfg+"/omp-isolate.yml")
 		}
@@ -638,7 +638,7 @@ func TestPrepare(t *testing.T) {
 	}{
 		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
 		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
-		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
+		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml", "omp-steer.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
 	} {
 		t.Run(tc.harness, func(t *testing.T) {
 			home := t.TempDir()
