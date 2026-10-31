@@ -113,29 +113,36 @@ func Load(name, userDir string) (*Adapter, error) {
 		}
 	}
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")
-	var env []string
-	for _, m := range []map[string]string{a.EnvVars, a.Isolate.Env} {
+	values := func(m map[string]string) (out []string) {
 		for _, k := range slices.Sorted(maps.Keys(m)) {
-			env = append(env, m[k])
+			out = append(out, m[k])
 		}
+		return out
 	}
-	if err := a.templates(everyValue, slices.Concat(a.Command, a.SessionNew, a.SessionResume, a.Approval, a.Args, a.Model,
-		a.Effort, a.DenyTools, a.Isolate.Argv, a.PromptArg, env, []string{a.SessionDir, a.Isolate.Plant})); err != nil {
-		return nil, fmt.Errorf("%s: %w", at, err)
+	for _, k := range []struct {
+		key   string
+		tmpls []string
+	}{{"command", a.Command}, {"session_new", a.SessionNew}, {"session_resume", a.SessionResume}, {"approval", a.Approval},
+		{"args", a.Args}, {"model", a.Model}, {"effort", a.Effort}, {"deny_tools", a.DenyTools}, {"isolate.argv", a.Isolate.Argv},
+		{"prompt_arg", a.PromptArg}, {"env", values(a.EnvVars)}, {"isolate.env", values(a.Isolate.Env)},
+		{"session_dir", []string{a.SessionDir}}, {"isolate.plant", []string{a.Isolate.Plant}}} {
+		x := &expander{a: a, s: everyValue, key: k.key}
+		switch k.key {
+		case "model":
+			x.s.Model = "m"
+		case "effort":
+			x.s.Effort = "e"
+		}
+		if x.all(k.tmpls); x.err != nil {
+			return nil, fmt.Errorf("%s: %w", at, x.err)
+		}
 	}
 	return a, nil
 }
 
-// everyValue gives every §7 placeholder a value, so expanding a template under it fails only
-// on a placeholder outside that set or an asset the adapter lacks.
-var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
-
-// templates expands tmpls under s and returns the first placeholder error.
-func (a *Adapter) templates(s Spawn, tmpls []string) error {
-	x := &expander{a: a, s: s}
-	x.all(tmpls)
-	return x.err
-}
+// everyValue gives every §7 placeholder but {model} and {effort} a value, so expanding a
+// template under it fails only on a placeholder outside that set or an asset the adapter lacks.
+var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c"}
 
 // ErrNoHarness matches the error for a harness in neither the user dir nor the built-ins.
 var ErrNoHarness = errors.New("no such harness")
@@ -158,9 +165,11 @@ type Spawn struct {
 
 var placeholder = regexp.MustCompile(`\{([a-z]+)(:[^{}]*)?\}`)
 
+// key is the adapter key Load expands; a spawn leaves it empty.
 type expander struct {
 	a      *Adapter
 	s      Spawn
+	key    string
 	assets []string
 	err    error
 }
@@ -180,6 +189,9 @@ func (x *expander) expand(tmpl string) string {
 func (x *expander) value(kind string, hasArg bool, arg string) (string, error) {
 	plain := map[string]string{"session": x.s.Session, "cwd": x.s.Cwd, "prompt": x.s.Prompt, "model": x.s.Model, "effort": x.s.Effort}
 	if v, ok := plain[kind]; ok && !hasArg {
+		if v == "" && x.key != "" {
+			return "", fmt.Errorf("only the %s key takes it, not %s", kind, x.key)
+		}
 		if v == "" {
 			return "", errors.New("no value")
 		}

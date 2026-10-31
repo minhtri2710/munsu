@@ -564,6 +564,9 @@ func TestStartRefusals(t *testing.T) {
 		{"harness ready and attention changed since its live pass", edited("prompt_arg:", "ready: [READY]\nattention: {trust_gate: [TRUST]}\nprompt_arg:"), "t1", ""},
 		{"adapter with a placeholder outside the set", edited(`"{session}"]`, `"{sesion}"]`), "t1",
 			".munsu/harnesses/fake.yaml:…{sesion}: unknown placeholder…munsu check"},
+		{"adapter with {model} outside the model key", edited(`FAKE_ENV: "1"`, `FAKE_ENV: "{model}"`), "t1",
+			".munsu/harnesses/fake.yaml:…{model}: only the model key takes it, not env…munsu check"},
+		{"adapter with {model} in the model key, added since its live pass", edited("prompt_arg:", "model: [--model, \"{model}\"]\nprompt_arg:"), "t1", ""},
 		{"no lead harness and no terminal", func(f *fixture) { f.leadless() }, "t1",
 			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
 		{"lead harness from an ancestor process", func(f *fixture) {
