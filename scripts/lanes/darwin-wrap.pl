@@ -111,12 +111,12 @@ if ($SWEEP) {
   my $c = fork // die "fork: $!\n";
   if (!$c) { setpgrp(0, 0); $SIG{PIPE} = 'IGNORE'; open STDIN, '<', '/dev/null'; sweep(); exit 0 }
   my $cs = lstart($c);
-  note("wrapper $$, sweep group $c");
   my $end = sub { $SIG{$_} = 'IGNORE' for qw(HUP TERM INT PIPE); note("$_[0]: ending the sweep"); group($c, $cs); exit $_[1] };
   $SIG{HUP} = sub { $end->('HUP', 129) };
   $SIG{TERM} = sub { $end->('TERM', 143) };
   $SIG{INT} = sub { $end->('INT', 130) };
   $SIG{PIPE} = sub { $end->('PIPE: the ssh is gone', 141) };
+  note("wrapper $$, sweep group $c");
   my ($n, $t) = (0, time + 300);
   while (1) {
     exit(($? & 127) ? 128 + ($? & 127) : $? >> 8) if waitpid($c, WNOHANG) > 0;

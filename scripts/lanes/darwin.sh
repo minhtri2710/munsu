@@ -63,7 +63,7 @@ trap stop TERM INT HUP
 perl -e "$G" $$ "$O/.stop" 300 $SSH "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP sweep" < /dev/null 2>>"$O/remote.log" &
 P=$!
 wait $P; r=$?; P=
-[ $r -eq 0 ] || { say "ABORT: the sweep on beos-max failed (rc $r; 124 is its 300s bound); see $O/remote.log"; rel; say "DARWIN EXIT=3"; exit 3; }
+[ $r -eq 0 ] || { sed -i '' '/^hb$/d' "$O/remote.log"; say "ABORT: the sweep on beos-max failed (rc $r; 124 is its 300s bound); see $O/remote.log"; rel; say "DARWIN EXIT=3"; exit 3; }
 say "swept earlier runs on beos-max"
 # Over 20 at the 1-minute mark the run waits up to 10 min for the load to drop, then starts anyway.
 n=0
