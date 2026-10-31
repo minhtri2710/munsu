@@ -150,7 +150,6 @@ prompt_arg: ["{prompt}"]
 		{"argument on cfg", func(a *Adapter, _ *Spawn) { a.Args = []string{"{cfg:x}"} }, "{cfg:x}: unknown placeholder", nil},
 		{"unknown placeholder", func(a *Adapter, _ *Spawn) { a.Args = []string{"{tree}"} }, "{tree}: unknown placeholder", nil},
 		{"model key without a role model", func(a *Adapter, _ *Spawn) { a.Model = []string{"--model", "{model}"} }, "", nil},
-		{"{model} outside the model key without a role model", func(a *Adapter, _ *Spawn) { a.Args = []string{"{model}"} }, "{model}: no value", nil},
 		{"role model on an adapter with no model key", func(_ *Adapter, s *Spawn) { s.Model = "opus" }, "role sets model, which harness fake has no key for", nil},
 		{"role model on an adapter with a model key", func(a *Adapter, s *Spawn) { a.Model, s.Model = []string{"--model", "{model}"}, "opus" }, "", []string{"--model", "opus"}},
 		{"role effort on an adapter with no effort key", func(_ *Adapter, s *Spawn) { s.Effort = "high" }, "role sets effort, which harness fake has no key for", nil},
@@ -196,6 +195,8 @@ func TestLoad(t *testing.T) {
 		{"placeholders in the set, asset present", "fake", base + "session_new: [\"{session}\"]\nenv: {A: \"{cfg}\"}\nisolate: {plant: \"{asset:pi-plant/}\"}\nargs: [\"{asset:empty-mcp.json}\"]\n", ""},
 		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml: harness fake: {sesion}: unknown placeholder"},
 		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
+		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml: harness fake: {model}: only the model key takes it, not env"},
+		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}: only the effort key takes it, not model"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

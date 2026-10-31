@@ -62,7 +62,7 @@ nothing reaches the remote or your session unless you act.
    only after a turn's end; `needs_input` has no marker: claude's hook sets it while an MCP elicitation waits for a person, and the watcher rings no seat then. The adapter's `ready:` markers and `composer:` match the same bottom
    12 lines: the watcher rings no seat before its first hook state or ready match, nor while a
    `pending` marker shows in its bottom 12 lines, below the last `border` line when one is among
-   them, since that is text waiting to be sent. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`. No
+   them, since that is text waiting to be sent. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.

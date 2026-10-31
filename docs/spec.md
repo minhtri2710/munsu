@@ -822,7 +822,8 @@ undo the deny or isolate overlays.
 
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
 `{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A file with another
-placeholder, or an `{asset:f}` naming no asset, does not load (R-11). A spawn whose role sets
+placeholder, an `{asset:f}` naming no asset, or a `{model}` or `{effort}` outside the key of
+its name, does not load (R-11, W-135). A spawn whose role sets
 a `model` or `effort` the adapter has no key for is refused (R-29). The floor is a fresh spawn
 with the brief plus a restart line. `session_dir` is a path template that must hold a session
 file before a resume. `models_cmd` (bounded at 5s) and `efforts` only feed suggestions;
@@ -1430,7 +1431,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-8 | `start` of an id whose stopped task has a pending apply | §3 Start | Human | TestStartRefusals, TestRequestRefusals | W-1 |
 | R-9 | `start` or a dynamic `spawn` on a host over `max_load` | §3 Start | Human | TestStartRefusals, TestSpawnRefusals | W-58 |
 | R-10 | a `max_load` below 0, NaN or infinite | §3 Start | Human | TestConfig, TestConfigRefusals | W-84 |
-| R-11 | a lead harness with no agent, TTY or `--harness`; a `--harness` or `roles` harness that is no adapter; nothing to pick | §3 Start | Human | TestStartRefusals, TestCheckConfigRoles | W-78, W-79, W-80, W-81 |
+| R-11 | a lead harness with no agent, TTY or `--harness`; a `--harness` or `roles` harness that is no adapter; nothing to pick; an adapter with `{model}` or `{effort}` outside the key of its name | §3 Start, §7 Harness adapter files | Human | TestStartRefusals, TestCheckConfigRoles | W-78, W-79, W-80, W-81, W-135 |
 | R-12 | a given `-m` or `--brief` that is empty after trimming, for an id with no task | §3 Start | council studies/council-trial5-2026-10-25.md 3/3 | TestStartBrief, TestStartEmptyBrief, TestRequestRefusals | W-98 |
 | R-13 | a direct task's start on a detached HEAD, a dirty primary, or beside another live direct task | §3 Start | Human | TestStartRefusals, TestRequestRefusals | W-61 |
 | R-14 | a `prompts` file that cannot be read | §3 Start | Human | TestStartRefusals | W-58 |
@@ -1636,3 +1637,4 @@ they approve.
 | W-130 | Human, via Supervisor, 2026-10-31 | "Chỉ D11, xóa munsu lead (Recommended)" | §6 Doorbell and ack, §6 Ring guards |
 | W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in |
 | W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
+| W-135 | Human, via Supervisor, 2026-10-31 | "Chỉ cho dùng trong khóa đó (Recommended)" | §7 Harness adapter files |
