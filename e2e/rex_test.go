@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -25,16 +26,24 @@ import (
 // proofs read this same file.
 const rexProfile = "testdata/rex.sb"
 
+// sandboxExec is the one sandbox-exec the controls and the wrapper run, not whatever PATH finds.
+const sandboxExec = "/usr/bin/sandbox-exec"
+
 var humanDirs = regexp.MustCompile(`\((human|darwin-cache|darwin-temp) "(/[^"]+)"\)`)
 
-// humanBases are the Human's dirs the profile's parameters name, by the helper that uses each: home,
-// and the per-user cache and temp dirs under /var/folders, which confstr gives whatever HOME and TMPDIR
-// say. Symlinks are resolved and there is no trailing slash, as the sandbox matches real paths.
+// humanBases are the Human's dirs the profile's parameters name, by the helper that uses each: the login
+// home, from the user database and never $HOME, which a lane may point elsewhere, and the per-user cache
+// and temp dirs under /var/folders, which confstr gives whatever HOME and TMPDIR say. Symlinks are
+// resolved and there is no trailing slash, as the sandbox matches real paths.
 func humanBases() (map[string]string, map[string]string, error) {
-	home, err := os.UserHomeDir()
-	if err == nil {
-		home, err = filepath.EvalSymlinks(home)
+	u, err := user.Current()
+	if err != nil {
+		return nil, nil, fmt.Errorf("the user database has no home for this user: %w", err)
 	}
+	if u.HomeDir == "" {
+		return nil, nil, errors.New("the user database gives an empty home")
+	}
+	home, err := filepath.EvalSymlinks(u.HomeDir)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -92,7 +101,7 @@ func rexTree(dirs []string) (map[string]string, error) {
 				return nil
 			}
 			if err == nil {
-				tree[p] = fmt.Sprintf("%d %d", fi.ModTime().Unix(), fi.Size())
+				tree[p] = fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size())
 			}
 			return err
 		})
@@ -130,8 +139,8 @@ func TestRexLive(t *testing.T) {
 		t.Skip("the rex live check runs under darwin's sandbox-exec; it does not apply on " + runtime.GOOS)
 	}
 	present(t, "rex")
-	if _, err := exec.LookPath("sandbox-exec"); err != nil {
-		t.Fatalf("sandbox-exec is missing: %v; no Rex process runs outside it", err)
+	if _, err := os.Stat(sandboxExec); err != nil {
+		t.Fatalf("%s is missing: %v; no Rex process runs outside it", sandboxExec, err)
 	}
 	profile, err := filepath.Abs(rexProfile)
 	if err != nil {
@@ -188,12 +197,24 @@ func TestRexLive(t *testing.T) {
 		}
 	})
 	sandboxed := func(argv ...string) ([]byte, error) {
-		return exec.Command("sandbox-exec", slices.Concat(define, []string{"-f", profile}, argv)...).CombinedOutput()
+		return exec.Command(sandboxExec, slices.Concat(define, []string{"-f", profile}, argv)...).CombinedOutput()
 	}
-	// The profile is in force: launchctl may not run, and the Human's server dir may not be read.
+	// The profile is in force: launchctl may not run, and the Human's dirs may not be read. A denied
+	// path that is absent answers "no such file", so a read control proves its parameter only where the
+	// path exists. LaunchAgents must exist: it proves HUMAN_HOME, which is why it is not optional. The
+	// cache control exercises the getconf and EvalSymlinks code that HUMAN_DARWIN_TEMP shares, and the
+	// names check below catches a created T/rex or T/com.superlogical.rex. No control writes to T/: if
+	// the deny were off, it would create the dir in the Human's own T/.
 	ctl := [][]string{{"/bin/launchctl", "help"}}
-	if _, err := os.Lstat(filepath.Join(human, "Library", "Application Support", "rex")); err == nil {
-		ctl = append(ctl, []string{"/bin/ls", filepath.Join(human, "Library", "Application Support", "rex")})
+	launchAgents := filepath.Join(human, "Library", "LaunchAgents")
+	if _, err := os.Lstat(launchAgents); err != nil {
+		t.Fatalf("%s is missing (%v): nothing proves HUMAN_HOME reaches the profile", launchAgents, err)
+	}
+	ctl = append(ctl, []string{"/bin/ls", launchAgents})
+	for _, d := range []string{filepath.Join(human, "Library", "Application Support", "rex"), filepath.Join(bases["darwin-cache"], "com.superlogical.rex")} {
+		if _, err := os.Lstat(d); err == nil {
+			ctl = append(ctl, []string{"/bin/ls", d})
+		}
 	}
 	for _, argv := range ctl {
 		if out, err := sandboxed(argv...); err == nil || !strings.Contains(string(out), "not permitted") {
@@ -231,7 +252,7 @@ func TestRexLive(t *testing.T) {
 		"REX_RUNTIME_DIR=" + filepath.Join(root, "run"), "XDG_RUNTIME_DIR=" + filepath.Join(root, "xdg")}
 	// The one rex this test and the pane host run: sandboxed, with env alone. It execs, so the server's
 	// pid is the one Rex reports.
-	script := "#!/bin/sh\nexec /usr/bin/sandbox-exec"
+	script := "#!/bin/sh\nexec " + sandboxExec
 	for _, a := range define {
 		script += " " + shq(a)
 	}
