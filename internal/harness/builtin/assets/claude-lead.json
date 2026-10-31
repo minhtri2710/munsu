@@ -1,0 +1,9 @@
+{
+  "hooks": {
+    "SessionStart": [{"hooks": [{"type": "command", "command": "\"$MUNSU_BIN\" lead bell --wait", "asyncRewake": true, "timeout": 86400}]}],
+    "Stop": [{"hooks": [
+      {"type": "command", "command": "\"$MUNSU_BIN\" lead bell"},
+      {"type": "command", "command": "\"$MUNSU_BIN\" lead bell --wait", "asyncRewake": true, "timeout": 86400}
+    ]}]
+  }
+}
