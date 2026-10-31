@@ -13,6 +13,8 @@ go test -race ./...
 
 CI runs the last three on ubuntu and macos, with tmux installed.
 
+Heavy lanes (mac race, linux and darwin on beos-max) run from scripts/lanes/; see scripts/lanes/README.md.
+
 ## Rules
 
 - **Spec.** The spec holds intent, invariants, refusals with their Words, and external
