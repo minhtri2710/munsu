@@ -42,11 +42,12 @@ type sys struct {
 	now, stamp func() time.Time
 	sleep      func(time.Duration)
 	probe      func(pid int) (pane.Ident, error)
+	term       func(pid int) (pane.Term, error)
 	log        *log.Logger
 }
 
 func realSys() *sys {
-	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, log: log.Default()}
+	return &sys{now: time.Now, stamp: time.Now, sleep: time.Sleep, probe: pane.Probe, term: pane.TermOf, log: log.Default()}
 }
 
 // watcher is one watcher run's memory: doorbell ladders, done backoffs, seat generations and
@@ -63,6 +64,7 @@ type watcher struct {
 	undel  map[string]time.Time
 	backs  map[string]*backoff
 	seen   map[string]*seen
+	leads  map[string]leadQuiet
 	sent   map[string][]time.Time // each seat's capped sends in the last minute
 	shown  map[string]string      // each sidebar value last sent
 	noted  string                 // watch.needs as last read or written
@@ -85,7 +87,7 @@ type watcher struct {
 
 func newWatcher(e task.Env, s *sys) *watcher {
 	w := &watcher{e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
-		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, sent: map[string][]time.Time{}, shown: map[string]string{},
+		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
 		refused: map[string]string{}}
 	w.e.Refused = func(t *task.Task, r task.Routed) { w.refuse(t, r, false) }

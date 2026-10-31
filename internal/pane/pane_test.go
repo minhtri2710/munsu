@@ -93,6 +93,11 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"%s","shell_pid":%d}}}`, a[4], panePID), nil
 		case "pane read":
 			return "a\nb\nc\nd\n", nil
+		case "agent get":
+			status, agent := map[bool]string{true: "blocked", false: "idle"}[a[3] == "w9:p1"], map[bool]string{true: "null", false: `"claude"`}[a[3] == "w9:p0"]
+			return `{"result":{"type":"agent_info","agent":{"agent":` + agent + `,"agent_status":"` + status + `","pane_id":"` + a[3] + `"}}}`, nil
+		case "-o tty=":
+			return "ttys004\n", nil
 		}
 		return `{"id":"1","result":{}}`, nil
 	}
@@ -284,6 +289,7 @@ func TestCommands(t *testing.T) {
 		{"herdr", "pane", "process-info", "--pane", "w9:p5"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	listLead := []string{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"}
 	attachCmd := func(want string) func(Host) error {
 		return func(h Host) error {
 			if got, err := h.AttachCmd(seatTag, seat); err != nil || got != want {
@@ -343,6 +349,62 @@ func TestCommands(t *testing.T) {
 			{"tmux", "-S", sock, "send-keys", "-t", "%7", "-l", Doorbell}, {"tmux", "-S", sock, "send-keys", "-t", "%7", "Enter"}}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
+		{"tmux", func(h Host) error {
+			if got, err := h.TTY("lead:ab12:" + sock); err != nil || got != "ttys003" {
+				return fmt.Errorf("TTY = %q, %v; want ttys003", got, err)
+			}
+			return nil
+		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%7", "#{pane_tty}"}}},
+		{"tmux", func(h Host) error {
+			s, err := h.LeadRead("lead:ab12:" + sock)
+			if err != nil || !slices.Equal(s.Lines, []string{"\x1b[1m❯\x1b[0m"}) || s.Cursor != 5 || s.Held != "" || !s.Input.Equal(time.Unix(1793414143, 0)) {
+				return fmt.Errorf("LeadRead = %+v, %v; want the SGR screen, the cursor's row, not held, the latest client's input", s, err)
+			}
+			if err := h.LeadRing("lead:ab12:"+sock, s); err != nil {
+				return err
+			}
+			s.guard = strings.Replace(s.guard, "#{==:#{cursor_x},2}", "#{==:#{cursor_x},9}", 1)
+			if err := h.LeadRing("lead:ab12:"+sock, s); !errors.Is(err, ErrHeld) {
+				return fmt.Errorf("LeadRing on a moved cursor = %v, want ErrHeld", err)
+			}
+			return nil
+		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%7", leadMeta, ";", "list-clients", "-t", "%7", "-F", "#{client_activity}",
+			";", "display-message", "-p", "-t", "%7", "munsu:screen", ";", "capture-pane", "-p", "-e", "-t", "%7"},
+			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{synchronized_output_flag},0},#{&&:#{==:#{cursor_x},2},#{&&:#{==:#{cursor_y},5},#{==:#{history_size},10}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"},
+			listLead, {"tmux", "-S", sock, "if-shell", "-F", "-t", "%7", "#{&&:#{==:#{pane_in_mode},0},#{&&:#{==:#{synchronized_output_flag},0},#{&&:#{==:#{cursor_x},9},#{&&:#{==:#{cursor_y},5},#{==:#{history_size},10}}}}}", "send-keys -t %7 -l ': munsu message waiting, run munsu inbox' ; send-keys -t %7 Enter ; display-message -p rang", "display-message -p held"}}},
+		{"tmux", func(h Host) error {
+			if s, err := h.LeadRead("lead:cd34:" + sock); err != nil || s.Held != "the pane is in a tmux mode" {
+				return fmt.Errorf("LeadRead of a pane in copy mode = %+v, %v; want it held", s, err)
+			}
+			return nil
+		}, [][]string{listLead, {"tmux", "-S", sock, "display-message", "-p", "-t", "%8", leadMeta, ";", "list-clients", "-t", "%8", "-F", "#{client_activity}",
+			";", "display-message", "-p", "-t", "%8", "munsu:screen", ";", "capture-pane", "-p", "-e", "-t", "%8"}}},
+		{"herdr", func(h Host) error {
+			if got, err := h.TTY("lead:w9:p2"); err != nil || got != "ttys004" {
+				return fmt.Errorf("TTY = %q, %v; want ttys004", got, err)
+			}
+			return nil
+		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}, {"ps", "-o", "tty=", "-p", "4242"}}},
+		{"herdr", func(h Host) error {
+			s, err := h.LeadRead("lead:w9:p2")
+			if err != nil || s.Held != "" || s.Agent != "claude" || !slices.Equal(s.Lines, []string{"a", "b", "c", "d"}) || s.Cursor != -1 {
+				return fmt.Errorf("LeadRead = %+v, %v; want an idle claude, the detection lines and no cursor", s, err)
+			}
+			return h.LeadRing("lead:w9:p2", s)
+		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p2"}, {"herdr", "pane", "read", "w9:p2", "--source", "detection"},
+			{"herdr", "pane", "list"}, {"herdr", "agent", "prompt", "w9:p2", Doorbell}}},
+		{"herdr", func(h Host) error {
+			if s, err := h.LeadRead("lead:w9:p1"); err != nil || s.Held != "herdr reads its agent blocked" {
+				return fmt.Errorf("LeadRead of a blocked agent = %+v, %v; want it held", s, err)
+			}
+			return nil
+		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p1"}, {"herdr", "pane", "read", "w9:p1", "--source", "detection"}}},
+		{"herdr", func(h Host) error {
+			if s, err := h.LeadRead("lead:w9:p0"); err != nil || s.Held != "herdr recognizes no agent in it" {
+				return fmt.Errorf("LeadRead of an idle pane with no agent = %+v, %v; want it held", s, err)
+			}
+			return nil
+		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p0"}, {"herdr", "pane", "read", "w9:p0", "--source", "detection"}}},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "needs you: trust_gate", "40%") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "", "") }, append(resolveH,
@@ -355,7 +417,21 @@ func TestCommands(t *testing.T) {
 	for i, r := range rows {
 		h, f := fakeHost(t, r.kind, 4242, nil, nil, nil)
 		if r.kind == "tmux" && r.want[0][2] == sock {
-			f.reply = func(a []string) (string, error) { return "%1 0 11 zz\n%7 0 4242 ab12\n", nil }
+			f.reply = func(a []string) (string, error) {
+				switch {
+				case a[3] == "display-message" && a[len(a)-1] == "#{pane_tty}":
+					return "/dev/ttys003\n", nil
+				case a[3] == "display-message" && a[6] == "%8":
+					return "1 0 2 5 10\nmunsu:screen\n❯\n", nil
+				case a[3] == "display-message":
+					return "0 0 2 5 10\n1793414100\n1793414143\nmunsu:screen\n\x1b[1m❯\x1b[0m\n\n", nil
+				case a[3] == "if-shell" && strings.Contains(a[7], "#{==:#{cursor_x},2}"):
+					return "rang\n", nil
+				case a[3] == "if-shell":
+					return "held\n", nil
+				}
+				return "%1 0 11 zz\n%7 0 4242 ab12\n%8 0 4243 cd34\n", nil
+			}
 		}
 		if err := r.op(h); err != nil {
 			t.Fatalf("row %d %s: %v", i, r.kind, err)
@@ -678,6 +754,25 @@ func TestParsePS(t *testing.T) {
 			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
 		}
 	}
+	// ps -o tty=,pgid=,tpgid=: in the foreground only while the terminal's group is the process's.
+	for _, r := range []struct {
+		out  string
+		want Term
+		bad  bool
+	}{
+		{"ttys003   4040  4040\n", Term{"ttys003", true}, false},
+		{"ttys003   4040  4077\n", Term{"ttys003", false}, false},
+		{"??        4040     0\n", Term{"", false}, false},
+		{"ttys003 4040\n", Term{}, true},
+	} {
+		got, err := parseTerm([]byte(r.out))
+		if got != r.want || (err != nil) != r.bad {
+			t.Errorf("parseTerm(%q) = %+v, %v; want %+v, error %v", r.out, got, err, r.want, r.bad)
+		}
+	}
+	if got, err := TermOf(os.Getpid()); err != nil || got.TTY == "" && got.Foreground {
+		t.Errorf("TermOf(self) = %+v, %v", got, err)
+	}
 }
 
 func TestProbe(t *testing.T) {
@@ -751,21 +846,21 @@ func TestCallWait(t *testing.T) {
 // TestAncestry: the walk follows ppid from the parent up, nearest first, and stops at a pid the
 // table lacks or one it has seen.
 func TestAncestry(t *testing.T) {
-	table := []byte("  1     0 /sbin/launchd\n 40     1 /Users/u/.local/bin/claude --resume x\n 41    40 /bin/zsh -c munsu start\n 50    50 loop\nbad line\n")
+	table := []byte("  1     0 ??       /sbin/launchd\n 40     1 ttys003  /Users/u/.local/bin/claude --resume x\n 41    40 ??       /bin/zsh -c munsu start\n 50    50 pts/2    loop\nbad line\n")
 	for _, c := range []struct {
 		pid  int
-		want []string
+		want []Ancestor
 	}{
-		{41, []string{"/bin/zsh -c munsu start", "/Users/u/.local/bin/claude --resume x", "/sbin/launchd"}},
-		{50, []string{"loop"}},
+		{41, []Ancestor{{41, "", "/bin/zsh -c munsu start"}, {40, "ttys003", "/Users/u/.local/bin/claude --resume x"}, {1, "", "/sbin/launchd"}}},
+		{50, []Ancestor{{50, "pts/2", "loop"}}},
 		{99, nil},
 	} {
 		if got := ancestry(c.pid, table); !slices.Equal(got, c.want) {
-			t.Errorf("ancestry(%d) = %q, want %q", c.pid, got, c.want)
+			t.Errorf("ancestry(%d) = %+v, want %+v", c.pid, got, c.want)
 		}
 	}
 	if cmds, err := Ancestry(); err != nil || len(cmds) == 0 {
-		t.Fatalf("Ancestry() = %q, %v", cmds, err)
+		t.Fatalf("Ancestry() = %+v, %v", cmds, err)
 	}
 }
 

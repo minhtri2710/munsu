@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -334,6 +335,64 @@ func (h *herdr) Ring(tag string, id Ident) error {
 		return err
 	}
 	_, err = h.run(false, "herdr", "pane", "run", p.PaneID, Doorbell)
+	return err
+}
+
+func (h *herdr) TTY(tag string) (string, error) {
+	p, _, err := h.resolve(tag, Ident{})
+	if err != nil {
+		return "", err
+	}
+	pid, err := h.pid(p.PaneID)
+	if err != nil {
+		return "", err
+	}
+	out, err := h.run(false, "ps", "-o", "tty=", "-p", strconv.Itoa(pid))
+	return TTYName(string(out)), err
+}
+
+// LeadRead reads the agent herdr recognizes in a lead's pane, held unless it is idle or done, and
+// the plain-text detection snapshot, which a viewer's scroll does not move.
+func (h *herdr) LeadRead(tag string) (LeadScreen, error) {
+	p, _, err := h.resolve(tag, Ident{})
+	if err != nil {
+		return LeadScreen{}, err
+	}
+	r, err := call[struct {
+		Agent struct {
+			Agent  *string `json:"agent"`
+			Status string  `json:"agent_status"`
+		} `json:"agent"`
+	}](h, "agent", "get", p.PaneID)
+	if err != nil {
+		return LeadScreen{}, err
+	}
+	s := LeadScreen{Cursor: -1, paneID: p.PaneID}
+	switch {
+	case r.Agent.Agent == nil:
+		s.Held = "herdr recognizes no agent in it"
+	case r.Agent.Status != "idle" && r.Agent.Status != "done":
+		s.Held = "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")
+	}
+	if r.Agent.Agent != nil {
+		s.Agent = *r.Agent.Agent
+	}
+	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "detection")
+	s.Lines = screenLines(string(out))
+	return s, err
+}
+
+// LeadRing submits the doorbell with agent prompt, which herdr refuses before any byte while the
+// agent waits at a dialog it recognizes.
+func (h *herdr) LeadRing(tag string, s LeadScreen) error {
+	p, _, err := h.resolve(tag, Ident{})
+	if err != nil {
+		return err
+	}
+	if p.PaneID != s.paneID {
+		return ErrHeld
+	}
+	_, err = h.run(false, "herdr", "agent", "prompt", p.PaneID, Doorbell)
 	return err
 }
 

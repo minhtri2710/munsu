@@ -20,7 +20,10 @@ effort: [--effort, "{effort}"]
 efforts: [low, medium, high, xhigh, max]
 prompt_arg: [--, "{prompt}"]
 env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_SEND_FEEDBACK: "0", CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false"}
-composer: {border: "", pending: []}
+composer:
+  border: "─"
+  empty: ["─", "\e[39m❯", "─"]
+  busy: ["esc to interrupt", "Do you want to proceed?", "Esc to cancel"]
 attention:
   trust_gate: ["Yes, I trust this folder"]
   login_required: ["Not logged in · Run /login"]

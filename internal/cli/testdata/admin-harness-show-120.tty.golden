@@ -13,6 +13,9 @@
 │ effort          --effort {effort}                       │ │                                                          │
 │ prompt arg      -- {prompt}                             │ │                                                          │
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, … │ │                                                          │
+│ composer        ─                                       │ │                                                          │
+│ empty           "─" "\x1b[39m❯" "─"                     │ │                                                          │
+│ busy            esc to interrupt · Do you want to proc… │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ Lead ──────────────────────────────────────────────────╮ ╭─ Attention ──────────────────────────────────────────────╮
 │ args         --settings {asset:claude-lead.json}        │ │ bypass_consent_gate  By proceeding, you accept all resp… │

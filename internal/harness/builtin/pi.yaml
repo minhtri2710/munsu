@@ -16,7 +16,10 @@ effort: [--thinking, "{effort}"]
 efforts: [off, minimal, low, medium, high, xhigh, max]
 models_cmd: [pi, --list-models]
 prompt_arg: [--, "{prompt}"]
-composer: {border: "", pending: []}
+composer:
+  border: "─"
+  empty: ["─", "", "─"]
+  busy: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 attention:
   usage_limit: ["You have hit your ChatGPT usage limit", "You've reached your ChatGPT workspace's usage limit",
                 "subscription_sharing_usage_limit_exceeded", "insufficient_quota"]

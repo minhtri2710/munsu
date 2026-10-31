@@ -297,7 +297,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	chain := []string{t.ID}
 	if pid, _, ok := strings.Cut(t.Parent, "/"); ok {
 		chain = []string{pid, t.ID}
-	} else if t.Lead, err = adopt(host); err != nil {
+	} else if err = e.adopt(t, host); err != nil {
 		return nil, err
 	}
 	// A child's start hooks run and it is written under its parent's flock, so a racing stop or
@@ -455,7 +455,7 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 		return nil, err
 	}
 	if t.Parent == "" {
-		if t.Lead, err = adopt(host); err == nil {
+		if err = e.adopt(t, host); err == nil {
 			err = t.save()
 		}
 		if err != nil {
@@ -633,26 +633,11 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	if o.seatHarness != "" {
 		return o.seatHarness, "the requesting seat's harness", nil
 	}
-	var adapters []*harness.Adapter
-	for _, n := range harness.List(hdir) {
-		if a, err := harness.Load(n, hdir); err == nil {
-			adapters = append(adapters, a)
-		}
-	}
-	ancestry := e.Ancestry
-	if ancestry == nil {
-		ancestry = pane.Ancestry
-	}
-	cmds, err := ancestry()
-	if err != nil {
+	adapters := loadAdapters(hdir)
+	if _, a, err := e.ancestorHarness(adapters); err != nil {
 		return "", "", err
-	}
-	for _, c := range cmds {
-		for _, a := range adapters {
-			if len(a.Command) > 0 && pane.SameProgram(c, a.Command[0]) {
-				return a.Name, "the agent running munsu", nil
-			}
-		}
+	} else if a != nil {
+		return a.Name, "the agent running munsu", nil
 	}
 	if o.Pick == nil {
 		return "", "", errors.New("munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)")
@@ -678,14 +663,71 @@ func leadHarness(e Env, o StartOpts, hdir string) (string, string, error) {
 	return h, "your pick", err
 }
 
-// adopt returns the caller's pane tag, or "" when it runs in no pane: the lead is then
-// inbox-only.
-func adopt(host pane.Host) (string, error) {
+func loadAdapters(hdir string) []*harness.Adapter {
+	var adapters []*harness.Adapter
+	for _, n := range harness.List(hdir) {
+		if a, err := harness.Load(n, hdir); err == nil {
+			adapters = append(adapters, a)
+		}
+	}
+	return adapters
+}
+
+// ancestorHarness is the nearest ancestor of the caller whose command is an adapter's, with that
+// adapter; a nil adapter when none is.
+func (e Env) ancestorHarness(adapters []*harness.Adapter) (pane.Ancestor, *harness.Adapter, error) {
+	ancestry := e.Ancestry
+	if ancestry == nil {
+		ancestry = pane.Ancestry
+	}
+	as, err := ancestry()
+	if err != nil {
+		return pane.Ancestor{}, nil, err
+	}
+	for _, an := range as {
+		for _, a := range adapters {
+			if len(a.Command) > 0 && pane.SameProgram(an.Command, a.Command[0]) {
+				return an, a, nil
+			}
+		}
+	}
+	return pane.Ancestor{}, nil, nil
+}
+
+// adopt records the caller's pane tag as t's lead, "" when it runs in no pane, so the lead is
+// inbox-only, and the harness process that runs the lead there (§3 Start).
+func (e Env) adopt(t *Task, host pane.Host) error {
 	tag, err := host.Adopt()
 	if errors.Is(err, pane.ErrNoPane) {
-		return "", nil
+		tag, err = "", nil
 	}
-	return tag, err
+	if err != nil {
+		return err
+	}
+	t.Lead, t.LeadProc = tag, e.leadProc(host, tag)
+	return nil
+}
+
+// leadProc is the harness process the lead runs in pane tag: the nearest ancestor whose command
+// is an adapter's, only while its terminal is the pane's. Anything unproven records none, and
+// the lead gets only Notify.
+func (e Env) leadProc(host pane.Host, tag string) *LeadProc {
+	if tag == "" {
+		return nil
+	}
+	an, a, err := e.ancestorHarness(loadAdapters(e.Home.Path("harnesses")))
+	if err != nil || a == nil || an.TTY == "" {
+		return nil
+	}
+	if tty, err := host.TTY(tag); err != nil || tty != an.TTY {
+		return nil
+	}
+	id, err := e.Sys.probe(an.PID)
+	if err != nil {
+		return nil
+	}
+	id.Program = a.Command[0]
+	return &LeadProc{Ident: id, Harness: a.Name, TTY: an.TTY}
 }
 
 // provider returns a seat's worktree provider: the recorded one, else the role's, the

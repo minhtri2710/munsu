@@ -288,10 +288,42 @@ func TestAttention(t *testing.T) {
 			t.Errorf("%s: pending %v, want %v", r.row, got, r.want)
 		}
 	}
+	box := func(mid ...string) []string {
+		return append(append([]string{"● ok", "", "──────────"}, mid...), "──────────", "  ⏵⏵ auto mode on")
+	}
+	tall := func(top string) []string {
+		return append(append([]string{top}, screen("...", 20, 0)...), box("❯")...)
+	}
+	for _, r := range []struct {
+		row    string
+		empty  []string
+		screen []string
+		want   bool
+	}{
+		{"an empty composer between borders", []string{"─", "❯", "─"}, box("❯"), true},
+		{"SGR kept, a reverse-video cursor cell", []string{"─", "❯", "─"}, box("\x1b[2m❯ \x1b[7m \x1b[0m"), true},
+		{"a blank composer line", []string{"─", "", "─"}, box(""), true},
+		{"a one-line draft", []string{"─", "❯", "─"}, box("❯ keep me"), false},
+		{"a wrapped draft", []string{"─", "❯", "─"}, box("❯ keep me and more", "  of it"), false},
+		{"ghost text, read with SGR", []string{"─", "❯", "─"}, box("❯ \x1b[2mTry \"fix lint\"\x1b[0m"), false},
+		{"a busy line high above", []string{"─", "❯", "─"}, tall("✻ Working… (esc to interrupt)"), false},
+		{"an attention marker high above", []string{"─", "❯", "─"}, tall("Yes, I trust this folder"), false},
+		{"a quiet line high above", []string{"─", "❯", "─"}, tall("● ok"), true},
+		{"a border line with text in it", []string{"─", "❯", "─"}, []string{"── title ──", "❯", "──────────"}, false},
+		{"the composer above the bottom 12", []string{"─", "❯", "─"}, append(box("❯"), screen("...", 12, 0)...), false},
+		{"no empty markers", nil, box("❯"), false},
+	} {
+		a.Composer = Composer{Border: "─", Empty: r.empty, Busy: []string{"esc to interrupt"}}
+		if got := a.Empty(r.screen, -1); got != r.want {
+			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
+		}
+	}
 }
 
 // TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
-// it, and not the nearest line that does not stop the seat.
+// it, and not the nearest line that does not stop the seat. Its composer markers prove empty only
+// the idle screens of testdata/lead, the bottom of captures of each harness's lead on tmux, read
+// at the cursor's row tmux reported and as herdr's detection reads them, with no SGR or cursor.
 func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		harness, code, line string
@@ -320,6 +352,78 @@ func TestMarkers(t *testing.T) {
 		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Ended: true})
 		if ok != tc.want || ok && code != tc.code {
 			t.Errorf("%s %q: %q %v, want %s %v", tc.harness, tc.line, code, ok, tc.code, tc.want)
+		}
+	}
+	read := func(name string) []string {
+		b, err := os.ReadFile(filepath.Join("testdata", "lead", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
+	}
+	adapters := map[string]*Adapter{}
+	for _, h := range []string{"claude", "pi", "omp", "codex"} {
+		adapters[h] = load(t, h)
+	}
+	ghost, running := read("claude-idle"), read("claude-busy-late")
+	running[13] = ghost[13]
+	boxed := read("pi-fresh")
+	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
+	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
+	for _, r := range []struct {
+		row         string
+		screen      []string
+		cursor      int
+		tmux, herdr bool
+	}{
+		{"claude idle after a turn", read("claude-idle"), 13, true, false},
+		{"claude idle, read again", read("claude-idle-2"), 13, true, false},
+		{"claude fresh", read("claude-fresh"), 13, true, false},
+		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), 13, true, false},
+		{"claude ghost text after the prompt", ghost, 13, false, false},
+		{"claude idle, the cursor off the composer", read("claude-idle"), 15, false, false},
+		{"claude draft", read("claude-draft"), 13, false, false},
+		{"claude wrapped draft", read("claude-wrap"), 13, false, false},
+		{"claude multi-line draft", read("claude-multi"), 13, false, false},
+		{"claude turn running, early", read("claude-busy-early"), 13, false, false},
+		{"claude turn running, late", read("claude-busy-late"), 13, false, false},
+		{"claude turn running, its prompt drawn as when idle", running, 13, false, false},
+		{"claude permission dialog", read("claude-perm"), 12, false, false},
+		{"claude gone, its shell", read("claude-shell"), 4, false, false},
+		{"pi idle after a turn", read("pi-idle"), 11, true, true},
+		{"pi idle, read again", read("pi-idle-2"), 11, true, true},
+		{"pi fresh under an update box", read("pi-fresh"), 11, true, true},
+		{"pi has no dialog: the gated command ran and pi is idle", read("pi-perm"), 11, true, true},
+		{"pi draft", read("pi-draft"), 11, false, false},
+		{"pi draft under an update box", boxed, 11, false, false},
+		{"pi wrapped draft", read("pi-wrap"), 11, false, false},
+		{"pi multi-line draft", read("pi-multi"), 11, false, false},
+		{"pi turn running, early", read("pi-busy-early"), 11, false, false},
+		{"pi turn running, late", read("pi-busy-late"), 11, false, false},
+		{"pi gone, its last frame above the shell", read("pi-shell"), 15, false, true},
+		{"omp idle after a turn", read("omp-idle"), 15, true, true},
+		{"omp idle, read again", read("omp-idle-2"), 15, true, true},
+		{"omp fresh under an update box", read("omp-fresh"), 15, true, true},
+		{"omp draft", read("omp-draft"), 15, false, false},
+		{"omp wrapped draft", read("omp-wrap"), 15, false, false},
+		{"omp multi-line draft", read("omp-multi"), 15, false, false},
+		{"omp turn running, early", read("omp-busy-early"), 15, false, false},
+		{"omp turn running, late", read("omp-busy-late"), 15, false, false},
+		{"omp approval dialog", read("omp-perm"), 15, false, false},
+		{"omp gone, its last frame above the shell", read("omp-shell"), 15, false, true},
+	} {
+		plain := make([]string, len(r.screen))
+		for i, l := range r.screen {
+			plain[i] = sgr.ReplaceAllString(l, "")
+		}
+		for h, a := range adapters {
+			own := strings.HasPrefix(r.row, h+" ")
+			if got := a.Empty(r.screen, r.cursor); got != (own && r.tmux) {
+				t.Errorf("%s: %s reads it empty on tmux %v, want %v", r.row, h, got, own && r.tmux)
+			}
+			if got := a.Empty(plain, -1); got != (own && r.herdr) {
+				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
+			}
 		}
 	}
 }

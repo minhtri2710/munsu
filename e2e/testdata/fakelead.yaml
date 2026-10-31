@@ -1,0 +1,7 @@
+name: fakelead
+version_cmd: [fakelead, --version]
+command: [fakelead]
+session_new: [--session-id, "{session}"]
+session_resume: [--resume, "{session}"]
+prompt_arg: [--, "{prompt}"]
+composer: {border: "=", empty: ["=", ">", "="]}
