@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
@@ -421,37 +422,76 @@ func TestCommands(t *testing.T) {
 	blob := func(id, off int) []string {
 		return rexCall("b2", "blob_read", fmt.Sprintf(`{"id":%d,"max_bytes":983040,"offset":%d}`, id, off))
 	}
-	// tail is screen as the last rexReply bytes of a 1000000-byte output, in two parts: the cut
-	// falls one byte into a 3-byte character, whose two stray bytes Rex reads as two U+FFFD, so
-	// the second part starts two bytes before the first part's length. short drops its last byte.
-	tail := func(id int, sep, screen string, short bool) ([]string, [][]string) {
-		first := "\uFFFD\uFFFD" + strings.Repeat("x", rexReply-2-len(sep)-len(screen)) + sep + screen[:4]
-		rest := screen[4:]
-		if short {
-			rest = rest[:len(rest)-1]
-		}
-		return []string{first, rest}, [][]string{blob(id, 1000000-rexReply), blob(id, 1000000-rexReply+len(first)-4)}
+	seat := Ident{PID: 4242}
+	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	// cut is where a read of a 1000000-byte output takes its last reply's worth from.
+	const cut = 1000000 - rexReply
+	// long is that output: y, then at cut-1 the bytes at, x, then sep and screen at the end.
+	long := func(at, sep, screen string) string {
+		head, end := strings.Repeat("y", cut-1)+at, sep+screen
+		return head + strings.Repeat("x", 1000000-len(head)-len(end)) + end
 	}
-	vtParts, blobs := tail(7, "\r\n", rexScreen, false)
-	textParts, textBlobs := tail(7, "\n", rexOutput[2], false)
-	shortParts, _ := tail(7, "\r\n", rexScreen, true)
-	answer := func(h Host, parts []string) {
+	// serve answers format and blob_read as Rex does for output: each stray byte of a character
+	// a read starts inside comes back as U+FFFD, and a part, at most 600000 bytes, ends on a
+	// character boundary. short ends the first part with eof.
+	serve := func(h Host, output string, short bool) {
 		r := h.(*rex)
-		run, n := r.run, 0
+		run := r.run
 		r.run = func(tty bool, a ...string) ([]byte, error) {
 			out, err := run(tty, a...)
 			switch {
 			case slices.Contains(a, "format"):
 				return []byte(`{"content":"","id":7,"total":1000000}`), nil
 			case slices.Contains(a, "blob_read"):
-				n++
-				return json.Marshal(map[string]any{"id": 7, "data": parts[n-1], "total": 1000000, "eof": n == len(parts)})
+				var q struct {
+					Offset int
+					Max    int `json:"max_bytes"`
+				}
+				json.Unmarshal([]byte(a[len(a)-1]), &q)
+				d, data := output[q.Offset:], ""
+				for len(d) > 0 && !utf8.RuneStart(d[0]) {
+					d, data = d[1:], data+"�"
+				}
+				n := min(len(d), q.Max, 600000)
+				for n < len(d) && !utf8.RuneStart(d[n]) {
+					n--
+				}
+				return json.Marshal(map[string]any{"id": 7, "data": data + d[:n], "total": 1000000, "eof": n == len(d) || short && q.Max == rexReply})
 			}
 			return out, err
 		}
 	}
-	seat := Ident{PID: 4242}
-	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	// tailed is a long read's calls after its size probe: a probe at the cut and at each of the
+	// steps it moves on, then parts from where it stopped.
+	tailed := func(steps, parts int) [][]string {
+		var c [][]string
+		for i := range steps + 1 {
+			c = append(c, rexCall("b2", "blob_read", fmt.Sprintf(`{"id":7,"max_bytes":16,"offset":%d}`, cut+i)))
+		}
+		for i := range parts {
+			c = append(c, blob(7, cut+steps+600000*i))
+		}
+		return c
+	}
+	vtProbe := [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}
+	// readLong reads output with the cut 1 byte into at, and wants the screen, or else a failure
+	// naming refusal.
+	readLong := func(at string, short bool, refusal string) func(Host) error {
+		return func(h Host) error {
+			serve(h, long(at, "\r\n", rexScreen), short)
+			s, err := h.Read(seatTag, seat, 3)
+			if refusal != "" {
+				if err == nil || !strings.Contains(err.Error(), refusal) {
+					return fmt.Errorf("Read = %q, %v; want %q", s.Lines, err, refusal)
+				}
+				return nil
+			}
+			if err != nil || !slices.Equal(s.Lines, []string{"scrolled", "a", "b", "c", "d"}) || s.Visible != 4 {
+				return fmt.Errorf("Read = %q visible %d, %v; want the tail without its cut line", s.Lines, s.Visible, err)
+			}
+			return nil
+		}
+	}
 	attachCmd := func(want string) func(Host) error {
 		return func(h Host) error {
 			if got, err := h.AttachCmd(seatTag, seat); err != nil || got != want {
@@ -495,30 +535,21 @@ func TestCommands(t *testing.T) {
 		{"rex", func(h Host) error { _, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); return err }, append(resolveR,
 			rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`), blob(2, 0))},
 		// Output over one reply is read from its last reply's worth, in two parts, without the
-		// line the cut split.
+		// line the cut split. The cut moves on to a character boundary: past the 2 stray bytes of
+		// a 3-byte character, a real U+FFFD, or the 3 stray bytes of a 4-byte one and a real U+FFFD.
+		{"rex", readLong("─", false, ""), slices.Concat(resolveR, vtProbe, tailed(2, 2), [][]string{rexCall("b2", "size")})},
+		{"rex", readLong("😀�", false, ""), slices.Concat(resolveR, vtProbe, tailed(6, 2), [][]string{rexCall("b2", "size")})},
 		{"rex", func(h Host) error {
-			answer(h, vtParts)
-			if s, err := h.Read(seatTag, seat, 3); err != nil || !slices.Equal(s.Lines, []string{"scrolled", "a", "b", "c", "d"}) || s.Visible != 4 {
-				return fmt.Errorf("Read = %q visible %d, %v; want the tail without its cut line", s.Lines, s.Visible, err)
-			}
-			return nil
-		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}, blobs,
-			[][]string{rexCall("b2", "size")})},
-		{"rex", func(h Host) error {
-			answer(h, textParts)
+			serve(h, long("y�", "\n", rexOutput[2]), false)
 			if l, err := h.(JoinedReader).ReadJoined(seatTag, seat, 3); err != nil || !slices.Equal(l, []string{"scrolled", "a", "b", "c", "d"}) {
 				return fmt.Errorf("ReadJoined = %q, %v; want the tail without its cut line", l, err)
 			}
 			return nil
-		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`)}, textBlobs)},
-		// A tail that ends short of the output's total fails the read.
-		{"rex", func(h Host) error {
-			answer(h, shortParts)
-			if s, err := h.Read(seatTag, seat, 3); err == nil || !strings.Contains(err.Error(), "not its 1000000") {
-				return fmt.Errorf("Read = %q, %v; want the short read refused", s.Lines, err)
-			}
-			return nil
-		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"vt","max_bytes":1}`)}, blobs)},
+		}, slices.Concat(resolveR, [][]string{rexCall("b2", "size"), rexCall("b2", "format", `{"format":"text","max_bytes":1,"trim":true,"unwrap":true}`)}, tailed(3, 2))},
+		// No boundary within rexSteps bytes of the cut, or a tail that ends short of the output's
+		// total, fails the read.
+		{"rex", readLong("y���", false, "no character starts within 8 bytes"), slices.Concat(resolveR, vtProbe, tailed(8, 0))},
+		{"rex", readLong("─", true, "not its 1000000"), slices.Concat(resolveR, vtProbe, tailed(2, 1))},
 		{"tmux", func(h Host) error { return h.Notify(seatTag, "50# done") }, [][]string{resolveT,
 			tm("display-message", "-t", "%7", "50## done")}},
 		{"herdr", func(h Host) error { return h.Notify("lead:w9:p2", "50# done") }, [][]string{{"herdr", "pane", "list"},

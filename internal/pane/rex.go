@@ -301,6 +301,9 @@ func (r *rex) rows(b rblock) (int, error) {
 // rexReply is the most a rex reply holds, and so the most of a block's output one read takes.
 const rexReply = 983040
 
+// rexSteps is how far a read's cut may move to reach a character boundary.
+const rexSteps = 8
+
 // format returns the last rexReply bytes of the block's output in req's format, without the
 // first line when the cut fell before it. The first call asks only for the output's size.
 func (r *rex) format(b rblock, req map[string]any) (string, error) {
@@ -313,36 +316,47 @@ func (r *rex) format(b rblock, req map[string]any) (string, error) {
 	if err != nil || f.ID == nil {
 		return f.Content, err
 	}
+	type part struct {
+		Data string `json:"data"`
+		EOF  bool   `json:"eof"`
+	}
+	read := func(off, max int) (part, error) {
+		return method[part](r, b, "blob_read", map[string]int{"id": *f.ID, "offset": off, "max_bytes": max})
+	}
+	// Rex reads each stray byte of a character the cut splits as U+FFFD, so the cut moves on a
+	// byte at a time until the read starts with another rune: a character boundary. A real U+FFFD
+	// there is passed too, 3 bytes in all; rexSteps clears 3 stray bytes and a real U+FFFD.
 	start := max(0, f.Total-rexReply)
-	var out strings.Builder
-	off := start
-	for off < f.Total {
-		p, err := method[struct {
-			Data string `json:"data"`
-			EOF  bool   `json:"eof"`
-		}](r, b, "blob_read", map[string]int{"id": *f.ID, "offset": off, "max_bytes": rexReply})
+	for step := 0; start > 0; step++ {
+		p, err := read(start, 16)
 		if err != nil {
 			return "", err
 		}
-		raw := len(p.Data)
-		if off == start && start > 0 {
-			// A cut inside a character reads each of its stray bytes as one U+FFFD.
-			stray := 0
-			for stray < 3 && strings.HasPrefix(p.Data[stray*3:], "\uFFFD") {
-				stray++
-			}
-			raw -= 2 * stray
+		if !strings.HasPrefix(p.Data, "\uFFFD") {
+			break
 		}
-		if raw == 0 && !p.EOF {
+		if step == rexSteps {
+			return "", fmt.Errorf("rex block %s: no character starts within %d bytes of %d", b.id, rexSteps, start-rexSteps)
+		}
+		start++
+	}
+	var out strings.Builder
+	off := start
+	for off < f.Total {
+		p, err := read(off, rexReply)
+		if err != nil {
+			return "", err
+		}
+		if p.Data == "" && !p.EOF {
 			return "", fmt.Errorf("rex block %s: blob_read at %d of %d returned nothing", b.id, off, f.Total)
 		}
 		out.WriteString(p.Data)
-		off += raw
+		off += len(p.Data)
 		if p.EOF {
 			break
 		}
 	}
-	// Offsets past a misread cut drop or repeat bytes, so only a read that ends at total holds.
+	// A read that ends before or after the output's total dropped or repeated bytes.
 	if off != f.Total {
 		return "", fmt.Errorf("rex block %s: read %d bytes of its output to %d, not its %d", b.id, off-start, off, f.Total)
 	}
