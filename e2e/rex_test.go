@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,18 +25,44 @@ import (
 // proofs read this same file.
 const rexProfile = "testdata/rex.sb"
 
-var humanDirs = regexp.MustCompile(`\(human "(/[^"]+)"\)`)
+var humanDirs = regexp.MustCompile(`\((human|darwin-cache|darwin-temp) "(/[^"]+)"\)`)
 
-// humanRexDirs lists the Human's own Rex dirs and files that the profile fences: its (human "...")
-// paths below home.
-func humanRexDirs(profile, home string) ([]string, error) {
+// humanBases are the Human's dirs the profile's parameters name, by the helper that uses each: home,
+// and the per-user cache and temp dirs under /var/folders, which confstr gives whatever HOME and TMPDIR
+// say. Symlinks are resolved and there is no trailing slash, as the sandbox matches real paths.
+func humanBases() (map[string]string, map[string]string, error) {
+	home, err := os.UserHomeDir()
+	if err == nil {
+		home, err = filepath.EvalSymlinks(home)
+	}
+	if err != nil {
+		return nil, nil, err
+	}
+	bases, params := map[string]string{"human": home}, map[string]string{"HUMAN_HOME": home}
+	for helper, c := range map[string][2]string{"darwin-cache": {"HUMAN_DARWIN_CACHE", "DARWIN_USER_CACHE_DIR"}, "darwin-temp": {"HUMAN_DARWIN_TEMP", "DARWIN_USER_TEMP_DIR"}} {
+		out, err := exec.Command("getconf", c[1]).Output()
+		if err != nil {
+			return nil, nil, fmt.Errorf("getconf %s: %w", c[1], err)
+		}
+		d, err := filepath.EvalSymlinks(strings.TrimSpace(string(out)))
+		if err != nil {
+			return nil, nil, err
+		}
+		bases[helper], params[c[0]] = d, d
+	}
+	return bases, params, nil
+}
+
+// humanRexDirs lists the Human's own Rex dirs and files that the profile fences: the paths of its
+// (human "..."), (darwin-cache "...") and (darwin-temp "...") lines below the helper's base.
+func humanRexDirs(profile string, bases map[string]string) ([]string, error) {
 	data, err := os.ReadFile(profile)
 	if err != nil {
 		return nil, err
 	}
 	var dirs []string
 	for _, m := range humanDirs.FindAllSubmatch(data, -1) {
-		if d := home + string(m[1]); !slices.Contains(dirs, d) {
+		if d := bases[string(m[1])] + string(m[2]); !slices.Contains(dirs, d) {
 			dirs = append(dirs, d)
 		}
 	}
@@ -98,14 +125,17 @@ func TestRexLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	human, err := os.UserHomeDir()
-	if err == nil {
-		human, err = filepath.EvalSymlinks(human)
-	}
+	// Before any private TMPDIR: the profile's parameters come from the Human's own env.
+	bases, params, err := humanBases()
 	if err != nil {
 		t.Fatal(err)
 	}
-	dirs, err := humanRexDirs(profile, human)
+	human := bases["human"]
+	var define []string
+	for _, k := range slices.Sorted(maps.Keys(params)) {
+		define = append(define, "-D", k+"="+params[k])
+	}
+	dirs, err := humanRexDirs(profile, bases)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +154,7 @@ func TestRexLive(t *testing.T) {
 		}
 	})
 	sandboxed := func(argv ...string) ([]byte, error) {
-		return exec.Command("sandbox-exec", append([]string{"-D", "HUMAN_HOME=" + human, "-f", profile}, argv...)...).CombinedOutput()
+		return exec.Command("sandbox-exec", slices.Concat(define, []string{"-f", profile}, argv)...).CombinedOutput()
 	}
 	// The profile is in force: launchctl may not run, and the Human's server dir may not be read.
 	ctl := [][]string{{"/bin/launchctl", "help"}}
@@ -167,7 +197,11 @@ func TestRexLive(t *testing.T) {
 		"REX_RUNTIME_DIR=" + filepath.Join(root, "run"), "XDG_RUNTIME_DIR=" + filepath.Join(root, "xdg")}
 	// The one rex this test and the pane host run: sandboxed, with env alone. It execs, so the server's
 	// pid is the one Rex reports.
-	script := "#!/bin/sh\nexec /usr/bin/sandbox-exec -D " + shq("HUMAN_HOME="+human) + " -f " + shq(profile) + " /usr/bin/env -i"
+	script := "#!/bin/sh\nexec /usr/bin/sandbox-exec"
+	for _, a := range define {
+		script += " " + shq(a)
+	}
+	script += " -f " + shq(profile) + " /usr/bin/env -i"
 	for _, kv := range env {
 		script += " " + shq(kv)
 	}

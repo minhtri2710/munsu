@@ -3,11 +3,19 @@
 ;; backstop behind the private HOME, REX_RUNTIME_DIR, XDG_RUNTIME_DIR and TMPDIR: a Rex process of a
 ;; private server that touches the Human's own Rex fails closed instead of reaching it.
 ;; This file is the only copy. The test and the proofs read the dirs they snapshot before and after a
-;; run from the (human "...") lines below, so a dir is added here and nowhere else.
-;; Without -D HUMAN_HOME the profile does not load.
+;; run from the (human "..."), (darwin-cache "...") and (darwin-temp "...") lines below, so a dir is
+;; added here and nowhere else.
+;; Parameters, all required, none hard-coded; the callers fill them in the Human's normal env, before any
+;; private TMPDIR is set, with symlinks resolved (/var is /private/var), without a trailing slash:
+;;   HUMAN_HOME          the Human's login home
+;;   HUMAN_DARWIN_CACHE  `getconf DARWIN_USER_CACHE_DIR`
+;;   HUMAN_DARWIN_TEMP   `getconf DARWIN_USER_TEMP_DIR`
+;; Without one of them the profile does not load.
 (version 1)
 (allow default)
 (define (human rel) (string-append (param "HUMAN_HOME") rel))
+(define (darwin-cache rel) (string-append (param "HUMAN_DARWIN_CACHE") rel))
+(define (darwin-temp rel) (string-append (param "HUMAN_DARWIN_TEMP") rel))
 
 ;; Read and write refused. Where each path comes from:
 ;; - Application Support/rex: the Human's default server dir (server.sock, host-id, servers/, terminal/,
@@ -36,6 +44,13 @@
 ;; - Library/LaunchAgents: where a launchd-managed server (`rex server logs --help` names launchd) is
 ;;   installed.
 (deny file* (subpath (human "/Library/LaunchAgents")))
+;; - The per-user dirs under /var/folders, where macOS keeps an app's cache and temp state outside the
+;;   home: the rex binary's Go os.UserCacheDir and temp paths can come from confstr (DARWIN_USER_CACHE_DIR,
+;;   DARWIN_USER_TEMP_DIR) rather than HOME or TMPDIR. <cache>/com.superlogical.rex exists on this machine.
+(deny file* (subpath (darwin-cache "/com.superlogical.rex")))
+(deny file* (subpath (darwin-cache "/rex")))
+(deny file* (subpath (darwin-temp "/com.superlogical.rex")))
+(deny file* (subpath (darwin-temp "/rex")))
 ;; Writes refused, reads kept: Application Support/com.superlogical.rex holds the rex executable
 ;; (RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex), which every process here runs.
 (deny file-write* (subpath (human "/Library/Application Support/com.superlogical.rex")))
