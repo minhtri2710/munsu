@@ -196,8 +196,6 @@ func TestLoad(t *testing.T) {
 		{"placeholders in the set, asset present", "fake", base + "session_new: [\"{session}\"]\nenv: {A: \"{cfg}\"}\nisolate: {plant: \"{asset:pi-plant/}\"}\nargs: [\"{asset:empty-mcp.json}\"]\n", ""},
 		{"placeholder outside the set", "fake", base + "session_new: [\"{sesion}\"]\n", "fake.yaml: harness fake: {sesion}: unknown placeholder"},
 		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
-		{"lead_args with an asset", "fake", base + "lead_args: [-e, \"{asset:pi-lead.ts}\"]\n", ""},
-		{"lead_args with another placeholder", "fake", base + "lead_args: [--cwd, \"{cwd}\"]\n", "fake.yaml: harness fake: {cwd}: no value"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -580,7 +578,7 @@ func TestCheckRefusals(t *testing.T) {
 		wantErr, wantWarn       string
 	}{
 		{"below min_version", "2.1.299", "git-worktree", []string{"--x", "y"}, "below min_version 2.1.300", ""},
-		{"equal to min_version, below lead_min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
+		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
 		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
 		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone", ""},
 		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with spawn fingerprint " + a.ArgsKey([]string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
@@ -630,17 +628,16 @@ func TestVerifiedRecord(t *testing.T) {
 
 // TestPrepare: cfg/ gets only the assets the argv and env name, and nothing is written
 // outside it: the harness reads the Human's own config (§7 Harness config). A planted link
-// in cfg/ is never followed. munsu lead's dir gets only the lead asset its argv names.
+// in cfg/ is never followed.
 func TestPrepare(t *testing.T) {
 	for _, tc := range []struct {
 		harness string
 		assets  []string
 		env     map[string]string
-		lead    []string
 	}{
-		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}, []string{"--settings", "claude-lead.json"}},
-		{"pi", []string{"pi-busy.ts"}, map[string]string{}, []string{"-e", "pi-lead.ts"}},
-		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}, []string{"-e", "omp-lead.ts"}},
+		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
+		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
+		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
 	} {
 		t.Run(tc.harness, func(t *testing.T) {
 			home := t.TempDir()
@@ -675,47 +672,7 @@ func TestPrepare(t *testing.T) {
 			if env, err := a.Env(s, os.Environ()); err != nil || !maps.Equal(env, tc.env) {
 				t.Fatalf("env = %v, %v; want %v", env, err, tc.env)
 			}
-			dir := filepath.Join(t.TempDir(), "lead", "cfg")
-			argv, err := a.Lead(dir)
-			ents, _ = os.ReadDir(dir)
-			if want := []string{tc.harness, tc.lead[0], filepath.Join(dir, tc.lead[1])}; err != nil || !slices.Equal(argv, want) || len(ents) != 1 {
-				t.Fatalf("lead argv %q, %v, %d files; want %q and one file", argv, err, len(ents), want)
-			}
 		})
-	}
-}
-
-// TestLeadHooks: claude-lead.json runs the bell at Stop, and a waiter that wakes claude at
-// session start and at Stop, each through MUNSU_BIN.
-func TestLeadHooks(t *testing.T) {
-	var lead struct {
-		Hooks map[string][]struct {
-			Hooks []struct {
-				Command     string
-				AsyncRewake bool
-				Timeout     int
-			}
-		}
-	}
-	data, _ := fs.ReadFile(builtin, "builtin/assets/claude-lead.json")
-	if err := json.Unmarshal(data, &lead); err != nil {
-		t.Fatal(err)
-	}
-	var got []string
-	for _, event := range []string{"SessionStart", "Stop"} {
-		for _, h := range lead.Hooks[event][0].Hooks {
-			cmd := exec.Command("/bin/sh", "-c", h.Command)
-			cmd.Env = []string{"MUNSU_BIN=/bin/echo"}
-			out, err := cmd.Output()
-			if err != nil || h.AsyncRewake != (h.Timeout > 0) {
-				t.Fatalf("%s %q: %v, timeout %d", event, h.Command, err, h.Timeout)
-			}
-			got = append(got, fmt.Sprintf("%s %s rewake=%v", event, strings.TrimSpace(string(out)), h.AsyncRewake))
-		}
-	}
-	want := []string{"SessionStart lead bell --wait rewake=true", "Stop lead bell rewake=false", "Stop lead bell --wait rewake=true"}
-	if len(lead.Hooks) != 2 || !slices.Equal(got, want) {
-		t.Fatalf("hooks %q, want %q", got, want)
 	}
 }
 

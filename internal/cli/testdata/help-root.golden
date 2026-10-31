@@ -25,8 +25,6 @@
     hold <id>/<seat> [--flags]          Stop ringing a seat's pane while you
                                         type in it
     inbox [<id>] [--flags]              Print and ack messages
-    lead <harness> [--flags]            Run a harness as the lead, woken for its
-                                        mail
     release <id>/<seat> [--flags]       Deliver a seat's messages held by the
                                         mail cap
     restart <id>/<seat> [--flags]       Kill and respawn one seat

@@ -42,7 +42,7 @@ var builtins = map[string]struct {
 
 // CoreCommands are munsu's top-level commands, cobra's help and completion included.
 var CoreCommands = []string{"init", "start", "spawn", "send", "inbox", "done", "status", "review", "restart",
-	"stop", "ls", "dashboard", "attach", "watch", "service", "lead", "layout", "harness", "plugin", "doctor", "check", "gc",
+	"stop", "ls", "dashboard", "attach", "watch", "service", "layout", "harness", "plugin", "doctor", "check", "gc",
 	"hold", "release", "config", "skill", "exec-seat", "plugin-run", "help", "completion", "__complete", "__completeNoDesc"}
 
 // failClosed hooks refuse the call on a failure; done retries, the rest fail open.
