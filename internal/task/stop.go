@@ -573,7 +573,7 @@ func (p *stopping) dry(e Env, r *StopResult) error {
 	tg, kept, err := p.teardown(e, p.t.deliver(e))
 	r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...)
 	if err == nil {
-		r.Unread = append(r.Unread, p.t.neverRead(p.ss)...)
+		r.Unread = append(r.Unread, p.t.neverRead(e, p.ss)...)
 	}
 	if err == nil && p.o.Seat == "" {
 		p.warnUnpassed(e, r)
@@ -630,7 +630,7 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 		if err := os.Remove(t.seatDir(o.Seat, "hold")); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return t.after(o, ss, n, false, err)
 		}
-		r.Unread = append(r.Unread, t.neverRead(ss)...)
+		r.Unread = append(r.Unread, t.neverRead(e, ss)...)
 		s := *ss[o.Seat]
 		s.Retired, s.Tree, s.Branch = true, worktree.Tree{}, ""
 		return t.after(o, ss, n, false, store.WriteYAML(t.seatDir(o.Seat, "seat.yaml"), &s))
@@ -655,7 +655,7 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	}
 	rec := *t
 	rec.dir = done
-	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(ss)...), &rec, append(r.Notices, held...)
+	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
 	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {

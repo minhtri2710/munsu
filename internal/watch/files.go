@@ -133,23 +133,13 @@ func (w *watcher) show(k, v string, send func() error) bool {
 }
 
 // route links each outbox message into its recipient's inbox once its route checks (§6
-// Messages). The outbox's location names the sender, which deliver stamps as its from line. A
-// seat's outbox is capped; the lead's, and the messages the Human released, are not.
+// Messages). The outbox's location names the sender, which deliver stamps as its from line.
 func (w *watcher) route(t *task.Task) {
-	type out struct {
-		from   string
-		capped bool
-	}
-	outs := map[string]out{w.seatPath(t, "lead", "outbox"): {"lead", false}}
-	for _, s := range w.seatNames(t) {
-		outs[w.seatPath(t, s, "rw", "outbox")] = out{s, true}
-		outs[w.seatPath(t, s, "released")] = out{s, false}
-	}
-	for dir, o := range outs {
-		ents, _ := task.SendOrder(dir)
+	for _, o := range t.Outboxes() {
+		ents, _ := task.SendOrder(o.Dir)
 		for _, d := range ents {
 			if !strings.HasPrefix(d.Name(), ".tmp-") {
-				w.deliver(t, o.from, filepath.Join(dir, d.Name()), o.capped)
+				w.deliver(t, o, filepath.Join(o.Dir, d.Name()))
 			}
 		}
 	}
@@ -157,9 +147,9 @@ func (w *watcher) route(t *task.Task) {
 
 // A message stays inside its sender's seat dir: one in an outbox that is a link is refused
 // and never touched (§8 Containment).
-func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
-	own := w.seatPath(t, from)
-	if _, err := store.Inside(filepath.Dir(p), own); err != nil {
+func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
+	own := o.Own
+	if err := o.Contained(); err != nil {
 		w.once(t.ID, "message "+p, fmt.Sprintf("message %s refused: %v", p, err))
 		return
 	}
@@ -187,10 +177,7 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 	head := make([]byte, 4<<10)
 	n, _ := io.ReadFull(f, head)
 	hdr, _, ended := strings.Cut(string(head[:n]), "\n\n")
-	sender, to := "lead", ""
-	if from != "lead" {
-		sender = t.ID + "/" + from
-	}
+	sender, to := o.Sender, ""
 	stamped := []string{"from: " + sender}
 	for _, l := range strings.Split(hdr, "\n") {
 		if strings.HasPrefix(l, "from: ") {
@@ -201,16 +188,16 @@ func (w *watcher) deliver(t *task.Task, from, p string, capped bool) {
 		}
 		stamped = append(stamped, l)
 	}
-	b, why := w.check(t, from, to)
+	b, why := w.check(t, o.From, to)
 	if why != "" {
 		refuse(why)
 		return
 	}
-	if capped {
-		k := t.ID + "/" + from
+	if o.Capped {
+		k := o.Sender
 		w.sent[k] = slices.DeleteFunc(w.sent[k], func(at time.Time) bool { return w.sys.now().Sub(at) >= time.Minute })
 		if len(w.sent[k]) >= mailCap {
-			w.hold(t, from, own, p)
+			w.hold(t, o.From, own, p)
 			return
 		}
 		w.sent[k] = append(w.sent[k], w.sys.now())
@@ -1211,7 +1198,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	}
 	for _, u := range r.Unread {
 		_, s, _ := strings.Cut(u.Seat, "/")
-		w.notice(lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, in %s/: %s.", u.Seat, t.ID, u.Inbox, u.Mail))
+		w.notice(lb, t.NoticeKey("undelivered", s, "stop"), fmt.Sprintf("messages to %s are undelivered: task %s was stopped. Never read, %s.", u.Seat, t.ID, u.Where()))
 	}
 	posted := len(r.Unread) > 0
 	for _, n := range r.Moved.Route(w.e, r.Notices) {
