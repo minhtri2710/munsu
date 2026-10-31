@@ -874,18 +874,20 @@ for pi and omp the version the proofs ran on. `munsu lead` refuses a harness bel
 **Composer.** The keys answer two questions. A seat's ring rests on its hook state, and
 `composer.pending` holds it only when a draft is proven: a pending marker in the bottom 12 lines
 below the last line holding `composer.border` (§6 Ring guards). A lead has no hook state, so
-its ring needs the composer proven empty: `composer.empty` and `composer.busy` serve the lead
-alone. `composer.empty` lists a lead's composer lines when empty, whole lines in order
+its ring needs the composer proven empty: `composer.empty`, `composer.herdr_empty` and
+`composer.busy` serve the lead alone. `composer.empty` lists a lead's composer lines when empty
+as tmux reads them and `composer.herdr_empty` as herdr does, whole lines in order
 that must be the last composer in the bottom 12 lines and, where the host reads the cursor, hold
 its row. An entry equal to `composer.border` stands for a line drawn only of it; an entry holding
-an escape sequence matches only the line read with SGR, so a host that reads none never proves
-it. Lines that end in a border line close the composer, and only lines not drawn of the border
-may follow them; any others must end the screen, so a draft's further lines or a picker below
-them hold the ring. `composer.busy` and every attention marker hold the ring
+an escape sequence matches the line read with SGR exactly, and any other the line's text. herdr
+writes each styled run with its whole style after `\e[0m` and a run in the default style with
+none, so each herdr line reads as opening with `\e[0m`. Lines that end in a border line close
+the composer, and only lines not drawn of the border may follow them; any others must end the
+screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and every attention marker hold the ring
 wherever they show on the screen. The markers come from captures of each harness's screens: a
 running turn and each dialog the harness shows are holds, and pi's defaults have no approval gate,
-so no pi dialog exists to hold. An adapter without `composer.empty`, codex's included, proves
-nothing (§6 Ring guards, W-129).
+so no pi dialog exists to hold. An adapter without the list for its lead's host, codex's
+included, proves nothing there (§6 Ring guards, W-129).
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
@@ -1064,12 +1066,11 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   history size, session activity and clients' last key with its screen in SGR, holds a pane in a
   mode, such as copy mode, or mid-frame, and types behind `if-shell -F`, which sends nothing once
   any of those but the clients' last key changed. Session activity counts whole seconds, so a key
-  in the read's second still passes it. herdr shows no keys. herdr reads the agent it recognizes and its
-  detection snapshot, which a viewer's scroll does not move and which carries no SGR or cursor;
-  it holds unless that agent is the recorded harness, idle or done, and types through
-  `agent prompt`, which refuses a blocked agent before any byte. A claude lead on herdr gets
-  only `Notify`: without SGR, claude's empty composer reads the same as a running turn's, and
-  ghost text cannot be excluded, so its colour-matched empty line never matches (W-129).
+  in the read's second still passes it. herdr shows no keys. herdr reads the agent it recognizes,
+  the pane's scroll offset, its visible screen with SGR and no cursor, and the offset again; it
+  holds unless that agent is the recorded harness, idle or done, and both offsets read 0, since a
+  viewer's scroll moves what the visible screen shows, and types through `agent prompt`, which
+  refuses a blocked agent before any byte (W-129).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends

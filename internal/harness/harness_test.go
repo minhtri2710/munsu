@@ -314,7 +314,7 @@ func TestAttention(t *testing.T) {
 		{"no empty markers", nil, box("❯"), false},
 	} {
 		a.Composer = Composer{Border: "─", Empty: r.empty, Busy: []string{"esc to interrupt"}}
-		if got := a.Empty(r.screen, -1); got != r.want {
+		if got := a.Empty("tmux", r.screen, -1); got != r.want {
 			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
 		}
 	}
@@ -323,7 +323,8 @@ func TestAttention(t *testing.T) {
 // TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
 // it, and not the nearest line that does not stop the seat. Its composer markers prove empty only
 // the idle screens of testdata/lead, the bottom of captures of each harness's lead on tmux, read
-// at the cursor's row tmux reported and as herdr's detection reads them, with no SGR or cursor.
+// at the cursor's row tmux reported and, with no SGR or cursor, as herdr reads a screen drawn in
+// the default style; and of claude's on herdr, read as herdr's visible read gave them.
 func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		harness, code, line string
@@ -377,12 +378,12 @@ func TestMarkers(t *testing.T) {
 		cursor      int
 		tmux, herdr bool
 	}{
-		{"claude idle after a turn", read("claude-idle"), 13, true, false},
-		{"claude idle, read again", read("claude-idle-2"), 13, true, false},
-		{"claude fresh", read("claude-fresh"), 13, true, false},
-		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), 13, true, false},
+		{"claude idle after a turn", read("claude-idle"), 13, true, true},
+		{"claude idle, read again", read("claude-idle-2"), 13, true, true},
+		{"claude fresh", read("claude-fresh"), 13, true, true},
+		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), 13, true, true},
 		{"claude ghost text after the prompt", ghost, 13, false, false},
-		{"claude idle, the cursor off the composer", read("claude-idle"), 15, false, false},
+		{"claude idle, the cursor off the composer", read("claude-idle"), 15, false, true},
 		{"claude draft", read("claude-draft"), 13, false, false},
 		{"claude wrapped draft", read("claude-wrap"), 13, false, false},
 		{"claude multi-line draft", read("claude-multi"), 13, false, false},
@@ -422,11 +423,33 @@ func TestMarkers(t *testing.T) {
 		}
 		for h, a := range adapters {
 			own := strings.HasPrefix(r.row, h+" ")
-			if got := a.Empty(r.screen, r.cursor); got != (own && r.tmux) {
+			if got := a.Empty("tmux", r.screen, r.cursor); got != (own && r.tmux) {
 				t.Errorf("%s: %s reads it empty on tmux %v, want %v", r.row, h, got, own && r.tmux)
 			}
-			if got := a.Empty(plain, -1); got != (own && r.herdr) {
+			if got := a.Empty("herdr", plain, -1); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
+			}
+		}
+	}
+	idle := read("claude-herdr-idle")
+	at := func(l string) []string { s := slices.Clone(idle); s[41] = l; return s }
+	for _, r := range []struct {
+		row    string
+		screen []string
+		want   bool
+	}{
+		{"claude idle after a turn", idle, true},
+		{"claude fresh, a placeholder dim after the prompt", read("claude-herdr-fresh"), false},
+		{"claude draft", at("❯\u00a0zqx draft 7731"), false},
+		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m"), false},
+		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m"), false},
+	} {
+		for h, a := range adapters {
+			if got := a.Empty("herdr", r.screen, -1); got != (h == "claude" && r.want) {
+				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
+			}
+			if a.Empty("tmux", r.screen, -1) {
+				t.Errorf("herdr's read, %s: %s reads it empty on tmux", r.row, h)
 			}
 		}
 	}

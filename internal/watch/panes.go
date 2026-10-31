@@ -715,7 +715,7 @@ func (w *watcher) leadRead(g []*task.Task) (pane.Host, pane.LeadScreen, [][]stri
 	if err != nil {
 		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
 	}
-	ok := err == nil && s.Held == "" && (s.Agent == "" || s.Agent == p.Harness) && a.Empty(s.Lines, s.Cursor) && w.sys.now().Sub(s.Input) >= quiet
+	ok := err == nil && s.Held == "" && (s.Agent == "" || s.Agent == p.Harness) && a.Empty(t.Host, s.Lines, s.Cursor) && w.sys.now().Sub(s.Input) >= quiet
 	return host, s, mail, ok
 }
 

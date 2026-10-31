@@ -352,7 +352,8 @@ func (h *herdr) TTY(tag string) (string, error) {
 }
 
 // LeadRead reads the agent herdr recognizes in a lead's pane, held unless it is idle or done, and
-// the plain-text detection snapshot, which a viewer's scroll does not move.
+// its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and just
+// after it: a viewer scrolled up moves what the visible read shows.
 func (h *herdr) LeadRead(tag string) (LeadScreen, error) {
 	p, _, err := h.resolve(tag, Ident{})
 	if err != nil {
@@ -377,9 +378,41 @@ func (h *herdr) LeadRead(tag string) (LeadScreen, error) {
 	if r.Agent.Agent != nil {
 		s.Agent = *r.Agent.Agent
 	}
-	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "detection")
+	before, err := h.offset(p.PaneID)
+	if err != nil {
+		return LeadScreen{}, err
+	}
+	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "visible", "--format", "ansi")
+	if err != nil {
+		return LeadScreen{}, err
+	}
+	after, err := h.offset(p.PaneID)
+	if err != nil {
+		return LeadScreen{}, err
+	}
+	if s.Held == "" && (before != 0 || after != 0) {
+		s.Held = "a viewer has scrolled it"
+	}
 	s.Lines = screenLines(string(out))
-	return s, err
+	return s, nil
+}
+
+// offset is how far a viewer has scrolled pane id up from its bottom.
+func (h *herdr) offset(id string) (int, error) {
+	r, err := call[struct {
+		Pane struct {
+			Scroll struct {
+				Offset *int `json:"offset_from_bottom"`
+			} `json:"scroll"`
+		} `json:"pane"`
+	}](h, "pane", "get", id)
+	if err == nil && r.Pane.Scroll.Offset == nil {
+		err = fmt.Errorf("herdr pane %s reports no scroll offset", id)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return *r.Pane.Scroll.Offset, nil
 }
 
 // LeadRing submits the doorbell with agent prompt, which herdr refuses before any byte while the

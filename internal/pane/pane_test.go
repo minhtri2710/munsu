@@ -93,6 +93,9 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"%s","shell_pid":%d}}}`, a[4], panePID), nil
 		case "pane read":
 			return "a\nb\nc\nd\n", nil
+		case "pane get":
+			off := map[bool]string{true: "3", false: "0"}[a[3] == "w9:p5"]
+			return `{"result":{"type":"pane_info","pane":{"pane_id":"` + a[3] + `","scroll":{"offset_from_bottom":` + off + `,"max_offset_from_bottom":252,"viewport_rows":49}}}}`, nil
 		case "agent get":
 			status, agent := map[bool]string{true: "blocked", false: "idle"}[a[3] == "w9:p1"], map[bool]string{true: "null", false: `"claude"`}[a[3] == "w9:p0"]
 			return `{"result":{"type":"agent_info","agent":{"agent":` + agent + `,"agent_status":"` + status + `","pane_id":"` + a[3] + `"}}}`, nil
@@ -287,6 +290,10 @@ func TestCommands(t *testing.T) {
 	// The husk w9:p5 is listed first under the seat's tag; only w9:p2's process is the seat's.
 	resolveH := [][]string{{"herdr", "workspace", "list"}, {"herdr", "pane", "list", "--workspace", "w9"},
 		{"herdr", "pane", "process-info", "--pane", "w9:p5"}, {"herdr", "pane", "process-info", "--pane", "w9:p2"}}
+	leadReadH := func(id string) [][]string {
+		return [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", id}, {"herdr", "pane", "get", id},
+			{"herdr", "pane", "read", id, "--source", "visible", "--format", "ansi"}, {"herdr", "pane", "get", id}}
+	}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
 	listLead := []string{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"}
@@ -388,23 +395,51 @@ func TestCommands(t *testing.T) {
 		{"herdr", func(h Host) error {
 			s, err := h.LeadRead("lead:w9:p2")
 			if err != nil || s.Held != "" || s.Agent != "claude" || !slices.Equal(s.Lines, []string{"a", "b", "c", "d"}) || s.Cursor != -1 {
-				return fmt.Errorf("LeadRead = %+v, %v; want an idle claude, the detection lines and no cursor", s, err)
+				return fmt.Errorf("LeadRead = %+v, %v; want an idle claude, the visible lines and no cursor", s, err)
 			}
 			return h.LeadRing("lead:w9:p2", s)
-		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p2"}, {"herdr", "pane", "read", "w9:p2", "--source", "detection"},
-			{"herdr", "pane", "list"}, {"herdr", "agent", "prompt", "w9:p2", Doorbell}}},
+		}, append(leadReadH("w9:p2"), []string{"herdr", "pane", "list"}, []string{"herdr", "agent", "prompt", "w9:p2", Doorbell})},
 		{"herdr", func(h Host) error {
 			if s, err := h.LeadRead("lead:w9:p1"); err != nil || s.Held != "herdr reads its agent blocked" {
 				return fmt.Errorf("LeadRead of a blocked agent = %+v, %v; want it held", s, err)
 			}
 			return nil
-		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p1"}, {"herdr", "pane", "read", "w9:p1", "--source", "detection"}}},
+		}, leadReadH("w9:p1")},
 		{"herdr", func(h Host) error {
 			if s, err := h.LeadRead("lead:w9:p0"); err != nil || s.Held != "herdr recognizes no agent in it" {
 				return fmt.Errorf("LeadRead of an idle pane with no agent = %+v, %v; want it held", s, err)
 			}
 			return nil
-		}, [][]string{{"herdr", "pane", "list"}, {"herdr", "agent", "get", "w9:p0"}, {"herdr", "pane", "read", "w9:p0", "--source", "detection"}}},
+		}, leadReadH("w9:p0")},
+		{"herdr", func(h Host) error {
+			if s, err := h.LeadRead("lead:w9:p5"); err != nil || s.Held != "a viewer has scrolled it" {
+				return fmt.Errorf("LeadRead of a pane scrolled up = %+v, %v; want it held", s, err)
+			}
+			return nil
+		}, leadReadH("w9:p5")},
+		// A viewer scrolls during the read, so only the second offset moves; then herdr answers
+		// with no offset.
+		{"herdr", func(h Host) error {
+			hd, gets := h.(*herdr), []string{"", `{"result":{"pane":{"scroll":{"offset_from_bottom":1}}}}`, `{"result":{"pane":{}}}`}
+			run := hd.run
+			hd.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if len(a) > 2 && a[1] == "pane" && a[2] == "get" {
+					if gets[0] != "" {
+						out = []byte(gets[0])
+					}
+					gets = gets[1:]
+				}
+				return out, err
+			}
+			if s, err := h.LeadRead("lead:w9:p2"); err != nil || s.Held != "a viewer has scrolled it" {
+				return fmt.Errorf("LeadRead of a pane scrolled during the read = %+v, %v; want it held", s, err)
+			}
+			if s, err := h.LeadRead("lead:w9:p2"); err == nil || !strings.Contains(err.Error(), "no scroll offset") {
+				return fmt.Errorf("LeadRead with no scroll offset = %+v, %v; want an error", s, err)
+			}
+			return nil
+		}, append(leadReadH("w9:p2"), leadReadH("w9:p2")[:3]...)},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "needs you: trust_gate", "40%") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "", "") }, append(resolveH,

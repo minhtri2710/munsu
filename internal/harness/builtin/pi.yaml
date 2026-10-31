@@ -19,6 +19,7 @@ prompt_arg: [--, "{prompt}"]
 composer:
   border: "─"
   empty: ["─", "", "─"]
+  herdr_empty: ["─", "", "─"]
   busy: ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 attention:
   usage_limit: ["You have hit your ChatGPT usage limit", "You've reached your ChatGPT workspace's usage limit",

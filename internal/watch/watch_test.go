@@ -3068,27 +3068,30 @@ func TestRingGuards(t *testing.T) {
 	}
 	idle, idle2 := capture("claude-idle", 13, false), capture("claude-idle-2", 13, false)
 	held := func(why string) pane.LeadScreen { s := idle; s.Held = why; return s }
+	herdrIdle := capture("claude-herdr-idle", -1, false)
+	herdrIdle.Agent = "claude"
+	onHerdr := func(_ int, t *task.Task) { t.Host = "herdr" }
 	for _, tc := range []struct {
 		row, harness  string
 		first, second pane.LeadScreen
 		term          pane.Term
-		proc          func(i int, p *task.LeadProc)
+		proc          func(i int, t *task.Task)
 		tasks, ring   int
 		claims        int
 	}{
 		{"the idle pair, read 10s apart", "claude", idle, idle2, pane.Term{}, nil, 1, 1, 1},
 		{"two tasks led from one pane", "claude", idle, idle2, pane.Term{}, nil, 2, 1, 2},
-		{"two lead processes in one pane", "claude", idle, idle2, pane.Term{}, func(i int, p *task.LeadProc) {
+		{"two lead processes in one pane", "claude", idle, idle2, pane.Term{}, func(i int, t *task.Task) {
 			if i == 1 {
-				p.Ident, _ = pane.Probe(os.Getppid())
+				t.LeadProc.Ident, _ = pane.Probe(os.Getppid())
 			}
 		}, 2, 1, 1},
 		{"no lead process recorded", "", idle, idle2, pane.Term{}, nil, 1, 0, 0},
-		{"the lead process gone", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Start = p.Start.Add(-time.Second) }, 1, 0, 0},
-		{"the lead process runs another program", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Program = "vim" }, 1, 0, 0},
+		{"the lead process gone", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Start = t.LeadProc.Start.Add(-time.Second) }, 1, 0, 0},
+		{"the lead process runs another program", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Program = "vim" }, 1, 0, 0},
 		{"the lead process on another terminal", "claude", idle, idle2, pane.Term{TTY: "ttys010", Foreground: true}, nil, 1, 0, 0},
 		{"the lead process in the background", "claude", idle, idle2, pane.Term{TTY: "ttys009"}, nil, 1, 0, 0},
-		{"a harness with no empty markers", "claude", idle, idle2, pane.Term{}, func(_ int, p *task.LeadProc) { p.Harness = "fake" }, 1, 0, 0},
+		{"a harness with no empty markers", "claude", idle, idle2, pane.Term{}, func(_ int, t *task.Task) { t.LeadProc.Harness = "fake" }, 1, 0, 0},
 		{"the pane unreadable", "claude", pane.LeadScreen{}, pane.LeadScreen{}, pane.Term{}, nil, 1, 0, 0},
 		{"the pane in copy mode", "claude", held("the pane is in a tmux mode"), held("the pane is in a tmux mode"), pane.Term{}, nil, 1, 0, 0},
 		{"herdr reads the agent blocked", "claude", held("herdr reads its agent blocked"), held("herdr reads its agent blocked"), pane.Term{}, nil, 1, 0, 0},
@@ -3097,9 +3100,9 @@ func TestRingGuards(t *testing.T) {
 		{"a permission dialog", "claude", capture("claude-perm", 12, false), capture("claude-perm", 12, false), pane.Term{}, nil, 1, 0, 0},
 		{"the screen changed between the reads", "claude", capture("claude-fresh", 13, false), idle, pane.Term{}, nil, 1, 0, 0},
 		{"a key 5s before the second read", "claude", idle, func() pane.LeadScreen { s := idle2; s.Input = time.Date(2026, 10, 19, 12, 0, 5, 0, time.UTC); return s }(), pane.Term{}, nil, 1, 0, 0},
-		{"claude on herdr, read without SGR", "claude", func() pane.LeadScreen { s := capture("claude-idle", 13, true); s.Agent = "claude"; return s }(), func() pane.LeadScreen { s := capture("claude-idle-2", 13, true); s.Agent = "claude"; return s }(), pane.Term{}, nil, 1, 0, 0},
-		{"pi on herdr", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "pi"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "pi"; return s }(), pane.Term{}, nil, 1, 1, 1},
-		{"herdr recognizes another agent", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "omp"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "omp"; return s }(), pane.Term{}, nil, 1, 0, 0},
+		{"claude on herdr", "claude", herdrIdle, herdrIdle, pane.Term{}, onHerdr, 1, 1, 1},
+		{"pi on herdr", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "pi"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "pi"; return s }(), pane.Term{}, onHerdr, 1, 1, 1},
+		{"herdr recognizes another agent", "pi", func() pane.LeadScreen { s := capture("pi-idle", 11, true); s.Agent = "omp"; return s }(), func() pane.LeadScreen { s := capture("pi-idle-2", 11, true); s.Agent = "omp"; return s }(), pane.Term{}, onHerdr, 1, 0, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3125,13 +3128,14 @@ func TestRingGuards(t *testing.T) {
 				ids = append(ids, id)
 				tk := f.start(id, "")
 				if tc.proc != nil {
-					tc.proc(i, tk.LeadProc)
+					tc.proc(i, tk)
 					if err := store.WriteYAML(f.path(id, "task.yaml"), tk); err != nil {
 						t.Fatal(err)
 					}
 				}
 				os.WriteFile(f.path(id, "seats", "lead", "inbox", "m1"), []byte("from: "+id+"/soldier-1\n\nx"), 0o600)
 			}
+			f.w.e.Host = func(string) (pane.Host, error) { return f.host, nil }
 			f.host.leads["lead:%1"] = tc.first
 			f.files()
 			f.clock = f.clock.Add(10 * time.Second)

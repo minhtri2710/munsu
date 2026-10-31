@@ -23,6 +23,7 @@ env: {DISABLE_AUTOUPDATER: "1", CLAUDE_CODE_SEND_FEEDBACK: "0", CLAUDE_CODE_ENAB
 composer:
   border: "─"
   empty: ["─", "\e[39m❯", "─"]
+  herdr_empty: ["─", "\e[0m❯", "─"]
   busy: ["esc to interrupt", "Do you want to proceed?", "Esc to cancel"]
 attention:
   trust_gate: ["Yes, I trust this folder"]

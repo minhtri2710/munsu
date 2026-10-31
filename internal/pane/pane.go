@@ -74,7 +74,7 @@ type Screen struct {
 // Shown is the visible screen, the only part markers match (§5 Screens).
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
-// LeadScreen is one read of a lead's pane: its visible lines, with SGR on tmux, and the cursor's
+// LeadScreen is one read of a lead's pane: its visible lines with SGR, and the cursor's
 // row in them, -1 where the host shows none. Held is why keys would not reach its composer now,
 // as the host shows it; Agent is the harness herdr recognizes in it; Input is the latest key a
 // client viewing it sent, zero where the host shows none.
