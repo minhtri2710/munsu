@@ -590,9 +590,9 @@ seats first, then its live descendants depth-first.
 **One spawn path.** Every host runs the constant `munsu exec-seat <task> <seat>`: tmux with
 `new-window`, herdr by typing `exec munsu exec-seat …` into a new pane, rex as the new block's
 own program with no shell (`--shell=none`), kept open when it exits; such a block gets the Rex
-server's env, not the caller's, so rex runs munsu by the absolute path the caller resolves.
-Nothing that depends
-on the seat is ever typed. The hidden `exec-seat`:
+server's env, not the caller's, so rex runs munsu by the absolute path the caller resolves, and a
+rex seat's `PATH`, and with it the harness it finds, comes from the Rex server. Nothing that
+depends on the seat is ever typed. The hidden `exec-seat`:
 1. builds the env from an allowlist:
    - `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*` and `TZ`;
    - munsu's variables, and a per-seat dir for each `cache_env` name. With `GOMODCACHE`, the
