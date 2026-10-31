@@ -702,9 +702,9 @@ showing marker does (W-127), or its seat's code is set, or while its seat is on 
 
 A lead has no hook state, so its pane's ring rests on its host's own agent state and on proof
 read off its screen, and anything unproven types nothing (W-136, W-141). Only herdr reads both
-(§8 Lead ring); a tmux lead gets `Notify` alone. The watcher reads a lead pane at most once a
-pass, only while a task it leads has unclaimed mail, and rings it at most once a pass, for the
-mail of every live root task led from it, only while all of these hold:
+(§8 Lead ring); a tmux or rex lead gets `Notify` alone (W-139). The watcher reads a lead pane
+at most once a pass, only while a task it leads has unclaimed mail, and rings it at most once a
+pass, for the mail of every live root task led from it, only while all of these hold:
 - herdr reads the agent it recognizes there idle or done, and the pane unscrolled before and
   after its visible read (§8 Lead ring);
 - the adapter of that agent's name proves the composer empty (§7 Composer), so a draft, a
@@ -1042,10 +1042,9 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   words, idle and done do not guarantee "that an unfamiliar approval dialog was recognized or
   that a retained agent is in the foreground". With prompt suggestions on, a fresh claude shows a
   dim placeholder in its composer until its first turn, so a fresh claude lead gets only
-  `Notify` before its first turn (W-136, W-141).
-  Rex shows nothing of a draft, so it reads no lead state, and a rex lead gets `Notify` alone
-  and reads its mail with `munsu inbox` (W-139). On rex `Notify` posts a desktop notification,
-  never a byte to the lead's block (W-140).
+  `Notify` before its first turn (W-136, W-141). A rex lead gets `Notify` alone and reads its
+  mail with `munsu inbox` (W-139). On rex `Notify` posts a desktop notification, never a byte to
+  the lead's block (W-140).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
