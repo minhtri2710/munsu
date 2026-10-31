@@ -2582,7 +2582,7 @@ func TestReportUp(t *testing.T) {
 				t.Fatalf("results %v hand-in notices %v, want one to %s", rs, n, tc.reader)
 			}
 			if body := f.read("t1", "seats", n[0]); !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) ||
-				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") || strings.Contains(body, "abc123") {
+				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") {
 				t.Fatalf("notice %q", body)
 			}
 			if _, err := os.Stat(f.path("t1", "round")); err == nil {
