@@ -411,10 +411,11 @@ func TestCommands(t *testing.T) {
 			return nil
 		}, slices.Concat(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9"), leadReadH("w9:p2"), leadReadH("w9:p3"), leadReadH("w9:p5"),
 			[][]string{{"herdr", "agent", "prompt", "w9:p2", Doorbell}, {"herdr", "agent", "prompt", "w9:p3", Doorbell}})},
-		// A viewer scrolls during the read, so only the second offset moves; then herdr answers
-		// with no offset.
+		// A viewer scrolls during the read, so only the second offset moves; then one scrolled before
+		// it returns to the bottom, so only the first does; then herdr answers with no offset.
 		{"herdr", func(h Host) error {
-			hd, gets := h.(*herdr), []string{"", `{"result":{"pane":{"scroll":{"offset_from_bottom":1}}}}`, `{"result":{"pane":{}}}`}
+			one := `{"result":{"pane":{"scroll":{"offset_from_bottom":1}}}}`
+			hd, gets := h.(*herdr), []string{"", one, one, "", `{"result":{"pane":{}}}`}
 			run := hd.run
 			hd.run = func(tty bool, a ...string) ([]byte, error) {
 				out, err := run(tty, a...)
@@ -426,14 +427,16 @@ func TestCommands(t *testing.T) {
 				}
 				return out, err
 			}
-			if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err != nil || l.Held != "a viewer has scrolled it" {
-				return fmt.Errorf("LeadRead of a pane scrolled during the read = %+v, %v; want it held", l, err)
+			for _, when := range []string{"during", "before"} {
+				if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err != nil || l.Held != "a viewer has scrolled it" {
+					return fmt.Errorf("LeadRead of a pane scrolled %s the read = %+v, %v; want it held", when, l, err)
+				}
 			}
 			if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err == nil || !strings.Contains(err.Error(), "no scroll offset") {
 				return fmt.Errorf("LeadRead with no scroll offset = %+v, %v; want an error", l, err)
 			}
 			return nil
-		}, append(leadReadH("w9:p2"), leadReadH("w9:p2")[:2]...)},
+		}, slices.Concat(leadReadH("w9:p2"), leadReadH("w9:p2"), leadReadH("w9:p2")[:2])},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "needs you: trust_gate", "40%") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "", "") }, append(resolveH,

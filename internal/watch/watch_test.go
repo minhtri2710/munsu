@@ -3082,15 +3082,17 @@ func TestRingGuards(t *testing.T) {
 	idle := []string{"ok", "> "}
 	for _, tc := range []struct {
 		row, agent, held, logged   string
-		lines                      []string // the screen; nil is idle
+		lines, change              []string // the screen, nil is idle; the screen 5s in, before lines again at 10s
 		readErr, ringErr           error
-		bare, noClaim, change      bool // the host is no LeadRinger; rung/ is a file; the screen changes 5s in
+		bare, noClaim, gone        bool // the host is no LeadRinger; rung/ is a file; the task leads no pane 5s in, then this one again at 10s
 		tasks, ring, claims, reads int
 	}{
 		{row: "an empty composer read 10s apart", tasks: 1, ring: 1, claims: 1, reads: 2},
 		{row: "two tasks led from one pane", tasks: 2, ring: 1, claims: 2, reads: 2},
 		{row: "a draft", lines: []string{"ok", "> keep me"}, tasks: 1, reads: 2},
-		{row: "the screen changes inside the 10s", change: true, tasks: 1, ring: 1, claims: 1, reads: 4},
+		{row: "the screen changes inside the 10s", change: []string{"ok again", "> "}, tasks: 1, ring: 1, claims: 1, reads: 4},
+		{row: "a draft typed and cleared inside the 10s", change: []string{"ok", "> keep me"}, tasks: 1, ring: 1, claims: 1, reads: 4},
+		{row: "the pane led by no task inside the 10s", gone: true, tasks: 1, ring: 1, claims: 1, reads: 3},
 		{row: "an agent with no adapter", agent: "nosuch", tasks: 1, reads: 2},
 		{row: "an adapter without herdr_empty", agent: "codex", tasks: 1, reads: 2},
 		{row: "held", held: "herdr reads its agent working", tasks: 1, reads: 2},
@@ -3111,21 +3113,34 @@ func TestRingGuards(t *testing.T) {
 				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
 			}
 			var ids []string
+			var tk *task.Task
 			for i := range tc.tasks {
 				id := fmt.Sprintf("t%d", i+1)
 				ids = append(ids, id)
-				f.start(id, "")
+				tk = f.start(id, "")
 				os.WriteFile(f.path(id, "seats", "lead", "inbox", "m1"), []byte("from: "+id+"/soldier-1\n\nx"), 0o600)
 				if tc.noClaim {
 					os.WriteFile(f.path(id, "seats", "lead", "rung"), nil, 0o600)
 				}
 			}
 			f.files()
-			if tc.change {
+			if tc.change != nil || tc.gone {
+				lead := func(tag string) {
+					if tk.Lead = tag; store.WriteYAML(f.path("t1", "task.yaml"), tk) != nil {
+						t.Fatal("task.yaml not written")
+					}
+				}
 				f.clock = f.clock.Add(5 * time.Second)
-				lh.lead.Lines = []string{"ok again", "> "}
+				if tc.gone {
+					lead("")
+				} else {
+					lh.lead.Lines = tc.change
+				}
 				f.files()
 				f.clock = f.clock.Add(5 * time.Second)
+				if lh.lead.Lines = tc.lines; tc.gone {
+					lead("lead:%1")
+				}
 				if f.files(); len(f.host.rings) != 0 {
 					t.Fatalf("rings %v 10s after the first read, 5s after the change; want none", f.host.rings)
 				}
@@ -3143,7 +3158,7 @@ func TestRingGuards(t *testing.T) {
 				len(logged) != map[bool]int{true: 1}[tc.logged != ""] || tc.logged != "" && !strings.Contains(logged[0], tc.logged) {
 				t.Fatalf("rings %v, %d claims, %d reads, notifies %v, logs %q", f.host.rings, claims, lh.reads, f.host.notifies, f.logs)
 			}
-			if tc.ring == 0 || tc.tasks > 1 || tc.change {
+			if tc.ring == 0 || tc.tasks > 1 || tc.change != nil || tc.gone {
 				return
 			}
 			for range 30 {
