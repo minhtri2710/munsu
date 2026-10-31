@@ -61,9 +61,10 @@ type Sys struct {
 	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
 	// beforeLock runs between lockFor's first walk and its flocks, beforeStart between Child's
 	// existence check and Start's, beforeStartLock after a create's task flock and before its
-	// start.lock, beforeStopLock between a stop's first load and its flocks, and beforeClaim
-	// between an inbox read and its claim.
-	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim func()
+	// start.lock, beforeStopLock between a stop's first load and its flocks, beforeClaim
+	// between an inbox read and its claim, and beforeApplyWait between a start's or a retry's find
+	// of a pending-apply record and its wait on that record's flock.
+	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim, beforeApplyWait func()
 }
 
 // OS is the real Sys.
@@ -71,7 +72,7 @@ func OS() *Sys {
 	nop := func() {}
 	return &Sys{probe: pane.Probe, procs: pane.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
-		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop}
+		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop, beforeApplyWait: nop}
 }
 
 func (e Env) getenv(k string) string {

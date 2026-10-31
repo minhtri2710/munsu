@@ -171,7 +171,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	if o.Brief == "" {
 		return nil, fmt.Errorf("task %s does not exist; give it a brief with munsu start %s -m TEXT", o.ID, o.ID)
 	}
-	if err := refusePending(e.Home, o.ID); err != nil {
+	if err := refusePending(e, o.ID); err != nil {
 		return nil, err
 	}
 	again := cmp.Or(o.Again, "munsu start "+o.ID+" again")
@@ -286,7 +286,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 		// The watcher may have stopped the council since the check above, its apply left pending.
-		if err := refusePending(e.Home, o.ID); err != nil {
+		if err := refusePending(e, o.ID); err != nil {
 			return nil, err
 		}
 	}
@@ -883,16 +883,18 @@ func (f *facts) Takes(h, key string) bool {
 }
 
 // refusePending refuses an id whose stopped task's stop apply is pending (§3 Start).
-func refusePending(h store.Home, id string) error {
-	if dir, pend, err := pending(h, id); err != nil || pend {
+func refusePending(e Env, id string) error {
+	if dir, pend, err := pending(e, id, true); err != nil || pend {
 		return cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), "retry it with munsu stop " + id})
 	}
 	return nil
 }
 
 // pending returns the tasks/.done/<id>.<seconds> dir holding a pending apply, with pend set,
-// or else the newest one, or "" when no stopped task has that id.
-func pending(h store.Home, id string) (dir string, pend bool, err error) {
+// or else the newest one, or "" when no stopped task has that id. With wait it waits out a
+// running apply (applyOf); without, a running one counts as pending.
+func pending(e Env, id string, wait bool) (dir string, pend bool, err error) {
+	h := e.Home
 	ents, err := os.ReadDir(h.Path("tasks", ".done"))
 	if errors.Is(err, fs.ErrNotExist) {
 		return "", false, nil
@@ -903,7 +905,7 @@ func pending(h store.Home, id string) (dir string, pend bool, err error) {
 			continue
 		}
 		dir = h.Path("tasks", ".done", d.Name())
-		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+		if applyOf(e, dir, wait) != noApply {
 			return dir, true, nil
 		}
 	}

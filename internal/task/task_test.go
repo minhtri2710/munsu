@@ -513,6 +513,13 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
+		{"stopped while its apply runs, which ends as the start waits on it", func(f *fixture) {
+			rec := f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml")
+			os.MkdirAll(filepath.Dir(rec), 0o700)
+			os.WriteFile(rec, nil, 0o600)
+			lf, _ := lockFile(rec)
+			once(&f.e.Sys.beforeApplyWait, func() { os.Remove(rec); store.Unflock(lf) })
+		}, "t1", ""},
 		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"`},
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
