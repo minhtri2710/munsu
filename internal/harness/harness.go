@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -30,7 +31,7 @@ var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_requ
 
 // places are where the types an adapter file decodes into sit in it.
 var places = []store.Place{{T: reflect.TypeFor[Adapter](), Where: "at the top level"},
-	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}}
+	{T: reflect.TypeFor[Isolate](), Where: "under isolate"}, {T: reflect.TypeFor[Composer](), Where: "under composer"}}
 
 type Adapter struct {
 	Name          string   `yaml:",omitempty"`
@@ -53,6 +54,7 @@ type Adapter struct {
 	EnvVars      map[string]string   `yaml:"env,omitempty"`
 	EnvPass      []string            `yaml:"env_pass,omitempty"`
 	ReadyMarkers []string            `yaml:"ready,omitempty"`
+	Composer     Composer            `yaml:",omitempty"`
 	Markers      map[string][]string `yaml:"attention,omitempty"`
 
 	assets fs.FS
@@ -62,6 +64,17 @@ type Isolate struct {
 	Argv  []string          `yaml:",omitempty"`
 	Plant string            `yaml:",omitempty"`
 	Env   map[string]string `yaml:",omitempty"`
+}
+
+// Composer is where a harness takes typed text. HerdrEmpty and Busy prove a lead's composer
+// empty on herdr (§7 Composer): HerdrEmpty is its lines when empty as herdr reads them, whole
+// lines in order with no border line below them, where an entry equal to Border stands for a
+// line drawn only of Border and an entry holding an escape sequence matches the line as read
+// with SGR; Busy holds it wherever on the screen one shows.
+type Composer struct {
+	Border     string   `yaml:",omitempty"`
+	HerdrEmpty []string `yaml:"herdr_empty,omitempty"`
+	Busy       []string `yaml:",omitempty"`
 }
 
 // Load reads <userDir>/<name>.yaml, or the built-in file of that name when there is none.
@@ -307,6 +320,88 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 }
 
 func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
+
+// Empty proves the composer empty on a lead's screen as herdr's visible read gives it with SGR:
+// HerdrEmpty shows in order as the last composer in the bottom 12, and no Busy or attention
+// marker shows anywhere on the screen. Lines that end in a border line may have lines below them
+// but no other border line; any others must end the screen. herdr writes each styled run with
+// its whole style after \e[0m and a run in the default style with none, so each of its lines
+// reads as opening with \e[0m. Anything else, a draft, a suggestion, a dialog or a turn running,
+// is not proof.
+func (a *Adapter) Empty(screen []string) bool {
+	want := a.Composer.HerdrEmpty
+	if len(want) == 0 {
+		return false
+	}
+	holds := slices.Clone(a.Composer.Busy)
+	for _, ms := range a.Markers {
+		holds = append(holds, ms...)
+	}
+	plain, raw, last := make([]string, len(screen)), make([]string, len(screen)), -1
+	for i, l := range screen {
+		plain[i], raw[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace), "\x1b[0m"+trimRaw(l)
+		for _, m := range holds {
+			if m != "" && strings.Contains(plain[i], m) {
+				return false
+			}
+		}
+		if plain[i] != "" {
+			last = i
+		}
+	}
+	n := len(want)
+	closed := a.Composer.Border != "" && want[n-1] == a.Composer.Border
+	for i := last + 1 - n; i >= 0 && i > last-bottomLines; i-- {
+		if a.matches(want, plain[i:i+n], raw[i:i+n]) {
+			below := plain[i+n : last+1]
+			return len(below) == 0 || closed && !slices.ContainsFunc(below, a.border)
+		}
+	}
+	return false
+}
+
+func (a *Adapter) matches(want, plain, raw []string) bool {
+	for j, w := range want {
+		switch {
+		case a.Composer.Border != "" && w == a.Composer.Border:
+			if !a.border(plain[j]) {
+				return false
+			}
+		case strings.Contains(w, "\x1b"):
+			if raw[j] != w {
+				return false
+			}
+		case plain[j] != w:
+			return false
+		}
+	}
+	return true
+}
+
+// border reports a line drawn only of Border.
+func (a *Adapter) border(l string) bool {
+	b := a.Composer.Border
+	return b != "" && l != "" && strings.ReplaceAll(l, b, "") == ""
+}
+
+// trimRaw trims a line read with SGR of trailing space and the escape sequences around it.
+func trimRaw(l string) string {
+	for {
+		t := strings.TrimRightFunc(l, unicode.IsSpace)
+		if loc := sgrEnd.FindStringIndex(t); loc != nil {
+			t = t[:loc[0]]
+		}
+		if t == l {
+			return l
+		}
+		l = t
+	}
+}
+
+var sgrEnd = regexp.MustCompile("\x1b\\[[0-?]*[ -/]*[@-~]$")
+
+// sgr is an escape sequence a screen read with SGR keeps: CSI, OSC, or a lone two-byte one.
+var sgr = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-_])`)
 
 type Busy int
 

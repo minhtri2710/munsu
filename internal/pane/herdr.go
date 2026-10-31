@@ -337,7 +337,9 @@ func (h *herdr) Ring(tag string, id Ident) error {
 	return err
 }
 
-// LeadRead holds unless herdr reads the agent it recognizes in the lead's pane idle or done.
+// LeadRead holds unless herdr reads the agent it recognizes in the lead's pane idle or done, then
+// reads its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and
+// just after it: a viewer scrolled up moves what the visible read shows.
 func (h *herdr) LeadRead(tag string) (Lead, error) {
 	id, err := leadPane(tag)
 	if err != nil {
@@ -357,7 +359,41 @@ func (h *herdr) LeadRead(tag string) (Lead, error) {
 	case r.Agent.Status != "idle" && r.Agent.Status != "done":
 		return Lead{Held: "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")}, nil
 	}
-	return Lead{pane: id}, nil
+	before, err := h.offset(id)
+	if err != nil {
+		return Lead{}, err
+	}
+	out, err := h.run(false, "herdr", "pane", "read", id, "--source", "visible", "--format", "ansi")
+	if err != nil {
+		return Lead{}, err
+	}
+	after, err := h.offset(id)
+	if err != nil {
+		return Lead{}, err
+	}
+	l := Lead{Agent: *r.Agent.Agent, Lines: screenLines(string(out)), pane: id}
+	if before != 0 || after != 0 {
+		l.Held = "a viewer has scrolled it"
+	}
+	return l, nil
+}
+
+// offset is how far a viewer has scrolled pane id up from its bottom.
+func (h *herdr) offset(id string) (int, error) {
+	r, err := call[struct {
+		Pane struct {
+			Scroll struct {
+				Offset *int `json:"offset_from_bottom"`
+			} `json:"scroll"`
+		} `json:"pane"`
+	}](h, "pane", "get", id)
+	if err == nil && r.Pane.Scroll.Offset == nil {
+		err = fmt.Errorf("herdr pane %s reports no scroll offset", id)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return *r.Pane.Scroll.Offset, nil
 }
 
 // LeadRing types the doorbell with agent prompt, which writes it and Enter as one submission and

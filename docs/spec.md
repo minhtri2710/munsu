@@ -695,13 +695,20 @@ body.
 attention marker shows, its hook state is `waiting` (§7 Busy state), which holds it as a
 showing marker does (W-127), or its seat's code is set, or while its seat is on hold (below).
 
-A lead has no hook state. Its pane's ring rests on its host's own agent state: when a host reads
-the lead waiting for input (§8 Lead ring), the watcher claims each unclaimed lead message of
-every live root task led from that pane (§6 Doorbell and ack), and the host types the doorbell
-and Enter as one submission; a host that reads no such state, or holds, types nothing, and the
-lead gets `Notify` alone (W-136). The watcher reads a lead pane at most once a pass, only while a
-task it leads has unclaimed mail, and rings it at most once a pass. A withheld ring is a guard,
-not a refusal. The lead pane is never scanned for attention.
+A lead has no hook state, so its pane's ring rests on its host's own agent state and on proof
+read off its screen, and anything unproven types nothing (W-136, W-141). Only herdr reads both
+(§8 Lead ring); a tmux lead gets `Notify` alone. The watcher reads a lead pane at most once a
+pass, only while a task it leads has unclaimed mail, and rings it at most once a pass, for the
+mail of every live root task led from it, only while all of these hold:
+- herdr reads the agent it recognizes there idle or done, and the pane unscrolled before and
+  after its visible read (§8 Lead ring);
+- the adapter of that agent's name proves the composer empty (§7 Composer), so a draft, a
+  dialog, a turn running, ghost text and any screen it does not prove hold it;
+- every read over at least 10s hashes the same; a read that differs starts the 10s over.
+
+It then claims the mail (§6 Doorbell and ack) and types the doorbell and Enter as one
+submission. A withheld ring is a guard, not a refusal. The lead pane is never scanned for
+attention.
 
 **Hold.** `munsu hold <id>/<seat>` puts a seat on hold so the Human can type in its pane, until
 `hold --off`. A held seat's live pane is never rung, and its unacked mail waits without
@@ -818,6 +825,21 @@ a `model` or `effort` the adapter has no key for is refused (R-29). The floor is
 with the brief plus a restart line. `session_dir` is a path template that must hold a session
 file before a resume. `models_cmd` (bounded at 5s) and `efforts` only feed suggestions;
 validation enforces neither (W-83).
+
+**Composer.** A lead has no hook state, so its herdr ring needs the composer proven empty
+(§6 Ring guards). `composer.herdr_empty` lists a lead's composer lines when empty as herdr's
+visible read with SGR gives them: whole lines in order that must be the last composer in the
+bottom 12 lines. Each line is first trimmed of trailing space and trailing SGR. An entry equal
+to `composer.border` stands for a line drawn only of it; an entry holding an escape sequence
+matches the line read with SGR, after the trims, and any other the line's text after the trims.
+herdr writes each styled run with its whole style after `\e[0m` and a run in the default style
+with none, so each line reads as opening with `\e[0m`. Lines that end in a border line close
+the composer, and only lines not drawn of the border may follow them; any others must end the
+screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and
+every attention marker hold the ring wherever they show on the screen. The markers come from
+captures of each harness's screens: a running turn and each dialog the harness shows are holds,
+and pi's defaults have no approval gate, so no pi dialog exists to hold. An adapter without
+`composer.herdr_empty`, codex's included, proves nothing (W-141).
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
 readers and `access: none` seats, and to writers unless `project_config: true`. Its `plant`
@@ -989,14 +1011,21 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
   (§5 Screens) is what they see.
 - **Lead ring.** tmux reads no agent state, so a tmux lead gets `Notify` alone. herdr reads the
-  agent it recognizes in the lead's pane with `agent get` and holds unless it reads that agent
-  idle or done; a pane where it recognizes none holds. It types through `agent prompt`, which
-  writes the doorbell and Enter as one submission and refuses a blocked agent before any byte; a
-  refusal types nothing, and no send is retried, since herdr says a timeout does not prove
-  nothing was delivered. Nothing is checked again between the read and the send, so a key in that
-  moment still passes it. In herdr's words, idle and done do not guarantee "that an unfamiliar
-  approval dialog was recognized or that a retained agent is in the foreground", and they say
-  nothing of a draft in the composer (W-136).
+  agent it recognizes in the lead's pane with `agent get`, by its own detection, and holds unless
+  it reads that agent idle or done; a pane where it recognizes none holds. herdr shows no keys.
+  herdr then reads the pane's scroll offset, its visible screen with SGR and no cursor, and the
+  offset again, and holds unless both offsets read 0, since a viewer's scroll moves what the
+  visible screen shows; the adapter that agent names must prove the composer empty (§7
+  Composer). It types through `agent prompt`, which writes the doorbell and Enter as one
+  submission and refuses a blocked agent before any byte; a refusal types nothing, and no send is
+  retried, since herdr says a timeout does not prove nothing was delivered. At the send herdr
+  re-checks only the pane id and, through `agent prompt`, that the agent is not blocked, so a key
+  in the moment after the last read still passes it. Idle and done say nothing of a draft: `agent
+  prompt` sends one with the doorbell, so only the screen proves the composer empty. In herdr's
+  words, idle and done do not guarantee "that an unfamiliar approval dialog was recognized or
+  that a retained agent is in the foreground". With prompt suggestions on, a fresh claude shows a
+  dim placeholder in its composer until its first turn, so a fresh claude lead gets only
+  `Notify` before its first turn (W-136, W-141).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
@@ -1601,3 +1630,4 @@ they approve.
 | W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
 | W-135 | Human, via Supervisor, 2026-10-31 | "Chỉ cho dùng trong khóa đó (Recommended)" | §7 Harness adapter files |
 | W-136 | Human, via Supervisor, 2026-10-31 | "vậy bỏ munsu pty và d11 luôn di, trước mắt hỗ trợ nhưng backend có hỗ trợ osc 7501, còn lại thì làm 1 cách đơn giản nhất là sử dụng các phương thức mà backend đó hỗ trợ" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §8 Lead ring |
+| W-141 | Human, via Supervisor, 2026-10-31 | "Đọc màn hình để kiểm tra" | §6 Ring guards, §7 Composer, §8 Lead ring |

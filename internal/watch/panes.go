@@ -615,10 +615,19 @@ func (w *watcher) ring(b box) ringState {
 	return rang
 }
 
-// leadPanes rings each lead pane at most once a pass, for the mail no ring has claimed in the
-// lead boxes of the live root tasks led from it, while its host reads the lead waiting for input
-// (§6 Ring guards). It claims that mail before the ring, so a crash loses a ring and never
-// doubles one. A host that is no LeadRinger gives its lead Notify alone.
+// leadQuiet is the screen a lead pane's last proven read found, by hash, shown since since.
+type leadQuiet struct {
+	hash  [sha256.Size]byte
+	since time.Time
+}
+
+// quiet is how long a lead pane shows one proven screen before its ring.
+const quiet = 10 * time.Second
+
+// leadPanes rings each lead pane at most once a pass, behind §6 Ring guards, for the mail no ring
+// has claimed in the lead boxes of the live root tasks led from it. It claims that mail before
+// the ring, so a crash loses a ring and never doubles one. A host that is no LeadRinger gives its
+// lead Notify alone.
 func (w *watcher) leadPanes(ts []*task.Task) {
 	groups := map[[2]string][]*task.Task{}
 	var keys [][2]string
@@ -633,34 +642,33 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 		groups[k] = append(groups[k], t)
 	}
 	for _, k := range keys {
-		w.leadRing(groups[k])
+		w.leadRing(k, groups[k])
+	}
+	for k := range w.leads {
+		if groups[k] == nil {
+			delete(w.leads, k)
+		}
 	}
 }
 
-// leadRing is leadPanes for tasks g, led from one pane: one read, then every task's claim, then
-// one ring. A hold types nothing and is not logged.
-func (w *watcher) leadRing(g []*task.Task) {
-	t := g[0]
-	host, _ := w.e.Host(t.Host)
-	lr, ok := host.(pane.LeadRinger)
+// leadRing is leadPanes for tasks g, led from pane k: one read, then, once one proven screen has
+// shown for quiet, every task's claim, then one ring. Anything unproven types nothing, is not
+// logged, and starts the quiet time over.
+func (w *watcher) leadRing(k [2]string, g []*task.Task) {
+	t, now := g[0], w.sys.now()
+	lr, l, mail, ok := w.leadRead(g)
 	if !ok {
+		delete(w.leads, k)
 		return
 	}
-	mail, unclaimed := make([][]string, len(g)), false
-	for i, t := range g {
-		mail[i] = t.UnclaimedLead()
-		unclaimed = unclaimed || len(mail[i]) > 0
-	}
-	if !unclaimed {
+	h := sha256.Sum256([]byte(strings.Join(l.Lines, "\n")))
+	if q, ok := w.leads[k]; !ok || q.hash != h {
+		w.leads[k] = leadQuiet{h, now}
+		return
+	} else if now.Sub(q.since) < quiet {
 		return
 	}
-	l, err := lr.LeadRead(t.Lead)
-	if err != nil {
-		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
-	}
-	if err != nil || l.Held != "" {
-		return
-	}
+	delete(w.leads, k)
 	claimed := false
 	for i, t := range g {
 		c, err := t.ClaimLead(mail[i])
@@ -675,6 +683,35 @@ func (w *watcher) leadRing(g []*task.Task) {
 	if err := lr.LeadRing(t.Lead, l); err != nil && !errors.Is(err, pane.ErrHeld) {
 		w.once(t.ID, "lead ring "+t.ID, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
 	}
+}
+
+// leadRead reads the pane of tasks g with each task's unclaimed mail; ok only when some mail is
+// unclaimed, the host is a LeadRinger that reads the lead waiting for input, and the adapter of
+// the agent it recognizes there proves the composer empty (§7 Composer).
+func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]string, bool) {
+	t := g[0]
+	host, _ := w.e.Host(t.Host)
+	lr, ok := host.(pane.LeadRinger)
+	if !ok {
+		return nil, pane.Lead{}, nil, false
+	}
+	mail, unclaimed := make([][]string, len(g)), false
+	for i, t := range g {
+		mail[i] = t.UnclaimedLead()
+		unclaimed = unclaimed || len(mail[i]) > 0
+	}
+	if !unclaimed {
+		return nil, pane.Lead{}, nil, false
+	}
+	l, err := lr.LeadRead(t.Lead)
+	if err != nil {
+		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
+	}
+	if err != nil || l.Held != "" {
+		return nil, pane.Lead{}, nil, false
+	}
+	a, err := harness.Load(l.Agent, w.e.Home.Path("harnesses"))
+	return lr, l, mail, err == nil && a.Empty(l.Lines)
 }
 
 // alive is the state of seat b's pane, with the ident that proves it; Unknown when its seat or

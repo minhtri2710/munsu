@@ -215,6 +215,7 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolate]}
 prompt_arg: ["{prompt}"]
 ready: [READY]
+composer: {herdr_empty: [">"]}
 attention:
   trust_gate: ["TRUST?"]
   login_required: ["LOGIN?"]
@@ -3022,8 +3023,9 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 // marker shows or its code is set. A ready husk under the seat's tag, as herdr restores after its
 // server restarts, is never read or rung: the seat's ident picks its pane. The lead's pane is read
 // once a pass and rung once for its unclaimed mail, its claim made first, only while its host is
-// a LeadRinger that reads the lead waiting for input; its Notify ladder runs beside it on every
-// host, and inbox still reads the claimed mail as unread.
+// a LeadRinger that reads the lead waiting for input and the adapter of the agent it names proves
+// one screen empty over 10s; its Notify ladder runs beside it on every host, and inbox still reads
+// the claimed mail as unread.
 func TestRingGuards(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3077,27 +3079,34 @@ func TestRingGuards(t *testing.T) {
 			}
 		})
 	}
+	idle := []string{"ok", "> "}
 	for _, tc := range []struct {
-		row                        string
-		held                       string
+		row, agent, held, logged   string
+		lines                      []string // the screen; nil is idle
 		readErr, ringErr           error
-		bare, noClaim              bool // the host is no LeadRinger; rung/ is a file, so no claim lands
+		bare, noClaim, change      bool // the host is no LeadRinger; rung/ is a file; the screen changes 5s in
 		tasks, ring, claims, reads int
-		logged                     string
 	}{
-		{"read waiting for input", "", nil, nil, false, false, 1, 1, 1, 1, ""},
-		{"two tasks led from one pane", "", nil, nil, false, false, 2, 1, 2, 1, ""},
-		{"held", "herdr reads its agent working", nil, nil, false, false, 1, 0, 0, 2, ""},
-		{"a read error, logged once", "", errors.New("herdr down"), nil, false, false, 1, 0, 0, 2, "read the lead's pane of task t1"},
-		{"the host typed nothing", "", nil, pane.ErrHeld, false, false, 1, 0, 1, 1, ""},
-		{"a ring error, never retried", "", nil, errors.New("herdr agent prompt did not answer"), false, false, 1, 0, 1, 1, "ring the lead's pane of task t1"},
-		{"no claim, no ring", "", nil, nil, false, true, 1, 0, 0, 2, "claim the lead's mail of task t1"},
-		{"a host that is no LeadRinger", "", nil, nil, true, false, 1, 0, 0, 0, ""},
+		{row: "an empty composer read 10s apart", tasks: 1, ring: 1, claims: 1, reads: 2},
+		{row: "two tasks led from one pane", tasks: 2, ring: 1, claims: 2, reads: 2},
+		{row: "a draft", lines: []string{"ok", "> keep me"}, tasks: 1, reads: 2},
+		{row: "the screen changes inside the 10s", change: true, tasks: 1, ring: 1, claims: 1, reads: 4},
+		{row: "an agent with no adapter", agent: "nosuch", tasks: 1, reads: 2},
+		{row: "an adapter without herdr_empty", agent: "codex", tasks: 1, reads: 2},
+		{row: "held", held: "herdr reads its agent working", tasks: 1, reads: 2},
+		{row: "a read error, logged once", readErr: errors.New("herdr down"), tasks: 1, reads: 2, logged: "read the lead's pane of task t1"},
+		{row: "the host typed nothing", ringErr: pane.ErrHeld, tasks: 1, claims: 1, reads: 2},
+		{row: "a ring error, never retried", ringErr: errors.New("herdr agent prompt did not answer"), tasks: 1, claims: 1, reads: 2, logged: "ring the lead's pane of task t1"},
+		{row: "no claim, no ring", noClaim: true, tasks: 1, reads: 2, logged: "claim the lead's mail of task t1"},
+		{row: "a host that is no LeadRinger", bare: true, tasks: 1},
 	} {
 		t.Run("lead: "+tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			lh := &leadHost{fakeHost: f.host, lead: pane.Lead{Held: tc.held}, readErr: tc.readErr, ringErr: tc.ringErr}
+			if tc.lines == nil {
+				tc.lines = idle
+			}
+			lh := &leadHost{fakeHost: f.host, lead: pane.Lead{Held: tc.held, Agent: cmp.Or(tc.agent, "fake"), Lines: tc.lines}, readErr: tc.readErr, ringErr: tc.ringErr}
 			if !tc.bare {
 				f.w.e.Host = func(string) (pane.Host, error) { return lh, nil }
 			}
@@ -3112,6 +3121,16 @@ func TestRingGuards(t *testing.T) {
 				}
 			}
 			f.files()
+			if tc.change {
+				f.clock = f.clock.Add(5 * time.Second)
+				lh.lead.Lines = []string{"ok again", "> "}
+				f.files()
+				f.clock = f.clock.Add(5 * time.Second)
+				if f.files(); len(f.host.rings) != 0 {
+					t.Fatalf("rings %v 10s after the first read, 5s after the change; want none", f.host.rings)
+				}
+			}
+			f.clock = f.clock.Add(10 * time.Second)
 			f.files()
 			claims := 0
 			for _, id := range ids {
@@ -3124,21 +3143,22 @@ func TestRingGuards(t *testing.T) {
 				len(logged) != map[bool]int{true: 1}[tc.logged != ""] || tc.logged != "" && !strings.Contains(logged[0], tc.logged) {
 				t.Fatalf("rings %v, %d claims, %d reads, notifies %v, logs %q", f.host.rings, claims, lh.reads, f.host.notifies, f.logs)
 			}
-			if tc.ring == 0 || tc.tasks > 1 {
+			if tc.ring == 0 || tc.tasks > 1 || tc.change {
 				return
 			}
 			for range 30 {
 				f.clock = f.clock.Add(10 * time.Second)
 				f.files()
 			}
-			if len(f.host.rings) != 1 || len(f.host.notifies) != 4 || lh.reads != 1 {
+			if len(f.host.rings) != 1 || len(f.host.notifies) != 4 || lh.reads != 2 {
 				t.Fatalf("after the claim: rings %v notifies %v, %d reads; want 1 ring, the 4 Notifies of the ladder and no more reads", f.host.rings, f.host.notifies, lh.reads)
 			}
 			os.WriteFile(f.path("t1", "seats", "lead", "inbox", "m2"), []byte("from: t1/soldier-1\n\nx"), 0o600)
 			f.files()
+			f.clock = f.clock.Add(10 * time.Second)
 			f.files()
-			if len(f.host.rings) != 2 || lh.reads != 2 {
-				t.Fatalf("new mail: rings %v, %d reads; want one more ring after one more read", f.host.rings, lh.reads)
+			if len(f.host.rings) != 2 || lh.reads != 4 {
+				t.Fatalf("new mail: rings %v, %d reads; want one more ring after two more reads 10s apart", f.host.rings, lh.reads)
 			}
 			if msgs, err := task.Inbox(f.e, "t1", false); err != nil || len(msgs) != 2 || msgs[0].Acked || msgs[1].Acked {
 				t.Fatalf("inbox after the claims: %+v, %v; want m1 and m2 unacked: a claim is no ack", msgs, err)

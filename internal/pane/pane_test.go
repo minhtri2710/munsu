@@ -94,8 +94,12 @@ func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[str
 			return fmt.Sprintf(`{"result":{"process_info":{"pane_id":"%s","shell_pid":%d}}}`, a[4], panePID), nil
 		case "pane read":
 			return "a\nb\nc\nd\n", nil
+		case "pane get":
+			off := map[bool]string{true: "3", false: "0"}[a[3] == "w9:p5"]
+			return `{"result":{"type":"pane_info","pane":{"pane_id":"` + a[3] + `","scroll":{"offset_from_bottom":` + off + `,"max_offset_from_bottom":252,"viewport_rows":49}}}}`, nil
 		case "agent get":
-			// Each lead pane's agent: p0 none, p6 one herdr no longer has, p9 a pane gone.
+			// Each lead pane's agent: p0 none, p6 one herdr no longer has, p9 a pane gone; p5 is
+			// scrolled up.
 			agent, status := `"claude"`, map[string]string{"w9:p1": "working", "w9:p3": "done", "w9:p4": "blocked"}[a[3]]
 			switch a[3] {
 			case "w9:p0":
@@ -306,6 +310,10 @@ func TestCommands(t *testing.T) {
 		}
 		return c
 	}
+	leadReadH := func(id string) [][]string {
+		return append(agentGet(id), []string{"herdr", "pane", "get", id}, []string{"herdr", "pane", "read", id, "--source", "visible", "--format", "ansi"},
+			[]string{"herdr", "pane", "get", id})
+	}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
 	attachCmd := func(want string) func(Host) error {
@@ -367,7 +375,8 @@ func TestCommands(t *testing.T) {
 			{"tmux", "-S", sock, "send-keys", "-t", "%7", "-l", Doorbell}, {"tmux", "-S", sock, "send-keys", "-t", "%7", "Enter"}}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
-		// herdr rings a lead whose agent it reads idle or done, and herdr's agent_blocked on the
+		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
+		// it; any other agent state holds before the screen read, and herdr's agent_blocked on the
 		// send types nothing.
 		{"herdr", func(h Host) error {
 			lr := h.(LeadRinger)
@@ -382,8 +391,13 @@ func TestCommands(t *testing.T) {
 			}
 			idle, err := lr.LeadRead("lead:w9:p2")
 			done, derr := lr.LeadRead("lead:w9:p3")
-			if err != nil || derr != nil || idle.Held != "" || done.Held != "" {
-				return fmt.Errorf("LeadRead idle = %+v, %v; done = %+v, %v; want both rung", idle, err, done, derr)
+			for _, l := range []Lead{idle, done} {
+				if err != nil || derr != nil || l.Held != "" || l.Agent != "claude" || !slices.Equal(l.Lines, []string{"a", "b", "c", "d"}) {
+					return fmt.Errorf("LeadRead idle = %+v, %v; done = %+v, %v; want both an unheld claude and the visible lines", idle, err, done, derr)
+				}
+			}
+			if l, err := lr.LeadRead("lead:w9:p5"); err != nil || l.Held != "a viewer has scrolled it" {
+				return fmt.Errorf("LeadRead of a pane scrolled up = %+v, %v; want it held", l, err)
 			}
 			if err := lr.LeadRing("lead:w9:p2", idle); err != nil {
 				return err
@@ -395,8 +409,31 @@ func TestCommands(t *testing.T) {
 				return fmt.Errorf("LeadRing of another pane's read = %v, want ErrHeld", err)
 			}
 			return nil
-		}, append(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9", "w9:p2", "w9:p3"),
-			[]string{"herdr", "agent", "prompt", "w9:p2", Doorbell}, []string{"herdr", "agent", "prompt", "w9:p3", Doorbell})},
+		}, slices.Concat(agentGet("w9:p1", "w9:p4", "w9:p0", "w9:p6", "w9:p9"), leadReadH("w9:p2"), leadReadH("w9:p3"), leadReadH("w9:p5"),
+			[][]string{{"herdr", "agent", "prompt", "w9:p2", Doorbell}, {"herdr", "agent", "prompt", "w9:p3", Doorbell}})},
+		// A viewer scrolls during the read, so only the second offset moves; then herdr answers
+		// with no offset.
+		{"herdr", func(h Host) error {
+			hd, gets := h.(*herdr), []string{"", `{"result":{"pane":{"scroll":{"offset_from_bottom":1}}}}`, `{"result":{"pane":{}}}`}
+			run := hd.run
+			hd.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if len(a) > 2 && a[1] == "pane" && a[2] == "get" {
+					if gets[0] != "" {
+						out = []byte(gets[0])
+					}
+					gets = gets[1:]
+				}
+				return out, err
+			}
+			if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err != nil || l.Held != "a viewer has scrolled it" {
+				return fmt.Errorf("LeadRead of a pane scrolled during the read = %+v, %v; want it held", l, err)
+			}
+			if l, err := h.(LeadRinger).LeadRead("lead:w9:p2"); err == nil || !strings.Contains(err.Error(), "no scroll offset") {
+				return fmt.Errorf("LeadRead with no scroll offset = %+v, %v; want an error", l, err)
+			}
+			return nil
+		}, append(leadReadH("w9:p2"), leadReadH("w9:p2")[:2]...)},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "needs you: trust_gate", "40%") }, append(resolveH,
 			[]string{"herdr", "pane", "report-metadata", "w9:p2", "--source", "munsu", "--token", "summary=needs you: trust_gate", "--token", "progress=40%"})},
 		{"herdr", func(h Host) error { return h.Report(seatTag, seat, "", "") }, append(resolveH,

@@ -611,6 +611,13 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
 	r, short, name := a.r(), false, plugin.Strip(ad.Name)
 	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
+	quoted := func(s []string) string {
+		q := make([]string, len(s))
+		for i, l := range s {
+			q[i] = strconv.Quote(l)
+		}
+		return plugin.Strip(strings.Join(q, " "))
+	}
 	keys := func(m map[string]string) string { return plugin.Strip(strings.Join(slices.Sorted(maps.Keys(m)), ", ")) }
 	some := func(rows ...[3]string) [][3]string {
 		return slices.DeleteFunc(rows, func(r [3]string) bool { return r[1] == "" })
@@ -631,6 +638,9 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"env", keys(ad.EnvVars), ""},
 		[3]string{"env pass", argv(ad.EnvPass), ""},
 		[3]string{"ready", argv(ad.ReadyMarkers), ""},
+		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
+		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
+		[3]string{"busy", plugin.Strip(strings.Join(ad.Composer.Busy, " · ")), ""},
 	), &short)}
 	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
