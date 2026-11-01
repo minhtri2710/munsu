@@ -921,8 +921,8 @@ exposure (§2; W-42, W-43).
   code munsu cannot record in `seat.yaml` is told once per generation and code and retried each
   poll. A writer that exits with no code on its screen loses its code and gets `exit`. A
   reader's code stays: its absence is final (§3 Review round) (W-98).
-- munsu never sends bare keys. Modals are disabled in config, except an MCP elicitation's, which
-  a `needs_input` marker shows and which holds rings (§6 Ring guards).
+- munsu never sends bare keys. Modals are disabled in config; a dialog that remains is a
+  `needs_input` marker (§2 Accepted exposures).
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`:
 `idle` at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
