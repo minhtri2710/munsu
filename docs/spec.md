@@ -78,6 +78,12 @@ Accepted exposures:
   Verification), and until the markers are checked again a ring can type into a dialog it
   no longer knows. For claude, which updates often, the warning is all (W-146); for omp, the
   markers are checked again whenever munsu moves to a new omp (W-147).
+- **Stop hooks beyond munsu's.** A claude seat also runs Stop hooks munsu did not write, such
+  as those of the Human's user settings and plugins, and a `project_config` writer's repo
+  hooks. One that blocks the stop keeps the turn going after munsu's hook wrote `done`, so the
+  seat reads idle (§7 Busy state) and a ring may type its doorbell into that turn. claude
+  queues the line and runs it once its running tool or Stop hooks end, within that turn or as
+  the next; nothing is interrupted or lost.
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -661,7 +667,9 @@ task with the same id.
 - munsu writes no notice of its own into a reader of an ended round; a message the lead sends
   one is still accepted.
 - A name that is no seat of the layout is refused (R-26, W-97).
-- A busy seat's mail waits for its turn to end. `send --steer` adds a `steer: yes` header line,
+- A busy seat's mail waits for its turn to end, except in a claude turn that another Stop
+  hook keeps going, or the turn a line queued in it then starts (§2 Accepted exposures).
+  `send --steer` adds a `steer: yes` header line,
   kept on delivery, so its doorbell may ring during a running turn (§6 Re-ring ladder); only the
   doorbell is typed, never the body (W-133). `send --steer` to the root task's `lead`,
   `--dry-run` included, is refused and names the same send without `--steer`: the lead pane's
@@ -925,7 +933,11 @@ exposure (§2; W-42, W-43).
   `needs_input` marker (§2 Accepted exposures).
 
 **Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`:
-`idle` at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
+`idle` at session start, `busy` when a turn starts, `done` when it ends, which reads as idle.
+munsu's Stop hook writes `done` even when another Stop hook keeps claude's turn going.
+claude's `UserPromptSubmit` writes `busy` when a line is typed, even one it queues, and a line
+queued during the Stop hooks runs as a turn of its own after that `done`, which reads idle
+(§2 Accepted exposures). A
 foreign `gen`, or missing data, reads as unknown, and unknown is never idle. Distinctive
 `ready:` markers are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API
 error ended, such as a spent quota; its hook writes `failed`, which reads as unknown (W-58).
