@@ -20,11 +20,12 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 
 ## e2e selections
 
-Each e2e test runs in one selection. `-run '/^tmux$'` still runs every top-level test that has no
-subtests, so the tmux selection of every lane skips the tests another selection runs whole:
-`TestHerdrLive`, `TestHerdrRestart` and `TestSeatHerdrIsolated` (herdr), `TestRexLive` (rex) and the
-six gate tests. A new top-level test with no subtests that belongs to herdr, rex or gate joins that
-skip list.
+Each e2e test runs in one selection. `-run '/^tmux$'` runs every top-level test and, of its
+subtests, only those named tmux, so a test with no host subtests runs there too: whole, or with its
+own subtests filtered out. The tmux selection of every lane therefore skips the tests another
+selection owns: `TestHerdrLive`, `TestHerdrRestart` and `TestSeatHerdrIsolated` (herdr),
+`TestRexLive` (rex) and the six gate tests. A new top-level test that herdr, rex or gate owns joins
+that skip list.
 
 ## rex
 
