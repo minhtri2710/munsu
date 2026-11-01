@@ -33,3 +33,4 @@ attention:
                 "You've hit your Opus limit", "You've hit your Sonnet limit",
                 "You've hit your Fable limit", "You've hit your usage limit",
                 "You've hit your limit", "You're out of usage credits", "You're out of extra usage"]
+  needs_input: ["Do you want to proceed?\nEsc to cancel"]

@@ -1,0 +1,12 @@
+tools:
+  restrictedFolders: []
+dev:
+  autoqa: false
+codexResets:
+  autoRedeem: "no"
+claudeResets:
+  autoRedeem: "no"
+worktree:
+  onStart: "off"
+ask:
+  timeout: 15

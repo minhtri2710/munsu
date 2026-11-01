@@ -59,7 +59,7 @@ nothing reaches the remote or your session unless you act.
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`, `needs_input`); a marker matches only
    in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
-   only after a turn's end; `needs_input` has no marker: claude's hook sets it while an MCP elicitation waits for a person, and the watcher rings no seat then. The adapter's `ready:` markers match the same bottom
+   only after a turn's end, and `needs_input`, which matches at any time but exit: it has markers for claude's permission dialog and omp's approval and `cfg://` dialogs, and claude's hook also sets it while an MCP elicitation waits for a person; the watcher rings no seat then. The adapter's `ready:` markers match the same bottom
    12 lines: the watcher rings no seat before its first hook state or ready match. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
