@@ -73,6 +73,11 @@ Accepted exposures:
   Human's own omp config, omp's `cfg://` settings change, which declines itself unanswered, and
   the prompts claude raises under `bypassPermissions` anyway, such as a dangerous removal
   (W-144).
+- **Dialog text drift.** munsu knows a dialog only by its lines on screen. A harness version
+  that changes them is not refused: `start` warns of a pass at another version (§7
+  Verification), and until the markers are checked again a ring can type into a dialog it
+  no longer knows. For claude, which updates often, the warning is all (W-146); for omp, the
+  markers are checked again whenever munsu moves to a new omp (W-147).
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -1683,3 +1688,5 @@ they approve.
 | W-143 | Human, via Supervisor, 2026-11-01 | "Vậy seat chạy full quyền đi" | §2 Accepted exposures, §7 Argv, §7 Composer, §7 Attention codes, §7 omp |
 | W-144 | Human, via Supervisor, 2026-11-01 | "Không bật, giữ hộp xóa nguy hiểm (Recommended)" | §2 Accepted exposures, §7 Attention codes |
 | W-145 | Human, via Supervisor, 2026-11-01 | "Giữ luật cấm, chỉ tắt hỏi duyệt (Recommended)" | §2 Accepted exposures, §7 omp; restricted folders are ask-only and cleared, per the Supervisor's correction in grants.md (2026-11-01, W-143 deny keys) |
+| W-146 | Human, via Supervisor, 2026-11-01 | "Chấp nhận rủi ro, chỉ cảnh báo (Recommended)" | §2 Accepted exposures: claude dialog marker drift only warns; no probe and no new refusal |
+| W-147 | Human, via Supervisor, 2026-11-01 | "Chấp nhận, kiểm lại khi nâng omp (Recommended)" | §2 Accepted exposures: omp dialog markers are checked again on every omp bump |
