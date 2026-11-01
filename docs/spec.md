@@ -64,6 +64,20 @@ Accepted exposures:
 - **Harness config.** Every seat runs its harness on the Human's own config (§7) and writes it
   as the harness does: sessions, settings, login state. Seats share it with each other and
   with the Human's own sessions, and a seat can change what the Human's harness later runs.
+- **Approvals off.** Every seat runs its harness with approval prompts off: claude under
+  `bypassPermissions`, codex with approvals and sandbox bypassed, pi, which has no approval
+  gate, and omp under `--auto-approve` with an overlay that clears restricted folders and the
+  consent and confirm prompts omp raises on its own (W-143). What the Human's omp config denies
+  is still refused (W-145). A dialog that still shows stops the seat, its rings are held, the
+  lead is told, and whoever is at the pane answers it (W-142): an approval prompt of the
+  Human's own omp config, omp's `cfg://` settings change, which declines itself unanswered, and
+  the prompts claude raises under `bypassPermissions` anyway, such as a dangerous removal
+  (W-144).
+- **Dialog text drift.** munsu knows a dialog only by its lines on screen. A harness version
+  that changes them is not refused: `start` warns of a pass at another version (§7
+  Verification), and until the markers are checked again a ring can type into a dialog it
+  no longer knows. For claude, which updates often, the warning is all (W-146); for omp, the
+  markers are checked again whenever munsu moves to a new omp (W-147).
 - **omp and the repo.** omp cannot be isolated from the repo. In every omp seat, readers
   included, the repo's code runs through its plugins (`<repo>/.omp/plugins`), the language
   servers its `.lsp.json` declares, and its settings (`.omp/config.yml`,
@@ -834,8 +848,8 @@ name. Every file needs a live pass on this machine before use.
 `effort` keys when the role sets them (W-58), the role's `args`, `deny_tools`, `isolate.argv`
 and `prompt_arg`. `deny_tools` and `isolate.argv` come after the role's `args`, so a flag a
 role repeats is followed by theirs. omp merges repeated `--config` overlays in argv order, a
-later file winning per key (read in omp's bundled `cli.js`), so a role's `--config` cannot
-undo the deny or isolate overlays.
+later file winning per key (read in omp's bundled `cli.js`), so a role's `--config` can undo
+the approval overlay but not the deny or isolate overlays.
 
 Placeholders are `{session}` (a UUID), `{cwd}`, `{prompt}`, `{cfg}` (the seat's `cfg/`),
 `{model}`, `{effort}` and `{asset:f}`; assets are written into `cfg/`. A file with another
@@ -857,8 +871,9 @@ with none, so each line reads as opening with `\e[0m`. Lines that end in a borde
 the composer, and only lines not drawn of the border may follow them; any others must end the
 screen, so a draft's further lines or a picker below them hold the ring. `composer.busy` and
 every attention marker hold the ring wherever they show on the screen. The markers come from
-captures of each harness's screens: a running turn and each dialog the harness shows are holds,
-and pi's defaults have no approval gate, so no pi dialog exists to hold. An adapter without
+captures of each harness's screens: a running turn is a `composer.busy` hold and each dialog the
+harness shows a `needs_input` marker (§7 Attention codes); pi's defaults have no approval gate,
+so no pi dialog exists to hold. An adapter without
 `composer.herdr_empty`, codex's included, proves nothing (W-141).
 
 **Isolation.** `isolate` makes a harness ignore project-local config. It always applies to
@@ -871,20 +886,21 @@ exposure (§2; W-42, W-43).
 **Attention codes** come from a closed set: `trust_gate`, `hook_trust_gate`, `update_gate`,
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
 `model_unavailable`, `usage_limit` (W-58) and `needs_input` (W-127).
-- Markers match only in the bottom 12 lines of the screen (§5 Screens). They match from spawn
-  through the first poll that sees a hook state, ready match or ack, which still matches its own
-  screen, and once more at exit (W-35). `usage_limit` is the exception: a spent quota shows
+- Markers match only in the bottom 12 lines of the screen (§5 Screens). A marker of several
+  lines matches when its lines show there in order. They match from spawn through the first
+  poll that sees a hook state, ready match or ack, which still matches its own screen, and once
+  more at exit (W-35). `usage_limit` and `needs_input` are the exceptions. A spent quota shows
   mid-session, and a resumed seat redraws an old one, so its markers match on any pane poll
   whose hook state is a turn's end of this generation, `done` or `failed`, and on no other poll,
   the start window and exit included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
-- `needs_input` is a dialog that waits for a person, which the harness's hook reports and no
-  marker needs to. It shows on any pane poll whose hook state is this generation's `waiting`
-  (§7 Busy state), the start window included, and never at exit; a code whose marker shows
-  wins over it, and the state holds rings (§6 Ring guards). A reader that shows it goes absent
-  like any other code (§3 Review round), though an isolated reader loads no MCP server to raise
-  one (W-127).
+- `needs_input` is a dialog that waits for a person, which the harness's hook reports or a
+  `needs_input` marker shows. It shows on any pane poll whose hook state is this generation's
+  `waiting` (§7 Busy state), or whose bottom 12 lines show a `needs_input` marker, in or past
+  the window, and never at exit; a code whose marker shows wins over it, and both hold rings
+  (§6 Ring guards). A reader that shows it goes absent like any other code (§3 Review round),
+  though an isolated reader loads no MCP server to raise one (W-127).
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
   the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
   gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
@@ -972,9 +988,14 @@ seat's next hook state. An elicitation needs an MCP server, which loads only for
 - omp cannot be isolated from the repo: project plugins (W-25), language servers (W-32) and
   project settings (W-33) load anyway; these are §2's accepted exposures, and `isolate` stops
   only extensions, hooks, MCP, rules and tools.
-- Its only attention code is `usage_limit` (W-58): with `--continue` omp never prints its
-  session errors, and a broad marker would match other errors and restart the seat fresh
+- Its attention codes are `usage_limit` (W-58) and `needs_input`, the lines of its approval and
+  `cfg://` dialogs (W-143): with `--continue` omp never prints
+  its session errors, and a broad marker would match other errors and restart the seat fresh
   (W-28).
+- Its `approval` adds munsu's overlay, which clears restricted folders, turns off the consent and
+  confirm prompts omp raises on its own, and makes a `cfg://` change decline itself unanswered.
+  The Human's tool approval policies and bash patterns stay as they set them, so a deny refuses
+  and a prompt asks (W-143, W-145).
 
 **Harness config.** munsu prepares, copies and links nothing of a harness: it calls the
 harness CLI, which reads the Human's own config from its default place (the env allowlist
@@ -1673,3 +1694,9 @@ they approve.
 | W-139 | Human, via Supervisor, 2026-10-31 | "Không gõ chuông (Recommended)" | §6 Ring guards, §8 Lead ring |
 | W-140 | Human, via Supervisor, 2026-10-31 | "Dùng thông báo macOS (Recommended)" | §8 Lead ring |
 | W-141 | Human, via Supervisor, 2026-10-31 | "Đọc màn hình để kiểm tra" | §6 Ring guards, §7 Composer, §8 Lead ring |
+| W-142 | Human, via Supervisor, 2026-11-01 | "nếu có xin quyền thì cấp trên tự quyết chọn cho seat" | superseded for dialogs by W-143: a dialog that remains is held and told to the lead, and whoever is at the pane answers it; §2 Accepted exposures |
+| W-143 | Human, via Supervisor, 2026-11-01 | "Vậy seat chạy full quyền đi" | §2 Accepted exposures, §7 Argv, §7 Composer, §7 Attention codes, §7 omp |
+| W-144 | Human, via Supervisor, 2026-11-01 | "Không bật, giữ hộp xóa nguy hiểm (Recommended)" | §2 Accepted exposures, §7 Attention codes |
+| W-145 | Human, via Supervisor, 2026-11-01 | "Giữ luật cấm, chỉ tắt hỏi duyệt (Recommended)" | §2 Accepted exposures, §7 omp; restricted folders are ask-only and cleared, per the Supervisor's correction in grants.md (2026-11-01, W-143 deny keys) |
+| W-146 | Human, via Supervisor, 2026-11-01 | "Chấp nhận rủi ro, chỉ cảnh báo (Recommended)" | §2 Accepted exposures: claude dialog marker drift only warns; no probe and no new refusal |
+| W-147 | Human, via Supervisor, 2026-11-01 | "Chấp nhận, kiểm lại khi nâng omp (Recommended)" | §2 Accepted exposures: omp dialog markers are checked again on every omp bump |

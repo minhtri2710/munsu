@@ -73,7 +73,7 @@ func TestArgvGolden(t *testing.T) {
 		if resume {
 			out = append(out, "--continue")
 		}
-		out = slices.Concat(out, []string{"--auto-approve", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--config", cfg + "/omp-deny.yml"})
+		out = slices.Concat(out, []string{"--auto-approve", "--config", cfg + "/omp-approval.yml", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts"}, role, []string{"--config", cfg + "/omp-deny.yml"})
 		if iso {
 			out = append(out, "--no-extensions", "--no-skills", "--no-rules", "--config", cfg+"/omp-isolate.yml")
 		}
@@ -234,6 +234,7 @@ func TestAttention(t *testing.T) {
 		}
 		return s
 	}
+	dialog := []string{"Do you want to proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel · Tab to amend"}
 	tests := []struct {
 		name   string
 		screen []string
@@ -257,6 +258,11 @@ func TestAttention(t *testing.T) {
 		{"usage_limit 13th line from bottom", screen("You've hit your session limit · resets 3pm", 12, 0), Window{Ended: true}, ""},
 		{"other codes stay closed past the window", screen("Not logged in · Run /login", 0, 0), Window{Hooked: true}, ""},
 		{"needs_input while waiting past the window", screen("all good", 0, 0), Window{Hooked: true, Waiting: true}, "needs_input"},
+		{"needs_input mid-session", dialog, Window{Hooked: true}, "needs_input"},
+		{"needs_input in the start window", dialog, Window{}, "needs_input"},
+		{"needs_input never at exit", dialog, Window{Hooked: true, Exited: true}, ""},
+		{"needs_input needs every line", []string{"Enter to set as default · s to use this session only · Esc to cancel"}, Window{Hooked: true}, ""},
+		{"a marker's lines in order", []string{"Esc to cancel", "Do you want to proceed?"}, Window{Hooked: true}, ""},
 		{"a showing marker wins over needs_input", screen("Yes, I trust this folder", 0, 0), Window{Waiting: true}, "trust_gate"},
 	}
 	for _, tt := range tests {
@@ -405,6 +411,9 @@ func TestMarkers(t *testing.T) {
 			own := strings.HasPrefix(r.row, h+" ")
 			if got := a.Empty(plain); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
+			}
+			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || r.row == "omp approval dialog")) {
+				t.Errorf("%s: %s reads attention %q", r.row, h, code)
 			}
 		}
 	}
@@ -613,7 +622,7 @@ func TestPrepare(t *testing.T) {
 	}{
 		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
 		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
-		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
+		{"omp", []string{"omp-approval.yml", "omp-busy.ts", "omp-deny.yml", "omp-isolate.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
 	} {
 		t.Run(tc.harness, func(t *testing.T) {
 			home := t.TempDir()

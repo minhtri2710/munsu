@@ -287,11 +287,16 @@ func bottom(lines []string) []string {
 	return lines[max(0, len(lines)-bottomLines):]
 }
 
+// anyMarker: a marker of several lines shows when its lines show in order.
 func anyMarker(lines, markers []string) bool {
-	for _, l := range bottom(lines) {
-		for _, m := range markers {
-			if m != "" && strings.Contains(l, m) {
-				return true
+	b := bottom(lines)
+	for _, m := range markers {
+		parts := strings.Split(m, "\n")
+		for _, l := range b {
+			if parts[0] != "" && strings.Contains(l, parts[0]) {
+				if parts = parts[1:]; len(parts) == 0 {
+					return true
+				}
 			}
 		}
 	}
@@ -302,14 +307,21 @@ func anyMarker(lines, markers []string) bool {
 // Ended is a turn's end as the seat's latest hook state; usage_limit matches only then, in or
 // past the window, so a resumed seat's redrawn history never matches before its first turn ends.
 // Waiting is waiting as that state: needs_input shows then, in or past the window, when no
-// marker does.
+// marker does. needs_input markers match in or past the window, never at exit.
 type Window struct{ Hooked, Ready, Acked, Exited, Ended, Waiting bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
 
 func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 	for _, code := range Codes {
-		if (code == "usage_limit" && w.Ended || code != "usage_limit" && w.open()) && anyMarker(screen, a.Markers[code]) {
+		match := w.open()
+		switch code {
+		case "usage_limit":
+			match = w.Ended
+		case "needs_input":
+			match = !w.Exited
+		}
+		if match && anyMarker(screen, a.Markers[code]) {
 			return code, true
 		}
 	}

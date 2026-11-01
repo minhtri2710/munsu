@@ -221,6 +221,7 @@ attention:
   login_required: ["LOGIN?"]
   session_not_found: [NOSESSION]
   usage_limit: [QUOTA]
+  needs_input: ["DIALOG?"]
 `
 
 const duo = `name: duo
@@ -3043,6 +3044,8 @@ func TestRingGuards(t *testing.T) {
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false, nil},
 		{"a quota line after a turn's end", "soldier-1", "gen=1 state=done", []string{"QUOTA"}, 0, 0, nil, false, nil},
 		{"a quota line before any turn ends", "soldier-1", "gen=1 state=idle", []string{"QUOTA"}, 1, 0, nil, false, nil},
+		{"a dialog showing, hook done", "soldier-1", "gen=1 state=done", []string{"DIALOG?"}, 0, 0, nil, false, nil},
+		{"a dialog above the bottom 12, hook done", "soldier-1", "gen=1 state=done", append([]string{"DIALOG?"}, slices.Repeat([]string{"hi"}, 12)...), 1, 0, nil, false, nil},
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
@@ -4016,6 +4019,7 @@ func TestPanes(t *testing.T) {
 		{"reader at attention at exit", "reviewer-1.r1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/reviewer-1.r1 exited while fake showed trust_gate.", "reviewer-1.r1 is now absent, and absence is final."}, false, false, false, false},
 		{"attention when the pane is gone", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"the pane of seat t1/soldier-1 is gone; fake last showed trust_gate.", "Run munsu restart t1/soldier-1."}, true, false, false, false},
 		{"attention when the pid runs another program", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 no longer runs fake, which last showed trust_gate.", "Run munsu restart t1/soldier-1, which closes its open pane"}, false, false, false, true},
+		{"a dialog at exit is no needs_input", "soldier-1", "DIALOG?", "", "exit", time.Minute, nil, false, false, false, false},
 		{"plain quick exit", "soldier-1", "bye", "", "exit", 10 * time.Second, nil, false, false, false, false},
 		{"plain slow exit", "soldier-1", "bye", "", "exit", time.Minute, nil, false, false, false, false},
 		{"a flagged seat that exits at its code", "soldier-1", "TRUST?", "trust_gate", "attention", time.Minute, []string{"seat t1/soldier-1 exited while fake showed trust_gate.", "Run munsu restart t1/soldier-1."}, false, true, false, false},
@@ -4177,6 +4181,7 @@ func TestPanes(t *testing.T) {
 		{"needs_input once busy follows waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(turn), []string{"working"}}}, "", 1, 1},
 		{"needs_input after an ack since, still waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(acked), []string{"working"}}}, "needs_input", 1, 0},
 		{"a waiting state closes the window", waiting, []string{"working"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "needs_input", 1, 0},
+		{"a needs_input marker past the window", hook, []string{"working"}, []string{"DIALOG?"}, nil, "needs_input", 1, 0},
 		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
