@@ -4,7 +4,7 @@
 # ~/munsu-lanes (darwin-wrap.pl, darwin-body.sh beside this script). Under its lock it first sweeps
 # what earlier runs left on beos-max, then waits on the load gate, then runs. Logs land in
 # ~/.paseo/reports/munsu/remote-lanes/<sha7>-<tag>/ with
-# LANE1/LANE2/TMUX/HERDR/GATE/REX EXIT lines; the last line is DARWIN EXIT=<rc>.
+# LANE1/LANE2/TMUX/HERDR/GATE/REX EXIT lines (or "rex: NOT RUN"); the last line is DARWIN EXIT=<rc>.
 # beos-max unreachable = the lane FAILS (exit 4); there is no local fallback. One run at a time:
 # the lock ~/.paseo/locks/munsu-darwin names its holder by pid and ps lstart, and a run reclaims
 # it from a holder that is gone. The source goes over ssh stdin as a git archive of the SHA; the
