@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -257,13 +258,12 @@ func TestAttention(t *testing.T) {
 		{"usage_limit at exit, no turn ended", screen("You've hit your session limit · resets 3pm", 0, 0), Window{Exited: true}, ""},
 		{"usage_limit 13th line from bottom", screen("You've hit your session limit · resets 3pm", 12, 0), Window{Ended: true}, ""},
 		{"other codes stay closed past the window", screen("Not logged in · Run /login", 0, 0), Window{Hooked: true}, ""},
-		{"needs_input while waiting past the window", screen("all good", 0, 0), Window{Hooked: true, Waiting: true}, "needs_input"},
 		{"needs_input mid-session", dialog, Window{Hooked: true}, "needs_input"},
 		{"needs_input in the start window", dialog, Window{}, "needs_input"},
 		{"needs_input never at exit", dialog, Window{Hooked: true, Exited: true}, ""},
 		{"needs_input needs every line", []string{"Enter to set as default · s to use this session only · Esc to cancel"}, Window{Hooked: true}, ""},
 		{"a marker's lines in order", []string{"Esc to cancel", "Do you want to proceed?"}, Window{Hooked: true}, ""},
-		{"a showing marker wins over needs_input", screen("Yes, I trust this folder", 0, 0), Window{Waiting: true}, "trust_gate"},
+		{"a showing marker wins over needs_input", append(screen("Yes, I trust this folder", 0, 0), "    Accept    Decline", "  Esc to cancel"), Window{}, "trust_gate"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -378,6 +378,8 @@ func TestMarkers(t *testing.T) {
 		{"claude turn running, late", read("claude-busy-late"), false},
 		{"claude turn running, its prompt drawn as when idle", running, false},
 		{"claude permission dialog", read("claude-perm"), false},
+		{"claude elicitation form", read("claude-elicit-form"), false},
+		{"claude elicitation url", read("claude-elicit-url"), false},
 		{"claude gone, its shell", read("claude-shell"), false},
 		{"pi idle after a turn", read("pi-idle"), true},
 		{"pi idle, read again", read("pi-idle-2"), true},
@@ -412,7 +414,7 @@ func TestMarkers(t *testing.T) {
 			if got := a.Empty(plain); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
 			}
-			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || r.row == "omp approval dialog")) {
+			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || r.row == "omp approval dialog" || strings.HasPrefix(r.row, "claude elicitation"))) {
 				t.Errorf("%s: %s reads attention %q", r.row, h, code)
 			}
 		}
@@ -440,8 +442,8 @@ func TestMarkers(t *testing.T) {
 
 // TestBusyHooks runs each built-in's inline busy writers as the harness would and reads the
 // result back: a turn's end is marked, a claude turn an API error ended reads as unknown, and
-// so does an MCP elicitation waiting for a person; its answer reads as working again, and no
-// other notification, such as a permission prompt, writes anything.
+// an MCP elicitation's answer writes the latest state again, unchanged, and no other
+// notification, such as a permission prompt, writes anything.
 func TestBusyHooks(t *testing.T) {
 	type entry struct {
 		Matcher string
@@ -463,22 +465,23 @@ func TestBusyHooks(t *testing.T) {
 		all += len(h)
 	}
 	for _, tc := range []struct {
-		event, kind    string // kind is a notification's type, which a matcher of names must list
-		argv           []string
-		want           Busy
-		ended, waiting bool
+		event, kind string // kind is a notification's type, which a matcher of names must list
+		argv        []string
+		want        Busy
+		ended, kept bool // kept is the file written again, unchanged
 	}{
 		{"SessionStart", "", nil, Idle, false, false},
 		{"UserPromptSubmit", "", nil, Working, false, false},
 		{"Stop", "", nil, Idle, true, false},
 		{"StopFailure", "", nil, Unknown, true, false},
-		{"Notification", "elicitation_dialog", nil, Unknown, false, true},
-		{"Notification", "elicitation_response", nil, Working, false, false},
+		{"Notification", "elicitation_response", nil, Unknown, false, true},
 		{"Notification", "permission_prompt", nil, Unknown, false, false},
 		{"codex notify", "", append(argv, `{"type":"agent-turn-complete"}`), Idle, true, false},
 	} {
 		busy := filepath.Join(t.TempDir(), "busy")
 		os.WriteFile(busy, []byte("gen=3 state=seed\n"), 0o600)
+		old := time.Now().Add(-time.Hour)
+		os.Chtimes(busy, old, old)
 		argvs := [][]string{tc.argv}
 		if tc.argv == nil {
 			argvs = nil
@@ -498,8 +501,10 @@ func TestBusyHooks(t *testing.T) {
 				t.Fatalf("%s: %v %s", tc.event, err, out)
 			}
 		}
-		if got, _ := os.ReadFile(busy); ParseBusy(got, 3) != tc.want || Ended(got, 3) != tc.ended || Waiting(got, 3) != tc.waiting {
-			t.Errorf("%s %s wrote %q, want %v ended %v waiting %v", tc.event, tc.kind, got, tc.want, tc.ended, tc.waiting)
+		got, _ := os.ReadFile(busy)
+		fi, _ := os.Stat(busy)
+		if ParseBusy(got, 3) != tc.want || Ended(got, 3) != tc.ended || tc.kept != (string(got) == "gen=3 state=seed\n" && fi.ModTime().After(old)) {
+			t.Errorf("%s %s wrote %q, want %v ended %v kept %v", tc.event, tc.kind, got, tc.want, tc.ended, tc.kept)
 		}
 	}
 	if len(ran) != all {
@@ -509,31 +514,29 @@ func TestBusyHooks(t *testing.T) {
 
 func TestParseBusy(t *testing.T) {
 	tests := []struct {
-		data           string
-		want           Busy
-		ended, waiting bool
+		data  string
+		want  Busy
+		ended bool
 	}{
-		{"gen=3 state=busy\n", Working, false, false},
-		{"gen=3 state=idle", Idle, false, false},
-		{"gen=2 state=idle\n", Unknown, false, false},
-		{"gen=31 state=idle\n", Unknown, false, false},
-		{"", Unknown, false, false},
-		{"gen=3", Unknown, false, false},
-		{"gen=3 state=asleep", Unknown, false, false},
-		{"gen=3 state=idle extra", Unknown, false, false},
-		{"gen=3 state=done\n", Idle, true, false},
-		{"gen=3 state=failed\n", Unknown, true, false},
-		{"gen=2 state=done\n", Unknown, false, false},
-		{"gen=3 state=done extra", Unknown, false, false},
-		{"gen=3 busy", Unknown, false, false},
-		{"gen=3 done", Unknown, false, false},
-		{"gen=3 state=waiting\n", Unknown, false, true},
-		{"gen=2 state=waiting\n", Unknown, false, false},
+		{"gen=3 state=busy\n", Working, false},
+		{"gen=3 state=idle", Idle, false},
+		{"gen=2 state=idle\n", Unknown, false},
+		{"gen=31 state=idle\n", Unknown, false},
+		{"", Unknown, false},
+		{"gen=3", Unknown, false},
+		{"gen=3 state=asleep", Unknown, false},
+		{"gen=3 state=idle extra", Unknown, false},
+		{"gen=3 state=done\n", Idle, true},
+		{"gen=3 state=failed\n", Unknown, true},
+		{"gen=2 state=done\n", Unknown, false},
+		{"gen=3 state=done extra", Unknown, false},
+		{"gen=3 busy", Unknown, false},
+		{"gen=3 done", Unknown, false},
 	}
 	for _, tt := range tests {
 		d := []byte(tt.data)
-		if got, ended, waiting := ParseBusy(d, 3), Ended(d, 3), Waiting(d, 3); got != tt.want || ended != tt.ended || waiting != tt.waiting {
-			t.Errorf("ParseBusy(%q) = %v ended %v waiting %v, want %v %v %v", tt.data, got, ended, waiting, tt.want, tt.ended, tt.waiting)
+		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended {
+			t.Errorf("ParseBusy(%q) = %v ended %v, want %v %v", tt.data, got, ended, tt.want, tt.ended)
 		}
 	}
 }

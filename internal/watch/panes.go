@@ -133,19 +133,18 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	// Stat before read: a state read after a write since the flag is from after the flag too.
 	fi, _ := os.Lstat(w.seatPath(t, s, "rw", "busy"))
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
-	busy, waiting := harness.ParseBusy(data, st.Gen), harness.Waiting(data, st.Gen)
-	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || waiting || a.Ready(screen)
+	busy := harness.ParseBusy(data, st.Gen)
+	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen (§7).
 	hooked := sn.closed
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
 	}
-	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen), Waiting: waiting})
+	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)})
 	if st.Attention != "" {
 		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
-		// An open window that is Ended lets every code's markers match; a waiting state still shows
-		// needs_input, so an ack before the next hook state does not clear it.
-		switch _, shows := a.Attention(screen, harness.Window{Ended: true, Waiting: waiting}); {
+		// An open window that is Ended lets every code's markers match.
+		switch _, shows := a.Attention(screen, harness.Window{Ended: true}); {
 		case ok && code != st.Attention:
 			// A code seat.yaml did not record is matched again in the same window next poll.
 			if !w.attention(t, s, st, code, screen, "") {
@@ -620,7 +619,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
 		return hold
 	}
-	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen), Waiting: harness.Waiting(data, st.Gen)}); ok {
+	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return hold
 	}
 	if host.Ring(b.addr(), id) != nil {

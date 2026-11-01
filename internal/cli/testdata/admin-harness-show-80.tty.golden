@@ -26,6 +26,7 @@
 │ login_required       Not logged in · Run /login                              │
 │ mcp_gate             New MCP server found in this project · new MCP servers… │
 │ needs_input          Do you want to proceed?                                 │
+│                      Esc to cancel · Decline                                 │
 │                      Esc to cancel                                           │
 │ session_not_found    No conversation found                                   │
 │ trust_gate           Yes, I trust this folder                                │

@@ -3047,7 +3047,6 @@ func TestRingGuards(t *testing.T) {
 		{"no first state", "soldier-1", "", []string{"hi"}, 0, 0, nil, false, nil},
 		{"hook state", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 0, nil, false, nil},
 		{"ready marker", "soldier-1", "", []string{"READY"}, 1, 0, nil, false, nil},
-		{"ready marker, waiting before any pane poll", "soldier-1", "gen=1 state=waiting", []string{"READY"}, 0, 0, nil, false, nil},
 		{"attention showing", "soldier-1", "gen=1 state=idle", []string{"TRUST?"}, 0, 0, nil, false, nil},
 		{"a quota line after a turn's end", "soldier-1", "gen=1 state=done", []string{"QUOTA"}, 0, 0, nil, false, nil},
 		{"a quota line before any turn ends", "soldier-1", "gen=1 state=idle", []string{"QUOTA"}, 1, 0, nil, false, nil},
@@ -3057,7 +3056,6 @@ func TestRingGuards(t *testing.T) {
 		{"busy, steer", "soldier-1", "gen=1 state=busy", []string{"READY"}, 1, 0, nil, false, nil},
 		{"busy, steer, attention showing", "soldier-1", "gen=1 state=busy", []string{"TRUST?"}, 0, 0, nil, false, nil},
 		{"busy, steer, a dialog showing", "soldier-1", "gen=1 state=busy", []string{"DIALOG?"}, 0, 0, nil, false, nil},
-		{"waiting, steer", "soldier-1", "gen=1 state=waiting", []string{"READY"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
 		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 0, []string{"hi"}, false, nil},
@@ -4153,7 +4151,7 @@ func TestPanes(t *testing.T) {
 			}
 		}
 	}
-	turn, waiting := state("gen=1 state=busy"), state("gen=1 state=waiting")
+	turn := state("gen=1 state=busy")
 	acked := func(f *fixture) {
 		p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
 		os.WriteFile(p, nil, 0o600)
@@ -4218,9 +4216,8 @@ func TestPanes(t *testing.T) {
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
 		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a second code in one generation", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(state("gen=1 state=done")), []string{"QUOTA"}}}, "usage_limit", 2, 1},
-		{"needs_input once busy follows waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(turn), []string{"working"}}}, "", 1, 1},
-		{"needs_input after an ack since, still waiting", hook, []string{"working"}, nil, []step{{later(waiting), []string{"dialog"}}, {later(acked), []string{"working"}}}, "needs_input", 1, 0},
-		{"a waiting state closes the window", waiting, []string{"working"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "needs_input", 1, 0},
+		{"needs_input between turns clears once the state is written again", state("gen=1 state=done"), []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(state("gen=1 state=done")), []string{"working"}}}, "", 1, 1},
+		{"needs_input after an ack since, the dialog still showing", hook, []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(acked), []string{"DIALOG?"}}}, "needs_input", 1, 0},
 		{"a needs_input marker past the window", hook, []string{"working"}, []string{"DIALOG?"}, nil, "needs_input", 1, 0},
 		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
