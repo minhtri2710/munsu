@@ -706,6 +706,7 @@ func TestRefusals(t *testing.T) {
 		}{
 			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, 0, "failed: exit status 1; see munsu service status"},
 			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, 0, "failed: exit status 1; see munsu service status"},
+			{"restart: the stop fails while its watcher runs", map[string]string{"darwin": "launchctl kill", "linux": "systemctl --user stop"}[goos], true, false, true, 0, "failed: exit status 1; see munsu service status"},
 			{"install: the old job stays loaded after its unload", "", false, false, true, 1000, "loaded 1m35s after its unload; see munsu service status"},
 			{"install: no ready watcher within 30s", "", false, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},
 			{"restart: no ready watcher within 30s", "", true, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},

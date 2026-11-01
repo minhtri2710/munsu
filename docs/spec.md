@@ -805,8 +805,9 @@ terminal (W-58).
   old. `ls` and `doctor` judge it so and run no manager.
 - `munsu service install` writes and loads the registration, and `restart` stops the running
   watcher and starts the next, or loads a registration the manager does not have, as it is. Each
-  fails, naming `munsu service status`, when a manager call fails or the new watcher is not ready
-  within 30s; no other path starts a watcher (R-96).
+  fails, naming `munsu service status`, when a manager call fails, other than restart's stop of
+  a job whose watcher is already gone, or the new watcher is not ready within 30s; no other path
+  starts a watcher (R-96).
 - The registration is what install would write from the caller's env, so a shell with another
   env reads it as not current. `munsu service status` names what differs, and the herdr and Rex
   server on each side, and `install` names what it changed. `restart` never rewrites the
