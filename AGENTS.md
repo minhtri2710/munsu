@@ -26,9 +26,10 @@ top-level e2e test owned by herdr, rex or a gate joins the `-skip` list in `chai
 `darwin-body.sh` and `linux.sh`.
 
 On beos-max a run touches only `~/munsu-lanes`, its own per-run temp dirs, the e2e suite's
-`/tmp/munsu-e2e.*`, and colima profile `ci` through `linux.sh`; never colima `default`, another
-project's files, containers or processes, or a server the run did not start. Signal only
-processes the run recorded, never `pkill` or `killall`.
+`/tmp/munsu-e2e.*`, the user-level brew tmux that `~/munsu-lanes/bin/tmux` links to, and colima
+profile `ci` through `linux.sh`; never colima `default`, another project's files, containers or
+processes, or a server the run did not start. Signal only processes the run recorded, never
+`pkill` or `killall`.
 
 ## Rules
 

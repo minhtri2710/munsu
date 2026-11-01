@@ -431,8 +431,9 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 }
 
 // resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
-// any, accepts the loaded task, adopts a root task's lead, respawns each seat and reopens the
-// round; a standing task then resumes its children depth-first, taking their flocks after its own.
+// any, accepts the loaded task, adopts a root task's lead, respawns each seat spawn does not skip,
+// and opens a council's first round; a standing task then resumes its children depth-first,
+// taking their flocks after its own.
 func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
