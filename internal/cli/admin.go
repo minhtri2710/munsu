@@ -639,8 +639,6 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"env pass", argv(ad.EnvPass), ""},
 		[3]string{"ready", argv(ad.ReadyMarkers), ""},
 		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
-		[3]string{"pending", argv(ad.Composer.Pending), ""},
-		[3]string{"empty", quoted(ad.Composer.Empty), ""},
 		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
 		[3]string{"busy", plugin.Strip(strings.Join(ad.Composer.Busy, " · ")), ""},
 	), &short)}

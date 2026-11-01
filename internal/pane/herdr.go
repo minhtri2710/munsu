@@ -5,13 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"slices"
-	"strconv"
 	"strings"
-
-	"github.com/minhtri2710/munsu/internal/store"
-	"go.yaml.in/yaml/v3"
 )
 
 // herdr runs seats in the workspace munsu created on this herdr server, each in its own tab, so
@@ -22,25 +16,10 @@ import (
 // seat keeps no transcript.
 type herdr struct {
 	deps
-	record string
+	record record
 }
 
-const (
-	herdrWorkspace = "munsu"
-	herdrFormat    = "munsu-herdr/1"
-)
-
-type herdrRecord struct {
-	Format     string           `yaml:"format"`
-	Workspaces []ownedWorkspace `yaml:"workspaces"`
-}
-
-// ownedWorkspace is the workspace munsu created on the server at Socket, the
-// HERDR_SOCKET_PATH it ran with ("" for the default server).
-type ownedWorkspace struct {
-	Socket    string `yaml:"socket"`
-	Workspace string `yaml:"workspace"`
-}
+const herdrWorkspace = "munsu"
 
 type hpane struct {
 	PaneID      string `json:"pane_id"`
@@ -63,43 +42,12 @@ func call[T any](h *herdr, args ...string) (T, error) {
 	return r.Result, nil
 }
 
-// owned reads the record. No record owns nothing. A record that does not parse proves
-// nothing, so every herdr call fails rather than guess.
-func (h *herdr) owned() (herdrRecord, error) {
-	var r herdrRecord
-	data, err := store.ReadNoFollow(h.record, 64<<10)
-	if errors.Is(err, fs.ErrNotExist) {
-		return herdrRecord{Format: herdrFormat}, nil
-	}
-	if err == nil {
-		err = store.DecodeYAML(data, &r)
-	}
-	if err == nil && r.Format != herdrFormat {
-		err = fmt.Errorf("format %q, want %s", r.Format, herdrFormat)
-	}
-	seen := map[string]bool{}
-	for _, w := range r.Workspaces {
-		if err == nil && (w.Workspace == "" || seen[w.Socket]) {
-			err = fmt.Errorf("the entry for socket %q is empty or repeated", w.Socket)
-		}
-		seen[w.Socket] = true
-	}
-	if err != nil {
-		return r, fmt.Errorf("%s does not say which herdr workspace is munsu's: %v; once no munsu seat runs, remove it", h.record, err)
-	}
-	return r, nil
-}
-
 // workspace returns this server's recorded workspace, or "" when there is none or the server
 // no longer lists it. A workspace's label never makes it munsu's.
 func (h *herdr) workspace() (string, error) {
-	rec, err := h.owned()
-	if err != nil {
+	ws, err := h.record.lookup(h.env("HERDR_SOCKET_PATH"))
+	if err != nil || ws == "" {
 		return "", err
-	}
-	i := slices.IndexFunc(rec.Workspaces, func(w ownedWorkspace) bool { return w.Socket == h.env("HERDR_SOCKET_PATH") })
-	if i < 0 {
-		return "", nil
 	}
 	r, err := call[struct {
 		Workspaces []struct {
@@ -107,26 +55,11 @@ func (h *herdr) workspace() (string, error) {
 		} `json:"workspaces"`
 	}](h, "workspace", "list")
 	for _, w := range r.Workspaces {
-		if w.WorkspaceID == rec.Workspaces[i].Workspace {
+		if w.WorkspaceID == ws {
 			return w.WorkspaceID, nil
 		}
 	}
 	return "", err
-}
-
-// own records ws as this server's workspace, replacing a gone one.
-func (h *herdr) own(ws string) error {
-	rec, err := h.owned()
-	if err != nil {
-		return err
-	}
-	sock := h.env("HERDR_SOCKET_PATH")
-	rec.Workspaces = append(slices.DeleteFunc(rec.Workspaces, func(w ownedWorkspace) bool { return w.Socket == sock }), ownedWorkspace{sock, ws})
-	data, err := yaml.Marshal(rec)
-	if err == nil {
-		err = store.WriteFile(h.record, data, 0o600)
-	}
-	return err
 }
 
 func (h *herdr) panes(ws string) ([]hpane, error) {
@@ -282,7 +215,7 @@ func (h *herdr) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 		if err != nil {
 			return 0, err
 		}
-		if err := h.own(r.RootPane.WorkspaceID); err != nil {
+		if err := h.record.own(h.env("HERDR_SOCKET_PATH"), r.RootPane.WorkspaceID); err != nil {
 			h.run(false, "herdr", "workspace", "close", r.RootPane.WorkspaceID)
 			return 0, err
 		}
@@ -338,63 +271,45 @@ func (h *herdr) Ring(tag string, id Ident) error {
 	return err
 }
 
-func (h *herdr) TTY(tag string) (string, error) {
-	p, _, err := h.resolve(tag, Ident{})
+// LeadRead holds unless herdr reads the agent it recognizes in the lead's pane idle or done, then
+// reads its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and
+// just after it: a viewer scrolled up moves what the visible read shows.
+func (h *herdr) LeadRead(tag string) (Lead, error) {
+	id, err := leadPane(tag)
 	if err != nil {
-		return "", err
-	}
-	pid, err := h.pid(p.PaneID)
-	if err != nil {
-		return "", err
-	}
-	out, err := h.run(false, "ps", "-o", "tty=", "-p", strconv.Itoa(pid))
-	return TTYName(string(out)), err
-}
-
-// LeadRead reads the agent herdr recognizes in a lead's pane, held unless it is idle or done, and
-// its visible screen with SGR, held unless the pane's scroll offset reads 0 just before and just
-// after it: a viewer scrolled up moves what the visible read shows.
-func (h *herdr) LeadRead(tag string) (LeadScreen, error) {
-	p, _, err := h.resolve(tag, Ident{})
-	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
 	r, err := call[struct {
 		Agent struct {
 			Agent  *string `json:"agent"`
 			Status string  `json:"agent_status"`
 		} `json:"agent"`
-	}](h, "agent", "get", p.PaneID)
-	if err != nil {
-		return LeadScreen{}, err
-	}
-	s := LeadScreen{Cursor: -1, paneID: p.PaneID}
+	}](h, "agent", "get", id)
 	switch {
-	case r.Agent.Agent == nil:
-		s.Held = "herdr recognizes no agent in it"
+	case answered(err, "agent_not_found") || err == nil && r.Agent.Agent == nil:
+		return Lead{Held: "herdr recognizes no agent in it"}, nil
+	case err != nil:
+		return Lead{}, err
 	case r.Agent.Status != "idle" && r.Agent.Status != "done":
-		s.Held = "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")
+		return Lead{Held: "herdr reads its agent " + cmp.Or(r.Agent.Status, "unknown")}, nil
 	}
-	if r.Agent.Agent != nil {
-		s.Agent = *r.Agent.Agent
-	}
-	before, err := h.offset(p.PaneID)
+	before, err := h.offset(id)
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	out, err := h.run(false, "herdr", "pane", "read", p.PaneID, "--source", "visible", "--format", "ansi")
+	out, err := h.run(false, "herdr", "pane", "read", id, "--source", "visible", "--format", "ansi")
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	after, err := h.offset(p.PaneID)
+	after, err := h.offset(id)
 	if err != nil {
-		return LeadScreen{}, err
+		return Lead{}, err
 	}
-	if s.Held == "" && (before != 0 || after != 0) {
-		s.Held = "a viewer has scrolled it"
+	l := Lead{Agent: *r.Agent.Agent, Lines: screenLines(string(out)), pane: id}
+	if before != 0 || after != 0 {
+		l.Held = "a viewer has scrolled it"
 	}
-	s.Lines = screenLines(string(out))
-	return s, nil
+	return l, nil
 }
 
 // offset is how far a viewer has scrolled pane id up from its bottom.
@@ -415,18 +330,26 @@ func (h *herdr) offset(id string) (int, error) {
 	return *r.Pane.Scroll.Offset, nil
 }
 
-// LeadRing submits the doorbell with agent prompt, which herdr refuses before any byte while the
-// agent waits at a dialog it recognizes.
-func (h *herdr) LeadRing(tag string, s LeadScreen) error {
-	p, _, err := h.resolve(tag, Ident{})
-	if err != nil {
-		return err
-	}
-	if p.PaneID != s.paneID {
+// LeadRing types the doorbell with agent prompt, which writes it and Enter as one submission and
+// refuses before any byte while the agent waits at a dialog herdr recognizes. It is never
+// retried: herdr says a timeout does not prove nothing was delivered.
+func (h *herdr) LeadRing(tag string, l Lead) error {
+	if id, err := leadPane(tag); err != nil || id != l.pane {
 		return ErrHeld
 	}
-	_, err = h.run(false, "herdr", "agent", "prompt", p.PaneID, Doorbell)
+	_, err := h.run(false, "herdr", "agent", "prompt", l.pane, Doorbell)
+	if answered(err, "agent_blocked") {
+		return ErrHeld
+	}
 	return err
+}
+
+// leadPane is the pane id in a lead's tag.
+func leadPane(tag string) (string, error) {
+	if id, ok := strings.CutPrefix(tag, leadPrefix); ok && id != "" {
+		return id, nil
+	}
+	return "", errBadTag
 }
 
 func (h *herdr) Notify(tag, text string) error {

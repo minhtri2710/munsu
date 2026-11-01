@@ -36,7 +36,6 @@ type fakeHost struct {
 	killed  []string
 	pid     int
 	lead    string
-	ttys    map[string]string // each lead tag's terminal
 	screen  []string
 	// exits makes every spawned seat read as dead.
 	exits bool
@@ -148,13 +147,6 @@ func (f *fakeHost) ReadJoined(tag string, _ pane.Ident, _ int) ([]string, error)
 	}
 	return f.lines(tag)
 }
-func (f *fakeHost) TTY(tag string) (string, error) { return f.ttys[tag], nil }
-func (f *fakeHost) LeadRead(string) (pane.LeadScreen, error) {
-	return pane.LeadScreen{}, errors.New("no lead read in task tests")
-}
-func (f *fakeHost) LeadRing(string, pane.LeadScreen) error {
-	return errors.New("no lead ring in task tests")
-}
 func (f *fakeHost) Ring(string, pane.Ident) error                   { return nil }
 func (f *fakeHost) Notify(string, string) error                     { return nil }
 func (f *fakeHost) Report(string, pane.Ident, string, string) error { return nil }
@@ -195,15 +187,6 @@ func (f *fakeHost) Adopt() (string, error) {
 		return "", pane.ErrNoPane
 	}
 	return f.lead, nil
-}
-
-// ancestors stubs Env.Ancestry with commands that run on no terminal.
-func ancestors(cmds ...string) func() ([]pane.Ancestor, error) {
-	as := make([]pane.Ancestor, len(cmds))
-	for i, c := range cmds {
-		as[i] = pane.Ancestor{PID: 100 + i, Command: c}
-	}
-	return func() ([]pane.Ancestor, error) { return as, nil }
 }
 
 // execCall is one stubbed exec: the harness binary, argv and env.
@@ -342,7 +325,7 @@ func newFixture(t *testing.T) *fixture {
 			return nil, pane.NotInstalled(name)
 		}
 		return pane.New(name, h.Root)
-	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: ancestors("/bin/zsh -l"), Sys: OS()}
+	}, Warn: func(s string) { f.warns = append(f.warns, s) }, Ancestry: func() ([]string, error) { return []string{"/bin/zsh -l"}, nil }, Sys: OS()}
 	boot := time.Now()
 	sys := f.e.Sys
 	sys.probe = func(pid int) (pane.Ident, error) { return pane.Ident{PID: pid, Start: boot, Program: "munsu"}, nil }
@@ -513,6 +496,13 @@ func TestStartRefusals(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml"), nil, 0o600)
 		}, "t1", "stopped task t1 has a pending apply"},
 		{"stopped without pending apply", func(f *fixture) { os.MkdirAll(f.e.Home.Path("tasks", ".done", "t1.1700000000"), 0o700) }, "t1", ""},
+		{"stopped with an apply that ends before the start looks again", func(f *fixture) {
+			rec := f.e.Home.Path("tasks", ".done", "t1.1700000000", "pending-apply.yaml")
+			os.MkdirAll(filepath.Dir(rec), 0o700)
+			os.WriteFile(rec, nil, 0o600)
+			lf, _ := lockFile(rec)
+			once(&f.e.Sys.beforeApplyWait, func() { os.Remove(rec); store.Unflock(lf) })
+		}, "t1", ""},
 		{"host missing", func(f *fixture) { f.e.Config.Defaults.Host = "tmux" }, "t1", "pane host tmux is not installed; install it, or set host with munsu config edit --file PATH, PATH holding the whole new file, or with munsu config edit --editor"},
 		{"host unknown", func(f *fixture) { f.e.Config.Defaults.Host = "nope" }, "t1", `unknown pane host "nope"`},
 		{"provider missing", func(f *fixture) { p := f.e.Config.Projects["p"]; p.Worktree = "nope"; f.e.Config.Projects["p"] = p }, "t1", "worktree provider nope is missing"},
@@ -571,7 +561,7 @@ func TestStartRefusals(t *testing.T) {
 			"munsu start runs outside any agent harness and has no terminal to ask on; pass --harness H (munsu harness list shows them)"},
 		{"lead harness from an ancestor process", func(f *fixture) {
 			f.leadless()
-			f.e.Ancestry = ancestors("/bin/zsh -l", "fakeagent --session x")
+			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", "fakeagent --session x"}, nil }
 		}, "t1", ""},
 		{"--harness names no adapter", func(f *fixture) { f.harness = "nope" }, "t1", `unknown harness "nope"; list adapters with munsu harness list`},
 		{"--harness names an adapter", func(f *fixture) { f.harness = "fake" }, "t1", ""},
@@ -828,20 +818,10 @@ func TestStartWritesTaskAndSpawnsWriter(t *testing.T) {
 	os.MkdirAll(planted, 0o700)
 	os.WriteFile(filepath.Join(planted, "fakeagent"), []byte("#!/bin/sh\n"), 0o700)
 	f.setenv("PATH", ".:"+planted+":"+f.e.getenv("PATH"))
-	f.e.Ancestry = func() ([]pane.Ancestor, error) {
-		return []pane.Ancestor{{PID: 4100, Command: "/bin/zsh -c munsu start t1"}, {PID: 4000, TTY: "ttys009", Command: "fakeagent --session x"}}, nil
-	}
-	f.host.ttys = map[string]string{"lead:%1": "ttys009"}
 	tk := f.mustStart("t1")
 	got, err := Load(f.e, "t1")
 	if err != nil {
 		t.Fatal(err)
-	}
-	if lp := got.LeadProc; lp == nil || lp.PID != 4000 || lp.Program != "fakeagent" || lp.Harness != "fake" || lp.TTY != "ttys009" || lp.Start.IsZero() {
-		t.Fatalf("lead_proc %+v; want the fakeagent ancestor on the pane's terminal", lp)
-	}
-	if f.host.ttys["lead:%1"] = "ttys010"; f.e.leadProc(f.host, "lead:%1") != nil {
-		t.Fatal("a lead_proc recorded for an ancestor on another terminal than the pane's")
 	}
 	if got.UUID != tk.UUID || got.Lead != "lead:%1" || got.BaseBranch != "main" || got.BaseSha != git(t, f.primary, "rev-parse", "main") ||
 		!slices.Equal(got.Plugins, []string{"data"}) || got.Layout.Roles["reviewer"].Count != 2 {
@@ -1064,10 +1044,6 @@ func TestResume(t *testing.T) {
 
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Dead, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Dead}
 	f.host.spawned, f.host.lead = nil, "lead:%9"
-	f.e.Ancestry = func() ([]pane.Ancestor, error) {
-		return []pane.Ancestor{{PID: 4200, TTY: "ttys010", Command: "fakeagent --resume x"}}, nil
-	}
-	f.host.ttys = map[string]string{"lead:%9": "ttys010"}
 	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1087,8 +1063,8 @@ func TestResume(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(r1.Tree.Path, "planted")); !os.IsNotExist(err) {
 		t.Fatal("reader not respawned in a fresh tree")
 	}
-	if got, _ := Load(f.e, "t1"); got.Lead != "lead:%9" || got.LeadProc == nil || got.LeadProc.PID != 4200 || got.LeadProc.TTY != "ttys010" {
-		t.Fatalf("lead not rebound: %s %+v", got.Lead, got.LeadProc)
+	if got, _ := Load(f.e, "t1"); got.Lead != "lead:%9" {
+		t.Fatalf("lead not rebound: %s", got.Lead)
 	}
 
 	f.host.spawned = nil
@@ -1596,7 +1572,7 @@ func TestLeadResolution(t *testing.T) {
 		{"--harness", func(_ *fixture, o *StartOpts, h string) { o.Harness = h }},
 		{"requesting seat", func(_ *fixture, o *StartOpts, h string) { o.seatHarness = h }},
 		{"ancestor process", func(f *fixture, _ *StartOpts, h string) {
-			f.e.Ancestry = ancestors("/bin/zsh -l", h+"agent --resume x")
+			f.e.Ancestry = func() ([]string, error) { return []string{"/bin/zsh -l", h + "agent --resume x"}, nil }
 		}},
 		{"pick", func(_ *fixture, o *StartOpts, h string) {
 			o.Pick = func(c []string) (string, error) {
@@ -1670,7 +1646,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 		}, "role captain has no harness, so it runs ghost (from your pick): nosuchbin-t3 --version: ", ""},
 		{"--harness installed", one, func(_ *fixture, o *StartOpts) { o.Harness = "fake" }, "", ""},
 		{"ancestor process not installed", one, func(f *fixture, _ *StartOpts) {
-			f.e.Ancestry = ancestors("ghostagent --resume x")
+			f.e.Ancestry = func() ([]string, error) { return []string{"ghostagent --resume x"}, nil }
 		}, "role captain has no harness, so it runs ghost (from the agent running munsu): nosuchbin-t3 --version: ", ""},
 		{"own harness not installed", strings.Replace(one, "{count", "{harness: ghost, count", 1), func(*fixture, *StartOpts) {},
 			"role captain: nosuchbin-t3 --version: ", "has no harness"},

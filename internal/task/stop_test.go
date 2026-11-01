@@ -1141,7 +1141,7 @@ func TestStopSeatRetires(t *testing.T) {
 
 // TestStopApplyRetry: a failed apply leaves the pending-apply record and names the hook's error,
 // framed and capped, start refuses the id, and stop <id> retries only the failed plugin's apply
-// and names it.
+// and names it; of two retries at once, one runs it.
 func TestStopApplyRetry(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -1167,6 +1167,18 @@ func TestStopApplyRetry(t *testing.T) {
 	}
 	_, err = f.start("t1")
 	want(t, err, "stopped task t1 has a pending apply")
+	// A dry run names no running apply pending, and waits on no flock.
+	lf, _ := lockRecord(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml"), syscall.LOCK_EX)
+	dry := make(chan StopResult, 1)
+	go func() { r, _ := Stop(f.e, "t1", StopOpts{DryRun: true}); dry <- r }()
+	select {
+	case r = <-dry:
+	case <-time.After(10 * time.Second):
+		t.Fatal("a dry run waited on the running apply")
+	}
+	if store.Unflock(lf); len(r.Pending) != 0 {
+		t.Fatalf("a dry run of a running apply names %v", r.Pending)
+	}
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)
 	_, err = Stop(f.e, "t1", StopOpts{})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: xxx")
@@ -1176,9 +1188,16 @@ func TestStopApplyRetry(t *testing.T) {
 	os.Remove(filepath.Join(badDir, "stop.out"))
 	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
+	// A second retry runs whole after this one finds the record pending and before it flocks it.
+	var r2 StopResult
+	var err2 error
+	once(&f.e.Sys.beforeApplyLock, func() { r2, err2 = Stop(f.e, "t1", StopOpts{}) })
 	r, err = Stop(f.e, "t1", StopOpts{})
-	if want(t, err, ""); !r.Already || !slices.Equal(r.Applied, []string{"forge"}) {
-		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r.Already, r.Applied)
+	if want(t, err2, ""); !r2.Already || !slices.Equal(r2.Applied, []string{"forge"}) {
+		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r2.Already, r2.Applied)
+	}
+	if want(t, err, ""); !r.Already || len(r.Applied) != 0 {
+		t.Fatalf("the retry that lost to another applied %v", r.Applied)
 	}
 	if _, err := os.Lstat(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml")); err == nil {
 		t.Fatal("pending-apply.yaml kept after the retry passed")

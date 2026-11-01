@@ -14,6 +14,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/harness"
@@ -100,7 +101,8 @@ func reparent(e Env, id, lead string) error {
 }
 
 // pendingApply is tasks/.done/<id>.<seconds>/pending-apply.yaml: the stop apply calls with
-// no terminal result. It is written before the hooks run, so a crash leaves it too.
+// no terminal result. It is written before the hooks run, so a crash leaves it too, and the stop
+// holds its flock until its apply ends.
 type pendingApply struct {
 	Plugins []string `yaml:"plugins"`
 	Discard bool     `yaml:"discard"`
@@ -642,6 +644,13 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	if err := store.WriteYAML(filepath.Join(t.dir, "pending-apply.yaml"), pa); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
+	// No one reaches the record before the move, so its flock is free; under the task flocks it is
+	// taken without a wait, and it is released before the parent's flock is waited on.
+	al, err := lockRecord(filepath.Join(t.dir, "pending-apply.yaml"), syscall.LOCK_EX|syscall.LOCK_NB)
+	if err != nil {
+		return t.after(o, ss, n, false, err)
+	}
+	defer func() { store.Unflock(al) }()
 	if err := os.MkdirAll(e.Home.Path("tasks", ".done"), 0o700); err != nil {
 		return t.after(o, ss, n, false, err)
 	}
@@ -658,10 +667,12 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
+	_, err = apply(e, t, done, pa, r)
+	store.Unflock(al)
+	al = nil
 	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
 		t.toParent(e, o, done, slices.Concat(r.Branches(), r.Unpassed[u:]))
 	}
-	_, err = apply(e, t, done, pa, r)
 	if direct {
 		t.leave(e, o.Discard, r)
 	}
@@ -676,6 +687,7 @@ func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 	if !ok {
 		return
 	}
+	e.Sys.beforeParentLock()
 	lk, err := store.LockTasks(e.Home, []string{pid})
 	if err != nil {
 		return
@@ -1581,6 +1593,74 @@ func apply(e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]strin
 	return ran, nil
 }
 
+// applyState is what a tasks/.done record holds of its stop apply.
+type applyState int
+
+const (
+	noApply applyState = iota
+	// applyRunning: a stop or retry running the apply holds the record's flock.
+	applyRunning
+	// applyPending: the record is left by a crashed or failed apply, or cannot be read.
+	applyPending
+)
+
+// applyOf is the state of the stop apply of record dir, the one check of it. With wait, which runs
+// once a record is found, it waits out a running apply and reports what that left; with nil, a
+// held flock is applyRunning. Only a caller holding no flock may wait.
+func applyOf(dir string, wait func()) applyState {
+	rec := filepath.Join(dir, "pending-apply.yaml")
+	if _, err := os.Lstat(rec); errors.Is(err, fs.ErrNotExist) {
+		return noApply
+	}
+	how := syscall.LOCK_SH | syscall.LOCK_NB
+	if wait != nil {
+		wait()
+		how = syscall.LOCK_SH
+	}
+	f, err := lockRecord(rec, how)
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		return applyRunning
+	case err != nil:
+		return applyPending
+	case f == nil:
+		return noApply
+	}
+	store.Unflock(f)
+	return applyPending
+}
+
+// lockRecord flocks pending-apply record rec with how, opening it again until the file flocked
+// is the one at rec, since a failed apply replaces it; nil means rec is gone.
+func lockRecord(rec string, how int) (*os.File, error) {
+	for {
+		f, err := os.OpenFile(rec, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		if err := syscall.Flock(int(f.Fd()), how); err != nil {
+			f.Close()
+			return nil, err
+		}
+		fi, ferr := f.Stat()
+		pi, perr := os.Lstat(rec)
+		switch {
+		case errors.Is(perr, fs.ErrNotExist):
+			store.Unflock(f)
+			return nil, nil
+		case ferr != nil || perr != nil:
+			store.Unflock(f)
+			return nil, cmp.Or(ferr, perr)
+		case os.SameFile(fi, pi):
+			return f, nil
+		}
+		store.Unflock(f)
+	}
+}
+
 // readPending reads the pending-apply record in tasks/.done record dir.
 func readPending(dir string) (pendingApply, error) {
 	var p pendingApply
@@ -1594,16 +1674,18 @@ func readPending(dir string) (pendingApply, error) {
 // --seat, --discard and --children, which have nothing left to change. A managed stop takes
 // lockFor's flocks, and holds them through the apply.
 func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
-	dir, pend, err := pending(e.Home, id)
+	// A dry run takes no flock and never waits; a retry waits out a running apply first, holding
+	// no flock.
+	dir, pend, err := pending(e, id, !o.DryRun)
 	switch {
 	case err != nil:
 		return nil, err
 	case dir == "":
 		return nil, &refusal{"no task " + id + ", so there is nothing to stop", "list the tasks with munsu ls"}
 	}
+	var lk *store.Lock
 	if o.Requester != "" {
-		lk, err := lockFor(e, id, o.Requester, dir)
-		if err != nil {
+		if lk, err = lockFor(e, id, o.Requester, dir); err != nil {
 			return nil, err
 		}
 		defer lk.Unlock()
@@ -1630,13 +1712,32 @@ func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
 	if !pend {
 		return nil, nil
 	}
+	if o.DryRun {
+		if applyOf(dir, nil) != applyPending {
+			return nil, nil
+		}
+		p, err := readPending(dir)
+		r.Pending = p.Plugins
+		return nil, err
+	}
+	// The apply runs under the record's flock, so a concurrent retry runs no hook twice and a
+	// start waits it out. Under the task flocks it is taken without a wait: an apply that took it
+	// first is waited out again with every flock released.
+	e.Sys.beforeApplyLock()
+	lf, err := lockRecord(filepath.Join(dir, "pending-apply.yaml"), syscall.LOCK_EX|syscall.LOCK_NB)
+	switch {
+	case errors.Is(err, syscall.EWOULDBLOCK):
+		if lk != nil {
+			lk.Unlock()
+		}
+		return retryApply(e, id, o, r)
+	case err != nil || lf == nil:
+		return nil, err
+	}
+	defer store.Unflock(lf)
 	p, err := readPending(dir)
 	if err != nil {
 		return nil, err
-	}
-	if o.DryRun {
-		r.Pending = p.Plugins
-		return nil, nil
 	}
 	t, err := loadAt(dir, id)
 	if err != nil {

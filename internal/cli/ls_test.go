@@ -417,6 +417,7 @@ func TestLsStopped(t *testing.T) {
 		leadRead                  bool   // the lead acked the mail in its inbox
 		exit                      string // soldier-2's exit file
 		pending                   []string
+		running                   bool // the stop running its apply holds the record's flock
 	}
 	solo := func(name string) rec { return rec{name: name, lay: "solo", rounds: passed} }
 	because := func(name, reason string) rec { return rec{name: name, lay: "scout", rounds: passed, reason: reason} }
@@ -450,6 +451,7 @@ func TestLsStopped(t *testing.T) {
 		{name: "one record", records: []rec{solo("gone.100")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record with a pending stop apply", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, pending: []string{"probe"}}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS",
 			pending: []string{"probe"}},
+		{name: "a record whose stop apply runs", records: []rec{{name: "gone.100", lay: "solo", rounds: passed, pending: []string{"probe"}, running: true}}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a dotted id", records: []rec{solo("gone.x.100")}, args: []string{"ls", "gone.x"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "a record of a longer id beside it", records: []rec{solo("gone.100"), solo("gone.x.900")}, args: []string{"ls", "gone"}, at: time.Unix(100, 0), outcome: "PASS"},
 		{name: "several records", records: []rec{solo("gone.100"), solo("gone.300"), solo("gone.200")}, args: []string{"ls", "gone"}, older: []int64{200, 100}, at: time.Unix(300, 0), outcome: "PASS"},
@@ -527,6 +529,11 @@ func TestLsStopped(t *testing.T) {
 				}
 				if rc.pending != nil {
 					write(t, filepath.Join(dir, "pending-apply.yaml"), map[string]any{"plugins": rc.pending, "discard": false, "event": "u/stop/apply"})
+				}
+				if rc.running {
+					lf, _ := os.Open(filepath.Join(dir, "pending-apply.yaml"))
+					syscall.Flock(int(lf.Fd()), syscall.LOCK_EX)
+					t.Cleanup(func() { store.Unflock(lf) })
 				}
 			}
 			code := r.run(tc.args...)
@@ -733,7 +740,7 @@ func TestLsWatcher(t *testing.T) {
 						t.Errorf("doctor %s (%v), want no_watcher next %q", r.out.String(), err, tc.step)
 					}
 					var st struct{ Next string }
-					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || st.Next != tc.step) {
+					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || !strings.HasPrefix(st.Next, tc.step)) {
 						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
 					}
 					if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), tc.step) {

@@ -73,7 +73,7 @@ func TestArgvGolden(t *testing.T) {
 		if resume {
 			out = append(out, "--continue")
 		}
-		out = slices.Concat(out, []string{"--auto-approve", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts", "--config", cfg + "/omp-steer.yml"}, role, []string{"--config", cfg + "/omp-deny.yml"})
+		out = slices.Concat(out, []string{"--auto-approve", "--config", cfg + "/omp-approval.yml", "--cwd", "/tree", "-e", cfg + "/omp-busy.ts", "--config", cfg + "/omp-steer.yml"}, role, []string{"--config", cfg + "/omp-deny.yml"})
 		if iso {
 			out = append(out, "--no-extensions", "--no-skills", "--no-rules", "--config", cfg+"/omp-isolate.yml")
 		}
@@ -234,6 +234,7 @@ func TestAttention(t *testing.T) {
 		}
 		return s
 	}
+	dialog := []string{"Do you want to proceed?", "❯ 1. Yes", "  2. No", "Esc to cancel · Tab to amend"}
 	tests := []struct {
 		name   string
 		screen []string
@@ -257,6 +258,11 @@ func TestAttention(t *testing.T) {
 		{"usage_limit 13th line from bottom", screen("You've hit your session limit · resets 3pm", 12, 0), Window{Ended: true}, ""},
 		{"other codes stay closed past the window", screen("Not logged in · Run /login", 0, 0), Window{Hooked: true}, ""},
 		{"needs_input while waiting past the window", screen("all good", 0, 0), Window{Hooked: true, Waiting: true}, "needs_input"},
+		{"needs_input mid-session", dialog, Window{Hooked: true}, "needs_input"},
+		{"needs_input in the start window", dialog, Window{}, "needs_input"},
+		{"needs_input never at exit", dialog, Window{Hooked: true, Exited: true}, ""},
+		{"needs_input needs every line", []string{"Enter to set as default · s to use this session only · Esc to cancel"}, Window{Hooked: true}, ""},
+		{"a marker's lines in order", []string{"Esc to cancel", "Do you want to proceed?"}, Window{Hooked: true}, ""},
 		{"a showing marker wins over needs_input", screen("Yes, I trust this folder", 0, 0), Window{Waiting: true}, "trust_gate"},
 	}
 	for _, tt := range tests {
@@ -270,22 +276,6 @@ func TestAttention(t *testing.T) {
 	a.ReadyMarkers = []string{"READY>"}
 	if !a.Ready(screen("READY>", 11, 5)) || a.Ready(screen("READY>", 12, 0)) {
 		t.Fatal("ready markers must match in the bottom 12 lines only")
-	}
-	for _, r := range []struct {
-		row, border string
-		screen      []string
-		want        bool
-	}{
-		{"below the border", "---", []string{"---", "PENDING"}, true},
-		{"on the border line", "---", []string{"--- PENDING", "> "}, false},
-		{"above the last border", "---", []string{"---", "PENDING", "---", "> "}, false},
-		{"border mid-line", "---", []string{"PENDING", "x ---", "> "}, false},
-		{"no border", "", []string{"PENDING", "> "}, true},
-	} {
-		a.Composer = Composer{Border: r.border, Pending: []string{"PENDING"}}
-		if got := a.Pending(r.screen); got != r.want {
-			t.Errorf("%s: pending %v, want %v", r.row, got, r.want)
-		}
 	}
 	box := func(mid ...string) []string {
 		return append(append([]string{"● ok", "", "──────────"}, mid...), "──────────", "  ⏵⏵ auto mode on")
@@ -312,8 +302,8 @@ func TestAttention(t *testing.T) {
 		{"the composer above the bottom 12", []string{"─", "❯", "─"}, append(box("❯"), screen("...", 12, 0)...), false},
 		{"no empty markers", nil, box("❯"), false},
 	} {
-		a.Composer = Composer{Border: "─", Empty: r.empty, Busy: []string{"esc to interrupt"}}
-		if got := a.Empty("tmux", r.screen, -1); got != r.want {
+		a.Composer = Composer{Border: "─", HerdrEmpty: r.empty, Busy: []string{"esc to interrupt"}}
+		if got := a.Empty(r.screen); got != r.want {
 			t.Errorf("%s: empty %v, want %v", r.row, got, r.want)
 		}
 	}
@@ -321,9 +311,9 @@ func TestAttention(t *testing.T) {
 
 // TestMarkers: each built-in's markers for a code match the screen line its bundle draws for
 // it, and not the nearest line that does not stop the seat. Its composer markers prove empty only
-// the idle screens of testdata/lead, the bottom of captures of each harness's lead on tmux, read
-// at the cursor's row tmux reported and, with no SGR or cursor, as herdr reads a screen drawn in
-// the default style; and of claude's on herdr, read as herdr's visible read gave them.
+// the idle screens of testdata/lead: captures of each harness's lead on tmux, with no SGR, as herdr
+// reads a screen drawn in the default style, and claude's on herdr, as herdr's visible read gave
+// them.
 func TestMarkers(t *testing.T) {
 	for _, tc := range []struct {
 		harness, code, line string
@@ -372,49 +362,46 @@ func TestMarkers(t *testing.T) {
 	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
 	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
 	for _, r := range []struct {
-		row         string
-		screen      []string
-		cursor      int
-		tmux, herdr bool
+		row    string
+		screen []string
+		herdr  bool
 	}{
-		{"claude idle after a turn", read("claude-idle"), 13, true, true},
-		{"claude idle, read again", read("claude-idle-2"), 13, true, true},
-		{"claude fresh", read("claude-fresh"), 13, true, true},
-		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), 13, true, true},
-		{"claude ghost text after the prompt", ghost, 13, false, false},
-		{"claude idle, the cursor off the composer", read("claude-idle"), 15, false, true},
-		{"claude draft", read("claude-draft"), 13, false, false},
-		{"claude wrapped draft", read("claude-wrap"), 13, false, false},
-		{"claude multi-line draft", read("claude-multi"), 13, false, false},
-		{"claude turn running, early", read("claude-busy-early"), 13, false, false},
-		{"claude turn running, late", read("claude-busy-late"), 13, false, false},
-		{"claude turn running, its prompt drawn as when idle", running, 13, false, false},
-		{"claude permission dialog", read("claude-perm"), 12, false, false},
-		{"claude gone, its shell", read("claude-shell"), 4, false, false},
-		{"pi idle after a turn", read("pi-idle"), 11, true, true},
-		{"pi idle, read again", read("pi-idle-2"), 11, true, true},
-		{"pi fresh under an update box", read("pi-fresh"), 11, true, true},
-		{"pi has no dialog: the gated command ran and pi is idle", read("pi-perm"), 11, true, true},
-		{"pi draft", read("pi-draft"), 11, false, false},
-		{"pi draft under an update box", boxed, 11, false, false},
-		{"pi wrapped draft", read("pi-wrap"), 11, false, false},
-		{"pi multi-line draft", read("pi-multi"), 11, false, false},
-		{"pi turn running, early", read("pi-busy-early"), 11, false, false},
-		{"pi turn running, late", read("pi-busy-late"), 11, false, false},
-		{"pi gone, its last frame above the shell", read("pi-shell"), 15, false, true},
-		{"omp idle after a turn", read("omp-idle"), 15, true, true},
-		{"omp idle, read again", read("omp-idle-2"), 15, true, true},
-		{"omp fresh under an update box", read("omp-fresh"), 15, true, true},
-		{"omp draft", read("omp-draft"), 15, false, false},
-		{"omp wrapped draft", read("omp-wrap"), 15, false, false},
-		{"omp multi-line draft", read("omp-multi"), 15, false, false},
-		{"omp multi-line draft, its first line emptied, the caret on it", emptied, 13, false, false},
-		{"omp multi-line draft, its first line emptied, the caret on its last", emptied, 15, false, false},
-		{"omp picker below an empty composer", picker, 15, false, false},
-		{"omp turn running, early", read("omp-busy-early"), 15, false, false},
-		{"omp turn running, late", read("omp-busy-late"), 15, false, false},
-		{"omp approval dialog", read("omp-perm"), 15, false, false},
-		{"omp gone, its last frame above the shell", read("omp-shell"), 15, false, false},
+		{"claude idle after a turn", read("claude-idle"), true},
+		{"claude idle, read again", read("claude-idle-2"), true},
+		{"claude fresh", read("claude-fresh"), true},
+		{"claude 20s after a turn with prompt suggestions on, none shown", read("claude-suggest"), true},
+		{"claude ghost text after the prompt", ghost, false},
+		{"claude draft", read("claude-draft"), false},
+		{"claude wrapped draft", read("claude-wrap"), false},
+		{"claude multi-line draft", read("claude-multi"), false},
+		{"claude turn running, early", read("claude-busy-early"), false},
+		{"claude turn running, late", read("claude-busy-late"), false},
+		{"claude turn running, its prompt drawn as when idle", running, false},
+		{"claude permission dialog", read("claude-perm"), false},
+		{"claude gone, its shell", read("claude-shell"), false},
+		{"pi idle after a turn", read("pi-idle"), true},
+		{"pi idle, read again", read("pi-idle-2"), true},
+		{"pi fresh under an update box", read("pi-fresh"), true},
+		{"pi has no dialog: the gated command ran and pi is idle", read("pi-perm"), true},
+		{"pi draft", read("pi-draft"), false},
+		{"pi draft under an update box", boxed, false},
+		{"pi wrapped draft", read("pi-wrap"), false},
+		{"pi multi-line draft", read("pi-multi"), false},
+		{"pi turn running, early", read("pi-busy-early"), false},
+		{"pi turn running, late", read("pi-busy-late"), false},
+		{"pi gone, its last frame above the shell", read("pi-shell"), true},
+		{"omp idle after a turn", read("omp-idle"), true},
+		{"omp idle, read again", read("omp-idle-2"), true},
+		{"omp fresh under an update box", read("omp-fresh"), true},
+		{"omp draft", read("omp-draft"), false},
+		{"omp wrapped draft", read("omp-wrap"), false},
+		{"omp multi-line draft", read("omp-multi"), false},
+		{"omp multi-line draft, its first line emptied", emptied, false},
+		{"omp picker below an empty composer", picker, false},
+		{"omp turn running, early", read("omp-busy-early"), false},
+		{"omp turn running, late", read("omp-busy-late"), false},
+		{"omp approval dialog", read("omp-perm"), false},
+		{"omp gone, its last frame above the shell", read("omp-shell"), false},
 	} {
 		plain := make([]string, len(r.screen))
 		for i, l := range r.screen {
@@ -422,11 +409,11 @@ func TestMarkers(t *testing.T) {
 		}
 		for h, a := range adapters {
 			own := strings.HasPrefix(r.row, h+" ")
-			if got := a.Empty("tmux", r.screen, r.cursor); got != (own && r.tmux) {
-				t.Errorf("%s: %s reads it empty on tmux %v, want %v", r.row, h, got, own && r.tmux)
-			}
-			if got := a.Empty("herdr", plain, -1); got != (own && r.herdr) {
+			if got := a.Empty(plain); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
+			}
+			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || r.row == "omp approval dialog")) {
+				t.Errorf("%s: %s reads attention %q", r.row, h, code)
 			}
 		}
 	}
@@ -444,11 +431,8 @@ func TestMarkers(t *testing.T) {
 		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m\r"), false},
 	} {
 		for h, a := range adapters {
-			if got := a.Empty("herdr", r.screen, -1); got != (h == "claude" && r.want) {
+			if got := a.Empty(r.screen); got != (h == "claude" && r.want) {
 				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
-			}
-			if a.Empty("tmux", r.screen, -1) {
-				t.Errorf("herdr's read, %s: %s reads it empty on tmux", r.row, h)
 			}
 		}
 	}
@@ -638,7 +622,7 @@ func TestPrepare(t *testing.T) {
 	}{
 		{"claude", []string{"claude-busy.json", "empty-mcp.json"}, map[string]string{"DISABLE_AUTOUPDATER": "1", "CLAUDE_CODE_SEND_FEEDBACK": "0", "CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION": "false"}},
 		{"pi", []string{"pi-busy.ts"}, map[string]string{}},
-		{"omp", []string{"omp-busy.ts", "omp-deny.yml", "omp-isolate.yml", "omp-steer.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
+		{"omp", []string{"omp-approval.yml", "omp-busy.ts", "omp-deny.yml", "omp-isolate.yml", "omp-steer.yml"}, map[string]string{"OMP_SKIP_SETUP": "1"}},
 	} {
 		t.Run(tc.harness, func(t *testing.T) {
 			home := t.TempDir()

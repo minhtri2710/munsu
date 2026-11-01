@@ -7,14 +7,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 type State int
@@ -52,12 +57,6 @@ type Host interface {
 	Report(tag string, id Ident, summary, progress string) error
 	ReportNeeds(text string) error
 	Kill(tag string, id Ident) error
-	// TTY is the terminal of a lead's pane, as ps names it.
-	TTY(tag string) (string, error)
-	// LeadRead reads a lead's pane for §6 Ring guards, and LeadRing types the doorbell into it
-	// in one host call that refuses before any byte when the pane is not as that read found it.
-	LeadRead(tag string) (LeadScreen, error)
-	LeadRing(tag string, s LeadScreen) error
 	Attach(tag string, id Ident) error
 	// AttachCmd is the shell line that does what Attach does.
 	AttachCmd(tag string, id Ident) (string, error)
@@ -74,22 +73,27 @@ type Screen struct {
 // Shown is the visible screen, the only part markers match (§5 Screens).
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
-// LeadScreen is one read of a lead's pane: its visible lines with SGR, and the cursor's
-// row in them, -1 where the host shows none. Held is why keys would not reach its composer now,
-// as the host shows it; Agent is the harness herdr recognizes in it; Input is the latest key a
-// client viewing it sent, zero where the host shows none.
-type LeadScreen struct {
-	Lines  []string
-	Cursor int
-	Held   string
-	Agent  string
-	Input  time.Time
-	guard  string
-	paneID string
+// LeadRinger is implemented by a host whose own API reads its lead waiting for input and types a
+// whole line; a host without it gives its lead Notify alone (§6 Ring guards). LeadRead holds,
+// Held "", only while the host's agent state reads the lead waiting for input; LeadRing types the
+// doorbell and Enter as one submission, ErrHeld when it typed nothing.
+type LeadRinger interface {
+	LeadRead(tag string) (Lead, error)
+	LeadRing(tag string, l Lead) error
 }
 
-// ErrHeld is LeadRing finding the pane changed since its read: nothing was typed.
-var ErrHeld = errors.New("the lead's pane changed since it was read; nothing typed")
+// Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings once the
+// adapter of Agent, the harness the host recognizes in it, proves Lines, its visible screen with
+// SGR, empty (§6 Ring guards). pane is the host's own: the pane it read.
+type Lead struct {
+	Held  string
+	Agent string
+	Lines []string
+	pane  string
+}
+
+// ErrHeld is LeadRing refused by the host: the host typed nothing.
+var ErrHeld = errors.New("the host typed nothing")
 
 // JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
 // joined, as the program printed them. Read keeps the lines as drawn, which screen matching
@@ -145,10 +149,10 @@ func (n NotInstalled) Error() string {
 func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
 // New opens host name. home is the munsu home, which holds the tmux seat server's socket and
-// herdr's workspace record.
+// herdr's and rex's ownership records.
 func New(name, home string) (Host, error) {
-	if name != "tmux" && name != "herdr" {
-		return nil, fmt.Errorf("unknown pane host %q; use tmux or herdr", name)
+	if name != "tmux" && name != "herdr" && name != "rex" {
+		return nil, fmt.Errorf("unknown pane host %q; use tmux, herdr or rex", name)
 	}
 	bin, err := exec.LookPath(name)
 	if errors.Is(err, exec.ErrNotFound) {
@@ -158,18 +162,100 @@ func New(name, home string) (Host, error) {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
 	d := deps{execRun(callWait), Probe, os.Getenv}
-	if name == "tmux" {
+	switch name {
+	case "tmux":
 		sock := filepath.Join(home, "tmux.sock")
 		// sun_path holds the path and its terminating NUL.
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
 			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
 		}
 		return &tmux{d, bin, sock}, nil
+	case "rex":
+		srv := d.env("REX_SERVER")
+		if srv == "" {
+			return nil, errors.New("pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal")
+		}
+		return &rex{d, rexRecord(filepath.Join(home, "rex.yaml")), srv}, nil
 	}
-	return &herdr{d, filepath.Join(home, "herdr.yaml")}, nil
+	return &herdr{d, herdrRecord(filepath.Join(home, "herdr.yaml"))}, nil
 }
 
+// record is a host's ownership record: for each server munsu ran seats on, the one place,
+// a herdr workspace or a rex session, munsu created there. Only the record proves which place
+// is munsu's; a place's "munsu" label is for readers.
+type record struct{ path, format, place string }
+
+type ownership struct {
+	Format string  `yaml:"format"`
+	Owned  []owned `yaml:"owned"`
+}
+
+// owned is the place munsu created on the server Server names: HERDR_SOCKET_PATH ("" for
+// herdr's default server) or REX_SERVER.
+type owned struct {
+	Server string `yaml:"server"`
+	Place  string `yaml:"place"`
+}
+
+func herdrRecord(path string) record { return record{path, "munsu-herdr/1", "herdr workspace"} }
+func rexRecord(path string) record   { return record{path, "munsu-rex/1", "rex session"} }
+
+// read reads the record. No record owns nothing. A record that does not parse proves nothing,
+// so every seat call fails rather than guess (R-51).
+func (r record) read() (ownership, error) {
+	var o ownership
+	data, err := store.ReadNoFollow(r.path, 64<<10)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ownership{Format: r.format}, nil
+	}
+	if err == nil {
+		err = store.DecodeYAML(data, &o)
+	}
+	if err == nil && o.Format != r.format {
+		err = fmt.Errorf("format %q, want %s", o.Format, r.format)
+	}
+	seen := map[string]bool{}
+	for _, w := range o.Owned {
+		if err == nil && (w.Place == "" || seen[w.Server]) {
+			err = fmt.Errorf("the entry for server %q is empty or repeated", w.Server)
+		}
+		seen[w.Server] = true
+	}
+	if err != nil {
+		return o, fmt.Errorf("%s does not say which %s is munsu's: %v; once no munsu seat runs, remove it", r.path, r.place, err)
+	}
+	return o, nil
+}
+
+// lookup returns the place recorded for server, or "" when there is none.
+func (r record) lookup(server string) (string, error) {
+	o, err := r.read()
+	if i := slices.IndexFunc(o.Owned, func(w owned) bool { return w.Server == server }); err == nil && i >= 0 {
+		return o.Owned[i].Place, nil
+	}
+	return "", err
+}
+
+// own records place as server's, replacing a gone one.
+func (r record) own(server, place string) error {
+	o, err := r.read()
+	if err != nil {
+		return err
+	}
+	o.Owned = append(slices.DeleteFunc(o.Owned, func(w owned) bool { return w.Server == server }), owned{server, place})
+	data, err := yaml.Marshal(o)
+	if err == nil {
+		err = store.WriteFile(r.path, data, 0o600)
+	}
+	return err
+}
+
+// Detect is the host init picks: rex in a Rex terminal, else herdr when it is installed, else
+// tmux.
 func Detect() string {
+	if os.Getenv("REX_BLOCK") != "" {
+		return "rex"
+	}
 	if _, err := exec.LookPath("herdr"); err == nil {
 		return "herdr"
 	}
@@ -261,17 +347,10 @@ func Procs() (map[int]Proc, error) {
 	return ps, nil
 }
 
-// Ancestor is one ancestor process: its pid, its controlling terminal ("" for none) and its
-// command line.
-type Ancestor struct {
-	PID     int
-	TTY     string
-	Command string
-}
-
-// Ancestry lists this process's ancestors, nearest first, from one read of the process table.
-func Ancestry() ([]Ancestor, error) {
-	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,tty=,command=")
+// Ancestry lists the commands of this process's ancestors, nearest first, from one read of
+// the process table.
+func Ancestry() ([]string, error) {
+	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := c.Output()
 	if err != nil {
@@ -280,78 +359,34 @@ func Ancestry() ([]Ancestor, error) {
 	return ancestry(os.Getppid(), out), nil
 }
 
-func ancestry(pid int, out []byte) []Ancestor {
+func ancestry(pid int, out []byte) []string {
 	type proc struct {
 		ppid int
-		Ancestor
+		cmd  string
 	}
 	procs := map[int]proc{}
 	for l := range strings.Lines(string(out)) {
 		f := strings.Fields(l)
-		if len(f) < 4 {
+		if len(f) < 3 {
 			continue
 		}
 		p, err := strconv.Atoi(f[0])
 		pp, perr := strconv.Atoi(f[1])
 		if err == nil && perr == nil {
-			procs[p] = proc{pp, Ancestor{p, TTYName(f[2]), strings.Join(f[3:], " ")}}
+			procs[p] = proc{pp, strings.Join(f[2:], " ")}
 		}
 	}
-	var as []Ancestor
+	var cmds []string
 	for seen := map[int]bool{}; !seen[pid]; {
 		p, ok := procs[pid]
 		if !ok {
 			break
 		}
 		seen[pid] = true
-		as = append(as, p.Ancestor)
+		cmds = append(cmds, p.cmd)
 		pid = p.ppid
 	}
-	return as
-}
-
-// TTYName is a terminal as ps names it, "" for none: tmux's /dev/ttys003 is ttys003.
-func TTYName(s string) string {
-	s = strings.TrimPrefix(strings.TrimSpace(s), "/dev/")
-	if strings.Trim(s, "?-") == "" {
-		return ""
-	}
-	return s
-}
-
-// Term is a process's controlling terminal and whether it is in that terminal's foreground
-// process group, so keys typed there reach it.
-type Term struct {
-	TTY        string
-	Foreground bool
-}
-
-// TermOf reads pid's terminal and process groups from the process table.
-func TermOf(pid int) (Term, error) {
-	c := exec.Command("ps", "-o", "tty=,pgid=,tpgid=", "-p", strconv.Itoa(pid))
-	c.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := c.Output()
-	var ee *exec.ExitError
-	if errors.As(err, &ee) && ee.ExitCode() == 1 && len(bytes.TrimSpace(out)) == 0 {
-		return Term{}, ErrNoProcess
-	}
-	if err != nil {
-		return Term{}, fmt.Errorf("read process table: %w", err)
-	}
-	return parseTerm(out)
-}
-
-func parseTerm(out []byte) (Term, error) {
-	f := strings.Fields(string(out))
-	if len(f) != 3 {
-		return Term{}, fmt.Errorf("read process table: unexpected ps output %q", out)
-	}
-	pg, err := strconv.Atoi(f[1])
-	tp, terr := strconv.Atoi(f[2])
-	if err != nil || terr != nil {
-		return Term{}, fmt.Errorf("read process table: unexpected ps output %q", out)
-	}
-	return Term{TTYName(f[0]), pg > 0 && pg == tp}, nil
+	return cmds
 }
 
 func parsePS(pid int, out []byte) (Ident, error) {

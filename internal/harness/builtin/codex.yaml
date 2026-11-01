@@ -8,7 +8,6 @@ args: [--disable, hooks, -c, check_for_update_on_startup=false,
 model: [--model, "{model}"]
 effort: [-c, 'model_reasoning_effort="{effort}"']
 prompt_arg: [--, "{prompt}"]
-composer: {border: "", pending: []}
 attention:
   trust_gate: ["Do you trust the contents of this directory?", "Trust and continue"]
   update_gate: ["Update available!"]

@@ -110,8 +110,8 @@ func doneName(name string) (id string, sec int64, ok bool) {
 	return name[:i], sec, err == nil && checkID(name[:i]) == nil
 }
 
-// GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending
-// apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
+// GC removes the tasks/.done dirs of tasks stopped more than older ago. It skips a pending or
+// running apply, any name not of the form <id>.<UTC seconds> or whose task.yaml names another id,
 // and links, and returns the task id of each record it removed, with its stop time where two
 // share one; dry removes nothing.
 func GC(e Env, older time.Duration, dry bool) ([]string, error) {
@@ -128,7 +128,7 @@ func GC(e Env, older time.Duration, dry bool) ([]string, error) {
 			store.ReadYAML(filepath.Join(p, "task.yaml"), 1<<20, &t) != nil || t.ID != id {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(p, "pending-apply.yaml")); !errors.Is(err, fs.ErrNotExist) {
+		if applyOf(p, nil) != noApply {
 			continue
 		}
 		if !dry {
@@ -755,7 +755,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		if !ok || !d.IsDir() {
 			continue
 		}
-		if _, err := os.Lstat(filepath.Join(dir, "pending-apply.yaml")); err == nil {
+		if applyOf(dir, nil) == applyPending {
 			add("pending_apply", "munsu stop "+id, "stopped task %s has a pending apply in %s", id, dir)
 		}
 		if live[id] || store.ReadYAML(filepath.Join(dir, "task.yaml"), 1<<20, &t) != nil {
@@ -854,17 +854,15 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 	return WatcherReady, b
 }
 
-// ServiceStep is the step for a watcher in state that is not ready: a stale one of a registered
-// service is restarted; a stale one with no registration, which install could never replace
-// while it holds watch.lock, is ended by its pid first, by the caller, since munsu signals no
-// watcher, and a stopped process takes a TERM only once continued; any other is installed, which
-// also starts a registered service. With no registration, a foreground munsu watch is named too.
+// ServiceStep is the step for a watcher in state that is not ready: a registered service is
+// restarted, which loads the registration as it is and so keeps the servers it was installed
+// with, where install would write the caller's env over it. A stale watcher with no registration,
+// which install could never replace while it holds watch.lock, is ended by its pid first, by the
+// caller, since munsu signals no watcher, and a stopped process takes a TERM only once
+// continued; any other is installed. With no registration, a foreground munsu watch is named too.
 func ServiceStep(state string, pid int, registered bool) string {
-	switch {
-	case state == WatcherStale && registered:
+	if registered {
 		return "munsu service restart"
-	case registered:
-		return "munsu service install"
 	}
 	step := "munsu service install, or munsu watch in the foreground where no user manager should run it"
 	if state == WatcherStale {

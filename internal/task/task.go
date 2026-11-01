@@ -42,8 +42,8 @@ type Env struct {
 	// Refused takes each refused plugin notice of a hook that ran for t; nil warns it. The watcher
 	// logs it once per task and Class.
 	Refused func(t *Task, r Routed)
-	// Ancestry lists the caller's ancestors, nearest first; nil is pane.Ancestry.
-	Ancestry func() ([]pane.Ancestor, error)
+	// Ancestry lists the caller's ancestor commands, nearest first; nil is pane.Ancestry.
+	Ancestry func() ([]string, error)
 	Sys      *Sys
 }
 
@@ -61,9 +61,12 @@ type Sys struct {
 	identWait, hangupWait, cwdWait, verifyWait, verifyTick time.Duration
 	// beforeLock runs between lockFor's first walk and its flocks, beforeStart between Child's
 	// existence check and Start's, beforeStartLock after a create's task flock and before its
-	// start.lock, beforeStopLock between a stop's first load and its flocks, and beforeClaim
-	// between an inbox read and its claim.
-	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim func()
+	// start.lock, beforeStopLock between a stop's first load and its flocks, beforeClaim
+	// between an inbox read and its claim, beforeApplyWait between pending's find of a
+	// pending-apply record and its wait on that record's flock, beforeApplyLock between a retry's
+	// look that its apply is pending and that record's flock, and beforeParentLock between a
+	// stop's move and its flock of the parent for the stopped notice.
+	beforeLock, beforeStart, beforeStartLock, beforeStopLock, beforeClaim, beforeApplyWait, beforeApplyLock, beforeParentLock func()
 }
 
 // OS is the real Sys.
@@ -71,7 +74,7 @@ func OS() *Sys {
 	nop := func() {}
 	return &Sys{probe: pane.Probe, procs: pane.Procs, execve: syscall.Exec, killGroup: killGroup, loadAvg: loadAvg,
 		identWait: 10 * time.Second, hangupWait: 3 * time.Second, cwdWait: 5 * time.Second, verifyWait: 3 * time.Minute, verifyTick: 500 * time.Millisecond,
-		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop}
+		beforeLock: nop, beforeStart: nop, beforeStartLock: nop, beforeStopLock: nop, beforeClaim: nop, beforeApplyWait: nop, beforeApplyLock: nop, beforeParentLock: nop}
 }
 
 func (e Env) getenv(k string) string {
@@ -146,16 +149,15 @@ func (e Env) Git(dir string, strip []string) worktree.Git {
 
 // Task is task.yaml. Lead is the lead's pane tag; a child task has Parent "<task>/<seat>" instead.
 type Task struct {
-	ID         string    `yaml:"id"`
-	UUID       string    `yaml:"uuid"`
-	Project    string    `yaml:"project"`
-	Host       string    `yaml:"host"`
-	BaseBranch string    `yaml:"base_branch"`
-	BaseSha    string    `yaml:"base_sha"`
-	Lead       string    `yaml:"lead,omitempty"`
-	LeadProc   *LeadProc `yaml:"lead_proc,omitempty"`
-	Parent     string    `yaml:"parent,omitempty"`
-	Plugins    []string  `yaml:"plugins"`
+	ID         string   `yaml:"id"`
+	UUID       string   `yaml:"uuid"`
+	Project    string   `yaml:"project"`
+	Host       string   `yaml:"host"`
+	BaseBranch string   `yaml:"base_branch"`
+	BaseSha    string   `yaml:"base_sha"`
+	Lead       string   `yaml:"lead,omitempty"`
+	Parent     string   `yaml:"parent,omitempty"`
+	Plugins    []string `yaml:"plugins"`
 	// Harness is start's --harness when it gave a role its harness, so a rerun passes it again.
 	Harness string `yaml:"harness,omitempty"`
 	// Dynamic maps each spawned seat, retired ones included, to its spawn depth.
@@ -163,14 +165,6 @@ type Task struct {
 
 	Layout *layout.Layout `yaml:"-"`
 	dir    string
-}
-
-// LeadProc is the harness process start found running the lead in its pane, by its adapter and
-// terminal, which every lead ring checks again (§6 Ring guards).
-type LeadProc struct {
-	pane.Ident `yaml:",inline"`
-	Harness    string `yaml:"harness"`
-	TTY        string `yaml:"tty"`
 }
 
 // Seat is the watcher-owned seats/<s>/seat.yaml.

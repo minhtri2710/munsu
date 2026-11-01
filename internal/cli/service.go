@@ -35,10 +35,16 @@ func (a *app) serviceCmd() *cobra.Command {
 	return group("service", "The home's watcher service",
 		act("install", "Register the watcher with the user manager and wait until it is ready", func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Install(a.e)
-			return map[string]any{"service": r.Service, "manager": r.Manager, "registration": r.Registration, "pid": r.PID, "state": "ready", "changed": r.Changed},
-				func(w io.Writer) {
-					fmt.Fprintf(w, "%s %s %s\n%s\n", ui.Good("ready"), r.Service, ui.Dim(fmt.Sprintf("pid %d, %s", r.PID, r.Manager)), ui.Dim(r.Registration))
-				}, err
+			v := map[string]any{"service": r.Service, "manager": r.Manager, "registration": r.Registration, "pid": r.PID, "state": "ready", "changed": r.Changed}
+			if len(r.Differs) > 0 {
+				v["differs"] = r.Differs
+			}
+			return v, func(w io.Writer) {
+				fmt.Fprintf(w, "%s %s %s\n%s\n", ui.Good("ready"), r.Service, ui.Dim(fmt.Sprintf("pid %d, %s", r.PID, r.Manager)), ui.Dim(r.Registration))
+				if len(r.Differs) > 0 {
+					fmt.Fprintln(w, ui.Warn("replaced a registration that differed in "+service.Names(r.Differs)))
+				}
+			}, err
 		}),
 		act("restart", "Stop the service's watcher and wait until the next is ready", func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Restart(a.e)
@@ -68,6 +74,9 @@ func (a *app) serviceCmd() *cobra.Command {
 			a.emit(st, func(w io.Writer) {
 				rows := [][2]string{{"service", st.Service}, {"manager", st.Manager}, {"registration", st.Registration},
 					{"state", st.State}, {"watcher", st.Watcher}, {"current", strconv.FormatBool(st.Current)}, {"restart needed", strconv.FormatBool(st.RestartNeeded)}}
+				if len(st.Differs) > 0 {
+					rows = append(rows, [2]string{"differs", service.Names(st.Differs)})
+				}
 				if st.PID != 0 {
 					rows = append(rows, [2]string{"pid", strconv.Itoa(st.PID)}, [2]string{"beat", st.Beat.UTC().Format(time.RFC3339)})
 				}

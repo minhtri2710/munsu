@@ -623,43 +623,40 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen), Waiting: harness.Waiting(data, st.Gen)}); ok {
 		return hold
 	}
-	if a.Pending(screen) || host.Ring(b.addr(), id) != nil {
+	if host.Ring(b.addr(), id) != nil {
 		return hold
 	}
 	return rang
 }
 
-// leadQuiet is the screen a lead pane's last read found, by hash, shown since since.
+// leadQuiet is the screen a lead pane's last proven read found, by hash, shown since since.
 type leadQuiet struct {
 	hash  [sha256.Size]byte
 	since time.Time
 }
 
-// quiet is how long a lead pane shows one screen, with no client input, before its ring.
+// quiet is how long a lead pane shows one proven screen before its ring.
 const quiet = 10 * time.Second
 
-// leadPanes rings each lead pane at most once a pass, behind §6 Ring guards, for the mail no bell
-// has claimed in the lead boxes of the live root tasks whose recorded lead process runs there. It
-// claims that mail before the keys, so a crash loses a ring and never doubles one.
+// leadPanes rings each lead pane at most once a pass, behind §6 Ring guards, for the mail no ring
+// has claimed in the lead boxes of the live root tasks led from it. It claims that mail before
+// the ring, so a crash loses a ring and never doubles one. A host that is no LeadRinger gives its
+// lead Notify alone.
 func (w *watcher) leadPanes(ts []*task.Task) {
-	groups := map[string][]*task.Task{}
-	var keys []string
+	groups := map[[2]string][]*task.Task{}
+	var keys [][2]string
 	for _, t := range ts {
-		if t.Parent != "" || t.Lead == "" || t.LeadProc == nil {
+		if t.Parent != "" || t.Lead == "" {
 			continue
 		}
-		k := fmt.Sprintf("%s %s %d %d", t.Host, t.Lead, t.LeadProc.PID, t.LeadProc.Start.UnixNano())
+		k := [2]string{t.Host, t.Lead}
 		if groups[k] == nil {
 			keys = append(keys, k)
 		}
 		groups[k] = append(groups[k], t)
 	}
-	rung := map[string]bool{}
 	for _, k := range keys {
-		g := groups[k]
-		if p := g[0].Host + " " + g[0].Lead; !rung[p] && w.leadRing(k, g) {
-			rung[p] = true
-		}
+		w.leadRing(k, groups[k])
 	}
 	for k := range w.leads {
 		if groups[k] == nil {
@@ -668,21 +665,22 @@ func (w *watcher) leadPanes(ts []*task.Task) {
 	}
 }
 
-// leadRing is leadPanes for tasks g, whose lead process is one, under key k; it reports a ring.
-// Anything unproven holds the keys and starts the quiet time over.
-func (w *watcher) leadRing(k string, g []*task.Task) bool {
+// leadRing is leadPanes for tasks g, led from pane k: one read, then, once one proven screen has
+// shown for quiet, every task's claim, then one ring. Anything unproven types nothing, is not
+// logged, and starts the quiet time over.
+func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 	t, now := g[0], w.sys.now()
-	host, s, mail, ok := w.leadRead(g)
+	lr, l, mail, ok := w.leadRead(g)
 	if !ok {
 		delete(w.leads, k)
-		return false
+		return
 	}
-	h := sha256.Sum256([]byte(strings.Join(s.Lines, "\n")))
+	h := sha256.Sum256([]byte(strings.Join(l.Lines, "\n")))
 	if q, ok := w.leads[k]; !ok || q.hash != h {
 		w.leads[k] = leadQuiet{h, now}
-		return false
+		return
 	} else if now.Sub(q.since) < quiet {
-		return false
+		return
 	}
 	delete(w.leads, k)
 	claimed := false
@@ -694,43 +692,40 @@ func (w *watcher) leadRing(k string, g []*task.Task) bool {
 		claimed = claimed || c
 	}
 	if !claimed {
-		return false
+		return
 	}
-	if err := host.LeadRing(t.Lead, s); err != nil && !errors.Is(err, pane.ErrHeld) {
+	if err := lr.LeadRing(t.Lead, l); err != nil && !errors.Is(err, pane.ErrHeld) {
 		w.once(t.ID, "lead ring "+t.ID, fmt.Sprintf("ring the lead's pane of task %s: %v", t.ID, err))
 	}
-	return true
 }
 
-// leadRead reads the pane of tasks g, whose lead process is one, with each task's unclaimed
-// mail; ok only when every guard but the quiet time holds.
-func (w *watcher) leadRead(g []*task.Task) (pane.Host, pane.LeadScreen, [][]string, bool) {
-	t, p := g[0], g[0].LeadProc
+// leadRead reads the pane of tasks g with each task's unclaimed mail; ok only when some mail is
+// unclaimed, the host is a LeadRinger that reads the lead waiting for input, and the adapter of
+// the agent it recognizes there proves the composer empty (§7 Composer).
+func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]string, bool) {
+	t := g[0]
+	host, _ := w.e.Host(t.Host)
+	lr, ok := host.(pane.LeadRinger)
+	if !ok {
+		return nil, pane.Lead{}, nil, false
+	}
 	mail, unclaimed := make([][]string, len(g)), false
 	for i, t := range g {
 		mail[i] = t.UnclaimedLead()
 		unclaimed = unclaimed || len(mail[i]) > 0
 	}
-	host, err := w.e.Host(t.Host)
-	if !unclaimed || err != nil {
-		return nil, pane.LeadScreen{}, nil, false
+	if !unclaimed {
+		return nil, pane.Lead{}, nil, false
 	}
-	a, err := harness.Load(p.Harness, w.e.Home.Path("harnesses"))
-	if err != nil {
-		return nil, pane.LeadScreen{}, nil, false
-	}
-	if pane.Running(p.Ident, w.sys.probe) != pane.Alive {
-		return nil, pane.LeadScreen{}, nil, false
-	}
-	if tm, err := w.sys.term(p.PID); err != nil || tm.TTY != p.TTY || !tm.Foreground {
-		return nil, pane.LeadScreen{}, nil, false
-	}
-	s, err := host.LeadRead(t.Lead)
+	l, err := lr.LeadRead(t.Lead)
 	if err != nil {
 		w.once(t.ID, "lead read "+t.ID, fmt.Sprintf("read the lead's pane of task %s: %v", t.ID, err))
 	}
-	ok := err == nil && s.Held == "" && (s.Agent == "" || s.Agent == p.Harness) && a.Empty(t.Host, s.Lines, s.Cursor) && w.sys.now().Sub(s.Input) >= quiet
-	return host, s, mail, ok
+	if err != nil || l.Held != "" {
+		return nil, pane.Lead{}, nil, false
+	}
+	a, err := harness.Load(l.Agent, w.e.Home.Path("harnesses"))
+	return lr, l, mail, err == nil && a.Empty(l.Lines)
 }
 
 // alive is the state of seat b's pane, with the ident that proves it; Unknown when its seat or
