@@ -906,8 +906,8 @@ exposure (§2; W-42, W-43).
 - `needs_input` is a dialog that waits for a person, which a `needs_input` marker shows. It
   shows on any pane poll whose bottom 12 lines show one, in or past the window, and never at
   exit; a code whose marker shows wins over it, and it holds rings (§6 Ring guards). A reader
-  that shows it goes absent like any other code (§3 Review round), though an isolated reader
-  loads no MCP server to raise an elicitation (W-127).
+  that shows it goes absent like any other code (§3 Review round), though a reader, always
+  isolated, loads no MCP server to raise an elicitation (W-127).
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
   the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
   gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
