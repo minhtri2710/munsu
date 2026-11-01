@@ -487,10 +487,10 @@ func TestLifecycle(t *testing.T) {
 					}
 					return nil, nil
 				}, self, append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N})...), 0, 0},
-				{"restart a loaded job whose watcher is down", w.down, func() (any, error) { return s.Restart(e) }, first,
-					append(slices.Clone(loaded), pick([]string{"launchctl kickstart gui/501/" + L}, []string{"systemctl --user start " + N})...),
+				{"restart a loaded job whose watcher is down and whose stop fails", func() { w.down(); m.fail = pick([]string{"launchctl kill"}, []string{"systemctl --user stop"})[0] }, func() (any, error) { return s.Restart(e) }, first,
+					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					first.PID, self.PID},
-				{"restart a registration the manager has not loaded", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Restart(e) }, self,
+				{"restart a registration the manager has not loaded", func() { m.fail, m.loaded = "", false; w.down() }, func() (any, error) { return s.Restart(e) }, self,
 					pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
 					self.PID, first.PID},

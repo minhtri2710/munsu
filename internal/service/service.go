@@ -325,24 +325,22 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 }
 
 // stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
-// within 95s, and starts the next. A job with no watcher running, as in a crash loop, is only
-// started: its manager has nothing to stop.
+// within 95s, and starts the next. A stop that fails with no watcher running, as launchd's kill
+// of a crash-looping job with no process does, still starts the next.
 func (s *Service) stopStart(e task.Env, label string, old int) error {
 	gone := func() bool { return s.gone(e, label, old) }
-	if !gone() {
-		if err := s.m.stop(label); err != nil {
+	if err := s.m.stop(label); err != nil && !gone() {
+		return err
+	}
+	err := s.wait(exitWait, gone)
+	if k, ok := s.m.(killer); ok && err != nil {
+		if err := k.kill(label); err != nil {
 			return err
 		}
-		err := s.wait(exitWait, gone)
-		if k, ok := s.m.(killer); ok && err != nil {
-			if err := k.kill(label); err != nil {
-				return err
-			}
-			err = s.wait(killWait, gone)
-		}
-		if err != nil {
-			return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
-		}
+		err = s.wait(killWait, gone)
+	}
+	if err != nil {
+		return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
 	}
 	return s.m.start(label)
 }
