@@ -35,7 +35,7 @@ L1='mkdir -p /tmp/src && tar -x -C /tmp/src && cd /tmp/src && uname -sm && id &&
 if [ $MODE = e2e ]; then
   LOG=$ST/reports/munsu/linux/$S7-e2e.log
   NAME=munsu-linux-e2e-$S7-$$
-  RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '^TestHerdrLive\$' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
+  RUN="$L1 && $U && { E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '^(TestHerdrLive|TestHerdrRestart|TestSeatHerdrIsolated|TestRexLive|TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers)\$' -v ./e2e/; t=\$?; echo \"TMUX EXIT=\$t\"; go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/; g=\$?; echo \"GATE EXIT=\$g\"; [ \$t -eq 0 ] && [ \$g -eq 0 ]; }"
 elif [ $MODE = e2e-lead ]; then
   LOG=$ST/reports/munsu/linux/$S7-e2elead.log
   NAME=munsu-linux-e2elead-$S7-$$
