@@ -3056,6 +3056,7 @@ func TestRingGuards(t *testing.T) {
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false, nil},
 		{"busy, steer", "soldier-1", "gen=1 state=busy", []string{"READY"}, 1, 0, nil, false, nil},
 		{"busy, steer, attention showing", "soldier-1", "gen=1 state=busy", []string{"TRUST?"}, 0, 0, nil, false, nil},
+		{"busy, steer, a dialog showing", "soldier-1", "gen=1 state=busy", []string{"DIALOG?"}, 0, 0, nil, false, nil},
 		{"waiting, steer", "soldier-1", "gen=1 state=waiting", []string{"READY"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
