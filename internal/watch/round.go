@@ -156,7 +156,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 }
 
 // seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
-// step and no ## Remember, only steps the seat's role can run (§4 Seat requests). The root
+// step and no ## Remember, only steps the seat's role can run. The root
 // task's lead gets a PASS in its own form and integrates it. passed is the PASS's branch line.
 func seatOutcome(lb box, t *task.Task, out task.Outcome, passed, head string, reasons []string) string {
 	role, _ := lb.t.Layout.SeatRole(lb.seat)
@@ -262,7 +262,7 @@ func capNotice(t *task.Task, head, tail string) string {
 	return head[:n] + note + tail
 }
 
-// tallyLine is the §3 majority rule applied to readers: the count of each verdict, N, and the
+// tallyLine is the majority rule applied to readers: the count of each verdict, N, and the
 // PASS and FAIL thresholds.
 func (w *watcher) tallyLine(t *task.Task, readers []string) string {
 	_, _, in, verdicts := t.Votes(readers)

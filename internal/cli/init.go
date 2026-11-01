@@ -225,7 +225,7 @@ func (a *app) doctorCmd() *cobra.Command {
 }
 
 // doctor runs the core checks unless pluginsOnly, then the doctor hook of every active
-// plugin, or of only that one. A missing host binary refuses (§8); any other failed check
+// plugin, or of only that one. A missing host binary refuses; any other failed check
 // or stuck state exits non-zero too, and the notes never do.
 func (a *app) doctor(pluginsOnly bool, only string) error {
 	cs, notes := []check{}, []string{}

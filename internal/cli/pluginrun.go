@@ -26,10 +26,10 @@ var errPluginUsage = errors.New("usage")
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
 // pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
-// task's project (§9 Invocation); unknown is cobra's error for the name, returned when no plugin
+// task's project; unknown is cobra's error for the name, returned when no plugin
 // that config.yaml enables, in any project, declares it, with each such plugin whose manifest
 // does not load. --help prints the usage for a declared name, or for any name while config.yaml
-// does not load, since then no refusal can be told; a seat runs none (R-89), refused before
+// does not load, since then no refusal can be told; a seat runs none, refused before
 // config is read.
 func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	if a.getenv("MUNSU_SEAT") != "" {
@@ -109,7 +109,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 		what := map[bool]string{true: ui.Good("ok"), false: ui.Bad("refused")}[r.OK]
 		fmt.Fprintf(w, "%s %s %s %s\n", ui.Bold(id), name, what, ui.Dim("(plugin "+r.Plugin+")"))
 		for _, n := range notices {
-			// Only a writer or access none seat the task has, never the lead or a reader (R-53):
+			// Only a writer or access none seat the task has, never the lead or a reader:
 			// to is plugin text.
 			if slices.Contains(seats, n.To) {
 				fmt.Fprintf(w, "%s\n", ui.Dim("to "+n.To))

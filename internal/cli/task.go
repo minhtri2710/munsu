@@ -101,7 +101,7 @@ func (a *app) startCmd() *cobra.Command {
 			case waitSet && !wait && timeoutSet:
 				return errors.New("--timeout has nothing to bound with --wait=false; drop one of them")
 			case timeout < 0:
-				// The step drops --timeout, so neither R-15 nor R-16 meets it, whatever the task.
+				// The step drops --timeout, so no --wait or --timeout refusal meets it, whatever the task.
 				c.Flags().Lookup("timeout").Changed = false
 				return fmt.Errorf("--timeout %s is negative; run %s", dur(timeout), a.startAgain(c, as[0]))
 			}
@@ -304,7 +304,7 @@ func (a *app) pick(choices []string) (string, error) {
 	return h, err
 }
 
-// request writes a seat request for the watcher to validate and act on (§4 Seat requests).
+// request writes a seat request for the watcher to validate and act on.
 func (a *app) request(req map[string]any) error {
 	data, err := yaml.Marshal(req)
 	if err != nil {
@@ -327,7 +327,7 @@ func (a *app) request(req map[string]any) error {
 }
 
 // ready refuses a lead call that would open a seat's pane while the home's watcher is not
-// ready (R-97).
+// ready.
 func (a *app) ready() error {
 	if w, b := task.Readiness(a.e, time.Now()); w != task.WatcherReady {
 		return fmt.Errorf("the home's watcher is %s, so munsu opens no seat pane; %s", w, stepClause(a.serviceStep(w, b)))
@@ -341,7 +341,8 @@ func (a *app) serviceStep(w string, b task.Beat) string {
 }
 
 // queued warns, as what waits, when the home's watcher is not ready, so what a command queued
-// waits for it: the lead with the step of R-97, a seat, which can run none, with what follows.
+// waits for it: the lead with the service step that makes it ready, a seat, which can run none,
+// with what follows.
 func (a *app) queued(what string) {
 	w, b := task.Readiness(a.e, time.Now())
 	if w == task.WatcherReady {
@@ -519,7 +520,7 @@ func (a *app) inboxCmd() *cobra.Command {
 					return fmt.Errorf("--timeout only applies with --wait; %w", err)
 				}
 				if timeout < 0 {
-					timeout = inboxWait // R-98 refuses the negative one the step would carry
+					timeout = inboxWait // a negative --timeout is refused, so the step carries the default
 				}
 				return fmt.Errorf("--timeout only applies with --wait; run %s --wait --timeout %s", again, dur(timeout))
 			}

@@ -19,7 +19,7 @@ func (t *Task) UnclaimedLead() []string {
 }
 
 // ClaimLead claims each of names in the lead box, a file in its rung/ dir created exclusively,
-// so each message rings once; it is not an ack (§6 Doorbell and ack). It reports whether it
+// so each message rings once; it is not an ack. It reports whether it
 // claimed any.
 func (t *Task) ClaimLead(names []string) (bool, error) {
 	claimed := false

@@ -1,4 +1,4 @@
-// Package cli is the munsu command line (§10): lipgloss on a TTY, stable JSON otherwise.
+// Package cli is the munsu command line: lipgloss on a TTY, stable JSON otherwise.
 package cli
 
 import (
@@ -59,7 +59,7 @@ type app struct {
 }
 
 func Execute() int {
-	// The one PATH filter (§8), before any lookup: every binary munsu resolves, and every child's
+	// The one PATH filter, before any lookup: every binary munsu resolves, and every child's
 	// PATH, comes from it.
 	os.Setenv("PATH", processPATH(os.Environ()))
 	sys := task.OS()
@@ -190,7 +190,7 @@ func (a *app) open() error {
 }
 
 // openOptional is open for a config-optional command: a config.yaml that does not load is
-// kept in cfgErr and the command runs with no config and no plugin host (§10).
+// kept in cfgErr and the command runs with no config and no plugin host.
 func (a *app) openOptional(how string) error {
 	h, err := store.Open(a.environ)
 	if err != nil {

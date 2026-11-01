@@ -9,7 +9,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// Hold puts a seat on hold, or with on false takes it off (§6 Hold): while held the watcher
+// Hold puts a seat on hold, or with on false takes it off: while held the watcher
 // never rings its pane, and its mail waits unacked.
 func Hold(e Env, addr string, on bool) error {
 	t, seat, lk, err := leadSeat(e, addr, "hold")
@@ -28,7 +28,7 @@ func Hold(e Env, addr string, on bool) error {
 }
 
 // Release hands a seat's held messages back to the watcher, which delivers them past the
-// mail cap (§6 Mail cap). It returns how many it released.
+// mail cap. It returns how many it released.
 func Release(e Env, addr string) (int, error) {
 	t, seat, lk, err := leadSeat(e, addr, "release")
 	if err != nil {

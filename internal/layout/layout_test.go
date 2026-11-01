@@ -301,7 +301,7 @@ func TestSquad(t *testing.T) {
 	}
 }
 
-// TestFleet: the fleet built-in is the §4 standing template: one access none captain that
+// TestFleet: the fleet built-in is the standing template: one access none captain that
 // starts children of the listed layouts and manages review, restart and stop.
 func TestFleet(t *testing.T) {
 	l, err := Load("fleet", t.TempDir())

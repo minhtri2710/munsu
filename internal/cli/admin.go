@@ -448,7 +448,7 @@ type shownPass struct {
 
 // harnessRow is one adapter in harness list: its installed version, its passes at that version
 // by provider, the providers a configured project needs with no live pass at any version, the
-// count of passes at other versions, and what the §7 start gate says.
+// count of passes at other versions, and what the start gate says.
 type harnessRow struct {
 	name, source, version, min string
 	failed                     bool
@@ -458,7 +458,7 @@ type harnessRow struct {
 	notes, steps               []string
 }
 
-// harnessLine runs adapter n's version_cmd and checks each need against the §7 start gate.
+// harnessLine runs adapter n's version_cmd and checks each need against the start gate.
 func harnessLine(n, dir string, v *harness.Verified, needs []task.Need) harnessRow {
 	h := harnessRow{name: plugin.Strip(n), current: map[string]bool{}}
 	ad, err := harness.Load(n, dir)

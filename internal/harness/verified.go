@@ -13,7 +13,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// VerifiedRow is one live pass (§5 verified.yaml).
+// VerifiedRow is one live pass.
 type VerifiedRow struct {
 	Harness, Version, Provider, Args, Date string
 }
@@ -22,7 +22,7 @@ type VerifiedRow struct {
 // and its spawn fingerprint.
 type Key struct{ Provider, Args string }
 
-// Describe names k as the §7 start gate does.
+// Describe names k as the start gate does.
 func (k Key) Describe() string {
 	return fmt.Sprintf("%s with spawn fingerprint %s", k.Provider, k.Args)
 }

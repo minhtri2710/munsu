@@ -15,7 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// TestHerdrLive is the §8 herdr live check, on a private herdr server: a pane's label
+// TestHerdrLive is the herdr live check, on a private herdr server: a pane's label
 // survives the pane's own OSC title writes, a token value keeps every '=', Alive and Kill
 // accept only the recorded program, a closed pane's id is never reused, and a workspace
 // merely labelled munsu is never used or touched. Each seat gets its own tab at the

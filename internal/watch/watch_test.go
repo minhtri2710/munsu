@@ -1295,7 +1295,7 @@ func (f *fixture) child() {
 
 const validReq = "kind: manage\nverb: restart\ntarget: kid/soldier-1\n"
 
-// TestRequestRefusals: one blocking and one nearest valid row per request check (§4), and per
+// TestRequestRefusals: one blocking and one nearest valid row per request check, and per
 // manage flag. A refusal restarts, stops, starts or spawns nothing and answers refused, logged
 // once; a valid manage request is managed, a valid spawn spawned, a valid start started.
 func TestRequestRefusals(t *testing.T) {
@@ -2049,7 +2049,7 @@ func TestRoute(t *testing.T) {
 }
 
 // TestSeatDirContainment holds one blocking row and its nearest valid row per seat-dir
-// containment refusal (§8 Containment): an outbox or req dir the seat replaced with a link is
+// containment refusal: an outbox or req dir the seat replaced with a link is
 // refused and nothing it points at is removed or moved.
 func TestSeatDirContainment(t *testing.T) {
 	t.Parallel()
@@ -2421,7 +2421,7 @@ func TestReusedChildID(t *testing.T) {
 
 // TestHoldMode: a held seat's live pane is never rung and its mail waits without climbing the
 // ladder, and unhold rings it; a held seat whose pane is dead, or that is retired, still
-// escalates its mail at once (§6).
+// escalates its mail at once.
 func TestHoldMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -4953,7 +4953,7 @@ func TestCouncilNoticeCap(t *testing.T) {
 }
 
 // TestCouncilRetire: a concluded council stops itself once its council notice is acked, so
-// the result reaches the lead first (§4 council). A refused stop is logged once, keeps the
+// the result reaches the lead first. A refused stop is logged once, keeps the
 // council, and is tried again on the next pass.
 func TestCouncilRetire(t *testing.T) {
 	t.Parallel()

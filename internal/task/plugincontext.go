@@ -1,6 +1,6 @@
 package task
 
-// PluginContext is a tick hook's context (§9): the task, its project and primary, the base
+// PluginContext is a tick hook's context: the task, its project and primary, the base
 // branch, and the hand-in seat's branch when the layout has a hand-in seat.
 func (t *Task) PluginContext(e Env) map[string]any {
 	c := map[string]any{"task": t.ID, "project": t.Project, "primary": e.Config.Projects[t.Project].Path, "base_branch": t.BaseBranch}

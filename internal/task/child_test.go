@@ -61,7 +61,7 @@ func (f *fixture) live() []string {
 	return ids
 }
 
-// TestChildRefusals holds one blocking row and its nearest valid row per §4 Starting a child
+// TestChildRefusals holds one blocking row and its nearest valid row per child-start
 // check. A refusal creates no task. A started child records the requesting seat as parent.
 func TestChildRefusals(t *testing.T) {
 	t.Parallel()
@@ -167,7 +167,7 @@ func TestChildRefusals(t *testing.T) {
 	}
 }
 
-// TestStopChildren holds the §4 Stopping with children pairs. A refusal stops nothing, and a
+// TestStopChildren holds the stopping-with-children pairs. A refusal stops nothing, and a
 // child's refusal refuses the whole command; --children stop recurses without --discard, and
 // reparent hands the child to the root task's lead and names that lead. Each row first runs the stop dry, which changes nothing and refuses or
 // reports as the stop does.

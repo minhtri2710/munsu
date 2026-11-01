@@ -55,7 +55,7 @@ func (w *watcher) files() {
 }
 
 // sidebar shows each seat's status beside its pane, and per host how many seats need the
-// Human (§8), down to none once a host's last task ends. Only a changed value is sent; a failed
+// Human, down to none once a host's last task ends. Only a changed value is sent; a failed
 // call logs one line and is not tried again until the value changes. watch.needs names the hosts
 // that may show a count, kept until a clear succeeds, so a restarted watcher clears the count on
 // one that has no task left.
@@ -134,8 +134,8 @@ func (w *watcher) show(k, v string, send func() error) bool {
 	return true
 }
 
-// route links each outbox message into its recipient's inbox once its route checks (§6
-// Messages). The outbox's location names the sender, which deliver stamps as its from line.
+// route links each outbox message into its recipient's inbox once its route checks.
+// The outbox's location names the sender, which deliver stamps as its from line.
 func (w *watcher) route(t *task.Task) {
 	for _, o := range t.Outboxes() {
 		ents, _ := task.SendOrder(o.Dir)
@@ -148,7 +148,7 @@ func (w *watcher) route(t *task.Task) {
 }
 
 // A message stays inside its sender's seat dir: one in an outbox that is a link is refused
-// and never touched (§8 Containment).
+// and never touched.
 func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	own := o.Own
 	if err := o.Contained(); err != nil {
@@ -353,7 +353,7 @@ type backoff struct {
 }
 
 // handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
-// hand-in, each one not yet answered (§3 Hand-in). The caller holds the flock.
+// hand-in, each one not yet answered. The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
 	if err := store.Rename(w.seatPath(t, s), w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, "consume "+t.ID+"/"+s, err.Error())
@@ -475,8 +475,8 @@ func notTip(sha, branch, tip, detail string) string {
 }
 
 // reportUp tells the seats a writer reports to about its hand-in. A hand-in of the base sha has
-// nothing to merge. Otherwise the hand-in seat merges the worker's branch from the primary (§4
-// Branches), so only it gets the git step, run in its own tree; the lead gets the step to name the
+// nothing to merge. Otherwise the hand-in seat merges the worker's branch from the primary,
+// so only it gets the git step, run in its own tree; the lead gets the step to name the
 // branch to it, and any other reader the branch alone. A direct worker has no branch to merge.
 func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	role, _ := t.Layout.SeatRole(s)
@@ -528,8 +528,8 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 		t.ID, s, plugin.Strip(body[:min(len(body), 2<<10)]), w.path(t, rel), t.ID, rel, t.ID)
 }
 
-// tail is one live read of seat s's screen as §7 evidence, its last 2 KiB from a rune start, cut
-// after redaction (§3 Hand-in); a retired seat, a pane that is not alive and a failed read give "".
+// tail is one live read of seat s's screen as evidence, its last 2 KiB from a rune start, cut
+// after redaction; a retired seat, a pane that is not alive and a failed read give "".
 func (w *watcher) tail(t *task.Task, s string) string {
 	st, id, err := w.seat(t, s)
 	if err != nil || st.Retired {
@@ -563,7 +563,7 @@ func (w *watcher) body(t *task.Task, s, req string) string {
 }
 
 // remember frames the `## Remember` section of a seat's body for the lead, capped like a
-// preview, with who may keep it; munsu itself never writes it anywhere (§3 Hand-in).
+// preview, with who may keep it; munsu itself never writes it anywhere.
 func (w *watcher) remember(t *task.Task, s, req string) string {
 	body, _ := store.ReadNoFollow(w.seatPath(t, s, "files", req+".md"), task.MaxBody)
 	r := task.Section(string(body), "Remember")
@@ -774,7 +774,7 @@ func request(p string) string {
 	return string(data)
 }
 
-// manage is a kind: manage request: one can_manage verb over a descendant (§4).
+// manage is a kind: manage request: one can_manage verb over a descendant.
 type manage struct {
 	Kind    string `yaml:"kind"`
 	Verb    string `yaml:"verb"`
@@ -784,7 +784,7 @@ type manage struct {
 	Seat    string `yaml:"seat,omitempty"`
 }
 
-// spawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat (§4).
+// spawnReq is a kind: spawn request: munsu spawn <id> <role> [-m T] in a seat.
 type spawnReq struct {
 	Kind string `yaml:"kind"`
 	ID   string `yaml:"id"`
@@ -793,7 +793,7 @@ type spawnReq struct {
 }
 
 // startReq is a kind: start request: munsu start <id> --layout L -m T [--project P]
-// [--harness H] in a can_start seat (§4 Starting a child).
+// [--harness H] in a can_start seat.
 type startReq struct {
 	Kind    string `yaml:"kind"`
 	ID      string `yaml:"id"`
@@ -806,7 +806,7 @@ type startReq struct {
 }
 
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
-// valid one as a job (§4 Seat requests). Requests are taken in the order the seat wrote them,
+// valid one as a job. Requests are taken in the order the seat wrote them,
 // and every answer to the seat is posted by its task's jobs, after the flock, in that order.
 func (w *watcher) requests(t *task.Task, s string) {
 	var st task.Seat
@@ -904,7 +904,7 @@ func reqUUID(name string) (string, bool) {
 }
 
 // unacted records a consumed request of a retired seat, named <uuid>.yaml, as undelivered, and
-// tells the lead of its task, as mail to a retired seat is undelivered (§4 Seat requests). cause
+// tells the lead of its task, as mail to a retired seat is undelivered. cause
 // is the error of an action that failed once the seat retired; it may have run in part. The pane
 // lead gets cmd, its own command for the request, or the step to read the kept file when the
 // request derives none; a seat leading the task gets no step.
@@ -944,7 +944,7 @@ func (w *watcher) unacted(t *task.Task, s, name, cmd string, cause error) {
 var plainArg = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,63}$`)
 
 // leadCommand is the lead's own command for a valid request of a seat of a task in project, with
-// TEXT in place of its text, which reaches only a brief (§4 Seat requests); "" when a field is not
+// TEXT in place of its text, which reaches only a brief; "" when a field is not
 // a plain word. A start names the project, which the seat's start takes from its task.
 func leadCommand(data []byte, project string) string {
 	var k struct{ Kind string }
@@ -1299,7 +1299,7 @@ func (w *watcher) answer(t *task.Task, s, name, result, why, own string) {
 	w.notice(box{t, s}, t.NoticeKey(result, s, strings.TrimSuffix(name, ".yaml")), fmt.Sprintf("request %q: %s", name, c.Result))
 }
 
-// leftovers is §5 Recovery 6 for task t, which the first pass to take t's flock runs before
+// leftovers is the crash recovery for task t, which the first pass to take t's flock runs before
 // the rest of t: a consumed request not answered is replayed once its action began, and refused
 // ("interrupted") before that, and an open round is tallied again, as a crash between a verdict
 // and its tally leaves it. Consumed hand-ins not answered are re-delivered by the pass itself.
@@ -1325,7 +1325,7 @@ func (w *watcher) leftovers(t *task.Task) {
 	}
 }
 
-// recover is the rest of §5 Recovery 6, before the first file pass: stop apply events with no
+// recover is the rest of that crash recovery, before the first file pass: stop apply events with no
 // terminal result are re-delivered.
 func (w *watcher) recover() {
 	w.mu.Lock()

@@ -661,7 +661,7 @@ func TestLsStoppedGolden(t *testing.T) {
 // TestLsWatcher: ls reports the watcher from watch.beat and watch.lock, ready, stale, stopped or
 // unknown, and only with a live task names the step: restart for a stale one beside a
 // registration file, loaded and current or not, the stop of its pid then install for a stale one
-// with none, else install; doctor, service status, review (R-97) and a lead's inbox --wait name
+// with none, else install; doctor, service status, review and a lead's inbox --wait name
 // the same one. It starts nothing: a held lock without a beat still reads stopped.
 func TestLsWatcher(t *testing.T) {
 	const staleNote = "the watcher has not beaten for 1m30s"

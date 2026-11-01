@@ -74,8 +74,8 @@ func (w *watcher) young(t *task.Task, s string) {
 }
 
 // poll checks one seat's pane for an exit and, when full, for attention, review_timeout and
-// silence, or, for a writer whose code is set, for a later code and whether it went on past it
-// (§7). The caller holds the flock.
+// silence, or, for a writer whose code is set, for a later code and whether it went on past it.
+// The caller holds the flock.
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
@@ -135,7 +135,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
-	// The poll that closes the window still matches its own screen (§7).
+	// The poll that closes the window still matches its own screen.
 	hooked := sn.closed
 	if !sn.closed && (sn.started || w.acked(t, s, id.Start)) {
 		sn.closed = true
@@ -173,7 +173,7 @@ func timesOut(t *task.Task, round os.FileInfo) time.Time {
 }
 
 // lapsed marks seat s absent for why when the open round has passed review_timeout, whatever its
-// pane: alive, dead or never started (§3). absent ignores a seat that is not a reader of the open
+// pane: alive, dead or never started. absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
 	fi, err := os.Stat(w.path(t, "round"))
@@ -188,7 +188,7 @@ func silentAfter(t *task.Task) time.Duration {
 	return cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 }
 
-// exited handles a seat whose process is gone (§7). A pane the host kept, as tmux does, means
+// exited handles a seat whose process is gone. A pane the host kept, as tmux does, means
 // the seat exited on its own: the screen is saved from it. A pane that is gone was closed, by
 // hand or by a host that closes it with its process, as herdr does: the last saved screen
 // stands in. The markers match once more: a code goes through attention. Otherwise a code a
@@ -255,7 +255,7 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 	store.WriteFile(w.seatPath(t, s, "screen.txt"), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
 }
 
-// attention is §7 attention codes: the seat's attention is set and the lead gets the
+// attention is the attention-code path: the seat's attention is set and the lead gets the
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
 // a live one. It reports whether seat.yaml recorded the code.
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) bool {
@@ -313,7 +313,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	return recorded
 }
 
-// answered clears the flag of live writer s, which went on past its code (§7), and tells the
+// answered clears the flag of live writer s, which went on past its code, and tells the
 // lead once the cleared seat.yaml is written.
 func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
 	code, at := st.Attention, st.AttentionAt
@@ -367,7 +367,7 @@ func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) bool {
 }
 
 // tick runs a live task's tick hooks as a job, none while the last one still runs; they fail
-// open and are never replayed (§9).
+// open and are never replayed.
 func (w *watcher) tick(t *task.Task) {
 	if len(t.Plugins) == 0 {
 		return
@@ -410,7 +410,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
-	steer       bool // its first ring passes the busy hold (§6 Re-ring ladder)
+	steer       bool // its first ring passes the busy hold
 	first, next time.Time
 }
 
@@ -423,8 +423,8 @@ const (
 	dead
 )
 
-// doorbells walks the doorbell ladder for each inbox of t with unacked mail (§6 Re-ring
-// ladder). A held seat's live pane is never rung, and its ladder starts over when the hold
+// doorbells walks the doorbell ladder for each inbox of t with unacked mail.
+// A held seat's live pane is never rung, and its ladder starts over when the hold
 // ends, when new mail lands, and when the seat runs again under a new generation. A seat that
 // ends with unacked mail tells the lead which mail it never read.
 func (w *watcher) doorbells(t *task.Task) {
@@ -569,7 +569,7 @@ func (w *watcher) waits(b box) string {
 }
 
 // held reports a seat on hold whose pane is neither dead nor retired; those still escalate
-// at once (§6).
+// at once.
 func (w *watcher) held(b box) bool {
 	if _, err := os.Lstat(w.seatPath(b.t, b.seat, "hold")); err != nil {
 		return false
@@ -578,7 +578,7 @@ func (w *watcher) held(b box) bool {
 	return !st.Retired && s != pane.Dead
 }
 
-// ring rings b's pane behind the ring guards (§6), and, unless steer, only while its hook state
+// ring rings b's pane behind the ring guards, and, unless steer, only while its hook state
 // is not busy. The lead's ladder is Notify; leadPanes rings its pane.
 func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
@@ -637,7 +637,7 @@ type leadQuiet struct {
 // quiet is how long a lead pane shows one proven screen before its ring.
 const quiet = 10 * time.Second
 
-// leadPanes rings each lead pane at most once a pass, behind §6 Ring guards, for the mail no ring
+// leadPanes rings each lead pane at most once a pass, behind the ring guards, for the mail no ring
 // has claimed in the lead boxes of the live root tasks led from it. It claims that mail before
 // the ring, so a crash loses a ring and never doubles one. A host that is no LeadRinger gives its
 // lead Notify alone.
@@ -700,7 +700,7 @@ func (w *watcher) leadRing(k [2]string, g []*task.Task) {
 
 // leadRead reads the pane of tasks g with each task's unclaimed mail; ok only when some mail is
 // unclaimed, the host is a LeadRinger that reads the lead waiting for input, and the adapter of
-// the agent it recognizes there proves the composer empty (§7 Composer).
+// the agent it recognizes there proves the composer empty.
 func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]string, bool) {
 	t := g[0]
 	host, _ := w.e.Host(t.Host)

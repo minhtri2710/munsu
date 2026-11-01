@@ -35,7 +35,7 @@ type Env struct {
 	Task, Seat string
 	// Cwd is the caller's working directory, whose repo names the project of a command without one.
 	Cwd string
-	// Environ is the env munsu started with, its PATH filtered (§8); every child env munsu builds
+	// Environ is the env munsu started with, its PATH filtered; every child env munsu builds
 	// comes from it.
 	Environ []string
 	Warn    func(string)
@@ -181,7 +181,7 @@ type Seat struct {
 	Tmp       string        `yaml:"tmp"`
 	Attention string        `yaml:"attention,omitempty"`
 	// AttentionAt is when Attention was set: it keys the code's notice, and only progress after
-	// it clears the code (§7).
+	// it clears the code.
 	AttentionAt time.Time `yaml:"attention_at,omitempty"`
 	Retired     bool      `yaml:"retired,omitempty"`
 	// Request is the uuid of the seat request that spawned it.
@@ -245,7 +245,7 @@ func suggest(id string) string {
 	return s
 }
 
-// Load loads task id. A stray in its tasks/ entry (§5 Task entries) is refused as start
+// Load loads task id. A stray in its tasks/ entry is refused as start
 // refuses it, naming doctor.
 func Load(e Env, id string) (*Task, error) { return load(e, id, false) }
 
@@ -304,8 +304,7 @@ func Answered(p string) string {
 }
 
 // PaneGone, ExitedOwn and RunsOther are why a seat stopped: its pane is gone, the host kept it
-// after the seat exited, or the seat's process still runs but as another program (§5 Process
-// identity).
+// after the seat exited, or the seat's process still runs but as another program.
 const (
 	PaneGone  = "its pane is gone"
 	ExitedOwn = "it exited on its own"
@@ -315,11 +314,10 @@ const (
 // CommandRule is the step for a seat whose process runs another program.
 const CommandRule = "an adapter's command must stay the program in the pane: a wrapper runs the harness as its child, never execs it"
 
-// RestartCloses is what Restart does for a seat whose process runs another program in its pane
-// (§5 Process identity).
+// RestartCloses is what Restart does for a seat whose process runs another program in its pane.
 const RestartCloses = "which closes its open pane and starts the seat again"
 
-// RestartStep is step, which restarts seat, as the seat's process stands (§5 Process identity):
+// RestartStep is step, which restarts seat, as the seat's process stands:
 // while the seat's pane still holds its pid, which runs another program, Restart closes that
 // pane, so step says so; once no pane holds that pid, munsu never signals it, so step names it
 // to be ended first.

@@ -390,7 +390,7 @@ would, and `munsu ls <id>` then names the plugin and command that stopped it; a 
 keeps its refusal. A refusal exits 1. Notices are printed to you only and never reach an inbox.
 munsu prints `to <seat>` above a notice only when `to` names a seat of the task's layout that
 is not the lead or a reader, or a seat `munsu spawn` added, retired ones included; relay it, if
-you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader (R-53).
+you choose, with `munsu send <id>/<seat>`, and never send a plugin's notice to a reader.
 Every plugin hook but `notice` may return notices too, each with a `kind`, free text that names
 the notice in the inbox. When a live task holds the hook, munsu puts each in the inbox of the
 task's seat its `to` names, or, when `to` is empty or `lead`, of the task's lead (yours for a

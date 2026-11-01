@@ -1,4 +1,4 @@
-// Package watch is the watcher (§6): it routes mail, rings doorbells, consumes hand-ins and
+// Package watch is the watcher: it routes mail, rings doorbells, consumes hand-ins and
 // seat requests, runs review rounds and plugin hooks, and watches the panes.
 package watch
 
@@ -74,7 +74,7 @@ type watcher struct {
 	viewed bool
 	jobs   *pool
 	busy   map[string]bool // what each queued or running job acts on
-	// recovered is each task id's uuid whose §5 Recovery 6 step ran; blocked, when the pass first
+	// recovered is each task id's uuid whose crash-recovery step ran; blocked, when the pass first
 	// found each task's flock held in its current streak.
 	recovered map[string]string
 	blocked   map[string]time.Time
@@ -188,7 +188,7 @@ const (
 	Stopped
 )
 
-// Run is munsu watch, which never exits on its own (§6 Watcher): it holds watch.lock and polls
+// Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
 // holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and its
 // jobs and returns. Every return after it writes watch.pid removes it before it frees
@@ -318,7 +318,7 @@ func exclusive(ctx context.Context, lk *os.File, sleep func(time.Duration)) erro
 
 // reload reads config.yaml at the start of a pass and, when its bytes differ from the ones the
 // view came from, replaces the config and the plugin host with ones parsed from them, so a
-// `plugin enable` or `config edit` after the watcher started is acted on (§6 Watcher). A file
+// `plugin enable` or `config edit` after the watcher started is acted on. A file
 // that does not load is logged once per distinct error until it loads again, which is logged
 // too, and the pass does nothing else: it never falls back to the old view.
 func (w *watcher) reload() bool {
@@ -360,7 +360,7 @@ func openLog(h store.Home) (*os.File, error) {
 	return os.OpenFile(h.Path("watch.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND|syscall.O_NOFOLLOW, 0o600)
 }
 
-// LogTo points l, and a crash, at watch.log, where the watcher a service runs logs (§6 Watcher).
+// LogTo points l, and a crash, at watch.log, where the watcher a service runs logs.
 func LogTo(h store.Home, l *log.Logger) error {
 	out, err := openLog(h)
 	if err != nil {
@@ -450,7 +450,7 @@ func (w *watcher) tasks() []*task.Task {
 
 // locked, for a job, runs fn under the task flock after re-checking that tasks/<id> still
 // holds k, the task the caller loaded, so a racing stop wins and a later task at the id is left
-// alone (§5 Writes). It waits for the flock off mu.
+// alone. It waits for the flock off mu.
 func (w *watcher) locked(k *task.Task, fn func(t *task.Task)) {
 	h := w.e.Home
 	var lk *store.Lock
@@ -572,7 +572,7 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // linked into the pane lead's inbox. The key names the task the notice is about, which a
 // held or undelivered notice climbs from, and the seat when the kind is a seat's. They run as a
 // job that takes no mu, one at a time per task, so they log through sys.log; they fail open and
-// are never replayed (§9).
+// are never replayed.
 func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
 	plugins := w.e.Plugins

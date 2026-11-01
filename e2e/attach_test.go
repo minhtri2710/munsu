@@ -17,7 +17,7 @@ import (
 	"github.com/minhtri2710/munsu/internal/pane"
 )
 
-// TestAttachStdin: on tmux, attach refuses when stdin is no terminal (R-62), before it selects
+// TestAttachStdin: on tmux, attach refuses when stdin is no terminal, before it selects
 // the seat's window, and attaches when stdin is a pty and stdout a pipe.
 func TestAttachStdin(t *testing.T) {
 	t.Parallel()

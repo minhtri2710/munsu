@@ -25,7 +25,7 @@ import (
 //go:embed builtin
 var builtin embed.FS
 
-// Codes is the closed set of attention codes (§7).
+// Codes is the closed set of attention codes.
 var Codes = []string{"trust_gate", "hook_trust_gate", "update_gate", "login_required", "mcp_gate",
 	"bypass_consent_gate", "resume_menu", "session_not_found", "model_unavailable", "usage_limit", "needs_input"}
 
@@ -67,7 +67,7 @@ type Isolate struct {
 }
 
 // Composer is where a harness takes typed text. HerdrEmpty and Busy prove a lead's composer
-// empty on herdr (§7 Composer): HerdrEmpty is its lines when empty as herdr reads them, whole
+// empty on herdr: HerdrEmpty is its lines when empty as herdr reads them, whole
 // lines in order with no border line below them, where an entry equal to Border stands for a
 // line drawn only of Border and an entry holding an escape sequence matches the line as read
 // with SGR; Busy holds it wherever on the screen one shows.
@@ -131,7 +131,7 @@ func Load(name, userDir string) (*Adapter, error) {
 	return a, nil
 }
 
-// everyValue gives every §7 placeholder a value, so expanding a template under it fails only
+// everyValue gives every placeholder a value, so expanding a template under it fails only
 // on a placeholder outside that set or an asset the adapter lacks.
 var everyValue = Spawn{Session: "s", Cwd: "c", Prompt: "p", CfgDir: "c", Model: "m", Effort: "e"}
 
@@ -213,7 +213,7 @@ func (x *expander) all(tmpls []string) []string {
 	return out
 }
 
-// Argv builds the §7 order: command, session flags, approval, args, the role's model and
+// Argv builds the argument order: command, session flags, approval, args, the role's model and
 // effort, the role's args, deny_tools, isolate.argv, prompt_arg. Role args are taken literally,
 // and deny_tools and isolate.argv come after them, so no role flag overrides theirs.
 func (a *Adapter) Argv(s Spawn) ([]string, error) {
@@ -303,7 +303,7 @@ func anyMarker(lines, markers []string) bool {
 	return false
 }
 
-// Window is open through the first poll that sees a hook state, ready match or ack, and at exit (§7).
+// Window is open through the first poll that sees a hook state, ready match or ack, and at exit.
 // Ended is a turn's end as the seat's latest hook state; usage_limit matches only then, in or
 // past the window, so a resumed seat's redrawn history never matches before its first turn ends.
 // needs_input markers match in or past the window, never at exit.
@@ -464,7 +464,7 @@ func (a *Adapter) Version() (string, error) {
 	return v, nil
 }
 
-// Check is the §7 start gate: it refuses a version below min_version or a harness with
+// Check is the start gate: it refuses a version below min_version or a harness with
 // no live pass for k, and warns when the only pass is at another version. verify is the
 // command that takes the pass.
 func (a *Adapter) Check(v *Verified, version string, k Key, verify string) (warn string, err error) {

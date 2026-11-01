@@ -1,4 +1,4 @@
-// Package service registers a home's watcher with the OS user manager (§6 Watcher): launchd on
+// Package service registers a home's watcher with the OS user manager: launchd on
 // macOS, systemd --user on Linux.
 package service
 
@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	// readyWait bounds install's and restart's wait for a ready watcher (R-96).
+	// readyWait bounds install's and restart's wait for a ready watcher.
 	readyWait = 30 * time.Second
 	// exitWait bounds the wait for a stopped watcher to exit: the manager's 90s stop and a beat.
 	exitWait = 95 * time.Second
@@ -178,8 +178,7 @@ func Names(ds []Diff) string {
 
 const installCmd = "munsu service install"
 
-// serverKeys are the env keys that name the herdr or Rex server the watcher reaches (§6 herdr
-// workspace, rex session).
+// serverKeys are the env keys that name the herdr or Rex server the watcher reaches.
 var serverKeys = []string{"HERDR_SOCKET_PATH", "REX_SERVER"}
 
 // differ names what differs between the registration file old and u, sorted by key, and whether
@@ -248,7 +247,7 @@ type Installed struct {
 
 // Install writes e's home's registration when it differs, loads it, reloading a changed one once
 // the manager has dropped its job, and waits for the service's watcher to be ready, a new one
-// after a reload (R-96).
+// after a reload.
 func (s *Service) Install(e task.Env) (Installed, error) {
 	u, err := s.unit(e)
 	if err != nil {
@@ -301,7 +300,7 @@ type Restarted struct {
 
 // Restart stops the service's watcher, kills it through a killer when it has not exited within
 // 95s, and starts the next; a registration the manager has not loaded is loaded as it is. The
-// next watcher must be ready within 30s (R-96).
+// next watcher must be ready within 30s.
 func (s *Service) Restart(e task.Env) (Restarted, error) {
 	u, err := s.unit(e)
 	if err != nil {

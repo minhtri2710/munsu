@@ -172,7 +172,7 @@ type Facts interface {
 	Takes(harness, key string) bool
 }
 
-// Validate applies §4 Validation and reports every violation.
+// Validate reports every violation.
 func (l *Layout) Validate(f Facts) error {
 	var errs []error
 	bad := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -303,7 +303,7 @@ func (l *Layout) cycles(start string) bool {
 	return false
 }
 
-// Route says whether seat from may send to seat to, and why (§4 Routing).
+// Route says whether seat from may send to seat to, and why.
 func (l *Layout) Route(from, to string) (bool, string) {
 	fr, err := l.SeatRole(from)
 	if err != nil {
@@ -360,7 +360,7 @@ func (l *Layout) SeatRole(seat string) (string, error) {
 }
 
 // Apply fills each role's harness, model and effort that the layout leaves out from the
-// project's roles in c, then the defaults' roles (§4 Config roles).
+// project's roles in c, then the defaults' roles.
 func (l *Layout) Apply(c *store.Config, project string) {
 	for name, r := range l.Roles {
 		for _, o := range []struct {

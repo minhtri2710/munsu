@@ -25,7 +25,7 @@ const (
 	RoundStalled Outcome = "STALLED"
 )
 
-// Tally is the §3 majority rule over n readers: PASS when P > N/2, FAIL when
+// Tally is the majority rule over n readers: PASS when P > N/2, FAIL when
 // F >= N - floor(N/2), STALLED when neither holds and every reader is in.
 func Tally(n, pass, fail int, allIn bool) Outcome {
 	switch {
@@ -40,7 +40,7 @@ func Tally(n, pass, fail int, allIn bool) Outcome {
 }
 
 // Votes reads the verdict of each of readers: the PASS and FAIL counts, how many are in, and
-// each reader's verdict fields, nil for a reader with none (§3 Review round).
+// each reader's verdict fields, nil for a reader with none.
 func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string) {
 	verdicts = make([][]string, len(readers))
 	for i, r := range readers {
@@ -62,8 +62,8 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 }
 
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
-// there first from a clone tree, refused while that tip is the base sha (§3 Review round). A
-// managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL (§2). A
+// there first from a clone tree, refused while that tip is the base sha. A
+// managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL. A
 // round still open ends first, and is returned as the superseded round (OpenRound).
 func Review(e Env, id, by string) (n int, superseded Round, err error) {
 	if err := checkID(id); err != nil {
@@ -132,7 +132,7 @@ func (t *Task) Branch(seat string) string {
 	return s.Branch
 }
 
-// HandinMerge is how a worker's branch reaches the hand-in seat's (§4 Branches): git, the
+// HandinMerge is how a worker's branch reaches the hand-in seat's: git, the
 // command the hand-in seat runs in its own tree, which fetches the branch first into a clone,
 // and lead, the lead's step that names the branch to that seat.
 func (t *Task) HandinMerge(branch string) (git, lead string) {
@@ -165,13 +165,13 @@ func (t *Task) Tip(e Env, seat string) (string, error) {
 	return sha, t.gone(e, err)
 }
 
-// Identity is the committer name and email every writer seat commits with (§6).
+// Identity is the committer name and email every writer seat commits with.
 func (t *Task) Identity(seat string) (name, email string) {
 	return "munsu " + t.tag(seat), seat + "@" + t.ID + ".munsu.invalid"
 }
 
 // Strangers refuses a direct hand-in seat's sha while a commit on its first-parent line since
-// the base has another committer: in a direct task only the hand-in seat commits (§3 Hand-in).
+// the base has another committer: in a direct task only the hand-in seat commits.
 func (t *Task) Strangers(e Env, seat, sha string) error {
 	s, err := t.seat(seat)
 	if err != nil || s.Provider != "direct" {
@@ -195,7 +195,7 @@ func (t *Task) Strangers(e Env, seat, sha string) error {
 	return fmt.Errorf("hand-in %s: commits %s were not committed by %s, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again", sha, strings.Join(odd, ", "), t.tag(seat))
 }
 
-// convene opens a council's one round on the base sha, once (§4 council).
+// convene opens a council's one round on the base sha, once.
 func (t *Task) convene(e Env) error {
 	if rs, err := t.Rounds(); err != nil || !t.Layout.Council || len(rs) > 0 {
 		return err
@@ -204,9 +204,9 @@ func (t *Task) convene(e Env) error {
 	return err
 }
 
-// OpenRound starts round n+1 on sha (§3 Review round): it appends the round line, records the
+// OpenRound starts round n+1 on sha: it appends the round line, records the
 // new readers, kills the previous readers and releases their trees, and spawns each reader in a
-// fresh tree. A latest round still open ends first, by the §3 table with its verdict-less
+// fresh tree. A latest round still open ends first with its verdict-less
 // readers absent; its outcome line and the new round's open line are one write, then each of
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
 // superseded. The caller holds the task flock.

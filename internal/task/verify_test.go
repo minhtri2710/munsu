@@ -152,7 +152,7 @@ func (m sim) step(h *simHost, id, sd string) {
 	}
 }
 
-// TestVerify runs the four §7 checks per provider and args. The project's primary does
+// TestVerify runs the four checks per provider and args. The project's primary does
 // not exist, so any use of it fails, and the Human's git config ignores the plant and
 // signs commits. A pass records a row per provider and args; a failed check records
 // none. Every row leaves no verify dir, seat tmp or live pane, and nothing in tasks/.

@@ -681,7 +681,7 @@ func TestStopRefusals(t *testing.T) {
 }
 
 // TestStopContainment holds one blocking row and its nearest valid row per containment
-// refusal (§8 Containment). Stop proves every path seat.yaml names before it kills or deletes
+// refusal. Stop proves every path seat.yaml names before it kills or deletes
 // anything; a refusal leaves the task, the seat and everything outside untouched.
 func TestStopContainment(t *testing.T) {
 	t.Parallel()
@@ -800,10 +800,10 @@ func (f *fixture) gitRepo(dir string) string {
 }
 
 // TestSpawnContainment holds one blocking row and its nearest valid row per containment
-// refusal outside stop (§8 Containment): a provider's tree at acquire, a writer tree at
+// refusal outside stop: a provider's tree at acquire, a writer tree at
 // adoption, and a clone writer's branch fetched into the primary. A direct tree is always
 // the primary, whatever seat.yaml says. A worktree plugin's failed acquire refuses the spawn,
-// with no core provider in its place (§9 Hooks).
+// with no core provider in its place.
 func TestSpawnContainment(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {

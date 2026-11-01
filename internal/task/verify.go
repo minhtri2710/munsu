@@ -38,7 +38,7 @@ type Check struct {
 	Why  string `json:"why,omitempty"`
 }
 
-// Pass is one live pass of a harness for one provider and spawn fingerprint, and its §7 checks.
+// Pass is one live pass of a harness for one provider and spawn fingerprint, and its checks.
 type Pass struct {
 	Harness  string  `json:"harness"`
 	Version  string  `json:"version"`
@@ -52,7 +52,7 @@ func (p Pass) OK() bool {
 	return len(p.Checks) == 4 && !slices.ContainsFunc(p.Checks, func(c Check) bool { return !c.OK })
 }
 
-// Verify is munsu harness verify (§7). It spawns one seat of harness h per provider and
+// Verify is munsu harness verify. It spawns one seat of harness h per provider and
 // spawn fingerprint of the roles that list h in layout layoutName, default the project's, runs
 // the four checks, and records each pass in verified.yaml. Everything lives in verify/: the task, its
 // trees and a scratch repo carrying the plant that stands in for the project's primary. The
@@ -288,7 +288,7 @@ func scratchRepo(e Env, a *harness.Adapter, repo string) (sha string, err error)
 	return sha, err
 }
 
-// checks runs the §7 checks on a seat: it spawned, it reaches idle with no attention code, a ring makes it read its inbox, touch a
+// checks runs the checks on a seat: it spawned, it reaches idle with no attention code, a ring makes it read its inbox, touch a
 // file and reply, and no planted file ran. A trust_gate waits, within the same bound, for
 // the Human to answer it at the seat.
 func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, spawnErr error) []Check {
@@ -474,14 +474,14 @@ func credential(v string, short, long int) bool {
 }
 
 // Need is a live pass munsu start asks of a harness: the key of a role that runs it in a
-// project's layout (§7).
+// project's layout.
 type Need struct {
 	Project string
 	harness.Key
 }
 
 // runs reports whether role r may run harness h: r lists h, or lists none, so any lead's
-// harness that meets the §4 isolate rule may run it.
+// harness that meets the isolate rule may run it.
 func runs(e Env, r layout.Role, h string) bool {
 	if len(r.Harness) == 0 {
 		return r.Access == "write" || isolates(e, h)

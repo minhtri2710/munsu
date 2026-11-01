@@ -48,7 +48,7 @@ type Host interface {
 	Spawn(tag, cwd, transcript string, argv []string) (int, error)
 	PanePID(tag string, id Ident) (int, error)
 	Alive(tag string, id Ident) State
-	// Read returns up to lines of the pane's scrollback, then its screen (§5 Screens).
+	// Read returns up to lines of the pane's scrollback, then its screen.
 	Read(tag string, id Ident, lines int) (Screen, error)
 	Ring(tag string, id Ident) error
 	Notify(tag, text string) error
@@ -70,11 +70,11 @@ type Screen struct {
 	Visible int
 }
 
-// Shown is the visible screen, the only part markers match (§5 Screens).
+// Shown is the visible screen, the only part markers match.
 func (s Screen) Shown() []string { return s.Lines[len(s.Lines)-s.Visible:] }
 
 // LeadRinger is implemented by a host whose own API reads its lead waiting for input and types a
-// whole line; a host without it gives its lead Notify alone (§6 Ring guards). LeadRead holds,
+// whole line; a host without it gives its lead Notify alone. LeadRead holds,
 // Held "", only while the host's agent state reads the lead waiting for input; LeadRing types the
 // doorbell and Enter as one submission, ErrHeld when it typed nothing.
 type LeadRinger interface {
@@ -84,7 +84,7 @@ type LeadRinger interface {
 
 // Lead is one LeadRead of a lead's pane. Held is why it holds, for the log; "" rings once the
 // adapter of Agent, the harness the host recognizes in it, proves Lines, its visible screen with
-// SGR, empty (§6 Ring guards). pane is the host's own: the pane it read.
+// SGR, empty. pane is the host's own: the pane it read.
 type Lead struct {
 	Held  string
 	Agent string
@@ -103,7 +103,7 @@ type JoinedReader interface {
 }
 
 // HuskLister is implemented by a host that can hold panes under a seat's tag whose process is
-// not the seat's: herdr (§8 herdr restart says how). Husks lists them, each as the shell line
+// not the seat's: herdr. Husks lists them, each as the shell line
 // that focuses it, so munsu can report them; it never touches them.
 type HuskLister interface {
 	Husks(tag string, id Ident) ([]string, error)
@@ -114,7 +114,7 @@ type HuskLister interface {
 // own CLI and does not implement it.
 type TerminalAttacher interface{ AttachHandsOverTerminal() }
 
-// Doorbell is the only line munsu types into a running pane (§6).
+// Doorbell is the only line munsu types into a running pane.
 const Doorbell = ": munsu message waiting, run munsu inbox"
 
 var (
@@ -201,7 +201,7 @@ func herdrRecord(path string) record { return record{path, "munsu-herdr/1", "her
 func rexRecord(path string) record   { return record{path, "munsu-rex/1", "rex session"} }
 
 // read reads the record. No record owns nothing. A record that does not parse proves nothing,
-// so every seat call fails rather than guess (R-51).
+// so every seat call fails rather than guess.
 func (r record) read() (ownership, error) {
 	var o ownership
 	data, err := store.ReadNoFollow(r.path, 64<<10)
@@ -262,7 +262,7 @@ func Detect() string {
 	return "tmux"
 }
 
-// callWait bounds every host call but the terminal hand-over (§8).
+// callWait bounds every host call but the terminal hand-over.
 const callWait = 10 * time.Second
 
 // execRun is the runner whose host calls answer within wait.
@@ -409,7 +409,7 @@ func SameProgram(command, recorded string) bool {
 	return len(tok) > 0 && (filepath.Base(tok[0]) == name || (len(tok) > 1 && filepath.Base(tok[1]) == name))
 }
 
-// check compares the pane's pid and the live process with the recorded ident (§5).
+// check compares the pane's pid and the live process with the recorded ident.
 func check(panePID int, err error, id Ident, probe func(int) (Ident, error)) State {
 	if errors.Is(err, ErrGone) {
 		return Dead
@@ -436,8 +436,7 @@ func Running(id Ident, probe func(int) (Ident, error)) State {
 // Now reads the process id records, with the ident that proves it now: id while it runs id's
 // program, else, while its pid keeps id's start time as another program, as after an exec, id
 // with that program, its command's first token, or its second when an interpreter runs a script.
-// Only a command that ends the seat takes the second, and only through its pane (§5 Process
-// identity).
+// Only a command that ends the seat takes the second, and only through its pane.
 func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	got, err := probe(id.PID)
 	tok := strings.Fields(got.Program)

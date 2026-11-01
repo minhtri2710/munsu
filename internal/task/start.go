@@ -27,7 +27,7 @@ type StartOpts struct {
 	ID, Brief, Layout, Project string
 	// BriefGiven is set when the caller passed a brief, even an empty one.
 	BriefGiven bool
-	// Harness is start --harness: the harness of roles that resolve to none (§3 Start).
+	// Harness is start --harness: the harness of roles that resolve to none.
 	Harness string
 	// Again is the command that repeats this start as its caller gave it, for the step of a
 	// refusal of a new task; a seat's request has none, and its refusal reaches the seat
@@ -112,8 +112,8 @@ func loadHarness(e Env, h string) (*harness.Adapter, error) {
 	return a, err
 }
 
-// Start creates a task from a brief, or resumes an existing one when no brief is given (§3,
-// §5). Every refusal runs before the first write. A read council's stop is a write that only
+// Start creates a task from a brief, or resumes an existing one when no brief is given.
+// Every refusal runs before the first write. A read council's stop is a write that only
 // the start hooks' refusals, a child's re-checks under its parent's flock and a direct task's
 // re-check, which removes what it wrote, follow; a seat that fails to spawn after that is
 // retried by resuming.
@@ -430,9 +430,10 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
-// resume is §5 Recovery 1-5 under the task flock, or lockFor's for by, the seat of a start
-// request, after gate, if any, accepts the loaded task; a standing task then resumes its
-// children depth-first, taking their flocks after its own.
+// resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
+// any, accepts the loaded task, adopts a root task's lead, respawns each seat spawn does not skip,
+// and opens a council's first round; a standing task then resumes its children depth-first,
+// taking their flocks after its own.
 func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
@@ -499,7 +500,7 @@ func ResumeChild(e Env, by, id string) (*Task, error) {
 	return resume(e, id, by, nil)
 }
 
-// Child serves a kind: start request from seat by, "<task>/<seat>" (§4 Starting a child). The
+// Child serves a kind: start request from seat by, "<task>/<seat>". The
 // caller has stopped a council at the id whose notice was read (Retire).
 func Child(e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
@@ -587,7 +588,7 @@ func stopOne(e Env, p *Task, seat string, ts []*Task, why string) error {
 
 // lead gives each role of l with no harness the lead's harness, the first of: start --harness,
 // the requesting seat's harness, the nearest ancestor process an adapter runs as, the Human's
-// pick (§3 Start). It returns, for each role it filled, where that harness came from.
+// pick. It returns, for each role it filled, where that harness came from.
 func lead(e Env, l *layout.Layout, o StartOpts) (map[string]string, error) {
 	var need []string
 	for name, r := range l.Roles {
@@ -706,7 +707,7 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 	return name, nil, &refusal{fmt.Sprintf("worktree provider %s is missing", name), "enable its plugin or set worktree in config.yaml"}
 }
 
-// passKey is the key of the live pass the §7 start gate wants for a seat of role running a.
+// passKey is the key of the live pass the start gate wants for a seat of role running a.
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
 	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(t.Layout.Roles[role].Args)}
 }
@@ -736,7 +737,7 @@ func (t *Task) direct(e Env) bool {
 	return false
 }
 
-// primaryFree is the creation check of a direct task (§3 Start): the primary is on a branch,
+// primaryFree is the creation check of a direct task: the primary is on a branch,
 // which becomes the task's base, it is clean, and no other live task writes in it. again is the
 // start to run once the primary is fixed.
 func (t *Task) primaryFree(e Env, again string) error {
@@ -769,7 +770,7 @@ func (t *Task) shared(e Env) error {
 	return nil
 }
 
-// verify is the §7 start gate: every role's harnesses meet min_version and have a live pass
+// verify is the start gate: every role's harnesses meet min_version and have a live pass
 // for the role's provider and spawn fingerprint; a pass at another version only warns, once per
 // warning.
 func (t *Task) verify(e Env, fell map[string]string) error {
@@ -828,7 +829,7 @@ func (f *facts) Isolates(h string) bool {
 	return a == nil || len(a.Isolate.Argv) > 0
 }
 
-// isolates is the §4 isolate rule for a harness name, which restart and verify share; one that
+// isolates is the isolate rule for a harness name, which restart and verify share; one that
 // does not load cannot isolate.
 func isolates(e Env, h string) bool {
 	a, _ := harness.Load(h, e.Home.Path("harnesses"))
@@ -840,7 +841,7 @@ func (f *facts) Takes(h, key string) bool {
 	return a == nil || a.Takes(key)
 }
 
-// refusePending refuses an id whose stopped task's stop apply is pending (§3 Start).
+// refusePending refuses an id whose stopped task's stop apply is pending.
 func refusePending(e Env, id string) error {
 	if dir, pend, err := pending(e, id, true); err != nil || pend {
 		return cmp.Or[error](err, &refusal{fmt.Sprintf("stopped task %s has a pending apply in %s", id, dir), "retry it with munsu stop " + id})

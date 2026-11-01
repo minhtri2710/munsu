@@ -127,7 +127,7 @@ func topNames(dir string) ([]string, error) {
 // shq quotes s for sh.
 func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 
-// TestRexLive is the §8 rex live check, on a private Rex server: a block's label survives its
+// TestRexLive is the rex live check, on a private Rex server: a block's label survives its
 // program's OSC title writes, Alive and Kill accept only the recorded program, a closed block's
 // id never resolves again, a session labelled munsu without the record is never used or touched,
 // Kill closes the block, a kept dead block reads its last screen and pid 0, and Read's visible

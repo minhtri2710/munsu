@@ -44,7 +44,7 @@ func (r *rig) calls() []string {
 	return slices.DeleteFunc(strings.Split(string(data), "\n"), func(s string) bool { return s == "" })
 }
 
-// TestPluginCommand: a plugin command runs from the lead, once, and never from a seat (R-89);
+// TestPluginCommand: a plugin command runs from the lead, once, and never from a seat;
 // the rows after the pair pin its usage, lookup, output, then: stop and the why ls gives it,
 // shell completion, and on a TTY the step each error ends with.
 func TestPluginCommand(t *testing.T) {

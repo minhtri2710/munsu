@@ -12,8 +12,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// serviceCmd is munsu service, the home's watcher service (§6 Watcher). A seat runs status only
-// (R-95).
+// serviceCmd is munsu service, the home's watcher service. A seat runs status only.
 func (a *app) serviceCmd() *cobra.Command {
 	act := func(use, short string, do func(*service.Service) (any, func(io.Writer), error)) *cobra.Command {
 		return &cobra.Command{Use: use, Short: short, Args: args(0, 0), RunE: func(*cobra.Command, []string) error {
