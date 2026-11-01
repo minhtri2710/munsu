@@ -306,9 +306,8 @@ func anyMarker(lines, markers []string) bool {
 // Window is open through the first poll that sees a hook state, ready match or ack, and at exit (§7).
 // Ended is a turn's end as the seat's latest hook state; usage_limit matches only then, in or
 // past the window, so a resumed seat's redrawn history never matches before its first turn ends.
-// Waiting is waiting as that state: needs_input shows then, in or past the window, when no
-// marker does. needs_input markers match in or past the window, never at exit.
-type Window struct{ Hooked, Ready, Acked, Exited, Ended, Waiting bool }
+// needs_input markers match in or past the window, never at exit.
+type Window struct{ Hooked, Ready, Acked, Exited, Ended bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
 
@@ -324,9 +323,6 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 		if match && anyMarker(screen, a.Markers[code]) {
 			return code, true
 		}
-	}
-	if w.Waiting {
-		return "needs_input", true
 	}
 	return "", false
 }
@@ -423,9 +419,8 @@ const (
 	Idle
 )
 
-// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed|waiting". done is idle after a
-// turn; failed, a turn an API error ended, and waiting, a dialog that a person must answer,
-// are Unknown. A foreign gen or bad data is Unknown.
+// ParseBusy reads rw/busy, "gen=<n> state=busy|idle|done|failed". done is idle after a turn;
+// failed, a turn an API error ended, is Unknown. A foreign gen or bad data is Unknown.
 func ParseBusy(data []byte, gen int) Busy {
 	switch state(data, gen) {
 	case "busy":
@@ -441,9 +436,6 @@ func Ended(data []byte, gen int) bool {
 	s := state(data, gen)
 	return s == "done" || s == "failed"
 }
-
-// Waiting reports waiting as generation gen's latest hook state.
-func Waiting(data []byte, gen int) bool { return state(data, gen) == "waiting" }
 
 func state(data []byte, gen int) string {
 	f := strings.Fields(string(data))

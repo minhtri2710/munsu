@@ -33,4 +33,6 @@ attention:
                 "You've hit your Opus limit", "You've hit your Sonnet limit",
                 "You've hit your Fable limit", "You've hit your usage limit",
                 "You've hit your limit", "You're out of usage credits", "You're out of extra usage"]
-  needs_input: ["Do you want to proceed?\nEsc to cancel"]
+  # An elicitation dialog, form or url, ends with its buttons and the confirm:no hint, Esc by
+  # default: with that key rebound it raises no needs_input.
+  needs_input: ["Do you want to proceed?\nEsc to cancel", "Decline\nEsc to cancel"]

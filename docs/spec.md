@@ -723,8 +723,8 @@ body.
   and counted: what munsu wrote there while its round was open is not waiting for it.
 
 **Ring guards.** No seat pane is rung before its first hook state or ready marker, while an
-attention marker shows, its hook state is `waiting` (§7 Busy state), which holds it as a
-showing marker does (W-127), or its seat's code is set, or while its seat is on hold (below).
+attention marker shows, a `needs_input` dialog's included (W-127), or its seat's code is set, or
+while its seat is on hold (below).
 
 A lead has no hook state, so its pane's ring rests on its host's own agent state and on proof
 read off its screen, and anything unproven types nothing (W-136, W-141). Only herdr reads both
@@ -903,12 +903,11 @@ exposure (§2; W-42, W-43).
   the start window and exit included (W-58).
 - `usage_limit` markers are a harness's own terminal limit lines, never a notice after which
   it goes on, such as claude's fast-limit notice, nor a rate limit it retries.
-- `needs_input` is a dialog that waits for a person, which the harness's hook reports or a
-  `needs_input` marker shows. It shows on any pane poll whose hook state is this generation's
-  `waiting` (§7 Busy state), or whose bottom 12 lines show a `needs_input` marker, in or past
-  the window, and never at exit; a code whose marker shows wins over it, and both hold rings
-  (§6 Ring guards). A reader that shows it goes absent like any other code (§3 Review round),
-  though an isolated reader loads no MCP server to raise one (W-127).
+- `needs_input` is a dialog that waits for a person, which a `needs_input` marker shows. It
+  shows on any pane poll whose bottom 12 lines show one, in or past the window, and never at
+  exit; a code whose marker shows wins over it, and it holds rings (§6 Ring guards). A reader
+  that shows it goes absent like any other code (§3 Review round), though an isolated reader
+  loads no MCP server to raise an elicitation (W-127).
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
   the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
   gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
@@ -922,16 +921,18 @@ exposure (§2; W-42, W-43).
   code munsu cannot record in `seat.yaml` is told once per generation and code and retried each
   poll. A writer that exits with no code on its screen loses its code and gets `exit`. A
   reader's code stays: its absence is final (§3 Review round) (W-98).
-- munsu never sends bare keys. Modals are disabled in config.
+- munsu never sends bare keys. Modals are disabled in config; a dialog that remains is a
+  `needs_input` marker (§2 Accepted exposures).
 
-**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed|waiting`:
+**Busy state.** Hooks write `rw/busy` as `gen=<MUNSU_GEN> state=busy|idle|done|failed`:
 `idle` at session start, `busy` when a turn starts, `done` when it ends, which reads as idle. A
 foreign `gen`, or missing data, reads as unknown, and unknown is never idle. Distinctive
 `ready:` markers are the fallback. claude runs `StopFailure`, not `Stop`, on a turn an API
 error ended, such as a spent quota; its hook writes `failed`, which reads as unknown (W-58).
-claude's `Notification` hook writes `waiting` when it shows an MCP elicitation dialog, which
-reads as unknown, and `busy` once that elicitation is answered; `waiting` holds until the
-seat's next hook state. An elicitation needs an MCP server, which loads only for a writer with
+An MCP elicitation dialog leaves the state as it was, `busy` inside a tool call or `done` between
+turns: the dialog is a `needs_input` marker (§7 Attention codes). Once it is answered, declined or
+cancelled, claude's `Notification` hook writes the latest state again, unchanged, so the code can
+clear (W-98). An elicitation needs an MCP server, which loads only for a writer with
 `project_config: true`: an isolated seat gets munsu's empty MCP config (§7 Isolation) (W-127).
 
 **Verification.**
