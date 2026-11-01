@@ -152,7 +152,7 @@ nothing reaches the remote or your session unless you act.
 {{ex "munsu inbox"}}
    ```
 4. **Steer.** Answer a seat or redirect it with `munsu send`; `--dry-run` explains a route.
-   A busy seat is rung once its turn ends; `--steer` rings it mid-turn, once per message, not a root task's `lead`.
+   A busy seat is rung once its turn ends, or once munsu's Stop hook ran in a claude turn another Stop hook keeps going; `--steer` rings it mid-turn, once per message, not a root task's `lead`.
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
    prints a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom
