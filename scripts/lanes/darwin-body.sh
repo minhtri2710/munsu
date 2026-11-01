@@ -17,9 +17,11 @@ if [ "$PART" != mac ]; then
     echo "env: HERDR_*, TMUX, TMUX_PANE, NO_COLOR unset; HOME, TMUX_TMPDIR in the run dir; TMPDIR $TMPDIR"
     echo "tmux: E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux\$' -skip '^TestHerdrLive\$' -v ./e2e/"
     echo "herdr: E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run '<15-test list>' -skip '/^tmux\$' -v ./e2e/"
-    echo "gate: go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/"; } > "$O/sha.txt"
+    echo "gate: go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/"
+    echo "rex: go test -count=1 -timeout 10m -run '^TestRexLive\$' -v ./e2e/ (no E2E_HOSTS: it skips where rex is not on PATH)"; } > "$O/sha.txt"
   E2E_HOSTS=tmux go test -count=1 -p 2 -timeout 20m -run '/^tmux$' -skip '^TestHerdrLive$' -v ./e2e/ > "$O/tmux.log" 2>&1; r=$?; echo "TMUX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld tmux
   E2E_HOSTS=herdr go test -count=1 -p 2 -timeout 20m -run 'TestHerdrLive|TestFullLoop|TestLocalLoop|TestResumeMidWork|TestDoorbellLadder|TestRepoMunsuIgnored|TestHookOrder|TestSpawnWrapComposition|TestHookErrors|TestDoneReplay|TestStopApplyRetry|TestEarlyExitEvidence|TestFleetRecovery|TestSeatHerdrIsolated|TestPluginCommand|TestHerdrRestart' -skip '/^tmux$' -v ./e2e/ > "$O/herdr.log" 2>&1; r=$?; echo "HERDR EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld herdr
   go test -count=1 -p 2 -timeout 5m -run 'TestSessionDiff|TestE2EBinary|TestStrays|TestSnapNotes|TestJudge|TestLeftovers' -v ./e2e/ > "$O/gate-tests.log" 2>&1; r=$?; echo "GATE EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld gate
+  go test -count=1 -timeout 10m -run '^TestRexLive$' -v ./e2e/ > "$O/rex.log" 2>&1; r=$?; echo "REX EXIT=$r" >> "$O/e2e.txt"; [ $r -eq 0 ] || F=1; ld rex
 fi
 exit $F

@@ -23,7 +23,7 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) echo "tag: letters, digits, . _ - only"; exi
 S7=$(printf %.7s "$SHA")
 O=$HOME/.paseo/reports/munsu/remote-lanes/$S7-$TAG
 mkdir -p "$O" || exit 2
-(cd "$O" && rm -f runner.log remote.log rc body.log load.txt mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log .stop)
+(cd "$O" && rm -f runner.log remote.log rc body.log load.txt mac.txt mac.json mac.slow lane2.rc sha.txt e2e.txt tmux.log herdr.log gate-tests.log rex.log .stop)
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$O/runner.log"; }
 say "sha $SHA part $PART, host beos-max ~/munsu-lanes"
 ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max true 2>/dev/null || { say "ABORT: beos-max unreachable; the darwin lane fails closed"; say "DARWIN EXIT=4"; exit 4; }
@@ -88,9 +88,9 @@ if [ -f "$O/lane2.rc" ]; then
 fi
 [ -f "$O/mac.txt" ] && { say "mac $O/mac.txt"; grep -E '^LANE[12] EXIT' "$O/mac.txt" | tee -a "$O/runner.log"; }
 [ -f "$O/e2e.txt" ] && tee -a "$O/runner.log" < "$O/e2e.txt"
-for f in tmux herdr gate-tests; do
+for f in tmux herdr gate-tests rex; do
   [ -f "$O/$f.log" ] || continue
-  { echo "== $f"; grep -E '^e2e: real session|^ok|^FAIL|^--- FAIL' "$O/$f.log"; echo "PASS $(grep -c '^--- PASS' "$O/$f.log") FAIL $(grep -c '^--- FAIL' "$O/$f.log")"; } | tee -a "$O/runner.log"
+  { echo "== $f"; grep -E '^e2e: real session|^ok|^FAIL|^--- FAIL' "$O/$f.log"; echo "PASS $(grep -c '^--- PASS' "$O/$f.log") FAIL $(grep -c '^--- FAIL' "$O/$f.log") SKIP $(grep -c '^--- SKIP' "$O/$f.log")"; } | tee -a "$O/runner.log"
 done
 [ -f "$O/load.txt" ] && tee -a "$O/runner.log" < "$O/load.txt"
 say "load at end (1 5 15 min): $(load)"

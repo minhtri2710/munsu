@@ -7,7 +7,7 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 
 | Script | What it is |
 |---|---|
-| `chain.sh <checkout> <full 40-hex sha> <tag> [e2e\|linux]` | The linux lane on beos-max, then e2e tmux/herdr/gate here. A 4th argument runs one part. |
+| `chain.sh <checkout> <full 40-hex sha> <tag> [e2e\|linux]` | The linux lane on beos-max, then e2e tmux/herdr/gate/rex here. A 4th argument runs one part. |
 | `linux.sh <sha> [e2e\|e2e-lead] \| --sweep` | The linux lane in colima profile `ci` on beos-max: lane 1 + lane 2, or lane 1 + the e2e tmux and gate selections, or lane 1 + `TestDoorbellLadder/tmux/lead`. `--sweep` stops `ci` once no live holder is left. |
 | `darwin.sh <sha> [mac\|e2e\|all] [tag]` | The darwin lanes natively on beos-max under `~/munsu-lanes`, mac lane 1+2 and the e2e selections of `chain.sh`. |
 | `darwin-wrap.pl`, `darwin-body.sh` | The remote half of `darwin.sh`, shipped over ssh on each run. |
@@ -16,6 +16,17 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 | `json-text.sh`, `json-slow.sh` | `go test -json` to text, and the slowest tests. |
 
 `linux.sh` and `darwin.sh` test SHAs of the repo they live in.
+
+## rex
+
+The `rex` selection is `TestRexLive` alone. `chain.sh` claims rex (`E2E_HOSTS=rex`), so a missing
+`rex` fails the lane; beos-max has no rex, so there it skips, and the lane's `SKIP` count shows it.
+Every rex process runs under `sandbox-exec` with `e2e/testdata/rex.sb`, and whatever a block
+runs inherits it. A setuid binary cannot exec in any sandbox, so `/bin/ps` exits 126 there, and
+munsu reads processes with `ps`. A real `munsu exec-seat` in a block of that server therefore
+cannot pass, and TestRexLive runs none. Keep it so: loosening `rex.sb` to let one run would open
+the fence that keeps the Human's Rex untouched. A real rex seat is checked by hand, from a Rex
+terminal.
 
 ## prod-containers
 
