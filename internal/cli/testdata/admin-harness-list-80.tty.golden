@@ -12,7 +12,7 @@
  ✕ needed, never passed   · not verified
 ╭─ Notes ──────────────────────────────────────────────────────────────────────╮
 │ ! project app needs direct: claude has no live pass for direct with spawn    │
-│   fingerprint 972cfe8c4267                                                   │
+│   fingerprint 04728acc7f33                                                   │
 │ ! project app needs git-worktree: pi 0.9.1 has no live pass; it passed at    │
 │   another version                                                            │
 ╰──────────────────────────────────────────────────────────────────────────────╯
