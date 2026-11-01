@@ -139,17 +139,28 @@ func sender(path string) string {
 	return ""
 }
 
-// header is the from and to lines of the header of the message at path: its first from line,
-// and its last to line, the one the watcher routes by.
-func header(path string) (from, to string) {
+// Steered reports whether any of mail, messages in seat's inbox, was sent with send --steer.
+func (t *Task) Steered(seat string, mail []string) bool {
+	return slices.ContainsFunc(mail, func(m string) bool { return slices.Contains(headLines(filepath.Join(t.Inbox(seat), m)), steerLine) })
+}
+
+// headLines is the header of the message at path, line by line, read as the watcher's deliver
+// reads it: never through a link, and only its first 4 KiB.
+func headLines(path string) []string {
 	f, err := store.OpenNoFollow(path)
 	if err != nil {
-		return "", ""
+		return nil
 	}
 	defer f.Close()
 	data, _ := io.ReadAll(io.LimitReader(f, 4<<10))
 	head, _, _ := strings.Cut(string(data), "\n\n")
-	for _, l := range strings.Split(head, "\n") {
+	return strings.Split(head, "\n")
+}
+
+// header is the from and to lines of the header of the message at path: its first from line,
+// and its last to line, the one the watcher routes by.
+func header(path string) (from, to string) {
+	for _, l := range headLines(path) {
 		if v, ok := strings.CutPrefix(l, "from: "); ok && from == "" {
 			from = v
 		} else if v, ok := strings.CutPrefix(l, "to: "); ok {

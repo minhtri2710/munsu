@@ -411,6 +411,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
+	steer       bool // its first ring passes the busy hold (§6 Re-ring ladder)
 	first, next time.Time
 }
 
@@ -444,8 +445,16 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
-		if bl == nil || st.Gen != bl.gen || slices.ContainsFunc(mail, func(m string) bool { return !slices.Contains(bl.mail, m) }) {
-			bl = &bell{first: w.sys.now(), gen: st.Gen}
+		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
+		// nor escalated, while that mail is unacked.
+		if bl == nil || st.Gen != bl.gen {
+			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
+			w.bells[b.addr()] = bl
+		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
+			if bl.steer && bl.rings == 0 {
+				fresh = mail
+			}
+			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
 			w.bells[b.addr()] = bl
 		}
 		bl.mail = mail
@@ -465,7 +474,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			continue
 		}
-		switch w.ring(b) {
+		switch w.ring(b, bl.rings == 0 && bl.steer) {
 		case rang:
 			bl.rings++
 			bl.next = w.sys.now().Add(reRing)
@@ -570,9 +579,9 @@ func (w *watcher) held(b box) bool {
 	return !st.Retired && s != pane.Dead
 }
 
-// ring rings b's pane behind the ring guards (§6). The lead's ladder is Notify; leadPanes rings
-// its pane.
-func (w *watcher) ring(b box) ringState {
+// ring rings b's pane behind the ring guards (§6), and, unless steer, only while its hook state
+// is not busy. The lead's ladder is Notify; leadPanes rings its pane.
+func (w *watcher) ring(b box, steer bool) ringState {
 	t := b.t
 	if b.seat == "lead" {
 		host, err := w.e.Host(t.Host)
@@ -593,24 +602,29 @@ func (w *watcher) ring(b box) ringState {
 	}
 	data, _ := store.ReadNoFollow(w.seatPath(t, b.seat, "rw", "busy"), 256)
 	bz := harness.ParseBusy(data, st.Gen)
+	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
+	hold := wait
 	if bz == harness.Working {
-		return busy
+		if !steer {
+			return busy
+		}
+		hold = busy
 	}
 	a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses"))
 	rd, rerr := host.Read(b.addr(), id, 0)
 	screen := rd.Shown()
 	if err != nil || rerr != nil || st.Attention != "" {
-		return wait
+		return hold
 	}
 	sn := w.seen[fmt.Sprintf("%s.%d", b.addr(), st.Gen)]
 	if !(bz != harness.Unknown || a.Ready(screen) || sn != nil && sn.started) {
-		return wait
+		return hold
 	}
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen), Waiting: harness.Waiting(data, st.Gen)}); ok {
-		return wait
+		return hold
 	}
 	if host.Ring(b.addr(), id) != nil {
-		return wait
+		return hold
 	}
 	return rang
 }

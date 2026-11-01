@@ -918,7 +918,7 @@ func TestDoneHooks(t *testing.T) {
 			rq := f.path("boss", "seats", "captain-1", "rw", "req")
 			os.WriteFile(filepath.Join(rq, m1+".yaml"), []byte("kind: start\nid: c2\nlayout: duo\ntext: go\n"), 0o600)
 			f.handIn("t1")
-			if _, err := task.Send(f.e, "t2/soldier-1", []byte("x"), false); err != nil {
+			if _, err := task.Send(f.e, "t2/soldier-1", []byte("x"), false, false); err != nil {
 				t.Fatal(err)
 			}
 			f.w.files()
@@ -930,7 +930,7 @@ func TestDoneHooks(t *testing.T) {
 				time.Sleep(10 * time.Millisecond)
 			}
 			os.WriteFile(filepath.Join(rq, m2+".yaml"), []byte("kind: spawn\nid: boss\nrole: captain\n"), 0o600)
-			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false); err != nil {
+			if _, err := task.Send(f.e, "t2/soldier-1", []byte("y"), false, false); err != nil {
 				t.Fatal(err)
 			}
 			if err := task.Done(f.seatEnv("t1", "soldier-1"), "", []byte("again")); err != nil {
@@ -1993,7 +1993,7 @@ func TestRoute(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.start("t1", "")
-	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	out := f.path("t1", "seats", "soldier-1", "rw", "outbox")
@@ -2099,7 +2099,7 @@ func TestMailCap(t *testing.T) {
 	f.start("t1", "")
 	send := func(e task.Env, to string, n int) {
 		for range n {
-			if _, err := task.Send(e, to, []byte("x"), false); err != nil {
+			if _, err := task.Send(e, to, []byte("x"), false, false); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -2183,7 +2183,7 @@ func TestChildHeld(t *testing.T) {
 	f := newFixture(t)
 	f.child()
 	for range mailCap + 1 {
-		if _, err := task.Send(f.seatEnv("gk", "soldier-1"), "lead", []byte("x"), false); err != nil {
+		if _, err := task.Send(f.seatEnv("gk", "soldier-1"), "lead", []byte("x"), false, false); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2426,13 +2426,15 @@ func TestHoldMode(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		row, undelivered string
+		steer            bool
 		end              func(f *fixture)
 	}{
-		{"live", "", func(*fixture) {}},
-		{"dead", "its pane is gone", func(f *fixture) {
+		{"live", "", false, func(*fixture) {}},
+		{"live and busy, steer", "", true, func(*fixture) {}},
+		{"dead", "its pane is gone", false, func(f *fixture) {
 			f.host.state["t1/soldier-1"], f.host.gone = pane.Dead, []string{"t1/soldier-1"}
 		}},
-		{"retired", "it is retired", func(f *fixture) {
+		{"retired", "it is retired", false, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
@@ -2443,7 +2445,12 @@ func TestHoldMode(t *testing.T) {
 			f := newFixture(t)
 			f.start("t1", "")
 			f.host.screen["t1/soldier-1"] = []string{"READY"}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			head := "from: lead\n"
+			if tc.steer {
+				head += "steer: yes\n"
+				os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+			}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte(head+"\nx"), 0o600)
 			if err := task.Hold(f.e, "t1/soldier-1", true); err != nil {
 				t.Fatal(err)
 			}
@@ -2481,10 +2488,10 @@ func TestChildRoute(t *testing.T) {
 	f := newFixture(t)
 	f.child()
 	f.start("other", "")
-	if _, err := task.Send(f.seatEnv("boss", "captain-1"), "kid/soldier-1", []byte("do x"), false); err != nil {
+	if _, err := task.Send(f.seatEnv("boss", "captain-1"), "kid/soldier-1", []byte("do x"), false, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := task.Send(f.seatEnv("kid", "soldier-1"), "lead", []byte("done x"), false); err != nil {
+	if _, err := task.Send(f.seatEnv("kid", "soldier-1"), "lead", []byte("done x"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	out := f.path("boss", "seats", "captain-1", "rw", "outbox")
@@ -3047,6 +3054,10 @@ func TestRingGuards(t *testing.T) {
 		{"a dialog showing, hook done", "soldier-1", "gen=1 state=done", []string{"DIALOG?"}, 0, 0, nil, false, nil},
 		{"a dialog above the bottom 12, hook done", "soldier-1", "gen=1 state=done", append([]string{"DIALOG?"}, slices.Repeat([]string{"hi"}, 12)...), 1, 0, nil, false, nil},
 		{"busy", "soldier-1", "gen=1 state=busy", []string{"READY"}, 0, 0, nil, false, nil},
+		{"busy, steer", "soldier-1", "gen=1 state=busy", []string{"READY"}, 1, 0, nil, false, nil},
+		{"busy, steer, attention showing", "soldier-1", "gen=1 state=busy", []string{"TRUST?"}, 0, 0, nil, false, nil},
+		{"busy, steer, a dialog showing", "soldier-1", "gen=1 state=busy", []string{"DIALOG?"}, 0, 0, nil, false, nil},
+		{"waiting, steer", "soldier-1", "gen=1 state=waiting", []string{"READY"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
 		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 0, []string{"hi"}, false, nil},
@@ -3075,7 +3086,11 @@ func TestRingGuards(t *testing.T) {
 				f.panes()
 			}
 			f.host.screen["t1/"+tc.seat] = tc.screen
-			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte("from: lead\n\nx"), 0o600)
+			head := "from: lead\n"
+			if strings.Contains(tc.row, "steer") {
+				head += "steer: yes\n"
+			}
+			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte(head+"\nx"), 0o600)
 			f.files()
 			if len(f.host.rings) != tc.ring || len(f.host.notifies) != tc.notify || slices.ContainsFunc(f.host.rings, func(r string) bool { return strings.HasPrefix(r, "husk ") }) {
 				t.Fatalf("rings %v notifies %v", f.host.rings, f.host.notifies)
@@ -3414,7 +3429,7 @@ func TestRetiredQueue(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
-			if _, err := task.Send(f.e, "boss/captain-2", []byte("x"), false); err != nil {
+			if _, err := task.Send(f.e, "boss/captain-2", []byte("x"), false, false); err != nil {
 				t.Fatal(err)
 			}
 			if tc.body == spawn {
@@ -3560,20 +3575,32 @@ func TestRetiredClimb(t *testing.T) {
 	}
 }
 
-// TestBusyHold: a busy seat is not rung, and its mail escalates after silent_after.
+// TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
+// pass, and its mail escalates after silent_after.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		row, seat, why string
-		end            func(f *fixture)
+		// steer sends the mail with --steer, shown is the busy seat's screen, plain sends plain
+		// mail next, once shown is gone and, with ack, the first mail is acked, and rings is how
+		// often it is rung while busy.
+		steer, plain, ack bool
+		shown             []string
+		rings             int
+		end               func(f *fixture)
 	}{
-		{"live", "soldier-1", "", func(*fixture) {}},
-		{"then retired", "soldier-1", "it is retired.", func(f *fixture) {
+		{"live", "soldier-1", "", false, false, false, nil, 0, func(*fixture) {}},
+		{"live, steer", "soldier-1", "", true, false, false, nil, 1, func(*fixture) {}},
+		{"live, steer, then plain mail", "soldier-1", "", true, true, false, nil, 1, func(*fixture) {}},
+		{"live, steer, attention showing", "soldier-1", "", true, false, false, []string{"TRUST?"}, 0, func(*fixture) {}},
+		{"live, steer held by attention, then plain mail", "soldier-1", "", true, true, false, []string{"TRUST?"}, 1, func(*fixture) {}},
+		{"live, steer held by attention and acked, then plain mail", "soldier-1", "", true, true, true, []string{"TRUST?"}, 0, func(*fixture) {}},
+		{"then retired", "soldier-1", "it is retired.", false, false, false, nil, 0, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
 		}},
-		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", func(f *fixture) {
+		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, false, false, nil, 0, func(f *fixture) {
 			f.vote("t1", "reviewer-1.r1", "PASS")
 			f.vote("t1", "reviewer-2.r1", "PASS")
 		}},
@@ -3587,10 +3614,23 @@ func TestBusyHold(t *testing.T) {
 				f.files()
 			}
 			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
-			if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("x"), false); err != nil {
+			if tc.shown != nil {
+				f.host.screen["t1/"+tc.seat] = tc.shown
+			}
+			if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("x"), false, tc.steer); err != nil {
 				t.Fatal(err)
 			}
 			f.files()
+			if tc.plain {
+				delete(f.host.screen, "t1/"+tc.seat)
+				if tc.ack {
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
+				}
+				if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("y"), false, false); err != nil {
+					t.Fatal(err)
+				}
+				f.files()
+			}
 			lead := len(f.inbox("t1", "lead"))
 			f.clock = f.clock.Add(19 * time.Minute)
 			f.files()
@@ -3600,7 +3640,7 @@ func TestBusyHold(t *testing.T) {
 			f.clock = f.clock.Add(time.Minute)
 			f.files()
 			n := f.inbox("t1", "lead")
-			if len(n) != lead+1 || len(f.host.rings) != 0 {
+			if len(n) != lead+1 || len(f.host.rings) != tc.rings {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
@@ -3722,7 +3762,7 @@ func TestDeadStepMail(t *testing.T) {
 			f.host.state["t1/reviewer-1.r1"] = pane.Dead
 			f.panes()
 			lead := f.inbox("t1", "lead")
-			if _, err := task.Send(f.e, "t1/reviewer-1.r1", []byte("x"), false); err != nil {
+			if _, err := task.Send(f.e, "t1/reviewer-1.r1", []byte("x"), false, false); err != nil {
 				t.Fatal(err)
 			}
 			f.files()
@@ -4628,7 +4668,7 @@ func TestRunStaysUp(t *testing.T) {
 		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
 			if sleeps == 2 {
 				f.start("t1", "")
-				if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+				if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 					f.t.Fatal(err)
 				}
 			}
@@ -5519,7 +5559,7 @@ func TestConfigReload(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.start("t1", "")
-		if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+		if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 			t.Fatal(err)
 		}
 		good, _ := os.ReadFile(f.e.Home.Path("config.yaml"))
@@ -5555,7 +5595,7 @@ func TestRunBadConfig(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	f.start("t1", "")
-	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false); err != nil {
+	if _, err := task.Send(f.e, "t1/soldier-1", []byte("hello"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(f.e.Home.Path("config.yaml"), []byte("bogus: [\n"), 0o600)
@@ -5689,7 +5729,7 @@ func TestEndedReaderRefusal(t *testing.T) {
 	if n := f.inbox("t1", reader); len(n) != 1 {
 		t.Fatalf("a notice was posted into an ended reader: %v", n)
 	}
-	if _, err := task.Send(f.e, "t1/"+reader, []byte("x"), false); err != nil {
+	if _, err := task.Send(f.e, "t1/"+reader, []byte("x"), false, false); err != nil {
 		t.Fatal(err)
 	}
 	f.files()

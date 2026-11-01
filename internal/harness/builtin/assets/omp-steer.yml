@@ -1,0 +1,3 @@
+# A doorbell typed mid-turn (send --steer) waits for the running tool; omp's default,
+# immediate, backgrounds that tool.
+interruptMode: wait
