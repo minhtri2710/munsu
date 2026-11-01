@@ -487,10 +487,13 @@ func TestLifecycle(t *testing.T) {
 					}
 					return nil, nil
 				}, self, append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kill SIGKILL gui/501/" + L}, []string{"systemctl --user stop " + N})...), 0, 0},
-				{"restart a registration the manager has not loaded", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Restart(e) }, first,
+				{"restart a loaded job whose watcher is down", w.down, func() (any, error) { return s.Restart(e) }, first,
+					append(slices.Clone(loaded), pick([]string{"launchctl kickstart gui/501/" + L}, []string{"systemctl --user start " + N})...),
+					first.PID, self.PID},
+				{"restart a registration the manager has not loaded", func() { m.loaded = false; w.down() }, func() (any, error) { return s.Restart(e) }, self,
 					pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
-					first.PID, self.PID},
+					self.PID, first.PID},
 				{"uninstall", func() {
 					m.linger = 2
 					for _, p := range kept[:2] {
@@ -575,7 +578,7 @@ func TestLifecycle(t *testing.T) {
 					fg.up(self)()
 					clock = clock.Add(task.StaleAfter + time.Second)
 				}, "stale", "stale", "munsu service restart"},
-				{"the service's stale watcher beside a changed registration", func() { reg([]byte("old")) }, "stale", "stale", "munsu service restart"},
+				{"the service's stale watcher beside a changed registration", func() { reg([]byte("old")) }, "stale", "stale", "munsu service restart; the registration differs: registration"},
 				{"the service's starting watcher", func() {
 					reg(nil)
 					b, err := task.ReadBeat(e.Home)
@@ -588,6 +591,14 @@ func TestLifecycle(t *testing.T) {
 					}
 				}, "running", "starting", "munsu service restart"},
 				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service restart"},
+				{"a stopped watcher beside a registration with another munsu path", func() {
+					u, err := s.unit(e)
+					if err != nil {
+						t.Fatal(err)
+					}
+					u.Argv[0] = "/other/munsu"
+					reg(s.m.render(u))
+				}, "failed", "stopped", "munsu service install; the registration differs: argv"},
 			} {
 				if c.before != nil {
 					c.before()
@@ -600,7 +611,8 @@ func TestLifecycle(t *testing.T) {
 			}
 			// A ready or stopped watcher of the service beside a registration written from one env and read
 			// from another: reg and caller change the env both start from, which has both servers. A stopped
-			// watcher gets restart named, with what differs, never install.
+			// watcher gets restart named, with what differs, unless the registration differs by more than
+			// dropped servers, which gets install named with what differs.
 			m.loaded, fg.label = true, L
 			base := set("REX_SERVER=" + rex)(e.Environ)
 			install := "munsu service install"
@@ -626,7 +638,7 @@ func TestLifecycle(t *testing.T) {
 				{"the file is munsu's with a trailing byte", nil, nil, "", func(b []byte) []byte { return append(b, 'x') }, []Diff{{Key: "registration"}}, nil, true, false},
 				{"the caller sets REX_SERVER empty", nil, set("REX_SERVER="), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, false},
 				{"stopped, the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER registered=" + rex}, false, true},
-				{"stopped, the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, []string{"PATH"}, false, true},
+				{"stopped, the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, []string{"PATH"}, true, true},
 				{"stopped, nothing differs", nil, nil, "", nil, nil, nil, false, true},
 			} {
 				re, ce := e, e
@@ -658,8 +670,8 @@ func TestLifecycle(t *testing.T) {
 					state = "ready"
 				}
 				st, err := s.Status(ce)
-				bare := st.Next == install
-				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) || c.stopped && !strings.HasPrefix(st.Next, "munsu service restart") {
+				bare := st.Next == install || strings.HasPrefix(st.Next, install+";")
+				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) || c.stopped && !c.install && !strings.HasPrefix(st.Next, "munsu service restart") {
 					t.Errorf("%s: %+v %v", c.name, st, err)
 				}
 				for _, tok := range c.next {

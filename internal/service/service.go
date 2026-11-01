@@ -325,21 +325,24 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 }
 
 // stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
-// within 95s, and starts the next.
+// within 95s, and starts the next. A job with no watcher running, as in a crash loop, is only
+// started: its manager has nothing to stop.
 func (s *Service) stopStart(e task.Env, label string, old int) error {
-	if err := s.m.stop(label); err != nil {
-		return err
-	}
 	gone := func() bool { return s.gone(e, label, old) }
-	err := s.wait(exitWait, gone)
-	if k, ok := s.m.(killer); ok && err != nil {
-		if err := k.kill(label); err != nil {
+	if !gone() {
+		if err := s.m.stop(label); err != nil {
 			return err
 		}
-		err = s.wait(killWait, gone)
-	}
-	if err != nil {
-		return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
+		err := s.wait(exitWait, gone)
+		if k, ok := s.m.(killer); ok && err != nil {
+			if err := k.kill(label); err != nil {
+				return err
+			}
+			err = s.wait(killWait, gone)
+		}
+		if err != nil {
+			return fmt.Errorf("watcher pid %d of service %s did not exit after its stop; see munsu service status", old, label)
+		}
 	}
 	return s.m.start(label)
 }
@@ -443,8 +446,14 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	}
 	switch {
 	case w != task.WatcherReady:
-		st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
-		if len(st.Differs) > 0 && w != task.WatcherStale {
+		// A registration that differs by more than dropped servers may be what keeps the watcher
+		// down, and restart loads it as it is, so install is named for a watcher that is not stale.
+		if w != task.WatcherStale && len(st.Differs) > 0 && !drops {
+			st.Next = installCmd
+		} else {
+			st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
+		}
+		if len(st.Differs) > 0 {
 			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
