@@ -1015,8 +1015,9 @@ clear (W-98). An elicitation needs an MCP server, which loads only for a writer 
   (W-28).
 - Every omp seat queues a message typed mid-turn until its running tools end, so a steer
   doorbell (§6 Re-ring ladder) never cuts short or backgrounds a working tool; omp still ends its
-  pure waits early. The Human's own Enter in an attached omp seat waits the same way, and Esc
-  still aborts. A role's own `--config` comes later in argv and can set it back (W-133).
+  pure waits early. The Human's own Enter with text in an attached omp seat waits the same way;
+  a lone Enter while a message is queued, like Esc, aborts the running tool. A role's own
+  `--config` comes later in argv and can set it back (W-133).
 - Its `approval` adds munsu's overlay, which clears restricted folders, turns off the consent and
   confirm prompts omp raises on its own, and makes a `cfg://` change decline itself unanswered.
   The Human's tool approval policies and bash patterns stay as they set them, so a deny refuses
