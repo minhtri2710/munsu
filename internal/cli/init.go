@@ -194,7 +194,7 @@ func (a *app) initCmd() *cobra.Command {
 			return nil
 		}}
 	c.Flags().StringVar(&project, "project", "", "project to set up (default: the repo directory name); --host, --worktree and --layout then write that project, not the defaults")
-	c.Flags().StringVar(&host, "host", "", "pane host: tmux or herdr (default: herdr when present)")
+	c.Flags().StringVar(&host, "host", "", "pane host: tmux, herdr or rex (default: rex in a Rex terminal, else herdr when present)")
 	c.Flags().StringVar(&wt, "worktree", "", "worktree provider (default: direct)")
 	c.Flags().StringVar(&ly, "layout", "", "layout (default: solo)")
 	c.Flags().StringSliceVar(&plugins, "plugin", nil, "plugin to enable; repeatable")

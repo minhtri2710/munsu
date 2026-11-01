@@ -7,14 +7,19 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
 )
 
 type State int
@@ -144,10 +149,10 @@ func (n NotInstalled) Error() string {
 func (NotInstalled) Is(target error) bool { return target == ErrNotInstalled }
 
 // New opens host name. home is the munsu home, which holds the tmux seat server's socket and
-// herdr's workspace record.
+// herdr's and rex's ownership records.
 func New(name, home string) (Host, error) {
-	if name != "tmux" && name != "herdr" {
-		return nil, fmt.Errorf("unknown pane host %q; use tmux or herdr", name)
+	if name != "tmux" && name != "herdr" && name != "rex" {
+		return nil, fmt.Errorf("unknown pane host %q; use tmux, herdr or rex", name)
 	}
 	bin, err := exec.LookPath(name)
 	if errors.Is(err, exec.ErrNotFound) {
@@ -157,18 +162,100 @@ func New(name, home string) (Host, error) {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
 	d := deps{execRun(callWait), Probe, os.Getenv}
-	if name == "tmux" {
+	switch name {
+	case "tmux":
 		sock := filepath.Join(home, "tmux.sock")
 		// sun_path holds the path and its terminating NUL.
 		if len(sock) > len(syscall.RawSockaddrUnix{}.Path)-1 {
 			return nil, errors.New("home path too long for a tmux socket; use a shorter home")
 		}
 		return &tmux{d, bin, sock}, nil
+	case "rex":
+		srv := d.env("REX_SERVER")
+		if srv == "" {
+			return nil, errors.New("pane host rex needs REX_SERVER, the Rex server its seats run on; run munsu from a Rex terminal")
+		}
+		return &rex{d, rexRecord(filepath.Join(home, "rex.yaml")), srv}, nil
 	}
-	return &herdr{d, filepath.Join(home, "herdr.yaml")}, nil
+	return &herdr{d, herdrRecord(filepath.Join(home, "herdr.yaml"))}, nil
 }
 
+// record is a host's ownership record: for each server munsu ran seats on, the one place,
+// a herdr workspace or a rex session, munsu created there. Only the record proves which place
+// is munsu's; a place's "munsu" label is for readers.
+type record struct{ path, format, place string }
+
+type ownership struct {
+	Format string  `yaml:"format"`
+	Owned  []owned `yaml:"owned"`
+}
+
+// owned is the place munsu created on the server Server names: HERDR_SOCKET_PATH ("" for
+// herdr's default server) or REX_SERVER.
+type owned struct {
+	Server string `yaml:"server"`
+	Place  string `yaml:"place"`
+}
+
+func herdrRecord(path string) record { return record{path, "munsu-herdr/1", "herdr workspace"} }
+func rexRecord(path string) record   { return record{path, "munsu-rex/1", "rex session"} }
+
+// read reads the record. No record owns nothing. A record that does not parse proves nothing,
+// so every seat call fails rather than guess (R-51).
+func (r record) read() (ownership, error) {
+	var o ownership
+	data, err := store.ReadNoFollow(r.path, 64<<10)
+	if errors.Is(err, fs.ErrNotExist) {
+		return ownership{Format: r.format}, nil
+	}
+	if err == nil {
+		err = store.DecodeYAML(data, &o)
+	}
+	if err == nil && o.Format != r.format {
+		err = fmt.Errorf("format %q, want %s", o.Format, r.format)
+	}
+	seen := map[string]bool{}
+	for _, w := range o.Owned {
+		if err == nil && (w.Place == "" || seen[w.Server]) {
+			err = fmt.Errorf("the entry for server %q is empty or repeated", w.Server)
+		}
+		seen[w.Server] = true
+	}
+	if err != nil {
+		return o, fmt.Errorf("%s does not say which %s is munsu's: %v; once no munsu seat runs, remove it", r.path, r.place, err)
+	}
+	return o, nil
+}
+
+// lookup returns the place recorded for server, or "" when there is none.
+func (r record) lookup(server string) (string, error) {
+	o, err := r.read()
+	if i := slices.IndexFunc(o.Owned, func(w owned) bool { return w.Server == server }); err == nil && i >= 0 {
+		return o.Owned[i].Place, nil
+	}
+	return "", err
+}
+
+// own records place as server's, replacing a gone one.
+func (r record) own(server, place string) error {
+	o, err := r.read()
+	if err != nil {
+		return err
+	}
+	o.Owned = append(slices.DeleteFunc(o.Owned, func(w owned) bool { return w.Server == server }), owned{server, place})
+	data, err := yaml.Marshal(o)
+	if err == nil {
+		err = store.WriteFile(r.path, data, 0o600)
+	}
+	return err
+}
+
+// Detect is the host init picks: rex in a Rex terminal, else herdr when it is installed, else
+// tmux.
 func Detect() string {
+	if os.Getenv("REX_BLOCK") != "" {
+		return "rex"
+	}
 	if _, err := exec.LookPath("herdr"); err == nil {
 		return "herdr"
 	}

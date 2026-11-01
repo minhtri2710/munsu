@@ -137,7 +137,7 @@ func channels(c config, title, body string, sound bool) (argv []string, req *htt
 	}
 	var derr, nerr error
 	if c.Desktop {
-		argv, derr = desktop(title, body, sound)
+		argv, derr = Desktop(title, body, sound)
 	}
 	if c.Ntfy != "" {
 		req, nerr = ntfy(c.Ntfy, title, body, sound)
@@ -145,7 +145,10 @@ func channels(c config, title, body string, sound bool) (argv []string, req *htt
 	return argv, req, errors.Join(derr, nerr)
 }
 
-func desktop(title, body string, sound bool) ([]string, error) {
+// Desktop is the argv that shows a desktop notification of title and body, with a sound only
+// when sound is set: osascript on darwin, notify-send elsewhere. Title and body are argv items,
+// never part of a script. The rex pane host runs it for its lead's Notify.
+func Desktop(title, body string, sound bool) ([]string, error) {
 	if goos == "darwin" {
 		p, err := lookPath("/usr/bin/osascript")
 		show := "display notification (item 2 of argv) with title (item 1 of argv)"

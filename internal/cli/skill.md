@@ -1,6 +1,6 @@
 ---
 name: munsu
-description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi, omp and codex seats in tmux or herdr panes, with reviewer rounds, an inbox and a lead who integrates. Use this skill whenever the user asks to start, watch, message, review, merge or stop a munsu task, mentions seats, layouts, rounds, hand-ins or `munsu inbox`, or wants several coding agents to work on a repo under your lead, even if they do not name munsu.
+description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi, omp and codex seats in tmux, herdr or Rex panes, with reviewer rounds, an inbox and a lead who integrates. Use this skill whenever the user asks to start, watch, message, review, merge or stop a munsu task, mentions seats, layouts, rounds, hand-ins or `munsu inbox`, or wants several coding agents to work on a repo under your lead, even if they do not name munsu.
 ---
 
 # Leading munsu tasks

@@ -14,7 +14,7 @@ is `~/.munsu`.
 
 ## 1. Goal and non-goals
 
-The core starts agent seats from adapter files in tmux or herdr panes. Writers work in the
+The core starts agent seats from adapter files in tmux, herdr or Rex panes. Writers work in the
 project's own checkout by default, or each in its own tree when config says so. The core
 relays messages, runs review rounds, and recovers after a crash. Each home's watcher runs as a
 user service of the OS user manager (§6 Watcher, W-120).
@@ -557,7 +557,9 @@ A tmux pane sets its own `remain-on-exit` before it execs the seat, so the `exit
 carries the harness's last screen and the Human's tmux config applies everywhere else; the
 watcher closes the dead pane after the notice, unless it cannot keep the exit's reason in
 `seats/<s>/exit`, so a later read gives the same reason. herdr closes a pane with its process,
-so a herdr `exit` notice carries no screen (W-40).
+so a herdr `exit` notice carries no screen (W-40). A rex block is kept open after its program
+exits, as a tmux pane is, so its `exit` notice carries the last screen and the watcher closes
+it after the notice under the same rule.
 
 **Transcript.** A tmux seat's pane pipes its output into `transcript` through
 `/usr/bin/head -c` with only the munsu-chosen path, quoted, so each spawn appends at most
@@ -565,7 +567,7 @@ so a herdr `exit` notice carries no screen (W-40).
 task to `tasks/.done`. `head` buffers, so a live seat's transcript may lag by a few KiB.
 `ls --transcript` prints its last MiB stripped of control bytes, since a raw `cat` would
 replay seat-written escape sequences into the Human's terminal; it refuses without a seat or
-a regular transcript file (R-36). herdr keeps no transcript.
+a regular transcript file (R-36). herdr and rex keep no transcript.
 
 **Recovery.** `munsu start <id>` resumes under the flock. A standing task resumes its own
 seats first, then its live descendants depth-first.
@@ -586,8 +588,11 @@ seats first, then its live descendants depth-first.
 ## 6. Spawning, messaging and wakes
 
 **One spawn path.** Every host runs the constant `munsu exec-seat <task> <seat>`: tmux with
-`new-window`, herdr by typing `exec munsu exec-seat …` into a new pane. Nothing that depends
-on the seat is ever typed. The hidden `exec-seat`:
+`new-window`, herdr by typing `exec munsu exec-seat …` into a new pane, rex as the new block's
+own program with no shell (`--shell=none`), kept open when it exits; such a block gets the Rex
+server's env, not the caller's, so rex runs munsu by the absolute path the caller resolves, and a
+rex seat's `PATH`, and with it the harness it finds, comes from the Rex server. Nothing that
+depends on the seat is ever typed. The hidden `exec-seat`:
 1. builds the env from an allowlist:
    - `PATH`, `HOME`, `USER`, `LOGNAME`, `SHELL`, `TERM`, `LANG`, `LC_*` and `TZ`;
    - munsu's variables, and a per-seat dir for each `cache_env` name. With `GOMODCACHE`, the
@@ -600,7 +605,11 @@ on the seat is ever typed. The hidden `exec-seat`:
      `REX_HOME` to `unix:///dev/null/rex.sock` and `REX_RUNTIME_DIR` to `/dev/null/rex`, where
      none can listen. rex falls back from an unreachable `REX_SERVER` to the server under its
      runtime dir, and `rex hosts` always asks that server too, so all three are needed: a seat's
-     own tmux, herdr or rex call finds none instead of the Human's;
+     own tmux, herdr or rex call finds none instead of the Human's. A rex call starts a missing
+     server through launchd unless told not to, and no env turns that off; under `/dev/null/rex`
+     it names `unix:///dev/null/rex/server.sock`, where no server can listen, and a start fails at
+     its startup lock, since `/dev/null` takes no dir, before any launchd step, so the runtime dir
+     also keeps a seat's rex away from launchd;
    - `GIT_CONFIG_NOSYSTEM=1`, with `GIT_CONFIG_GLOBAL` pointing at a munsu-made gitconfig
      that carries the Human's identity and aliases, with `credential.helper` reset;
    - for a writer, the git author and committer set to its own identity,
@@ -697,9 +706,9 @@ showing marker does (W-127), or its seat's code is set, or while its seat is on 
 
 A lead has no hook state, so its pane's ring rests on its host's own agent state and on proof
 read off its screen, and anything unproven types nothing (W-136, W-141). Only herdr reads both
-(§8 Lead ring); a tmux lead gets `Notify` alone. The watcher reads a lead pane at most once a
-pass, only while a task it leads has unclaimed mail, and rings it at most once a pass, for the
-mail of every live root task led from it, only while all of these hold:
+(§8 Lead ring); a tmux or rex lead gets `Notify` alone (W-139). The watcher reads a lead pane
+at most once a pass, only while a task it leads has unclaimed mail, and rings it at most once a
+pass, for the mail of every live root task led from it, only while all of these hold:
 - herdr reads the agent it recognizes there idle or done, and the pane unscrolled before and
   after its visible read (§8 Lead ring);
 - the adapter of that agent's name proves the composer empty (§7 Composer), so a draft, a
@@ -761,7 +770,8 @@ terminal (W-58).
   canonical root; its registration lives under the user's home from the user database, never
   `$HOME`, and only `munsu service` writes, loads or removes it, never from a seat (R-95). The
   registration names munsu's absolute path and `watch`, and carries only `HOME`, the §8
-  filtered `PATH`, the locale, `HERDR_SOCKET_PATH` when set and the service's name (W-120).
+  filtered `PATH`, the locale, `HERDR_SOCKET_PATH` and `REX_SERVER` when set and the service's
+  name (W-120).
 - `munsu watch` is its one entry point and runs in the foreground; munsu never starts or detaches
   it. With or without `--once`, it refuses in a seat before it runs, so it writes nothing,
   `watch.pid` included (R-42).
@@ -974,42 +984,53 @@ turn is never `silent`.
 
 **Pane interface.** A host implements `Host` in `internal/pane`. Every call resolves the tag to
 a pane id first and, but `Attach`'s terminal hand-over, has 10 seconds to answer, or fails
-(W-85). On herdr a seat's tag resolves only to the pane under it whose process has the seat's
-ident pid, or, before the seat writes one, the pid of the pane its spawn made; another pane
-under the tag is never the seat's, and with none the seat has no pane. `Kill` is
-identity-checked (§5 Process identity) and closes the pane.
+(W-85). On herdr and rex a seat's tag resolves only to the pane under it whose process has the
+seat's ident pid, or, before the seat writes one, the pid of the pane its spawn made; another
+pane under the tag is never the seat's, and with none the seat has no pane. A rex block kept
+open after its program exited has no process, so a dead block under the tag in munsu's session
+is the seat's dead pane; a spawn closes it first. `Kill` is identity-checked (§5 Process
+identity) and closes the pane.
 
 | Host | Seats | Tag | Lead | Attach |
 |---|---|---|---|---|
 | tmux | private socket `~/.munsu/tmux.sock` (`tmux -S`), one window per seat | `@munsu_seat` | `$TMUX_PANE` (`@munsu_lead`) | `select-window`, `attach` |
 | herdr | the recorded munsu workspace, one tab per seat (`tab create`, `pane run`) | pane label, never the title | `$HERDR_PANE_ID` | `tab focus` |
+| rex | the recorded munsu session on the pinned Rex server, one window per seat (`rex run --shell=none --keep-open`) | block label, never the title | `$REX_BLOCK` | `focus`, `session.select` |
 
 tmux must be 3.3 or later, for `remain-on-exit-format` (§5); munsu does not check the version,
 and on an older tmux every seat fails at spawn with no `ident` (W-41).
 
-- **Choosing a host.** `init` picks herdr when it is present. `doctor` and `start` refuse a
-  missing host binary (R-50).
+- **Choosing a host.** `init` picks rex in a Rex terminal (`$REX_BLOCK` set), else herdr when it
+  is present, else tmux. `doctor` and `start` refuse a missing host binary (R-50), and a rex host
+  with no `REX_SERVER`, which never falls back to Rex's default server (R-102).
 - **tmux socket.** Each home's seat server listens only on the socket in that home, so two homes
   share no seat server, tag or cleanup; a home whose socket path is over the OS's Unix socket
   path limit has no tmux host, refused before any pane is created and never replaced by a
   shared socket (R-94).
 - **From a seat.** With `MUNSU_SEAT` set, munsu builds no pane host: a call that needs one refuses,
   `attach` and `harness verify` before any write; `ls` and `doctor`'s stuck-state checks read their
-  panes as unknown or skip them, and `doctor`'s install check, which looks only for the binary
-  and at the tmux socket path's length and reaches no pane server, still runs (R-49).
-- **herdr workspace.** munsu records the workspace it creates on each herdr server, keyed by
-  `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml`, and puts seats only there. Anyone can label a
-  workspace, so a workspace labelled `munsu` without the record is never used or touched. The
-  watcher reaches only the herdr server its service was installed with. A
-  record that does not parse refuses every seat call (R-51), since it cannot say which
-  workspace is munsu's. Only a spawn writes the record, under `~/.munsu/spawn.lock`, so the
-  record is safe only while spawns stay serialized under that lock.
+  panes as unknown or skip them, and `doctor`'s install check, which looks only for the binary,
+  at the tmux socket path's length and at `REX_SERVER`, and reaches no pane server, still runs
+  (R-49).
+- **herdr workspace, rex session.** munsu records the workspace it creates on each herdr
+  server, keyed by `HERDR_SOCKET_PATH`, in `~/.munsu/herdr.yaml`, and the session it creates on
+  each Rex server, keyed by `REX_SERVER`, in `~/.munsu/rex.yaml`, and puts seats only there.
+  Anyone can label a workspace or session, so one labelled `munsu` without the record is never
+  used or touched. The watcher reaches only the herdr or Rex server its service was installed
+  with, and no rex call starts a Rex server. A record that does not parse refuses every seat
+  call (R-51), since it cannot say which workspace or session is munsu's. Only a spawn writes a
+  record, under `~/.munsu/spawn.lock`, so the record is safe only while spawns stay serialized
+  under that lock.
 - **herdr sidebar.** On herdr the watcher shows each seat's status or attention code beside
   its pane, and the count of seats that need the Human beside the workspace (W-54).
 - **herdr screen.** No herdr read gives scrollback with a known viewport boundary, so munsu reads
   only the viewport, and a herdr seat's `last.txt` holds its screen alone. herdr reads the
   viewport a Human has scrolled, so while they are scrolled up in a seat's herdr pane, its screen
   (§5 Screens) is what they see.
+- **rex screen.** Rex's text read drops the screen's trailing blank rows, so munsu reads the vt
+  form, which keeps every row, and takes its last `rows` rows as the screen; a row holding an
+  escape munsu does not know fails the read rather than misplace text. A rex seat's `last.txt`
+  holds scrollback with the screen at the bottom.
 - **Lead ring.** tmux reads no agent state, so a tmux lead gets `Notify` alone. herdr reads the
   agent it recognizes in the lead's pane with `agent get`, by its own detection, and holds unless
   it reads that agent idle or done; a pane where it recognizes none holds. herdr shows no keys.
@@ -1025,7 +1046,9 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
   words, idle and done do not guarantee "that an unfamiliar approval dialog was recognized or
   that a retained agent is in the foreground". With prompt suggestions on, a fresh claude shows a
   dim placeholder in its composer until its first turn, so a fresh claude lead gets only
-  `Notify` before its first turn (W-136, W-141).
+  `Notify` before its first turn (W-136, W-141). A rex lead gets `Notify` alone and reads its
+  mail with `munsu inbox` (W-139). On rex `Notify` posts a desktop notification, never a byte to
+  the lead's block (W-140).
 - **herdr tabs.** Each seat runs alone in its own tab, at the workspace's full width, so its
   screen lines draw as the harness prints them. Closing a seat's pane closes its tab.
 - **herdr restart.** herdr never gives a new pane a closed pane's id, but a server restart ends
@@ -1039,6 +1062,10 @@ and on an older tmux every seat fails at spawn with no `ident` (W-41).
 - **herdr live check.** It verifies that the recorded program is the harness, that labels
   resist OSC output, that a closed pane's id is never given to a new pane, and that after a
   server restart the restarted seat, not the pane herdr restored, is read and rung.
+- **rex live check.** It verifies that labels resist OSC title writes, that `Alive` and `Kill`
+  accept only the recorded program and `Kill` closes the block, that a closed block's id never
+  resolves again, that a session labelled `munsu` without the record is never used, that a kept
+  dead block reads its last screen, and that the screen read is the block's `rows` lines.
 - **Out of scope:** zellij, cmux and orca, which lack per-pane tags.
 
 **Worktree provider interface:** `Acquire`, `Release` and `Inspect` (the path, git dir and
@@ -1304,7 +1331,7 @@ R-36.
 
 Hands a seat's pane to the Human. On tmux, when stdin is not a terminal, it refuses an
 alive seat, one whose state cannot be read, and the lead pane; a dead or ended seat keeps its
-dead-seat step, and herdr's attach needs no terminal (R-62). R-5, R-49.
+dead-seat step, and herdr's and rex's attach need no terminal (R-62). R-5, R-49.
 
 ### `dashboard`
 
@@ -1461,7 +1488,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-48 | an omp resume with no session file in its session dir | §7 Harness adapter files | Human | TestResumeRefusal, TestResumeRefusals, TestRestartRefusals | W-24 |
 | R-49 | a pane host call from a seat, `attach` and `harness verify` included | §8 Pane hosts and worktree providers | council studies/council-backlog-2026-10-25.md 3/3 | TestSeatPaneRefusals | W-98 |
 | R-50 | a missing host binary | §8 Pane hosts and worktree providers | Human | TestNewRefusals, TestRefusals | W-1 |
-| R-51 | every seat call while `herdr.yaml` does not parse | §8 Pane hosts and worktree providers | Human | TestHerdrWorkspaceOwner | W-23 |
+| R-51 | every seat call while the host's ownership record, `herdr.yaml` or `rex.yaml`, does not parse | §8 Pane hosts and worktree providers | Human | TestPaneRecordOwner | W-23, W-137 |
 | R-52 | a path read from state that munsu cannot prove inside its root | §8 Containment | Human | TestInside, TestStopContainment, TestSpawnContainment, TestSeatDirContainment | W-57, W-84 |
 | R-53 | a plugin notice to a reader | §9 Plugin rules | Human | TestPluginNotices, TestDoctorNoticeReader | W-1 |
 | R-58 | a plugin `exec` outside its dir, a reserved name, or a command collision | §9 Trust | Human | TestEnableRefusals | W-1 |
@@ -1490,6 +1517,7 @@ table` names the Go tests that hold its rows; `W-id` names the words that cover 
 | R-96 | `service install` or `restart` when a user manager call fails or the new watcher is not ready within 30 seconds | §6 Watcher | Human | internal/service.TestRefusals | W-122 |
 | R-97 | `start`, `spawn`, `restart`, `review` and a dead seat's `attach` while the home's watcher is not ready | §6 Watcher | Human | internal/cli.TestRefusals | W-123, W-124 |
 | R-98 | a negative `--timeout` on `start` and on `inbox` | §6 Doorbell and ack | Human | TestStartWaitRefusals, TestInboxWait | W-125 |
+| R-102 | a rex host with no `REX_SERVER` | §8 Pane hosts and worktree providers | Human | TestNewRefusals | W-138 |
 
 **Words.** The Human's words, verbatim. `covers` names the decisions other than refusals that
 they approve.
@@ -1629,5 +1657,9 @@ they approve.
 | W-131 | Human, via Supervisor, 2026-10-31 | "Hand-in kèm đoạn cuối (Recommended)" | §3 Hand-in |
 | W-132 | Human, via Supervisor, 2026-10-31 | "Giữ 2 trần 2 KiB (Recommended)" | §3 Hand-in, §6 Doorbell and ack |
 | W-135 | Human, via Supervisor, 2026-10-31 | "Chỉ cho dùng trong khóa đó (Recommended)" | §7 Harness adapter files |
-| W-136 | Human, via Supervisor, 2026-10-31 | "vậy bỏ munsu pty và d11 luôn di, trước mắt hỗ trợ nhưng backend có hỗ trợ osc 7501, còn lại thì làm 1 cách đơn giản nhất là sử dụng các phương thức mà backend đó hỗ trợ" | §3 Start, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §8 Lead ring |
+| W-136 | Human, via Supervisor, 2026-10-31 | "vậy bỏ munsu pty và d11 luôn di, trước mắt hỗ trợ nhưng backend có hỗ trợ osc 7501, còn lại thì làm 1 cách đơn giản nhất là sử dụng các phương thức mà backend đó hỗ trợ" | §1 Goal and non-goals, §3 Start, §5 Screens, §5 Transcript, §6 One spawn path, §6 Doorbell and ack, §6 Re-ring ladder, §6 Ring guards, §6 Watcher, §8 Pane hosts and worktree providers, §8 Lead ring, §10 `attach` |
+| W-137 | Human, via Supervisor, 2026-10-31 | "Từ chối, gộp vào R-51 (Recommended)" | §8 Pane hosts and worktree providers |
+| W-138 | Human, via Supervisor, 2026-10-31 | "Từ chối (Recommended)" | §8 Pane hosts and worktree providers |
+| W-139 | Human, via Supervisor, 2026-10-31 | "Không gõ chuông (Recommended)" | §6 Ring guards, §8 Lead ring |
+| W-140 | Human, via Supervisor, 2026-10-31 | "Dùng thông báo macOS (Recommended)" | §8 Lead ring |
 | W-141 | Human, via Supervisor, 2026-10-31 | "Đọc màn hình để kiểm tra" | §6 Ring guards, §7 Composer, §8 Lead ring |

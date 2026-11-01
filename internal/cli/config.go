@@ -668,7 +668,7 @@ func (a *app) settingsForm(s settings) error {
 	if s.name != nil {
 		fs = append(fs, huh.NewInput().Title("Project name").Value(s.name))
 	}
-	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux")
+	sel("Pane host", s.host, "default ("+cmp.Or(d.Host, "unset")+")", "herdr", "tmux", "rex")
 	sel("Worktree provider", s.worktree, "default ("+cmp.Or(d.Worktree, "direct")+")", "direct", "git-worktree", "clone")
 	sel("Layout", s.layout, "default ("+cmp.Or(d.Layout, "solo")+")", layout.List(a.e.Home.Path("layouts"))...)
 	if s.plugins != nil && len(s.offer) > 0 {

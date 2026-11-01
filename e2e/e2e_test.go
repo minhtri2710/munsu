@@ -54,7 +54,7 @@ func TestMain(m *testing.M) {
 // server or panes.
 func hostVar(kv string) (string, bool) {
 	k, _, _ := strings.Cut(kv, "=")
-	return k, strings.HasPrefix(k, "HERDR_") || slices.Contains([]string{"TMUX", "TMUX_PANE", "NO_COLOR"}, k)
+	return k, strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "REX_") || slices.Contains([]string{"TMUX", "TMUX_PANE", "NO_COLOR"}, k)
 }
 
 // run checks the Human's real pane servers around the suite: it fails when the suite ended or
