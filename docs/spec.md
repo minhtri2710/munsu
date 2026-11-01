@@ -872,9 +872,9 @@ exposure (§2; W-42, W-43).
 `login_required`, `mcp_gate`, `bypass_consent_gate`, `resume_menu`, `session_not_found`,
 `model_unavailable`, `usage_limit` (W-58) and `needs_input` (W-127).
 - Markers match only in the bottom 12 lines of the screen (§5 Screens). A marker of several
-  lines matches when its lines show there in order. They match from spawn
-  through the first poll that sees a hook state, ready match or ack, which still matches its own
-  screen, and once more at exit (W-35). `usage_limit` is the exception: a spent quota shows
+  lines matches when its lines show there in order. They match from spawn through the first
+  poll that sees a hook state, ready match or ack, which still matches its own screen, and once
+  more at exit (W-35). `usage_limit` and `needs_input` are the exceptions. A spent quota shows
   mid-session, and a resumed seat redraws an old one, so its markers match on any pane poll
   whose hook state is a turn's end of this generation, `done` or `failed`, and on no other poll,
   the start window and exit included (W-58).
@@ -883,9 +883,9 @@ exposure (§2; W-42, W-43).
 - `needs_input` is a dialog that waits for a person, which the harness's hook reports or a
   `needs_input` marker shows. It shows on any pane poll whose hook state is this generation's
   `waiting` (§7 Busy state), or whose bottom 12 lines show a `needs_input` marker, in or past
-  the window, and never at exit; a code whose marker shows wins over it, and both hold rings (§6 Ring guards). A reader that shows it goes absent
-  like any other code (§3 Review round), though an isolated reader loads no MCP server to raise
-  one (W-127).
+  the window, and never at exit; a code whose marker shows wins over it, and both hold rings
+  (§6 Ring guards). A reader that shows it goes absent like any other code (§3 Review round),
+  though an isolated reader loads no MCP server to raise one (W-127).
 - Every code is `attention_required`: the lead gets the evidence, and the Human answers it in
   the seat's pane through `attach`. munsu never restarts a seat on its own: an exit within 30s
   gets the `exit` notice at once (W-30), and `session_not_found` is reported like any other code
