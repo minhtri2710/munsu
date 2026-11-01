@@ -183,7 +183,9 @@ func TestIdentity(t *testing.T) {
 
 // TestRender: each manager's file, read back, runs munsu's absolute path with only the allowlisted
 // env, never stops the seats' pane server with the watcher, bounds its stop at 90s and sets no
-// working dir; a path with a space, %, $, ", \ and a newline reads back unchanged.
+// working dir; a path with a space, %, $, ", \ and a newline reads back unchanged, and parse reads
+// each file back to the unit it came from, an env value with XML specials, quote's escapes, % and $
+// included.
 func TestRender(t *testing.T) {
 	t.Parallel()
 	e := home(t)
@@ -201,6 +203,14 @@ func TestRender(t *testing.T) {
 			t.Fatalf("%s: env %q", goos, u.Env)
 		}
 		u.Root, u.Argv[0], u.Env[i][1] = odd, filepath.Join(filepath.Dir(odd), "bin", "munsu"), filepath.Dir(odd)
+		escapes := "a<b>&'\"\\\t\r\n%$ x"
+		if goos == "linux" {
+			escapes += "\x01\x7f"
+		}
+		u.Env, wantEnv["ODD"] = append(u.Env, [2]string{"ODD", escapes}), escapes
+		if got, err := s.m.parse(s.m.render(u)); err != nil || !slices.Equal(got.Argv, u.Argv) || !slices.Equal(got.Env, u.Env) || goos == "darwin" && (got.Label != u.Label || got.Root != u.Root) {
+			t.Errorf("%s: parse(render(u)) = %+v, %v; want %+v", goos, got, err, u)
+		}
 		f := parse(t, goos, s.m.render(u))
 		if !slices.Equal(f.argv, u.Argv) || !filepath.IsAbs(f.argv[0]) {
 			t.Errorf("%s: argv %q, want %q", goos, f.argv, u.Argv)
@@ -348,7 +358,9 @@ const unregistered = "munsu service install, or munsu watch in the foreground wh
 // beat in UTC, and for a watcher not ready the step every command names: restart only for a
 // stale one beside a registration file, loaded and current or not; restart loads a registration
 // the manager has not; an install that reloads a changed registration loads it, and an uninstall
-// removes it, only once the manager reports the old job gone.
+// removes it, only once the manager reports the old job gone; status and install name what the
+// registration differs in, by key, with both values for a server key, and status names no install
+// for a registration that only has a server key the caller lacks.
 func TestLifecycle(t *testing.T) {
 	t.Parallel()
 	for _, goos := range []string{"darwin", "linux"} {
@@ -424,6 +436,24 @@ func TestLifecycle(t *testing.T) {
 			}
 			m.down = w.down
 			t.Cleanup(w.down)
+			// set and del change an env: set appends pairs, del drops every pair of the keys.
+			set := func(kv ...string) func([]string) []string {
+				return func(env []string) []string { return append(slices.Clone(env), kv...) }
+			}
+			del := func(keys ...string) func([]string) []string {
+				return func(env []string) []string {
+					return slices.DeleteFunc(slices.Clone(env), func(kv string) bool { k, _, _ := strings.Cut(kv, "="); return slices.Contains(keys, k) })
+				}
+			}
+			const rex, rex2, herdr = "unix:///tmp/a%20b/rex.sock", "unix:///tmp/b.sock", "/tmp/h.sock"
+			reload := pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
+				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
+			// differs is what each install replaced, by step name.
+			differs := map[string][]Diff{
+				"install after PATH moved":         {{Key: "PATH"}},
+				"install after REX_SERVER changed": {{Key: "REX_SERVER", Registered: rex, Caller: rex2}},
+				"install after REX_SERVER dropped": {{Key: "REX_SERVER", Registered: rex2}},
+			}
 			other := s.m.path(Label(uid, "/elsewhere/.munsu"))
 			kept := []string{other, e.Home.Path("tasks", "t1", "task.yaml"), e.Home.Path("config.yaml")}
 			for _, step := range []struct {
@@ -436,10 +466,9 @@ func TestLifecycle(t *testing.T) {
 			}{
 				{"install", nil, func() (any, error) { return s.Install(e) }, first, fresh, first.PID, 0},
 				{"install unchanged", nil, func() (any, error) { return s.Install(e) }, first, loaded, first.PID, 0},
-				{"install after PATH moved", func() { m.linger = 2 }, func() (any, error) { e.Environ = append(e.Environ, "PATH=/usr/bin"); return s.Install(e) }, self,
-					pick([]string{"launchctl print gui/501/" + L, "launchctl bootout gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
-						[]string{"systemctl --user is-active --quiet " + N, "systemctl --user disable --now " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N}),
-					self.PID, 0},
+				{"install after PATH moved", func() { m.linger = 2 }, func() (any, error) { e.Environ = set("PATH=/usr/bin")(e.Environ); return s.Install(e) }, self, reload, self.PID, 0},
+				{"install after REX_SERVER changed", func() { m.linger = 2 }, func() (any, error) { e.Environ = set("REX_SERVER=" + rex2)(e.Environ); return s.Install(e) }, first, reload, first.PID, 0},
+				{"install after REX_SERVER dropped", func() { m.linger = 2 }, func() (any, error) { e.Environ = del("REX_SERVER")(e.Environ); return s.Install(e) }, self, reload, self.PID, 0},
 				{"restart", nil, func() (any, error) { return s.Restart(e) }, first,
 					append(slices.Clone(loaded), pick([]string{"launchctl kill SIGTERM gui/501/" + L, "launchctl kickstart gui/501/" + L}, []string{"systemctl --user stop " + N, "systemctl --user start " + N})...),
 					first.PID, self.PID},
@@ -493,7 +522,7 @@ func TestLifecycle(t *testing.T) {
 				}
 				switch r := got.(type) {
 				case Installed:
-					if r.PID != step.pid || r.Changed != (step.name != "install unchanged") {
+					if r.PID != step.pid || r.Changed != (step.name != "install unchanged") || !slices.Equal(r.Differs, differs[step.name]) {
 						t.Errorf("%s: %+v", step.name, r)
 					}
 				case Restarted:
@@ -567,6 +596,78 @@ func TestLifecycle(t *testing.T) {
 				running := c.watcher != "stopped"
 				if err != nil || st.State != c.state || st.Watcher != c.watcher || st.Next != c.next || (st.PID == self.PID) != running || running && st.Beat.Location() != time.UTC {
 					t.Errorf("%s: %+v %v", c.name, st, err)
+				}
+			}
+			// A ready or stopped watcher of the service beside a registration written from one env and read
+			// from another: reg and caller change the env both start from, which has both servers. A stopped
+			// watcher gets install named too, with what differs, never bare beside a difference.
+			m.loaded, fg.label = true, L
+			base := set("REX_SERVER=" + rex)(e.Environ)
+			install := "munsu service install"
+			for _, c := range []struct {
+				name        string
+				reg, caller func([]string) []string
+				argv        string
+				file        func([]byte) []byte
+				want        []Diff
+				next        []string
+				install     bool
+				stopped     bool
+			}{
+				{"the caller has the same servers", nil, nil, "", nil, nil, nil, false, false},
+				{"the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, false},
+				{"the caller lacks both servers", nil, del("REX_SERVER", "HERDR_SOCKET_PATH"), "", nil, []Diff{{"HERDR_SOCKET_PATH", herdr, ""}, {"REX_SERVER", rex, ""}}, []string{"HERDR_SOCKET_PATH=" + herdr, "REX_SERVER=" + rex}, false, false},
+				{"the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, nil, true, false},
+				{"the caller's PATH differs and it lacks REX_SERVER", nil, func(env []string) []string { return del("REX_SERVER")(set("PATH=/opt/other")(env)) }, "", nil, []Diff{{Key: "PATH"}, {"REX_SERVER", rex, ""}}, nil, true, false},
+				{"the caller changes REX_SERVER", nil, set("REX_SERVER=" + rex2), "", nil, []Diff{{"REX_SERVER", rex, rex2}}, nil, true, false},
+				{"the caller adds REX_SERVER", del("REX_SERVER"), nil, "", nil, []Diff{{"REX_SERVER", "", rex}}, nil, true, false},
+				{"munsu's path differs", nil, nil, "/other/munsu", nil, []Diff{{Key: "argv"}}, nil, true, false},
+				{"the file is not munsu's", nil, nil, "", func([]byte) []byte { return []byte("old") }, []Diff{{Key: "registration"}}, nil, true, false},
+				{"the file is munsu's with a trailing byte", nil, nil, "", func(b []byte) []byte { return append(b, 'x') }, []Diff{{Key: "registration"}}, nil, true, false},
+				{"stopped, the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, true},
+				{"stopped, the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, []string{"PATH"}, true, true},
+				{"stopped, nothing differs", nil, nil, "", nil, nil, nil, true, true},
+			} {
+				re, ce := e, e
+				re.Environ, ce.Environ = base, base
+				if c.reg != nil {
+					re.Environ = c.reg(base)
+				}
+				if c.caller != nil {
+					ce.Environ = c.caller(base)
+				}
+				ru, err := s.unit(re)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if c.argv != "" {
+					ru.Argv[0] = c.argv
+				}
+				data := s.m.render(ru)
+				if c.file != nil {
+					data = c.file(data)
+				}
+				if err := os.WriteFile(P, data, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				fg.down()
+				state := "failed"
+				if !c.stopped {
+					fg.up(self)()
+					state = "ready"
+				}
+				st, err := s.Status(ce)
+				bare := st.Next == install || c.stopped && strings.HasPrefix(st.Next, install+";")
+				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) {
+					t.Errorf("%s: %+v %v", c.name, st, err)
+				}
+				for _, tok := range c.next {
+					if !strings.Contains(st.Next, tok) {
+						t.Errorf("%s: next %q lacks %q", c.name, st.Next, tok)
+					}
+				}
+				if !c.install && strings.Contains(st.Next, install) {
+					t.Errorf("%s: next %q names install", c.name, st.Next)
 				}
 			}
 		})

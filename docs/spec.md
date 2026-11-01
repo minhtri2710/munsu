@@ -807,6 +807,10 @@ terminal (W-58).
   watcher and starts the next, or loads a registration the manager does not have, as it is. Each
   fails, naming `munsu service status`, when a manager call fails or the new watcher is not ready
   within 30s; no other path starts a watcher (R-96).
+- The registration is what install would write from the caller's env, so a shell with another
+  env reads it as not current. `munsu service status` names what differs, and the herdr and Rex
+  server on each side, and `install` names what it changed. A difference that would only drop a
+  server the registration has never names install: status names a shell with that server.
 - `start`, `spawn`, `restart`, `review` and a dead seat's `attach` refuse while the home's
   watcher is not ready, before any pane opens, naming `munsu service restart` for a stale one
   beside the home's registration file, the stop of its pid and then `munsu service install` for
