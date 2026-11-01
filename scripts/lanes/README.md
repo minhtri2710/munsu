@@ -19,7 +19,8 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 
 ## rex
 
-The `rex` selection is `TestRexLive` alone. `chain.sh` claims rex (`E2E_HOSTS=rex`), so a missing
+The `rex` selection is `TestRexLive` alone, and the tmux selection skips it, as it does
+`TestHerdrLive`, since `-run '/^tmux$'` still runs every top-level test that has no subtests. `chain.sh` claims rex (`E2E_HOSTS=rex`), so a missing
 `rex` fails the lane; beos-max has no rex, so there it skips, and the lane's `SKIP` count shows it.
 Every rex process runs under `sandbox-exec` with `e2e/testdata/rex.sb`, and whatever a block
 runs inherits it. A setuid binary cannot exec in any sandbox, so `/bin/ps` exits 126 there, and
