@@ -7,7 +7,7 @@ session_resume: [--resume, "{session}"]
 approval: [--permission-mode, bypassPermissions]
 deny_tools: [--disallowedTools, AskUserQuestion, Agent, SendMessage, CronCreate,
              ScheduleWakeup, Monitor, RemoteTrigger, EnterWorktree, ExitWorktree,
-             EnterPlanMode, ExitPlanMode, PushNotification]
+             EnterPlanMode, ExitPlanMode, PushNotification, ProposeGoal]
 isolate:
   argv: [--setting-sources, user, --strict-mcp-config, --mcp-config, "{asset:empty-mcp.json}"]
   plant: "{asset:claude-plant/}"

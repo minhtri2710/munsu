@@ -47,7 +47,7 @@ func TestArgvGolden(t *testing.T) {
 	cfg := "/s/cfg"
 	claudeDeny := []string{"--disallowedTools", "AskUserQuestion", "Agent", "SendMessage", "CronCreate",
 		"ScheduleWakeup", "Monitor", "RemoteTrigger", "EnterWorktree", "ExitWorktree",
-		"EnterPlanMode", "ExitPlanMode", "PushNotification"}
+		"EnterPlanMode", "ExitPlanMode", "PushNotification", "ProposeGoal"}
 	// Role args come before deny_tools and isolate.argv, so theirs are the last flags (§7 Argv).
 	claude := func(session []string, iso bool, role ...string) []string {
 		out := slices.Concat([]string{"claude"}, session, []string{"--permission-mode", "bypassPermissions", "--settings", cfg + "/claude-busy.json"}, role, claudeDeny)
