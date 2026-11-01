@@ -430,9 +430,9 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 		store.WriteFile(filepath.Join(t.dir, "brief.md"), []byte(protocol+strings.TrimPrefix(b, protocol)+"\n"), 0o600), t.save())
 }
 
-// resume runs the recovery steps under the task flock, or lockFor's for by, the seat of a start
-// request, after gate, if any, accepts the loaded task; a standing task then resumes its
-// children depth-first, taking their flocks after its own.
+// resume, under the task flock (or lockFor's for by, the seat of a start request), once gate, if
+// any, accepts the loaded task, adopts a root task's lead, respawns each seat and reopens the
+// round; a standing task then resumes its children depth-first, taking their flocks after its own.
 func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
