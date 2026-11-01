@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
@@ -88,6 +89,9 @@ type manager interface {
 	name() string
 	path(label string) string
 	render(u unit) []byte
+	// parse reads back a file render wrote: the argv and env, and where the file holds them the
+	// label and root. It is lenient; differ accepts its answer only when render writes the file back.
+	parse(data []byte) (unit, error)
 	load(label, path string) error
 	unload(label string) error
 	// reload tells the manager a registration file is gone.
@@ -147,6 +151,81 @@ func (s *Service) unit(e task.Env) (unit, error) {
 	return u, nil
 }
 
+// Diff is a part of a registration that differs from what install would write now: argv, an env
+// key, or registration for a file that is not munsu's own. A server key (HERDR_SOCKET_PATH,
+// REX_SERVER) carries both values, empty when absent; no other part does.
+type Diff struct {
+	Key        string `json:"key"`
+	Registered string `json:"registered,omitempty"`
+	Caller     string `json:"caller,omitempty"`
+}
+
+func (d Diff) String() string {
+	if d.Registered == "" && d.Caller == "" {
+		return d.Key
+	}
+	return d.Key + " registered=" + d.Registered + " caller=" + d.Caller
+}
+
+// Names lists ds for text output.
+func Names(ds []Diff) string {
+	s := make([]string, len(ds))
+	for i, d := range ds {
+		s[i] = d.String()
+	}
+	return strings.Join(s, ", ")
+}
+
+const installCmd = "munsu service install"
+
+// serverKeys are the env keys that name the herdr or Rex server the watcher reaches (§6 herdr
+// workspace, rex session).
+var serverKeys = []string{"HERDR_SOCKET_PATH", "REX_SERVER"}
+
+// differ names what differs between the registration file old and u, sorted by key, and whether
+// every difference is a server key the registration has and u lacks or sets empty, which install would drop. A
+// file render did not write byte for byte is one difference, registration.
+func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
+	r, err := s.m.parse(old)
+	if err != nil || !bytes.Equal(s.m.render(r), old) {
+		return []Diff{{Key: "registration"}}, false
+	}
+	drops = true
+	if !slices.Equal(r.Argv, u.Argv) {
+		ds, drops = append(ds, Diff{Key: "argv"}), false
+	}
+	reg, now := map[string]string{}, map[string]string{}
+	for _, kv := range r.Env {
+		reg[kv[0]] = kv[1]
+	}
+	for _, kv := range u.Env {
+		now[kv[0]] = kv[1]
+	}
+	keys := maps.Clone(reg)
+	maps.Copy(keys, now)
+	for _, k := range slices.Sorted(maps.Keys(keys)) {
+		rv, rok := reg[k]
+		cv, cok := now[k]
+		if slices.Contains(serverKeys, k) {
+			rok, cok = rok && rv != "", cok && cv != ""
+		}
+		if rok && cok && rv == cv {
+			continue
+		}
+		d := Diff{Key: k}
+		if slices.Contains(serverKeys, k) {
+			d.Registered, d.Caller = rv, cv
+		}
+		drops = drops && slices.Contains(serverKeys, k) && rok && !cok
+		ds = append(ds, d)
+	}
+	if len(ds) == 0 {
+		return []Diff{{Key: "registration"}}, false
+	}
+	slices.SortFunc(ds, func(a, b Diff) int { return strings.Compare(a.Key, b.Key) })
+	return ds, drops
+}
+
 // Registration is the path of e's home's registration file.
 func (s *Service) Registration(e task.Env) (string, error) {
 	u, err := s.unit(e)
@@ -163,6 +242,8 @@ type Installed struct {
 	Registration string `json:"registration"`
 	PID          int    `json:"pid"`
 	Changed      bool   `json:"changed"`
+	// Differs is what the replaced registration differed in; it is empty for a first install.
+	Differs []Diff `json:"differs,omitempty"`
 }
 
 // Install writes e's home's registration when it differs, loads it, reloading a changed one once
@@ -178,8 +259,12 @@ func (s *Service) Install(e task.Env) (Installed, error) {
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return Installed{}, err
 	}
+	exists := err == nil
 	in := Installed{Service: u.Label, Manager: s.m.name(), Registration: p, Changed: !bytes.Equal(old, data)}
 	if in.Changed {
+		if exists {
+			in.Differs, _ = s.differ(old, u)
+		}
 		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
 			return in, err
 		}
@@ -240,12 +325,13 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 }
 
 // stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
-// within 95s, and starts the next.
+// within 95s, and starts the next. A stop that fails with no watcher running, as launchd's kill
+// of a crash-looping job with no process does, still starts the next.
 func (s *Service) stopStart(e task.Env, label string, old int) error {
-	if err := s.m.stop(label); err != nil {
+	gone := func() bool { return s.gone(e, label, old) }
+	if err := s.m.stop(label); err != nil && !gone() {
 		return err
 	}
-	gone := func() bool { return s.gone(e, label, old) }
 	err := s.wait(exitWait, gone)
 	if k, ok := s.m.(killer); ok && err != nil {
 		if err := k.kill(label); err != nil {
@@ -310,6 +396,8 @@ type Status struct {
 	Beat    time.Time `json:"beat,omitzero"`
 	// Current is whether the registration is what install would write now.
 	Current bool `json:"current"`
+	// Differs is what it differs in when it is not.
+	Differs []Diff `json:"differs,omitempty"`
 	// RestartNeeded is whether munsu's executable is another file than the one the watcher
 	// started from.
 	RestartNeeded bool   `json:"restart_needed"`
@@ -329,6 +417,10 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		return st, err
 	}
 	st.Registered, st.Current = err == nil, err == nil && bytes.Equal(data, s.m.render(u))
+	var drops bool
+	if st.Registered && !st.Current {
+		st.Differs, drops = s.differ(data, u)
+	}
 	st.Loaded = st.Registered && s.m.loaded(u.Label)
 	w, b := task.Readiness(e, s.now())
 	st.Watcher = w
@@ -352,9 +444,25 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	}
 	switch {
 	case w != task.WatcherReady:
-		st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
+		// A registration that differs by more than dropped servers may be what keeps the watcher
+		// down, and restart loads it as it is, so install is named for a watcher that is not stale.
+		if w != task.WatcherStale && len(st.Differs) > 0 && !drops {
+			st.Next = installCmd
+		} else {
+			st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
+		}
+		if len(st.Differs) > 0 {
+			st.Next += "; the registration differs: " + Names(st.Differs)
+		}
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
-		st.Next = "munsu service install"
+		st.Next = installCmd
+		if drops {
+			pairs := make([]string, len(st.Differs))
+			for i, d := range st.Differs {
+				pairs[i] = d.Key + "=" + d.Registered
+			}
+			st.Next = "use a shell with " + strings.Join(pairs, " and ") + "; this one would drop it from the registration"
+		}
 	case st.RestartNeeded:
 		st.Next = "munsu service restart"
 	}

@@ -34,12 +34,14 @@ nothing reaches the remote or your session unless you act.
    and deletes nothing, so move it out. Its one `no_watcher` finding means the home's watcher is
    not ready while a task is live; `munsu service status` says why. A watcher is stale once its
    last beat is over 90s old. Every command names the same step: `munsu service restart` for a
-   stale watcher beside the home's registration file; for a stale one with none, as a
-   `munsu watch` you run yourself is, ending its pid yourself with `kill -CONT N && kill N`,
-   since it holds the lock the service's watcher waits on and munsu signals no watcher; then, or
-   for any other, `munsu service install`. A home with no registration file is also named
-   `munsu watch`, which you run in place of that install where no user manager should run the
-   watcher.
+   watcher beside the home's registration file, since restart keeps that registration as it is,
+   except that `munsu service status` names `munsu service install`, with what differs, for one
+   that is not stale whose registration differs in more than a dropped server; for a stale one
+   with none, as a `munsu watch` you run yourself is, ending its pid yourself
+   with `kill -CONT N && kill N`, since it holds the lock the service's watcher waits on and
+   munsu signals no watcher; then, or for any other with none, `munsu service install`. A home
+   with no registration file is also named `munsu watch`, which you run in place of that install
+   where no user manager should run the watcher.
    `munsu check` validates the files in `~/.munsu` (config, layouts, prompts, adapters) offline;
    a `defaults.layout` or `projects.<p>.layout` that names no layout is an error.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
