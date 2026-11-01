@@ -20,14 +20,14 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 ## rex
 
 The `rex` selection is `TestRexLive` alone, and the tmux selection skips it, as it does
-`TestHerdrLive`, since `-run '/^tmux$'` still runs every top-level test that has no subtests. `chain.sh` claims rex (`E2E_HOSTS=rex`), so a missing
-`rex` fails the lane; beos-max has no rex, so there it skips, and the lane's `SKIP` count shows it.
-Every rex process runs under `sandbox-exec` with `e2e/testdata/rex.sb`, and whatever a block
-runs inherits it. A setuid binary cannot exec in any sandbox, so `/bin/ps` exits 126 there, and
-munsu reads processes with `ps`. A real `munsu exec-seat` in a block of that server therefore
-cannot pass, and TestRexLive runs none. Keep it so: loosening `rex.sb` to let one run would open
-the fence that keeps the Human's Rex untouched. A real rex seat is checked by hand, from a Rex
-terminal.
+`TestHerdrLive`, since `-run '/^tmux$'` still runs every top-level test that has no subtests.
+`chain.sh` claims rex (`E2E_HOSTS=rex`), so a missing `rex` fails the lane; beos-max has no rex, so
+there it skips, and the lane's `SKIP` count shows it. Every rex process runs under `sandbox-exec`
+with `e2e/testdata/rex.sb`, and whatever a block runs inherits it. A setuid binary cannot exec in
+any sandbox, so `/bin/ps` exits 126 there, and munsu reads processes with `ps`. A real `munsu
+exec-seat` in a block of that server therefore cannot pass, and TestRexLive runs none. Keep it so:
+loosening `rex.sb` to let one run would open the fence that keeps the Human's Rex untouched. A real
+rex seat is checked by hand, from a Rex terminal.
 
 ## prod-containers
 
