@@ -18,15 +18,22 @@ snapshots in `~/.cache`, reports in `~/.paseo/reports/munsu/`, locks in
 
 `linux.sh` and `darwin.sh` test SHAs of the repo they live in.
 
+## e2e selections
+
+Each e2e test runs in one selection. `-run '/^tmux$'` runs every top-level test and, of its
+subtests, only those named tmux, so a test with no host subtests runs there too: whole, or with its
+own subtests filtered out. The tmux selection of every lane therefore skips the tests another
+selection owns: `TestHerdrLive`, `TestHerdrRestart` and `TestSeatHerdrIsolated` (herdr),
+`TestRexLive` (rex) and the six gate tests. A new top-level test that herdr, rex or gate owns joins
+that skip list.
+
 ## rex
 
-The `rex` selection is `TestRexLive` alone, and the tmux selection of `chain.sh` and
-`darwin-body.sh` skips it, as it does `TestHerdrLive`, since `-run '/^tmux$'` still runs every
-top-level test that has no subtests; `linux.sh` keeps it, since it skips off darwin. A claimed
-selection never passes on a skip: the selection claims rex (`E2E_HOSTS=rex`), and `rex-verdict.sh`
-fails it unless TestRexLive PASSed, so on this Mac, which has rex, a skip fails the lane. beos-max
-has no rex, so `darwin-body.sh` runs no rex selection there and reports `rex: NOT RUN (no rex on
-host)` on its own line, which never counts as a PASS.
+The `rex` selection is `TestRexLive` alone. A claimed selection never passes on a skip: the
+selection claims rex (`E2E_HOSTS=rex`), and `rex-verdict.sh` fails it unless TestRexLive PASSed, so
+on this Mac, which has rex, a skip fails the lane. beos-max has no rex, so `darwin-body.sh` runs no
+rex selection there and reports `rex: NOT RUN (no rex on host)` on its own line, which never counts
+as a PASS.
 
 Every rex process runs under `sandbox-exec` with `e2e/testdata/rex.sb`, and whatever a block runs
 inherits it. A setuid binary cannot exec in any sandbox, so `/bin/ps` exits 126 there, and munsu
