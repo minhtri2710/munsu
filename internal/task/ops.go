@@ -854,17 +854,15 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 	return WatcherReady, b
 }
 
-// ServiceStep is the step for a watcher in state that is not ready: a stale one of a registered
-// service is restarted; a stale one with no registration, which install could never replace
-// while it holds watch.lock, is ended by its pid first, by the caller, since munsu signals no
-// watcher, and a stopped process takes a TERM only once continued; any other is installed, which
-// also starts a registered service. With no registration, a foreground munsu watch is named too.
+// ServiceStep is the step for a watcher in state that is not ready: a registered service is
+// restarted, which loads the registration as it is and so keeps the servers it was installed
+// with, where install would write the caller's env over it. A stale watcher with no registration,
+// which install could never replace while it holds watch.lock, is ended by its pid first, by the
+// caller, since munsu signals no watcher, and a stopped process takes a TERM only once
+// continued; any other is installed. With no registration, a foreground munsu watch is named too.
 func ServiceStep(state string, pid int, registered bool) string {
-	switch {
-	case state == WatcherStale && registered:
+	if registered {
 		return "munsu service restart"
-	case registered:
-		return "munsu service install"
 	}
 	step := "munsu service install, or munsu watch in the foreground where no user manager should run it"
 	if state == WatcherStale {

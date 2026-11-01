@@ -740,7 +740,7 @@ func TestLsWatcher(t *testing.T) {
 						t.Errorf("doctor %s (%v), want no_watcher next %q", r.out.String(), err, tc.step)
 					}
 					var st struct{ Next string }
-					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || st.Next != tc.step) {
+					if code := r.run("service", "status", "--json"); !tc.unresolved && (code != 0 || json.Unmarshal(r.out.Bytes(), &st) != nil || !strings.HasPrefix(st.Next, tc.step)) {
 						t.Errorf("service status exit %d %s%s, want next %q", code, r.out.String(), r.err.String(), tc.step)
 					}
 					if code := r.run("review", "fix.login"); code != 1 || !strings.Contains(r.err.String(), tc.step) {

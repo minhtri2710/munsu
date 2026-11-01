@@ -1,8 +1,11 @@
 package service
 
 import (
+	"bytes"
 	"encoding/xml"
+	"errors"
 	"fmt"
+	"io"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -109,6 +112,50 @@ func (l launchd) render(u unit) []byte {
 	return []byte(b.String())
 }
 
+// errFormat is a file that is not munsu's own render.
+var errFormat = errors.New("not munsu's registration format")
+
+// parse reads the plist render writes: its label, program arguments, environment and, from
+// StandardOutPath, its root. Anything else in the file is left to the caller's byte check.
+func (launchd) parse(data []byte) (unit, error) {
+	var u unit
+	d := xml.NewDecoder(bytes.NewReader(data))
+	var path []string
+	var key, envKey, text string
+	for {
+		tok, err := d.Token()
+		if err == io.EOF {
+			return u, nil
+		}
+		if err != nil {
+			return unit{}, errFormat
+		}
+		switch t := tok.(type) {
+		case xml.StartElement:
+			path, text = append(path, t.Name.Local), ""
+		case xml.CharData:
+			text += string(t)
+		case xml.EndElement:
+			path = path[:len(path)-1]
+			switch n := len(path); {
+			case t.Name.Local == "key" && n == 2:
+				key = text
+			case t.Name.Local == "key" && n == 3:
+				envKey = text
+			case t.Name.Local != "string":
+			case n == 2 && key == "Label":
+				u.Label = text
+			case n == 2 && key == "StandardOutPath":
+				u.Root = filepath.Dir(text)
+			case n == 3 && key == "ProgramArguments":
+				u.Argv = append(u.Argv, text)
+			case n == 3 && key == "EnvironmentVariables":
+				u.Env = append(u.Env, [2]string{envKey, text})
+			}
+		}
+	}
+}
+
 // systemd runs the service as a systemd --user unit.
 type systemd struct {
 	run Run
@@ -179,6 +226,95 @@ func (d systemd) render(u unit) []byte {
 	}
 	b.WriteString("Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=90\n\n[Install]\nWantedBy=default.target\n")
 	return []byte(b.String())
+}
+
+// parse reads the unit render writes: its ExecStart argv and Environment lines. The file holds
+// neither label nor root, so the unit has none.
+func (systemd) parse(data []byte) (unit, error) {
+	var u unit
+	for l := range strings.Lines(string(data)) {
+		k, v, _ := strings.Cut(strings.TrimSuffix(l, "\n"), "=")
+		switch k {
+		case "ExecStart":
+			a, err := unquote(v, true)
+			if err != nil {
+				return unit{}, err
+			}
+			u.Argv = a
+		case "Environment":
+			w, err := unquote(v, false)
+			if err != nil || len(w) != 1 {
+				return unit{}, errFormat
+			}
+			ek, ev, ok := strings.Cut(w[0], "=")
+			if !ok {
+				return unit{}, errFormat
+			}
+			u.Env = append(u.Env, [2]string{ek, ev})
+		}
+	}
+	return u, nil
+}
+
+// unquote splits v into the double-quoted words quote writes, undoing its escapes, its %% and, in an
+// ExecStart, its $$.
+func unquote(v string, exec bool) ([]string, error) {
+	var out []string
+	for v != "" {
+		if v[0] == ' ' {
+			v = v[1:]
+			continue
+		}
+		if v[0] != '"' {
+			return nil, errFormat
+		}
+		var b strings.Builder
+		i := 1
+		for ; ; i++ {
+			if i >= len(v) {
+				return nil, errFormat
+			}
+			c := v[i]
+			if c == '"' {
+				break
+			}
+			switch {
+			case c == '\\':
+				if i++; i >= len(v) {
+					return nil, errFormat
+				}
+				switch e := v[i]; e {
+				case 'n':
+					b.WriteByte('\n')
+				case 't':
+					b.WriteByte('\t')
+				case '\\', '"':
+					b.WriteByte(e)
+				case 'x':
+					if i+2 >= len(v) {
+						return nil, errFormat
+					}
+					n, err := strconv.ParseUint(v[i+1:i+3], 16, 8)
+					if err != nil {
+						return nil, errFormat
+					}
+					b.WriteByte(byte(n))
+					i += 2
+				default:
+					return nil, errFormat
+				}
+			case c == '%' || exec && c == '$':
+				if i++; i >= len(v) || v[i] != c {
+					return nil, errFormat
+				}
+				b.WriteByte(c)
+			default:
+				b.WriteByte(c)
+			}
+		}
+		out, v = append(out, b.String()), v[i+1:]
+	}
+	return out, nil
 }
 
 func quote(s string) string {

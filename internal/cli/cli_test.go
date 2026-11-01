@@ -344,6 +344,16 @@ func unresolvedService(t *testing.T, r *rig) {
 // registeredStale is staleWatcher beside the home's service registration file.
 func registeredStale(t *testing.T, r *rig) {
 	staleWatcher(t, r)
+	register(t, r)
+}
+
+// registeredStopped is noWatcher beside the home's service registration file.
+func registeredStopped(t *testing.T, r *rig) {
+	noWatcher(t, r)
+	register(t, r)
+}
+
+func register(t *testing.T, r *rig) {
 	s, _ := r.a.svc()
 	reg, err := s.Registration(task.Env{Home: store.Home{Root: filepath.Join(r.home, ".munsu")}, Environ: os.Environ()})
 	if err != nil {
@@ -445,6 +455,7 @@ func TestRefusals(t *testing.T) {
 		{"spawn with no ready watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, notReady, noWatcher},
 		{"spawn with a stale watcher", "tmux", "", []string{"spawn", "fix.login", "soldier"}, fmt.Sprintf("; end watcher pid %d yourself with kill -CONT %[1]d && kill %[1]d, then "+unregistered, os.Getpid()), staleWatcher},
 		{"spawn with a stale watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStale},
+		{"spawn with no ready watcher of a registered service", "tmux", "", []string{"spawn", "fix.login", "soldier"}, "restart its service with munsu service restart", registeredStopped},
 		{"restart with no ready watcher", "tmux", "", []string{"restart", "fix.login/soldier-1"}, notReady, noWatcher},
 		{"review with no ready watcher", "tmux", "", []string{"review", "fix.login"}, notReady, noWatcher},
 		{"review with a ready watcher", "tmux", "", []string{"review", "fix.login"}, "path /src/app of project app does not exist", nil},
