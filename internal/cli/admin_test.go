@@ -23,7 +23,7 @@ import (
 // to pi, so it needs claude on direct/off and pi on git-worktree/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
+// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. The user adapter mine sets two ready markers, one of two lines. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
@@ -47,6 +47,7 @@ func TestAdminGolden(t *testing.T) {
 		{"admin-harness-show-80.tty.golden", []string{"harness", "show", "claude"}, 0, false, 80},
 		{"admin-harness-show-120.tty.golden", []string{"harness", "show", "claude"}, 0, false, 120},
 		{"admin-harness-show-none-80.tty.golden", []string{"harness", "show", "codex"}, 0, false, 80},
+		{"admin-harness-show-user-80.tty.golden", []string{"harness", "show", "mine"}, 0, false, 80},
 		{"admin-plugin-list-80.tty.golden", []string{"plugin", "list"}, 0, false, 80},
 		{"admin-plugin-list-120.tty.golden", []string{"plugin", "list"}, 0, false, 120},
 		{"admin-plugin-list-empty-80.tty.golden", []string{"plugin", "list"}, 0, true, 80},
@@ -94,6 +95,9 @@ func TestAdminGolden(t *testing.T) {
 			write(t, filepath.Join(layouts, "broken.yaml"), []byte("roles: [\n"))
 			if strings.Contains(c.name, "-deep-") {
 				write(t, filepath.Join(layouts, "deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
+			}
+			if strings.Contains(c.name, "-user-") {
+				write(t, filepath.Join(r.home, ".munsu", "harnesses", "mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\n"))
 			}
 			builtin, err := os.ReadFile(filepath.Join("..", "layout", "builtin", "layouts", "council-review.yaml"))
 			if err != nil {

@@ -637,7 +637,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"prompt arg", argv(ad.PromptArg), ""},
 		[3]string{"env", keys(ad.EnvVars), ""},
 		[3]string{"env pass", argv(ad.EnvPass), ""},
-		[3]string{"ready", argv(ad.ReadyMarkers), ""},
+		[3]string{"ready", quoted(ad.ReadyMarkers), ""},
 		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
 		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
 		[3]string{"busy", quoted(ad.Composer.Busy), ""},
