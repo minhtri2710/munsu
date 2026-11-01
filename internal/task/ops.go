@@ -39,7 +39,7 @@ func loadAvg() (float64, error) {
 	return strconv.ParseFloat(append(strings.Fields(strings.TrimLeft(string(b), "{ ")), "")[0], 64)
 }
 
-// headroom is the host_busy refusal (§3 Start): with max_load set, new work waits while the
+// headroom is the host_busy refusal: with max_load set, new work waits while the
 // load per CPU is over it or cannot be read.
 func (e Env) headroom(next string) error {
 	if e.Config.MaxLoad == 0 {
@@ -55,7 +55,7 @@ func (e Env) headroom(next string) error {
 	return nil
 }
 
-// rolePrompt appends to p each config prompts file that names role (§3 Start).
+// rolePrompt appends to p each config prompts file that names role.
 func (e Env) rolePrompt(role string, p []byte) ([]byte, error) {
 	for _, u := range e.Config.Prompts {
 		for _, r := range u.Roles {
@@ -162,14 +162,14 @@ func records(names []string) []string {
 
 // CheckFiles validates every user file in the home offline: config.yaml and its prompts entries,
 // user layouts with their prompt files and harnesses, adapter files, verified.yaml and plugin
-// manifests. It runs no harness, host or plugin (§10 check).
+// manifests. It runs no harness, host or plugin.
 func CheckFiles(e Env) (errs, warns []string) {
 	c, err := store.LoadConfig(e.Home)
 	return checkFiles(e, c, err, nil)
 }
 
 // NoLeadHarness warns, for each project, of each role of its own layout that sets no harness
-// when the harness that role would run here (§3 Start) has a version_cmd not on PATH, which a
+// when the harness that role would run here has a version_cmd not on PATH, which a
 // start refuses; each names the step that refusal gives. It runs no harness, but reads the
 // process table, so only munsu check and munsu doctor ask it.
 func NoLeadHarness(e Env, c *store.Config) []string {
@@ -433,7 +433,7 @@ func DanglingLayouts(c *store.Config, names []string) []string {
 // noPass is check's warning for harness a with no live pass that start would want, ended with
 // a munsu harness verify that runs as given: in the first project whose own layout runs a, else
 // with the first layout whose role lists a in a project. Of those layouts, every role that runs a counts, one with no
-// harness too, since start gives it the lead's harness (§7). A harness with a pass is named only
+// harness too, since start gives it the lead's harness. A harness with a pass is named only
 // for a key start wants that no pass covers. When only user layouts with errors, in broken, would
 // use a harness with no pass, it names them instead. With cfgBad, config.yaml does not load, so
 // it names no step.
@@ -605,7 +605,7 @@ type Finding struct {
 }
 
 // Diagnose reports stuck state, and notes the pid a dead seat left running outside munsu's
-// sight, and changes nothing (§10 doctor); registered says whether the home's watcher service is
+// sight, and changes nothing; registered says whether the home's watcher service is
 // registered. Pane hosts are only read, and not at all from a seat, whose tmux cannot reach
 // munsu's pane server.
 func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
@@ -618,7 +618,7 @@ func Diagnose(e Env, registered bool) ([]Finding, []string, error) {
 		fs = append(fs, Finding{kind, fmt.Sprintf(format, a...), next})
 	}
 	probed := map[string]bool{}
-	// husks reports each pane under tag that id does not prove (§8 herdr restart), once per tag,
+	// husks reports each pane under tag that id does not prove, once per tag,
 	// and says whether this call probed tag.
 	husks := func(host pane.Host, tag string, id pane.Ident) bool {
 		if probed[tag] {
@@ -815,10 +815,10 @@ func waitingOnWatcher(ts []*Task) string {
 	return "; waiting for it: " + strings.Join(parts, ", ")
 }
 
-// StaleAfter is how old a ready watcher's last beat may be: three pane polls (§6 Watcher).
+// StaleAfter is how old a ready watcher's last beat may be: three pane polls.
 const StaleAfter = 90 * time.Second
 
-// The states of a home's watcher (§6 Watcher).
+// The states of a home's watcher.
 const (
 	WatcherReady    = "ready"
 	WatcherStarting = "starting"
@@ -828,7 +828,7 @@ const (
 )
 
 // Readiness judges the home's watcher at now from watch.beat and watch.lock and takes no lock. It
-// is stopped when no beat names a process that the §5 identity rule proves while watch.lock is
+// is stopped when no beat names a process that the process-identity rule proves while watch.lock is
 // held, unknown when the beat or the process cannot be read, starting before its first pass on a
 // loaded config.yaml, stale when its last beat is older than StaleAfter, else ready.
 func Readiness(e Env, now time.Time) (string, Beat) {

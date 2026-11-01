@@ -805,7 +805,7 @@ func TestTranscriptPipe(t *testing.T) {
 
 // TestPaneRecordOwner: seats go only into the place, a herdr workspace or a rex session, that
 // munsu's record names for the server. One labelled munsu without that record is never used,
-// and a record that does not parse refuses (R-51).
+// and a record that does not parse refuses.
 func TestPaneRecordOwner(t *testing.T) {
 	bin := fakeBins(t, "munsu")
 	t.Setenv("PATH", bin)

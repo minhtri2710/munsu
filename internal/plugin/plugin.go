@@ -29,10 +29,10 @@ import (
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
 
-// reserved holds the built-in plugin names (§9 Trust); those in builtins ship in the binary.
+// reserved holds the built-in plugin names; those in builtins ship in the binary.
 var reserved = []string{"notify", "treehouse"}
 
-// Reserved reports whether name is a built-in plugin name (§9 Trust).
+// Reserved reports whether name is a built-in plugin name.
 func Reserved(name string) bool { return slices.Contains(reserved, name) }
 
 var builtins = map[string]struct {
@@ -169,7 +169,7 @@ func sum(data []byte) string {
 	return hex.EncodeToString(s[:])
 }
 
-// execSum hashes the exec, cached by dev, inode, size, mtime and ctime (§9 Trust).
+// execSum hashes the exec, cached by dev, inode, size, mtime and ctime.
 func (p *Host) execSum(path string) (string, error) {
 	fi, err := os.Stat(path)
 	if err != nil {
@@ -288,7 +288,7 @@ func (p *Host) quarantine(name, cause string, judged store.Pin) error {
 	return nil
 }
 
-// Enable checks the manifest and the enable refusals of §9, then records the plugin and a
+// Enable checks the manifest and the enable refusals, then records the plugin and a
 // fresh pin, which clears any quarantine; a built-in records no pin.
 func (p *Host) Enable(name, project string) error {
 	if _, ok := builtins[name]; !ok && Reserved(name) {
@@ -458,7 +458,7 @@ func source(name string) string {
 }
 
 // Active is the global list, then the project's, each plugin once at its first position,
-// without the project's disabled plugins (§9 Ordering).
+// without the project's disabled plugins.
 func (p *Host) Active(project string) []string {
 	pc := p.c.Projects[project]
 	var out []string
@@ -532,7 +532,7 @@ func RunBuiltin(name string, args []string, in io.Reader, out io.Writer) error {
 
 // Command runs c.Hook on the first active plugin that declares it. A plugin whose manifest munsu
 // does not trust claims no command from a trusted one, but refuses one its file declares that no
-// trusted plugin does (R-59); a miss names each untrusted plugin and its cause.
+// trusted plugin does; a miss names each untrusted plugin and its cause.
 func (p *Host) Command(ctx context.Context, c Call) (Result, error) {
 	miss := []string{fmt.Sprintf("no plugin enabled for project %s has the command %q", c.Project, c.Hook)}
 	var untrusted, ucause string

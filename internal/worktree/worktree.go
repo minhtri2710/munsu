@@ -51,7 +51,7 @@ func Core(name string, g Git) (Provider, bool) {
 	return nil, false
 }
 
-// Adopt is the provider's Inspect plus the core's rev-parse and fsck (§5 Recovery 3).
+// Adopt is the provider's Inspect plus the core's rev-parse and fsck.
 func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	t, err := p.Inspect(ctx, path)
 	if err != nil {
@@ -67,7 +67,7 @@ func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	return t, nil
 }
 
-// Git runs git in Dir with the §8 prefix and Env, its PATH filtered of relative entries and of
+// Git runs git in Dir with the GitArgv prefix and Env, its PATH filtered of relative entries and of
 // entries under Roots (the seat-writable roots), and the Strip variables (cache_env names) removed.
 type Git struct {
 	Dir   string

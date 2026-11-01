@@ -1,4 +1,4 @@
-// Package notify is the built-in notify plugin (docs/plugins/notify.md): it tells the Human
+// Package notify is the built-in notify plugin: it tells the Human
 // about a notice on the desktop, through an ntfy topic, or both, unless muted.
 package notify
 

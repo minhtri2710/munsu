@@ -1,5 +1,5 @@
 #!/bin/sh
-# G2 linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
+# linux lane: lane 1 + lane 2 for one SHA of the repo this script lives in, in colima profile ci
 # on beos-max. Usage: linux.sh <sha> [e2e|e2e-lead] | --sweep. With e2e it runs lane 1 and the
 # local chain's tmux e2e and gate selections instead of lane 2 (log <sha7>-e2e.log); with e2e-lead,
 # lane 1 and TestDoorbellLadder/tmux/lead (log <sha7>-e2elead.log). Logs go to

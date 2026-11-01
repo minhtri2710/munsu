@@ -52,7 +52,7 @@ func primary(t *testing.T) (dir, first, second string) {
 }
 
 // hostGit puts a wrapper in front of the real git that logs each call; at cleanup every
-// logged call must start with the §8 prefix.
+// logged call must start with the GitArgv prefix.
 func hostGit(t *testing.T) (Git, string) {
 	real, err := exec.LookPath("git")
 	if err != nil {

@@ -71,7 +71,7 @@ func TestSendRoutes(t *testing.T) {
 	// notes are tokens of the lead's note on a send to a dead seat; every other send has none.
 	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1",
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
-	// steers are the rows sent with --steer; R-101 refuses it to a root task's lead.
+	// steers are the rows sent with --steer; --steer to a root task's lead is refused.
 	steers := map[string]bool{"reader steers lead": true, "lead steers a seat": true, "child's seat steers its lead": true}
 	for _, tc := range []struct {
 		name, task, seat, to string
@@ -295,7 +295,7 @@ func TestInboxPreviewTrailingNewlines(t *testing.T) {
 	}
 }
 
-// TestInboxRefusesNonRegular is the §2 pair: an inbox entry that is a link is refused, a
+// TestInboxRefusesNonRegular is the refusal pair: an inbox entry that is a link is refused, a
 // regular file is read.
 func TestInboxRefusesNonRegular(t *testing.T) {
 	t.Parallel()

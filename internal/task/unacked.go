@@ -54,7 +54,7 @@ func (t *Task) acked(seat, name string) bool {
 	return err == nil
 }
 
-// Outbox is a mail dir the watcher routes from (§6 Messages): From is the seat its location
+// Outbox is a mail dir the watcher routes from: From is the seat its location
 // names, "lead" or a seat of the task, Sender the from line the watcher stamps for it, Own that
 // seat's dir, and Capped whether that seat's send cap holds it.
 type Outbox struct {
@@ -76,7 +76,7 @@ func (t *Task) Outboxes() []Outbox {
 }
 
 // Contained proves o is inside its seat's dir: a message in an outbox that is a link is refused
-// and never touched (§8 Containment).
+// and never touched.
 func (o Outbox) Contained() error {
 	_, err := store.Inside(o.Dir, o.Own)
 	return err
@@ -204,7 +204,7 @@ func (u Unread) Would() string { return u.Seat + " would never read, " + u.Where
 
 // neverRead is the unread mail of each seat of ss that a stop ends, the whole task's or a --seat
 // stop's one seat: in its inbox, and still queued for it. A seat retired before and a reader of
-// an ended round are left out: the watcher named their mail when they ended (§6). The queues are
+// an ended round are left out: the watcher named their mail when they ended. The queues are
 // read first: the watcher links a message into the inbox before it removes it from its queue, so
 // one in both is named in the inbox.
 func (t *Task) neverRead(e Env, ss map[string]*Seat) []Unread {

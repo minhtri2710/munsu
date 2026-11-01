@@ -22,7 +22,7 @@ import (
 
 const preview = 2 << 10
 
-// Up is the seat the caller, a seat, reports to (§4 Routing), which its steps name. A task that
+// Up is the seat the caller, a seat, reports to, which its steps name. A task that
 // does not load names lead; no send from the seat runs then.
 func (e Env) Up() string {
 	t, err := Load(e, e.Task)
@@ -57,10 +57,10 @@ type OwnStep struct{ Why, Step string }
 func (o *OwnStep) Error() string { return o.Why + "; " + o.Step }
 
 // steerLine is the header line of a message sent with send --steer, whose seat's first ring
-// passes the busy hold (§6 Messages).
+// passes the busy hold.
 const steerLine = "steer: yes"
 
-// Send writes a message into the sender's outbox for the watcher to route (§6 Messages): a
+// Send writes a message into the sender's outbox for the watcher to route: a
 // from and a to line, steer's line, a blank line, then the whole body. dryRun only explains
 // the route.
 func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
@@ -211,7 +211,7 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 }
 
 // Post delivers a message from munsu into seat's inbox of t; linking it under its key makes it
-// once-only (§6 Messages). It reports whether this call linked it. The message's mtime is now,
+// once-only. It reports whether this call linked it. The message's mtime is now,
 // kept past *last, which it advances, so an inbox, read in mtime order, keeps the order notices
 // were posted in where the kernel stamps files coarser than the posts, as Linux does by the tick.
 func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
@@ -265,8 +265,7 @@ type Routed struct {
 }
 
 // Route sends plugin notices, framed and capped by the plugin host, to t's lead or its seats:
-// its layout's seats, spawned or not, and the dynamic seats not retired, never a reader (§9
-// Plugin rules).
+// its layout's seats, spawned or not, and the dynamic seats not retired, never a reader.
 // A lead that does not load gets none. They are not core notices, so they run no notice hook.
 func (t *Task) Route(e Env, ns []plugin.Notice) []Routed {
 	const reach = "; notices reach only the task's layout seats, its spawned seats not retired, or its lead"
@@ -359,7 +358,7 @@ func (t *Task) notices(e Env, ns []plugin.Notice) {
 
 // unwritten gives the notices of a start that wrote no task to whoever asked for it: a child's
 // go into the inbox of the seat that requested it, which would have led it and is never a reader
-// (can_start is only in standing layouts), and a root task's are printed (§9 Plugin rules).
+// (can_start is only in standing layouts), and a root task's are printed.
 func (t *Task) unwritten(e Env, ns []plugin.Notice) {
 	if t.Parent == "" || len(ns) == 0 {
 		e.PrintNotices(ns)
@@ -385,7 +384,7 @@ func (t *Task) deliver(e Env) func([]plugin.Notice) {
 }
 
 // PrintNotices prints plugin notices, framed and stripped by the plugin host, to whoever ran the
-// command, for a hook with no task to deliver them to (§9 Plugin rules).
+// command, for a hook with no task to deliver them to.
 func (e Env) PrintNotices(ns []plugin.Notice) {
 	for _, n := range e.CallerNotices(ns) {
 		e.warn(n.Text)
@@ -461,7 +460,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 }
 
 // Inbox returns a seat's inbox, or the lead's for one task or every live task, oldest first,
-// and acks each unacked message (§6 Doorbell and ack). all includes acked messages.
+// and acks each unacked message. all includes acked messages.
 func Inbox(e Env, id string, all bool) ([]Message, error) {
 	boxes, err := inboxDirs(e, id)
 	if err != nil {
@@ -688,7 +687,7 @@ func (e *AmbiguousError) Error() string {
 	return fmt.Sprintf("seat %s is ambiguous; name one of %s", e.Seat, strings.Join(e.Hits, ", "))
 }
 
-// Resolve turns <id>/<seat> or a bare seat into a task and seat (§3). In a seat a bare name
+// Resolve turns <id>/<seat> or a bare seat into a task and seat. In a seat a bare name
 // is its own task's; from the lead it must be unique among live tasks.
 func Resolve(e Env, addr string) (id, seat string, err error) {
 	return resolve(e, addr, func(t *Task, seat string) bool { return slices.Contains(t.seats(), seat) })

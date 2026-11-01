@@ -168,7 +168,7 @@ type NoTask struct{ ID string }
 func (n *NoTask) Error() string { return "no task " + n.ID + "; list the tasks with munsu ls" }
 
 // LockTasks flocks each task dir in chain order, root first, so ancestors are always
-// taken before descendants (§5 Writes).
+// taken before descendants.
 func LockTasks(h Home, chain []string) (*Lock, error) { return lockTasks(h, chain, syscall.LOCK_EX) }
 
 // TryLockTasks is LockTasks without the wait: it fails with syscall.EWOULDBLOCK while another
@@ -233,7 +233,7 @@ type Defaults struct {
 	Roles                  map[string]Role
 }
 
-// Role sets a layout role's harness, model and effort where the layout leaves them out (§4).
+// Role sets a layout role's harness, model and effort where the layout leaves them out.
 type Role struct {
 	Harness       Names  `yaml:",omitempty"`
 	Model, Effort string `yaml:",omitempty"`
@@ -255,7 +255,7 @@ type PluginConfig struct {
 	Pins              map[string]Pin
 }
 
-// Pin holds the sha256 of a plugin's manifest and exec, and any quarantine cause (§9 Trust).
+// Pin holds the sha256 of a plugin's manifest and exec, and any quarantine cause.
 type Pin struct{ Manifest, Exec, Quarantine string }
 
 type Project struct {
@@ -598,7 +598,7 @@ func WriteYAML(path string, v any) error {
 	return WriteFile(path, data, 0o600)
 }
 
-// FilteredPATH drops empty and relative entries and any entry under a seat-writable root (§8).
+// FilteredPATH drops empty and relative entries and any entry under a seat-writable root.
 func FilteredPATH(path string, seatRoots []string) string {
 	var keep []string
 	for _, p := range filepath.SplitList(path) {
@@ -637,7 +637,7 @@ func Under(p string, roots []string) bool {
 }
 
 // Inside proves that path, which munsu read from state, lies strictly inside root before
-// munsu hands it to git or a worktree provider (§8 Containment), and returns the proven path,
+// munsu hands it to git or a worktree provider, and returns the proven path,
 // which the caller acts on instead of path. path must be clean and absolute; root and path
 // have their parents' links resolved, root itself is not inside it, and neither leaf may be a
 // link, since git and a plugin may follow one. A missing path wraps fs.ErrNotExist and comes

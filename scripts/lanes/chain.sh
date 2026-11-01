@@ -1,10 +1,10 @@
 #!/bin/zsh
 # chain.sh <checkout> <full sha> <tag> [e2e|linux]: the linux lane on beos-max, then e2e
 # tmux/herdr/gate/rex here, for one exact SHA, run in a git-archive snapshot so the checkout may keep
-# moving. Its helpers come from the dir it lives in. Chains may run at once (grants.md "Heavy-run
-# limits lifted (2026-10-27)"); prod-health.sh is checked around the local e2e run and an unhealthy or
-# unconfigured production stops the chain before it. Each e2e run owns its mktemp
-# root (main 6c376c0, #122), so e2e runs need no lock. A 4th argument runs only that part.
+# moving. Its helpers come from the dir it lives in. Chains may run at once;
+# prod-health.sh is checked around the local e2e run and an unhealthy or unconfigured production
+# stops the chain before it. Each e2e run owns its mktemp root, so e2e runs need no lock.
+# A 4th argument runs only that part.
 set -u
 H=${0:A:h}
 C=$1; SHA=$2; TAG=$3; ONLY=${4:-}; S7=${SHA[1,7]}

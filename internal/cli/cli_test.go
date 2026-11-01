@@ -313,7 +313,8 @@ func TestInitPrompting(t *testing.T) {
 	}
 }
 
-// notReady is R-97's step, and unregistered its step in a home with no registration file.
+// notReady is the step for a watcher that is not ready, and unregistered its step in a home
+// with no registration file.
 const (
 	notReady     = "munsu service install"
 	unregistered = notReady + ", or munsu watch in the foreground where no user manager should run it"
@@ -1311,7 +1312,7 @@ func TestDoctorHookContext(t *testing.T) {
 	}
 }
 
-// TestDoctorNoticeReader (R-53): a reader seat that runs doctor gets rc 0 and the refusal line,
+// TestDoctorNoticeReader: a reader seat that runs doctor gets rc 0 and the refusal line,
 // and no byte of the notice's text, kind or to; a writer seat gets the notice.
 func TestDoctorNoticeReader(t *testing.T) {
 	for _, tc := range []struct {

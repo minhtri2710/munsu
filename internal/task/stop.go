@@ -29,7 +29,7 @@ type StopOpts struct {
 	Seat     string
 	Discard  bool
 	Children string // stop or reparent
-	// DryRun runs the stop's checks before the kills and reports what it would do (§3 Stop).
+	// DryRun runs the stop's checks before the kills and reports what it would do.
 	DryRun bool
 	// By names who stops the task when it is not the Human's CLI and no seat asked: council (the
 	// watcher, once a council's notice is read), parent (a --children stop) or ByPlugin's text (a
@@ -174,12 +174,12 @@ func (r StopResult) Branches() []string {
 	return out
 }
 
-// Stop retires one seat or the whole task (§3 Stop). A stopped task with a pending apply
+// Stop retires one seat or the whole task. A stopped task with a pending apply
 // retries only the apply, and stopping a stopped task or a retired seat does nothing. A stop
 // takes the task's flock, or lockFor's, first and plans under it. A --children stop and a dry run
-// check the whole tree with no flock before anything is touched (§4 Stopping with children); each
+// check the whole tree with no flock before anything is touched; each
 // child is then stopped under its own flock, and its stop apply run, before the parent takes its
-// flock. The cwd refusal follows the kills, per task, as §3 orders it.
+// flock. The cwd refusal follows the kills, per task.
 func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 	if err := checkID(id); err != nil {
 		return StopResult{}, err
@@ -681,7 +681,7 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 
 // toParent posts a stopped notice to the parent seat of child t, which stop o moved to record
 // done, naming who stopped it and the branches it deleted and kept, under the parent's flock: a
-// parent that is no longer live gets none (§6).
+// parent that is no longer live gets none.
 func (t *Task) toParent(e Env, o StopOpts, done string, branches []string) {
 	pid, _, ok := t.ParentSeat()
 	if !ok {
@@ -722,7 +722,7 @@ func (t *Task) toDone(e Env) (string, error) {
 	}
 }
 
-// leave ends a direct task's stop (§3 Stop). The primary keeps every file and commit, and
+// leave ends a direct task's stop. The primary keeps every file and commit, and
 // switches back to the project's home branch only while it is clean and still on the task's;
 // a switch is recorded into r.
 func (t *Task) leave(e Env, discard bool, r *StopResult) {
@@ -1054,7 +1054,7 @@ func commitList(ctx context.Context, g worktree.Git, args []string) (string, err
 
 // unpassed warns of the commits on a direct task's hand-in branch that no round passed: those
 // past the last passed sha, which the warning names to integrate, or, with no round passed, those
-// since the task started. A direct stop never refuses on them (§3 Stop), and its seat may commit
+// since the task started. A direct stop never refuses on them, and its seat may commit
 // after a PASS, which the PASS cannot name.
 func (p *stopping) unpassed(e Env) string {
 	t := p.t
@@ -1159,7 +1159,7 @@ func plural(xs []string, one, many string) string {
 	return many
 }
 
-// teardown is §3 Stop steps 1-5 and returns the branches it deleted, also when a later step
+// teardown runs the stop steps and returns the branches it deleted, also when a later step
 // fails, and once it is done those it kept. The caller holds the task flock; again is its
 // command, which a refusal tells the Human to run again. Every path it deletes or runs git on is
 // proven first, so a refusal stops and deletes nothing. A dry run stops after the proofs and
@@ -1382,7 +1382,7 @@ func (t *Task) seatBranch(e Env, tree string, s *Seat) string {
 }
 
 // owned proves that what seat.yaml records for seat name lies where munsu put it before
-// munsu deletes it or runs git on it (§8 Containment): a tree inside the task's trees dir,
+// munsu deletes it or runs git on it: a tree inside the task's trees dir,
 // exactly <trees dir>/<seat> for a core provider, whose git-worktree common dir is the
 // primary's; the branch munsu/<id>-<seat>; a TMPDIR t/<8 hex>; and the seat's cache inside
 // cache/. It returns the tree with its proven path and common dir, which callers act on; the
@@ -1764,7 +1764,7 @@ func (t *Task) unspawned(name string) error {
 	return &refusal{t.ID + "/" + name + " is not a spawned seat", "list the seats with munsu ls " + t.ID}
 }
 
-// Restart kills and respawns one seat (§10 restart). --fresh starts a new harness session,
+// Restart kills and respawns one seat. --fresh starts a new harness session,
 // and --harness picks another harness from the role's list. by is the seat of a manage
 // request (lockFor), or "" for the lead's own restart.
 func Restart(e Env, id, name string, fresh bool, harn, by string) error {

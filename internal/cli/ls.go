@@ -235,7 +235,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 	if v.Unacked > 0 {
 		v.UnackedNext = "munsu inbox " + t.ID
 	}
-	// From inside a seat Host refuses, so a seat with a pane reads unknown (§6).
+	// From inside a seat Host refuses, so a seat with a pane reads unknown.
 	inSeat := a.e.Seat != ""
 	host, herr := a.e.Host(t.Host)
 	asked := map[string]bool{}
@@ -271,7 +271,7 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 			sv.State = map[pane.State]string{pane.Alive: "alive", pane.Dead: "dead", pane.Unknown: "unknown"}[host.Alive(t.ID+"/"+d.Name(), id)]
 			asked[d.Name()] = true
 		}
-		// The watcher's silent rule (§6): a seat with access that is not idle and whose capture,
+		// The watcher's silent rule: a seat with access that is not idle and whose capture,
 		// saved to last.txt on each change, has not changed for silent_after. The watcher skips a
 		// seat with attention and a reader that is done.
 		data, _ := store.ReadNoFollow(dir("seats", d.Name(), "rw", "busy"), 256)
@@ -379,7 +379,7 @@ func reason(body string) string {
 // screen reads seat tag's pane while it is alive, else the last.txt saved in its seat dir, else
 // the pane a dead seat left open, which the watcher has yet to save; stripped of control bytes,
 // and empty when nothing is shown. kept reports that a dead seat's open pane was read. The seat's
-// ident in dir picks its pane (§8).
+// ident in dir picks its pane.
 func screen(dir, tag, state string, host pane.Host) (lines []string, kept bool) {
 	var id pane.Ident
 	if host != nil {

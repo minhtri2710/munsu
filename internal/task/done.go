@@ -19,7 +19,7 @@ import (
 
 const MaxBody = 256 << 10
 
-// Handin is rw/done: a writer's hand-in carries the sha, a reader's the verdict (§3 Hand-in).
+// Handin is rw/done: a writer's hand-in carries the sha, a reader's the verdict.
 type Handin struct {
 	Verdict string `yaml:"verdict,omitempty"`
 	Sha     string `yaml:"sha,omitempty"`
@@ -28,7 +28,7 @@ type Handin struct {
 
 // HandinWait is the done hook that holds a pending hand-in: the plugin that asked to retry, the
 // failure of its last call, stripped and capped, if it failed, and when the watcher asks again.
-// The watcher keeps it in seats/<s>/retry/<request id> until the hooks pass (§3 Hand-in).
+// The watcher keeps it in seats/<s>/retry/<request id> until the hooks pass.
 type HandinWait struct {
 	Plugin string    `yaml:"plugin" json:"plugin"`
 	Error  string    `yaml:"error,omitempty" json:"error,omitempty"`

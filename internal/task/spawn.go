@@ -33,7 +33,7 @@ const (
 // panePoll is how often awaitIdent asks the host about the pane.
 const panePoll = 500 * time.Millisecond
 
-// Spawn adds a dynamic seat of role to task id (§4 Dynamic spawning). by is "lead" or the
+// Spawn adds a dynamic seat of role to task id. by is "lead" or the
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
 // seat's request: a request a seat of role was already spawned for gets that seat again. The
 // seat is recorded before it spawns, so a failed spawn is retried by resuming.
@@ -186,7 +186,7 @@ func (t *Task) layoutEdit() string {
 	return fmt.Sprintf("munsu layout edit %s --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", t.Layout.Name)
 }
 
-// spawn starts one seat through exec-seat (§6), unless it is alive. An unknown seat is
+// spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
 // never respawned.
 func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 	roleName, r, err := t.role(name)
@@ -314,7 +314,7 @@ func lockFile(path string) (*os.File, error) {
 }
 
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
-// tree at its round's sha every spawn (§5 Recovery 3).
+// tree at its round's sha every spawn.
 func (t *Task) tree(e Env, name string, s *Seat) error {
 	_, r, _ := t.role(name)
 	ctx, proj := context.Background(), e.Config.Projects[t.Project]
@@ -372,11 +372,11 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		}
 		spec = worktree.Spec{Primary: proj.Path, Dest: dest, Sha: rd.Sha, Reader: true}
 	} else {
-		// A direct writer works on the task's base branch in the primary (§4 Branches).
+		// A direct writer works on the task's base branch in the primary.
 		if s.Branch = spec.Branch; prov == "direct" {
 			s.Branch = t.BaseBranch
 		}
-		// A worker's branch forks from the hand-in seat's (§4 Branches), which spawns first. A
+		// A worker's branch forks from the hand-in seat's, which spawns first. A
 		// harness verify task has writers and no hand-in seat.
 		if hs := t.HandinSeat(); !r.HandIn && hs != "" {
 			if spec.Base, err = t.Tip(e, hs); err != nil {
@@ -398,7 +398,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 	return store.WriteYAML(t.seatDir(name, "seat.yaml"), s)
 }
 
-// clearLocks removes the tree's git lock files older than boot (§5 Recovery 4).
+// clearLocks removes the tree's git lock files older than boot.
 func clearLocks(e Env, gitDir string) error {
 	boot, err := e.Sys.probe(1)
 	if err != nil {
@@ -435,7 +435,7 @@ const noRex = "unix:///dev/null/rex.sock"
 
 var envAllow = []string{"PATH", "HOME", "USER", "LOGNAME", "SHELL", "TERM", "LANG", "TZ"}
 
-// seatEnv is the one core seat env (§6 exec-seat 2): the spawner builds it to fail before the
+// seatEnv is the one core seat env: the spawner builds it to fail before the
 // pane opens, and exec-seat execs with it.
 func (t *Task) seatEnv(e Env, name string, s *Seat, a *harness.Adapter, sp harness.Spawn) (map[string]string, error) {
 	env := map[string]string{}
@@ -556,8 +556,8 @@ func Unspawned(err error) []error {
 	return []error{err}
 }
 
-// awaitIdent checks the ident exec-seat writes against the pid of spawned, the pane Spawn made
-// (§6). A seat whose process has already exited is the watcher's to report as an exit (§7). One
+// awaitIdent checks the ident exec-seat writes against the pid of spawned, the pane Spawn made.
+// A seat whose process has already exited is the watcher's to report as an exit. One
 // whose pane died with no ident never ran its harness: exec-seat refused, and the pane's last
 // screen, its wrapped lines joined where the host can, holds why, and is saved as the seat's
 // last.txt, the screen ls reads. The pane, asked at most every panePoll, is read before the
@@ -612,7 +612,7 @@ func (t *Task) awaitIdent(e Env, host pane.Host, name string, spawned pane.Ident
 	}
 }
 
-// ExecSeat is the hidden exec-seat (§6): build the allowlisted env, write ident, then exec the
+// ExecSeat is the hidden exec-seat: build the allowlisted env, write ident, then exec the
 // harness.
 func ExecSeat(e Env, id, name string) error {
 	t, err := Load(e, id)
@@ -689,7 +689,7 @@ func (t *Task) kill(e Env, host pane.Host, names ...string) (int, []string, erro
 // proof is the ident that proves seat name's process for its kill, and whether that process
 // still runs: the recorded one, or, when its pid keeps the recorded start time as another
 // program, as after an exec, and is still its pane's own process, the recorded pid and start
-// with that program (§5 Process identity). A seat that wrote no ident has the zero one.
+// with that program. A seat that wrote no ident has the zero one.
 func (t *Task) proof(e Env, host pane.Host, name string) (pane.Ident, bool, error) {
 	rec, err := t.ident(name)
 	if errors.Is(err, fs.ErrNotExist) {

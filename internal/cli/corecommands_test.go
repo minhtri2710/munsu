@@ -9,7 +9,7 @@ import (
 )
 
 // TestCoreCommands: the names a plugin command may not take are exactly the root's commands,
-// with the two completion commands cobra adds at Execute (§9 Trust, R-58).
+// with the two completion commands cobra adds at Execute.
 func TestCoreCommands(t *testing.T) {
 	names := []string{cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd}
 	for _, c := range (&app{}).root().Commands() {

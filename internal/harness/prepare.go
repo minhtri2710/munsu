@@ -15,7 +15,7 @@ import (
 )
 
 // ErrNoSession refuses a resume whose session_dir holds no session file: the harness would
-// start an empty session and drop the seat's history (§7).
+// start an empty session and drop the seat's history.
 var ErrNoSession = errors.New("no session file to resume")
 
 // Resumable refuses a resume whose session_dir holds no session file.

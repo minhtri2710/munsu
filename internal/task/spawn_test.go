@@ -30,7 +30,7 @@ func (f *fixture) crew(limits string) {
 	}
 }
 
-// TestSpawnRefusals holds one blocking row and its nearest valid row per §4 Dynamic spawning
+// TestSpawnRefusals holds one blocking row and its nearest valid row per dynamic-spawning
 // limit. A refusal records and spawns nothing. With by "restart", the row restarts role (a
 // seat) instead: a retired dynamic seat comes back only if it fits max_seats again, and a
 // live one restarts even when full.
@@ -165,7 +165,7 @@ func TestSpawnedSeat(t *testing.T) {
 }
 
 // TestHostBusySparesResumeAndRounds: max_load gates only new work, so a resume and a round's
-// readers still spawn while the host is over it (§3 Start, §4).
+// readers still spawn while the host is over it.
 func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)

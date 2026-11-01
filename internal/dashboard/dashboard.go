@@ -32,7 +32,7 @@ import (
 // Snapshot is the ls --json contract.
 type Snapshot struct {
 	Tasks []Task `json:"tasks"`
-	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule (§6 Watcher).
+	// Watcher is ready, starting, stale, stopped or unknown, by doctor's rule.
 	Watcher string `json:"watcher"`
 	// WatcherNote and WatcherStep are set, with a live task and a watcher that is stopped or
 	// stale, by the caller that builds the snapshot; ls and the dashboard print them, and ls
@@ -314,7 +314,7 @@ func tail(path string, n int64) []string {
 }
 
 // notices lists the line of each unacked notice in each lead's inbox, in send order. A notice's name is its key,
-// which holds `_`; a seat's message is a uuid, and task ids hold no `_` (§6 Messages).
+// which holds `_`; a seat's message is a uuid, and task ids hold no `_`.
 func notices(h store.Home, s Snapshot) []string {
 	var out []string
 	for _, t := range s.Tasks {

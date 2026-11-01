@@ -48,7 +48,7 @@ func TestArgvGolden(t *testing.T) {
 	claudeDeny := []string{"--disallowedTools", "AskUserQuestion", "Agent", "SendMessage", "CronCreate",
 		"ScheduleWakeup", "Monitor", "RemoteTrigger", "EnterWorktree", "ExitWorktree",
 		"EnterPlanMode", "ExitPlanMode", "PushNotification", "ProposeGoal"}
-	// Role args come before deny_tools and isolate.argv, so theirs are the last flags (§7 Argv).
+	// Role args come before deny_tools and isolate.argv, so theirs are the last flags.
 	claude := func(session []string, iso bool, role ...string) []string {
 		out := slices.Concat([]string{"claude"}, session, []string{"--permission-mode", "bypassPermissions", "--settings", cfg + "/claude-busy.json"}, role, claudeDeny)
 		if iso {
@@ -615,7 +615,7 @@ func TestVerifiedRecord(t *testing.T) {
 }
 
 // TestPrepare: cfg/ gets only the assets the argv and env name, and nothing is written
-// outside it: the harness reads the Human's own config (§7 Harness config). A planted link
+// outside it: the harness reads the Human's own config. A planted link
 // in cfg/ is never followed.
 func TestPrepare(t *testing.T) {
 	for _, tc := range []struct {
@@ -716,7 +716,7 @@ func TestPlant(t *testing.T) {
 	}
 }
 
-// TestResumeRefusal holds the §7 resume refusal: a blocking row for each way session_dir
+// TestResumeRefusal holds the resume refusal: a blocking row for each way session_dir
 // can hold no session file, and the nearest valid rows.
 func TestResumeRefusal(t *testing.T) {
 	file := func(name string) func(t *testing.T, cfg string) {

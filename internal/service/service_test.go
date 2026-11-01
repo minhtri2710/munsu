@@ -687,7 +687,7 @@ func TestLifecycle(t *testing.T) {
 	}
 }
 
-// TestRefusals holds R-96's rows: install and restart fail on a manager call that fails, on a
+// TestRefusals: install and restart fail on a manager call that fails, on a
 // changed registration's job the manager still has loaded 95s after its unload and on a watcher
 // not ready within 30s, each naming munsu service status, and the nearest valid case, a manager
 // that runs a real watcher, installs.

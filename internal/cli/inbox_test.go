@@ -14,7 +14,7 @@ import (
 // TestInboxWait: --wait prints and acks like inbox, returns when a message lands, and a
 // timeout exits with its own code and the JSON error object. A lead's wait warns once that the
 // watcher is not ready, naming its step, and still waits. --timeout without --wait, and a
-// negative one (R-98), are refused before anything is read or acked.
+// negative one, are refused before anything is read or acked.
 func TestInboxWait(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
