@@ -637,10 +637,10 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"prompt arg", argv(ad.PromptArg), ""},
 		[3]string{"env", keys(ad.EnvVars), ""},
 		[3]string{"env pass", argv(ad.EnvPass), ""},
-		[3]string{"ready", argv(ad.ReadyMarkers), ""},
+		[3]string{"ready", quoted(ad.ReadyMarkers), ""},
 		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
 		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
-		[3]string{"busy", plugin.Strip(strings.Join(ad.Composer.Busy, " · ")), ""},
+		[3]string{"busy", quoted(ad.Composer.Busy), ""},
 	), &short)}
 	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
@@ -649,7 +649,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	if len(ad.Markers) > 0 {
 		var att [][3]string
 		for _, k := range slices.Sorted(maps.Keys(ad.Markers)) {
-			att = append(att, [3]string{plugin.Strip(k), plugin.Strip(strings.Join(ad.Markers[k], " · ")), ""})
+			att = append(att, [3]string{plugin.Strip(k), quoted(ad.Markers[k]), ""})
 		}
 		cells = append(cells, a.panel("Attention", att, &short))
 	}

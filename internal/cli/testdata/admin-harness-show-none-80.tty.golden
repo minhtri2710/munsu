@@ -11,11 +11,11 @@
 │ prompt arg   -- {prompt}                                                     │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────╮
-│ login_required     access token could not be refreshed                       │
-│ model_unavailable  requires a newer version of Codex                         │
-│ trust_gate         Do you trust the contents of this directory? · Trust and… │
-│ update_gate        Update available!                                         │
-│ usage_limit        You've hit your usage limit                               │
+│ login_required     "access token could not be refreshed"                     │
+│ model_unavailable  "requires a newer version of Codex"                       │
+│ trust_gate         "Do you trust the contents of this directory?" "Trust an… │
+│ update_gate        "Update available!"                                       │
+│ usage_limit        "You've hit your usage limit"                             │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  Live passes
  · none

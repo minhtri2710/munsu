@@ -15,18 +15,16 @@
 │ env             CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION, … │ │                                                          │
 │ composer        ─                                       │ │                                                          │
 │ herdr empty     "─" "\x1b[0m❯" "─"                      │ │                                                          │
-│ busy            esc to interrupt · Do you want to proc… │ │                                                          │
+│ busy            "esc to interrupt" "Do you want to pro… │ │                                                          │
 ╰─────────────────────────────────────────────────────────╯ ╰──────────────────────────────────────────────────────────╯
 ╭─ Attention ──────────────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ bypass_consent_gate  By proceeding, you accept all responsibility                                                    │
-│ login_required       Not logged in · Run /login                                                                      │
-│ mcp_gate             New MCP server found in this project · new MCP servers found in this project · Esc to reject a… │
-│ needs_input          Do you want to proceed?                                                                         │
-│                      Esc to cancel · Decline                                                                         │
-│                      Esc to cancel                                                                                   │
-│ session_not_found    No conversation found                                                                           │
-│ trust_gate           Yes, I trust this folder                                                                        │
-│ usage_limit          You've hit your session limit · You've hit your weekly limit · You've hit your Opus limit · Yo… │
+│ bypass_consent_gate  "By proceeding, you accept all responsibility"                                                  │
+│ login_required       "Not logged in · Run /login"                                                                    │
+│ mcp_gate             "New MCP server found in this project" "new MCP servers found in this project" "Esc to reject … │
+│ needs_input          "Do you want to proceed?\nEsc to cancel" "Decline\nEsc to cancel"                               │
+│ session_not_found    "No conversation found"                                                                         │
+│ trust_gate           "Yes, I trust this folder"                                                                      │
+│ usage_limit          "You've hit your session limit" "You've hit your weekly limit" "You've hit your Opus limit" "Y… │
 ╰──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
  Live passes
 ╭───────────────────────────────────────╮
