@@ -586,8 +586,8 @@ func TestLifecycle(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-				}, "running", "starting", "munsu service install"},
-				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service install"},
+				}, "running", "starting", "munsu service restart"},
+				{"a stopped watcher beside a registration", fg.down, "failed", "stopped", "munsu service restart"},
 			} {
 				if c.before != nil {
 					c.before()
@@ -600,7 +600,7 @@ func TestLifecycle(t *testing.T) {
 			}
 			// A ready or stopped watcher of the service beside a registration written from one env and read
 			// from another: reg and caller change the env both start from, which has both servers. A stopped
-			// watcher gets install named too, with what differs, never bare beside a difference.
+			// watcher gets restart named, with what differs, never install.
 			m.loaded, fg.label = true, L
 			base := set("REX_SERVER=" + rex)(e.Environ)
 			install := "munsu service install"
@@ -624,9 +624,10 @@ func TestLifecycle(t *testing.T) {
 				{"munsu's path differs", nil, nil, "/other/munsu", nil, []Diff{{Key: "argv"}}, nil, true, false},
 				{"the file is not munsu's", nil, nil, "", func([]byte) []byte { return []byte("old") }, []Diff{{Key: "registration"}}, nil, true, false},
 				{"the file is munsu's with a trailing byte", nil, nil, "", func(b []byte) []byte { return append(b, 'x') }, []Diff{{Key: "registration"}}, nil, true, false},
-				{"stopped, the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, true},
-				{"stopped, the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, []string{"PATH"}, true, true},
-				{"stopped, nothing differs", nil, nil, "", nil, nil, nil, true, true},
+				{"the caller sets REX_SERVER empty", nil, set("REX_SERVER="), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER=" + rex}, false, false},
+				{"stopped, the caller lacks REX_SERVER", nil, del("REX_SERVER"), "", nil, []Diff{{"REX_SERVER", rex, ""}}, []string{"REX_SERVER registered=" + rex}, false, true},
+				{"stopped, the caller's PATH differs", nil, set("PATH=/opt/other"), "", nil, []Diff{{Key: "PATH"}}, []string{"PATH"}, false, true},
+				{"stopped, nothing differs", nil, nil, "", nil, nil, nil, false, true},
 			} {
 				re, ce := e, e
 				re.Environ, ce.Environ = base, base
@@ -657,8 +658,8 @@ func TestLifecycle(t *testing.T) {
 					state = "ready"
 				}
 				st, err := s.Status(ce)
-				bare := st.Next == install || c.stopped && strings.HasPrefix(st.Next, install+";")
-				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) {
+				bare := st.Next == install
+				if err != nil || st.State != state || st.Current != (len(c.want) == 0) || !slices.Equal(st.Differs, c.want) || bare != c.install || (st.Next == "") != (len(c.want) == 0 && !c.stopped) || c.stopped && !strings.HasPrefix(st.Next, "munsu service restart") {
 					t.Errorf("%s: %+v %v", c.name, st, err)
 				}
 				for _, tok := range c.next {

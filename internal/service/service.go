@@ -183,7 +183,7 @@ const installCmd = "munsu service install"
 var serverKeys = []string{"HERDR_SOCKET_PATH", "REX_SERVER"}
 
 // differ names what differs between the registration file old and u, sorted by key, and whether
-// every difference is a server key the registration has and u lacks, which install would drop. A
+// every difference is a server key the registration has and u lacks or sets empty, which install would drop. A
 // file render did not write byte for byte is one difference, registration.
 func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
 	r, err := s.m.parse(old)
@@ -206,6 +206,9 @@ func (s *Service) differ(old []byte, u unit) (ds []Diff, drops bool) {
 	for _, k := range slices.Sorted(maps.Keys(keys)) {
 		rv, rok := reg[k]
 		cv, cok := now[k]
+		if slices.Contains(serverKeys, k) {
+			rok, cok = rok && rv != "", cok && cv != ""
+		}
 		if rok && cok && rv == cv {
 			continue
 		}
@@ -441,24 +444,20 @@ func (s *Service) Status(e task.Env) (Status, error) {
 	switch {
 	case w != task.WatcherReady:
 		st.Next = task.ServiceStep(w, b.Ident.PID, st.Registered)
+		if len(st.Differs) > 0 && w != task.WatcherStale {
+			st.Next += "; the registration differs: " + Names(st.Differs)
+		}
 	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = installCmd
-	case st.RestartNeeded:
-		st.Next = "munsu service restart"
-	}
-	// Install is never named bare beside a registration that differs: from a shell lacking the
-	// registration's servers it would drop them, and otherwise the operator sees what it changes.
-	if st.Next == installCmd {
-		switch {
-		case drops:
+		if drops {
 			pairs := make([]string, len(st.Differs))
 			for i, d := range st.Differs {
 				pairs[i] = d.Key + "=" + d.Registered
 			}
 			st.Next = "use a shell with " + strings.Join(pairs, " and ") + "; this one would drop it from the registration"
-		case w != task.WatcherReady && len(st.Differs) > 0:
-			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
+	case st.RestartNeeded:
+		st.Next = "munsu service restart"
 	}
 	return st, nil
 }

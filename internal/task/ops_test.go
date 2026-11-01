@@ -301,7 +301,7 @@ func TestDiagnose(t *testing.T) {
 	}{
 		{"watcher runs", WatcherReady, false, nil, nil, nil},
 		{"no watcher", WatcherStopped, false, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> " + install}},
-		{"no watcher, registered", WatcherStopped, true, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service install"}},
+		{"no watcher, registered", WatcherStopped, true, nil, nil, []string{"no_watcher: task t1 is live and no watcher runs -> munsu service restart"}},
 		{"no watcher, a hand-in, verdicts and mail waiting", WatcherStopped, false, func(f *fixture) {
 			for _, p := range []string{"soldier-1/rw/done", "reviewer-1.r1/rw/done", "reviewer-2.r1/rw/done", "soldier-1/rw/outbox/m1", "lead/outbox/m2", "soldier-1/rw/outbox/.tmp-m3"} {
 				p = f.e.Home.Path("tasks", "t1", "seats", p)
