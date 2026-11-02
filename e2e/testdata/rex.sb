@@ -2,9 +2,9 @@
 ;; each client run under `sandbox-exec -D HUMAN_HOME=<the Human's login home> -f rex.sb`. It is a
 ;; backstop behind the private HOME, REX_RUNTIME_DIR, XDG_RUNTIME_DIR and TMPDIR: a Rex process of a
 ;; private server that touches the Human's own Rex fails closed instead of reaching it.
-;; This file is the only copy. The test and the proofs read the dirs they snapshot before and after a
-;; run from the (human "..."), (darwin-cache "...") and (darwin-temp "...") lines below, so a dir is
-;; added here and nowhere else.
+;; This file is the only copy. The test and the proofs read the dirs they guard during a run from the
+;; (human "..."), (darwin-cache "...") and (darwin-temp "...") lines below, so a dir is added here and
+;; nowhere else.
 ;; Parameters, all required, none hard-coded; the callers fill them in the Human's normal env, before any
 ;; private TMPDIR is set, with symlinks resolved (/var is /private/var), without a trailing slash:
 ;;   HUMAN_HOME          the Human's login home
