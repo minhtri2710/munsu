@@ -158,7 +158,7 @@ type identRecord struct {
 
 // record writes pid's identity to path; readIdent is its one parser.
 func record(path string, pid int) error {
-	id, err := pane.Probe(pid)
+	id, err := probe(pid)
 	if err != nil {
 		return err
 	}
@@ -198,7 +198,7 @@ func proof(id pane.Ident) (pane.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
 		return pane.Unknown, nil
 	}
-	got, err := pane.Probe(id.PID)
+	got, err := probe(id.PID)
 	switch {
 	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.SameStart(id):
 		return pane.Dead, nil
@@ -327,6 +327,9 @@ func within(root string) ([]int, error) {
 
 // kill sends signals for end; a test swaps it to see them unsent.
 var kill = syscall.Kill
+
+// probe reads a process for end; a test swaps it to fail a read.
+var probe = pane.Probe
 
 // proc is a recorded process proven alive, and whether it then led its own process group.
 type proc struct {

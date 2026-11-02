@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -283,7 +284,7 @@ func TestEndSignals(t *testing.T) {
 		}
 		return nil
 	}
-	t.Cleanup(func() { kill = syscall.Kill })
+	t.Cleanup(func() { kill, probe = syscall.Kill, pane.Probe })
 	var exited chan error
 	// sleepIn runs sleep for secs in dir, and sets exited to its exit.
 	sleepIn := func(dir, secs string, attr *syscall.SysProcAttr) int {
@@ -329,8 +330,8 @@ func TestEndSignals(t *testing.T) {
 	unread := sleep(&syscall.SysProcAttr{Setpgid: true})
 	unprobed := sleep(nil)
 	// fails puts first on PATH a cmd that fails on the argument arg and passes every other call
-	// to the real one: ps -A fails the groups read, ps with a pid that pid's probe, lsof cwd the
-	// working dirs read.
+	// to the real one, for the commands end runs itself: ps -A fails the groups read, lsof cwd
+	// the working dirs read.
 	fails := func(cmd, arg string) {
 		real, err := exec.LookPath(cmd)
 		if err != nil {
@@ -372,19 +373,29 @@ func TestEndSignals(t *testing.T) {
 		name       string
 		ours, want []int
 		kept       bool
-		failPS     string
 		root       string
 		setup      func(root string)
 	}{
-		{"a seat recorded as pid 1", nil, []int{1}, true, "", "", func(root string) { seat(root, ident(1, "")) }},
-		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", "", func(root string) { seat(root, ident(loner, "sleep")) }},
-		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", "", func(root string) { seat(root, ident(leader, "sleep")) }},
-		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "-A", "", func(root string) { seat(root, ident(unread, "sleep")) }},
-		{"a seat whose probe fails", []int{unprobed}, nil, true, strconv.Itoa(unprobed), "", func(root string) { seat(root, ident(unprobed, "sleep")) }},
-		{"the working dirs unread", nil, nil, true, "", "", func(string) { fails("lsof", "cwd") }},
-		{"a hook that works in the root, recorded nowhere, and exits", nil, nil, false, "", "", func(root string) { sleepIn(root, "2", nil) }},
-		{"a hook that works in the root, recorded nowhere, and runs on", nil, nil, true, "", "", func(root string) { sleepIn(root, "60", nil) }},
-		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, "", starting, func(root string) {
+		{"a seat recorded as pid 1", nil, []int{1}, true, "", func(root string) { seat(root, ident(1, "")) }},
+		{"a seat that leads no group", []int{loner}, []int{loner}, false, "", func(root string) { seat(root, ident(loner, "sleep")) }},
+		{"a seat that leads its group", []int{leader, -leader}, []int{leader, -leader}, false, "", func(root string) { seat(root, ident(leader, "sleep")) }},
+		{"a seat that leads its group, the groups unread", []int{unread}, []int{unread}, true, "", func(root string) {
+			seat(root, ident(unread, "sleep"))
+			fails("ps", "-A")
+		}},
+		{"a seat whose probe fails", []int{unprobed}, nil, true, "", func(root string) {
+			seat(root, ident(unprobed, "sleep"))
+			probe = func(pid int) (pane.Ident, error) {
+				if pid == unprobed {
+					return pane.Ident{}, errors.New("probe: injected")
+				}
+				return pane.Probe(pid)
+			}
+		}},
+		{"the working dirs unread", nil, nil, true, "", func(string) { fails("lsof", "cwd") }},
+		{"a hook that works in the root, recorded nowhere, and exits", nil, nil, false, "", func(root string) { sleepIn(root, "2", nil) }},
+		{"a hook that works in the root, recorded nowhere, and runs on", nil, nil, true, "", func(root string) { sleepIn(root, "60", nil) }},
+		{"a watcher that works in the root and records itself after end began", []int{startingWatcher}, []int{startingWatcher}, false, starting, func(root string) {
 			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
 			write(prep, beat(startingWatcher))
 			if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
@@ -395,7 +406,7 @@ func TestEndSignals(t *testing.T) {
 				os.Rename(prep, dst)
 			}()
 		}},
-		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", "", func(root string) {
+		{"a watcher recorded while tmux ends", []int{watcher}, []int{watcher}, false, "", func(root string) {
 			prep, dst := filepath.Join(root, "beat"), filepath.Join(root, "h", ".munsu", "watch.beat")
 			write(prep, beat(watcher))
 			write(filepath.Join(root, "tmux", "lead"), nil)
@@ -412,11 +423,9 @@ func TestEndSignals(t *testing.T) {
 		exited = nil
 		tc.setup(root)
 		sent, ours = nil, tc.ours
-		if tc.failPS != "" {
-			fails("ps", tc.failPS)
-		}
 		err := end(root)
 		t.Setenv("PATH", path)
+		probe = pane.Probe
 		if _, lerr := os.Lstat(root); !slices.Equal(sent, tc.want) || (lerr == nil) != tc.kept {
 			t.Errorf("%s: end sent SIGKILL to %v and kept the root %v (%v); want %v and %v", tc.name, sent, lerr == nil, err, tc.want, tc.kept)
 		}
