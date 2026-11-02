@@ -300,10 +300,9 @@ func bottom(lines []string) []string {
 
 // anyMarker: a marker of several lines shows when its lines show in order.
 func anyMarker(lines, markers []string) bool {
-	b := bottom(lines)
 	for _, m := range markers {
 		parts := strings.Split(m, "\n")
-		for _, l := range b {
+		for _, l := range lines {
 			if parts[0] != "" && strings.Contains(l, parts[0]) {
 				if parts = parts[1:]; len(parts) == 0 {
 					return true
@@ -327,6 +326,7 @@ func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acke
 const ScreenClear = 10 * time.Second
 
 func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
+	b := bottom(screen)
 	for _, code := range Codes {
 		match := w.open()
 		switch code {
@@ -335,14 +335,14 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 		case "needs_input":
 			match = !w.Exited
 		}
-		if match && anyMarker(screen, a.Markers[code]) {
+		if match && anyMarker(b, a.Markers[code]) {
 			return code, true
 		}
 	}
 	return "", false
 }
 
-func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
+func (a *Adapter) Ready(screen []string) bool { return anyMarker(bottom(screen), a.ReadyMarkers) }
 
 // Loud is lines without those a quiet_ignore pattern matches: what the silent hash reads.
 func (a *Adapter) Loud(lines []string) []string {
@@ -370,14 +370,12 @@ func (a *Adapter) Empty(screen []string) bool {
 	plain, raw, last := make([]string, len(screen)), make([]string, len(screen)), -1
 	for i, l := range screen {
 		plain[i], raw[i] = strings.TrimRightFunc(sgr.ReplaceAllString(l, ""), unicode.IsSpace), "\x1b[0m"+trimRaw(l)
-		for _, m := range holds {
-			if m != "" && strings.Contains(plain[i], m) {
-				return false
-			}
-		}
 		if plain[i] != "" {
 			last = i
 		}
+	}
+	if anyMarker(plain, holds) {
+		return false
 	}
 	n := len(want)
 	closed := a.Composer.Border != "" && want[n-1] == a.Composer.Border
