@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -146,7 +147,9 @@ roles:
 // TestAttentionScrolled: a tmux seat shows a code, is answered in its pane and clears its
 // screen, which tmux's scroll-on-clear pushes into the history, kept in last.txt. Markers match
 // only the visible screen, so the one that goes on is unflagged and the lead told answered, and
-// the one that exits gets exit, not attention.
+// the one that exits gets exit, not attention. An idle seat's needs_input dialog, answered with no
+// hook state written after it, is unflagged once it has been off the screen for ScreenClear, and
+// the mail held while it showed rings once.
 func TestAttentionScrolled(t *testing.T) {
 	t.Parallel()
 	present(t, "tmux")
@@ -154,17 +157,34 @@ func TestAttentionScrolled(t *testing.T) {
 	seat := func(id, file string) string {
 		return read(r.path("h", ".munsu", "tasks", id, "seats", "soldier-1", file))
 	}
-	for _, id := range []string{"scr1", "scr2"} {
-		r.must("start", id, "-m", "attn: ATTN trust this folder?\nsoldier: true")
-		r.waitFor(id+" flagged", time.Minute, func() bool { return strings.Contains(seat(id, "seat.yaml"), "attention: trust_gate") })
+	for _, c := range [][3]string{{"scr1", "attn: ATTN trust this folder?", "trust_gate"}, {"scr2", "attn: ATTN trust this folder?", "trust_gate"}, {"scr3", "need: NEED approve the tool call?", "needs_input"}} {
+		r.must("start", c[0], "-m", c[1]+"\nsoldier: true")
+		r.waitFor(c[0]+" flagged", time.Minute, func() bool { return strings.Contains(seat(c[0], "seat.yaml"), "attention: "+c[2]) })
+	}
+	r.must("send", "scr3/soldier-1", "hello scr3")
+	time.Sleep(5 * time.Second)
+	bells := func() int { return len(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))) }
+	hook, err := os.Lstat(r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "rw", "busy"))
+	if err != nil || bells() != 0 {
+		t.Fatalf("scr3 rung %d times while its dialog showed, hook state %v\n%s", bells(), err, r.evidence())
 	}
 	r.seats("send-keys", "-t", r.paneOf("scr1/soldier-1"), "ok", "Enter")
 	r.seats("send-keys", "-t", r.paneOf("scr2/soldier-1"), "exit", "Enter")
+	r.seats("send-keys", "-t", r.paneOf("scr3/soldier-1"), "ok", "Enter")
+	answered := time.Now()
+	r.waitFor("scr3 unflagged", 30*time.Second, func() bool { return !strings.Contains(seat("scr3", "seat.yaml"), "attention:") })
+	t.Logf("scr3 unflagged %s after its answer", time.Since(answered).Round(time.Second))
+	r.waitFor("scr3's held mail rung", time.Minute, func() bool { return bells() > 0 })
 	var inbox string
 	r.waitFor("the answered and exit notices", 2*time.Minute, func() bool {
 		inbox += r.must("inbox")
-		return strings.Contains(inbox, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(inbox, "seat scr2/soldier-1 exited on its own")
+		return strings.Contains(inbox, "seat scr1/soldier-1 went on past trust_gate") && strings.Contains(inbox, "seat scr2/soldier-1 exited on its own") && strings.Contains(inbox, "seat scr3/soldier-1 went on past needs_input")
 	})
+	// fake writes a hook state only once rung, after the date it logs for the bell.
+	rung, _ := strconv.ParseInt(strings.Fields(read(r.fake("scr3", "soldier-1", "bells")))[0], 10, 64)
+	if fi, err := os.Lstat(r.path("h", ".munsu", "tasks", "scr3", "seats", "soldier-1", "rw", "busy")); err != nil || !fi.ModTime().Equal(hook.ModTime()) && fi.ModTime().Unix() < rung || bells() != 1 || !strings.Contains(read(r.fake("scr3", "soldier-1", "inbox")), "hello scr3") {
+		t.Fatalf("scr3: hook state written before its ring (%v), rung %d times\n%s", err, bells(), r.evidence())
+	}
 	if strings.Contains(inbox, "exited while") || strings.Contains(seat("scr1", "seat.yaml"), "attention:") || strings.Contains(seat("scr2", "seat.yaml"), "attention:") {
 		t.Fatalf("a scrolled-off code still counts; lead inbox:\n%s\n%s", inbox, r.evidence())
 	}

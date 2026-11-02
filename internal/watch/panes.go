@@ -35,6 +35,9 @@ type seen struct {
 	gone    bool // its exit was handled
 	hash    [32]byte
 	since   time.Time // the screen last changed
+	// away is the first of the unbroken proven reads that show none of a needs_input flag's
+	// markers on a screen other than the one it was set on.
+	away time.Time
 }
 
 // panes is the 30s pass: every seat's pane, then, as jobs, the tick hooks and git gc --auto per
@@ -66,9 +69,15 @@ func (w *watcher) panes() {
 }
 
 // young checks a seat spawned less than 30s ago on every 1s pass, so the lead gets an exit
-// within 30s at once.
+// within 30s at once, and reads a seat whose needs_input flag its screen may clear, so the flag
+// clears ScreenClear after its dialog leaves the screen.
 func (w *watcher) young(t *task.Task, s string) {
-	if _, id, err := w.seat(t, s); err == nil && w.sys.now().Sub(id.Start) < quick {
+	st, id, err := w.seat(t, s)
+	switch {
+	case err != nil:
+	case st.Attention == "needs_input" && st.AttentionHash != "":
+		w.poll(t, s, true)
+	case w.sys.now().Sub(id.Start) < quick:
 		w.poll(t, s, false)
 	}
 }
@@ -102,6 +111,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		w.seen[k] = sn
 	}
 	if state := host.Alive(tag, id); state != pane.Alive {
+		sn.away = time.Time{}
 		if state == pane.Dead && !sn.gone {
 			sn.gone = true
 			w.exited(t, s, st, id, a, host)
@@ -120,6 +130,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	}
 	rd, err := host.Read(tag, id, 200)
 	if err != nil {
+		sn.away = time.Time{}
 		if reader {
 			w.lapsed(t, s, "review_timeout")
 		}
@@ -141,16 +152,23 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		sn.closed = true
 	}
 	code, ok := a.Attention(screen, harness.Window{Hooked: hooked, Ended: harness.Ended(data, st.Gen)})
+	// An open window that is Ended lets every code's markers match.
+	_, shows := a.Attention(screen, harness.Window{Ended: true})
+	if st.Attention != "needs_input" || shows || st.AttentionHash == "" || st.AttentionHash == screenHash(screen) {
+		sn.away = time.Time{}
+	} else if sn.away.IsZero() {
+		sn.away = w.sys.now()
+	}
 	if st.Attention != "" {
 		fresh := fi != nil && fi.ModTime().After(st.AttentionAt) && busy != harness.Unknown || w.acked(t, s, st.AttentionAt)
-		// An open window that is Ended lets every code's markers match.
-		switch _, shows := a.Attention(screen, harness.Window{Ended: true}); {
+		gone := !sn.away.IsZero() && w.sys.now().Sub(sn.away) >= harness.ScreenClear
+		switch {
 		case ok && code != st.Attention:
 			// A code seat.yaml did not record is matched again in the same window next poll.
 			if !w.attention(t, s, st, code, screen, "") {
 				sn.closed = hooked
 			}
-		case !shows && fresh:
+		case !shows && (fresh || gone):
 			w.answered(t, s, st)
 		}
 		return
@@ -233,7 +251,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		return
 	}
 	if st.Attention != "" {
-		st.Attention, st.AttentionAt = "", time.Time{}
+		st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
 		w.saveSeat(t, s, st)
 	}
 	if t.Layout.Roles[st.Role].Access == "read" && w.lapsed(t, s, "exit") {
@@ -259,7 +277,7 @@ func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
 // evidence; munsu never restarts it. exited is why a seat that matched at exit stopped, "" for
 // a live one. It reports whether seat.yaml recorded the code.
 func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, screen []string, exited string) bool {
-	st.Attention, st.AttentionAt = code, w.sys.now()
+	st.Attention, st.AttentionAt, st.AttentionHash = code, w.sys.now(), screenHash(screen)
 	recorded := w.saveSeat(t, s, st)
 	tag := t.ID + "/" + s
 	head, restart := fmt.Sprintf("seat %s is blocked: %s shows %s.", tag, st.Harness, code), "munsu restart "+tag
@@ -317,7 +335,7 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 // lead once the cleared seat.yaml is written.
 func (w *watcher) answered(t *task.Task, s string, st *task.Seat) {
 	code, at := st.Attention, st.AttentionAt
-	st.Attention, st.AttentionAt = "", time.Time{}
+	st.Attention, st.AttentionAt, st.AttentionHash = "", time.Time{}, ""
 	if !w.saveSeat(t, s, st) {
 		return
 	}
@@ -344,6 +362,12 @@ func (w *watcher) trustStep(t *task.Task, s string, st *task.Seat) string {
 		return step + ", then " + rerun + "."
 	}
 	return fmt.Sprintf("%s; the edit reaches tasks started after it, and task %s keeps the layout it started with.", step, t.ID)
+}
+
+// screenHash is the hash a needs_input flag keeps of the visible screen it was set on.
+func screenHash(screen []string) string {
+	h := sha256.Sum256([]byte(strings.Join(screen, "\n")))
+	return hex.EncodeToString(h[:])
 }
 
 // acked reports an ack written since the seat's process started, so an earlier

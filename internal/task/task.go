@@ -183,7 +183,10 @@ type Seat struct {
 	// AttentionAt is when Attention was set: it keys the code's notice, and only progress after
 	// it clears the code.
 	AttentionAt time.Time `yaml:"attention_at,omitempty"`
-	Retired     bool      `yaml:"retired,omitempty"`
+	// AttentionHash is the sha256, in hex, of the visible screen Attention was set on; a
+	// needs_input flag clears by screen only on screens that differ from it.
+	AttentionHash string `yaml:"attention_hash,omitempty"`
+	Retired       bool   `yaml:"retired,omitempty"`
 	// Request is the uuid of the seat request that spawned it.
 	Request string `yaml:"request,omitempty"`
 }

@@ -311,6 +311,10 @@ type Window struct{ Hooked, Ready, Acked, Exited, Ended bool }
 
 func (w Window) open() bool { return w.Exited || !(w.Hooked || w.Ready || w.Acked) }
 
+// ScreenClear is how long a needs_input dialog stays off the screen, read at both ends, before
+// the watcher clears its flag with no hook state or ack.
+const ScreenClear = 10 * time.Second
+
 func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 	for _, code := range Codes {
 		match := w.open()

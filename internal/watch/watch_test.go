@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -4220,19 +4221,46 @@ func TestPanes(t *testing.T) {
 	// any code's marker shows and until a hook state other than failed, or an ack, written since
 	// it was set; a later code is set and told again, and a clear is told under answered. A code
 	// seat.yaml cannot record is told once and matched again in the same window until it is.
+	// needs_input also clears on proven reads ScreenClear apart that show no marker, on screens
+	// other than the one it was set on, which seat.yaml keeps by hash; the 1s pass reads it.
 	state := func(line string) func(f *fixture) {
 		return func(f *fixture) { hookAt(f, "soldier-1", line) }
 	}
 	hook := state("gen=1 state=idle")
-	// later is a minute on, with what happened since.
-	later := func(since ...func(f *fixture)) func(f *fixture) {
+	// after is d on, with what happened since; later is a minute on.
+	after := func(d time.Duration, since ...func(f *fixture)) func(f *fixture) {
 		return func(f *fixture) {
-			f.clock = f.clock.Add(time.Minute)
+			f.clock = f.clock.Add(d)
 			for _, do := range since {
 				do(f)
 			}
 		}
 	}
+	later := func(since ...func(f *fixture)) func(f *fixture) { return after(time.Minute, since...) }
+	reads := func(s pane.State, readFail string) func(f *fixture) {
+		return func(f *fixture) { f.host.state["t1/soldier-1"], f.host.readFail = s, readFail }
+	}
+	// recorded sets the hash seat.yaml keeps to screen's, or drops it for none.
+	recorded := func(screen ...string) func(f *fixture) {
+		return func(f *fixture) {
+			st := f.seat("t1", "soldier-1")
+			st.AttentionHash = ""
+			if screen != nil {
+				st.AttentionHash = screenHash(screen)
+			}
+			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
+		}
+	}
+	restart := func(f *fixture) { f.w = newWatcher(f.e, f.sys) }
+	flagged := func(want string) func(f *fixture) {
+		return func(f *fixture) {
+			if s := f.seat("t1", "soldier-1"); s.Attention != want {
+				f.t.Fatalf("seat %+v, want attention %q", s, want)
+			}
+		}
+	}
+	second := func(f *fixture) { f.files(); flagged("")(f) }
+	dialog, working := []string{"DIALOG?"}, []string{"working"}
 	turn := state("gen=1 state=busy")
 	acked := func(f *fixture) {
 		p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
@@ -4301,6 +4329,16 @@ func TestPanes(t *testing.T) {
 		{"needs_input between turns clears once the state is written again", state("gen=1 state=done"), []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(state("gen=1 state=done")), []string{"working"}}}, "", 1, 1},
 		{"needs_input after an ack since, the dialog still showing", hook, []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(acked), []string{"DIALOG?"}}}, "needs_input", 1, 0},
 		{"a needs_input marker past the window", hook, []string{"working"}, []string{"DIALOG?"}, nil, "needs_input", 1, 0},
+		{"needs_input off two reads ScreenClear apart, no hook state since", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear), working}}, "", 1, 1},
+		{"needs_input off two reads ScreenClear apart, the 1s pass", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear, second), working}}, "", 1, 1},
+		{"needs_input off two reads under ScreenClear apart", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(harness.ScreenClear - time.Second), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads with a failed read between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(pane.Alive, "t1/soldier-1")), working}, {after(harness.ScreenClear, reads(pane.Alive, "")), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads with the pane not alive between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, reads(pane.Unknown, "")), working}, {after(harness.ScreenClear, reads(pane.Alive, "")), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads with its marker back between", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5 * time.Second), dialog}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
+		{"needs_input redrawn with a spinner frame", hook, working, nil, []step{{later(), dialog}, {after(harness.ScreenClear), []string{"⠋ DIALOG?"}}, {after(harness.ScreenClear), []string{"⠙ DIALOG?"}}}, "needs_input", 1, 0},
+		{"needs_input off two reads of the screen it was set on", hook, working, nil, []step{{later(), dialog}, {later(recorded(working...)), working}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads after a restart with no hash kept", hook, working, nil, []step{{later(), dialog}, {later(restart, recorded()), working}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
+		{"needs_input off two reads, a restart between starts the pair again", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, restart), working}, {after(5 * time.Second), working}, {after(5*time.Second, flagged("needs_input")), working}}, "", 1, 1},
 		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {

@@ -46,6 +46,7 @@ type Pass struct {
 	Args     string  `json:"args"`
 	Seat     string  `json:"seat"`
 	Checks   []Check `json:"checks"`
+	Hookless bool    `json:"hookless,omitempty"`
 }
 
 func (p Pass) OK() bool {
@@ -151,7 +152,16 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 		}
 		role, _, _ := t.role(s)
 		k := keys[role]
-		passes = append(passes, Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)})
+		p := Pass{Harness: h, Version: ver, Provider: k.Provider, Args: k.Args, Seat: s, Checks: t.checks(e, host, a, s, serr)}
+		if p.OK() {
+			st, _ := t.seat(s)
+			data, _ := store.ReadNoFollow(t.seatDir(s, "rw", "busy"), 256)
+			p.Hookless = harness.ParseBusy(data, st.Gen) == harness.Unknown && !harness.Ended(data, st.Gen)
+			if p.Hookless && len(a.Markers["needs_input"]) > 0 {
+				e.warn(noBusyHook(a, "seat "+t.tag(s)+" wrote no hook state to $MUNSU_BUSY in its live pass", again))
+			}
+		}
+		passes = append(passes, p)
 	}
 	if err := t.discard(e, host, vdir, again); err != nil {
 		return passes, fmt.Errorf("verify teardown: %w", stuck(e, vdir, again, err))
@@ -164,7 +174,7 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 	for _, p := range passes {
 		if !p.OK() {
 			failed = append(failed, p.Provider)
-		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly)}); err != nil {
+		} else if err := v.Record(e.Home, harness.VerifiedRow{Harness: h, Version: ver, Provider: p.Provider, Args: p.Args, Date: time.Now().Format(time.DateOnly), Hookless: p.Hookless}); err != nil {
 			return passes, err
 		}
 	}
@@ -180,6 +190,12 @@ func Verify(e Env, project, layoutName, h string) ([]Pass, error) {
 			msg, h, h, again)
 	}
 	return passes, nil
+}
+
+// noBusyHook warns that what, a live pass of adapter a, which has needs_input markers, saw no
+// hook state, so only the watcher's screen rule clears a needs_input flag; again reruns the pass.
+func noBusyHook(a *harness.Adapter, what, again string) string {
+	return fmt.Sprintf("%s, and %s has needs_input markers, so munsu clears needs_input only once the dialog has been off the screen for %s; have %s write gen=$MUNSU_GEN state=idle to $MUNSU_BUSY once a dialog closes, then run %s", what, a.Name, harness.ScreenClear, a.Name, again)
 }
 
 // verifyRoles are the roles of t's layout that a live pass of a spawns, each with its key: one

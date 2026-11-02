@@ -13,9 +13,10 @@ import (
 	"github.com/minhtri2710/munsu/internal/store"
 )
 
-// VerifiedRow is one live pass.
+// VerifiedRow is one live pass. Hookless is a pass whose seat wrote no hook state.
 type VerifiedRow struct {
 	Harness, Version, Provider, Args, Date string
+	Hookless                               bool `yaml:",omitempty"`
 }
 
 // Key is what a live pass covers besides harness and version: the role's worktree provider,
