@@ -168,10 +168,12 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 	if err != nil {
 		return err
 	}
-	if _, err := t.tm(p.srv, "send-keys", "-t", p.id, "-l", Doorbell); err != nil {
+	// tmux >= 3.7 refuses send-keys when its target client is read-only, and with no -c that is
+	// a client attached anywhere on the server; a -c naming no client leaves none to refuse.
+	if _, err := t.tm(p.srv, "send-keys", "-c", "munsu", "-t", p.id, "-l", Doorbell); err != nil {
 		return err
 	}
-	_, err = t.tm(p.srv, "send-keys", "-t", p.id, "Enter")
+	_, err = t.tm(p.srv, "send-keys", "-c", "munsu", "-t", p.id, "Enter")
 	return err
 }
 
