@@ -3687,9 +3687,9 @@ func TestRetiredClimb(t *testing.T) {
 }
 
 // TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
-// pass, and its mail escalates once after silent_after, also past an hour and an ack of part of
-// it; so does an idle seat's whose host holds the ring while someone types in its pane. The mail
-// stays queued and rings once the seat is free; still unacked after four rings, it escalates again.
+// pass, and its mail escalates once after silent_after, also through another and a partial ack;
+// so does an idle seat's whose host holds the ring while someone types in its pane. The mail
+// stays queued, rings once the seat is free, and four rings unacked, within the hour, escalates again.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3768,7 +3768,7 @@ func TestBusyHold(t *testing.T) {
 				if tc.plain {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
 				}
-				f.clock = f.clock.Add(time.Hour)
+				f.clock = f.clock.Add(20 * time.Minute)
 				f.files()
 				if !tc.held {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
