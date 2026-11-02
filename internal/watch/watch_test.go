@@ -221,6 +221,7 @@ attention:
   trust_gate: ["TRUST?"]
   login_required: ["LOGIN?"]
   session_not_found: [NOSESSION]
+  model_unavailable: [NOMODEL]
   usage_limit: [QUOTA]
   needs_input: ["DIALOG?"]
 `
@@ -4361,6 +4362,7 @@ func TestPanes(t *testing.T) {
 		{"a resumed seat's old usage_limit line before its first turn ends", hook, []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"usage_limit after a turn ends on it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, nil, "usage_limit", 1, 0},
 		{"usage_limit after an API error ends the first turn, a harness list", func(f *fixture) { state("gen=1 state=failed")(f); listed(f) }, []string{"QUOTA"}, nil, nil, "usage_limit", 1, 0},
+		{"model_unavailable on the closing poll", hook, []string{"NOMODEL"}, nil, nil, "model_unavailable", 1, 0},
 		{"usage_limit after an earlier generation's turn", state("gen=0 state=done"), []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"a code still showing after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "trust_gate", 1, 0},
 		{"a code whose marker is gone, with no hook state since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(), []string{"working"}}}, "trust_gate", 1, 0},
@@ -4428,8 +4430,11 @@ func TestPanes(t *testing.T) {
 					f.notice("t1", k, []string{"t1/soldier-1", code, "cleared"}, nil)
 				case strings.HasPrefix(k, pre):
 					set++
-					if strings.Contains(f.read("t1", "seats", "lead", "inbox", k), " shows usage_limit.") {
-						want, not := []string{"cannot answer usage_limit", "the limit resets", "munsu restart t1/soldier-1, which clears its flag"}, []string{"munsu hold", "--harness"}
+					for code, once := range map[string]string{"usage_limit": "the limit resets", "model_unavailable": "fake is updated"} {
+						if !strings.Contains(f.read("t1", "seats", "lead", "inbox", k), " shows "+code+".") {
+							continue
+						}
+						want, not := []string{"cannot answer " + code, once, "munsu restart t1/soldier-1, which clears its flag"}, []string{"munsu hold", "--harness"}
 						if len(f.load("t1").Layout.Roles["soldier"].Harness) > 1 {
 							want, not = append(want, "munsu restart t1/soldier-1 --harness H"), not[:1]
 						}
