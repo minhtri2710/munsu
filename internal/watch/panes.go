@@ -529,11 +529,11 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings = rings + 1
 		case busy, typed:
 			if w.sys.now().Sub(bl.first) >= silentAfter(t) {
-				why := "it stayed busy"
+				why := "it stayed busy for "
 				if rs == typed {
-					why = "someone kept typing in its pane"
+					why = "someone is typing in its pane, and its mail has waited "
 				}
-				w.undelivered(b, why+" for "+silentAfter(t).String(), true, false)
+				w.undelivered(b, why+silentAfter(t).String(), true, false)
 				bl.rings = rings + 1
 				continue
 			}

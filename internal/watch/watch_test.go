@@ -3718,9 +3718,9 @@ func TestBusyHold(t *testing.T) {
 				f.handIn("t1")
 				f.files()
 			}
-			state, why := "busy", "it stayed busy"
+			state, why := "busy", "it stayed busy for"
 			if tc.held {
-				state, why = "idle", "someone kept typing in its pane"
+				state, why = "idle", "someone is typing in its pane, and its mail has waited"
 				f.host.held = "t1/" + tc.seat
 			}
 			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state="+state), 0o600)
@@ -3754,7 +3754,7 @@ func TestBusyHold(t *testing.T) {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
-			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " for 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
+			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
 			mail := f.load("t1").UnackedMail(tc.seat)
 			tc.end(f)
 			f.files()

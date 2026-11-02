@@ -168,8 +168,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an attach
    with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat running; from
    inside tmux, press the prefix twice, then `d`. To type in a seat's pane yourself, hold it first,
-   or the watcher's ring lands in your text. On tmux it waits until 3 s after a writable client's
-   last key in that pane, but a draft left longer still gets the ring; herdr and rex never wait.
+   or the watcher's ring lands in your text. On tmux it waits while a writable client's last key
+   there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a held ring tries again at the next 30 s poll, draft or not. herdr and rex never wait.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}

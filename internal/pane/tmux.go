@@ -175,7 +175,8 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 		return ErrNoProcess
 	}
 	// The doorbell would land in a draft: hold while a writable client whose active pane is this
-	// one pressed a key in the last 3 s, by tmux's whole-second stamp. A read-only client cannot type.
+	// one has a key stamp under 3 s old. tmux stamps whole seconds, so a ring may follow a key by
+	// just over 2 s. A read-only client cannot type.
 	out, err := t.tm(p.srv, "list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}")
 	if err != nil {
 		return err

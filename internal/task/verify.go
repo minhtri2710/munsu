@@ -367,7 +367,13 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 			id, err = t.ident(name)
 		}
 		if err == nil {
-			err = host.Ring(t.tag(name), id)
+			// A host holds the ring while someone types in the pane, as the Human may at a trust_gate.
+			err = waitFor(e.Sys.verifyWait, e.Sys.verifyTick, func() (bool, error) {
+				if err := host.Ring(t.tag(name), id); !errors.Is(err, pane.ErrHeld) {
+					return true, err
+				}
+				return false, nil
+			})
 		}
 		if err == nil {
 			err = wait(func() bool {
