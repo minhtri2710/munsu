@@ -460,6 +460,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
+	told        bool // the lead was told the seat kept its mail waiting past silent_after
 	steer       bool // its first ring passes the busy hold
 	first, next time.Time
 }
@@ -538,14 +539,13 @@ func (w *watcher) doorbells(t *task.Task) {
 			}
 			bl.rings = rings + 1
 		case busy, typed:
-			if w.sys.now().Sub(bl.first) >= silentAfter(t) {
+			if !bl.told && w.sys.now().Sub(bl.first) >= silentAfter(t) {
 				why := "it stayed busy for "
 				if rs == typed {
 					why = "someone is typing in its pane, and its mail has waited "
 				}
-				w.undelivered(b, why+silentAfter(t).String(), true, false)
-				bl.rings = rings + 1
-				continue
+				w.undelivered(b, why+silentAfter(t).String()+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, false)
+				bl.told = true
 			}
 			fallthrough
 		default:
