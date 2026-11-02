@@ -48,11 +48,13 @@ func findServers() realServers {
 	return s
 }
 
-// paneState is a pane's root process, as "pid start command", and its foreground, as
-// "pid command" items.
+// paneState is a pane's root process, probed by pid, or the error probing it, and its
+// foreground, as "pid command" items.
 type paneState struct {
-	root, fg string
-	pid      int
+	root    pane.Ident
+	rootErr string
+	fg      string
+	pid     int
 }
 
 // snapshot is every workspace, tab and pane on the real servers; a pane maps to its state,
@@ -158,7 +160,7 @@ func (s realServers) snapHerdr(units map[string]paneState) error {
 			for _, f := range info.ProcessInfo.Foreground {
 				fg = append(fg, fmt.Sprintf("%d %s", f.PID, f.Argv0))
 			}
-			units["herdr pane "+p.ID] = paneState{root: rootOf(pid), fg: strings.Join(fg, ", "), pid: pid}
+			units["herdr pane "+p.ID] = rootState(pid, strings.Join(fg, ", "))
 		}
 	}
 	return nil
@@ -191,17 +193,35 @@ func (s realServers) snapTmux(sock string, units map[string]paneState) error {
 		if err != nil {
 			return fmt.Errorf("pane %s: foreground of pid %d: %v", f[2], pid, err)
 		}
-		units["tmux "+sock+" pane "+f[2]] = paneState{root: rootOf(pid), fg: strings.TrimSpace(string(out)) + " " + f[4], pid: pid}
+		units["tmux "+sock+" pane "+f[2]] = rootState(pid, strings.TrimSpace(string(out))+" "+f[4])
 	}
 	return nil
 }
 
-func rootOf(pid int) string {
+func rootState(pid int, fg string) paneState {
 	id, err := pane.Probe(pid)
+	s := paneState{root: id, fg: fg, pid: pid}
 	if err != nil {
-		return fmt.Sprintf("%d: %v", pid, err)
+		s.rootErr = err.Error()
 	}
-	return fmt.Sprintf("%d %s %s", id.PID, id.Start.Format("2006-01-02T15:04:05"), id.Program)
+	return s
+}
+
+// sameRoot compares roots by identity, so a stepped wall clock, which moves a Linux Start,
+// keeps the root.
+func (s paneState) sameRoot(o paneState) bool {
+	return s.pid == o.pid && s.rootErr == o.rootErr && s.root.SameStart(o.root) && s.root.Program == o.root.Program
+}
+
+func (s paneState) rootText() string {
+	if s.rootErr != "" {
+		return fmt.Sprintf("%d: %s", s.pid, s.rootErr)
+	}
+	start := s.root.Start.Format("2006-01-02T15:04:05")
+	if s.root.Boot != "" {
+		start += fmt.Sprintf(" ticks %d", s.root.Ticks)
+	}
+	return fmt.Sprintf("%d %s %s", s.pid, start, s.root.Program)
 }
 
 // diff fails each unit of before that is gone from after or whose pane runs another root
@@ -213,8 +233,8 @@ func diff(before, after snapshot) (fails, infos []string) {
 		switch {
 		case !ok:
 			fails = append(fails, k+" is gone")
-		case a.root != b.root:
-			fails = append(fails, fmt.Sprintf("%s root process changed: %s -> %s", k, b.root, a.root))
+		case !a.sameRoot(b):
+			fails = append(fails, fmt.Sprintf("%s root process changed: %s -> %s", k, b.rootText(), a.rootText()))
 		case a.fg != b.fg:
 			infos = append(infos, fmt.Sprintf("%s foreground changed: %s -> %s; likely Human activity", k, b.fg, a.fg))
 		}
@@ -342,11 +362,13 @@ func judge(before, after snapshot, strays, left []string) (fails, infos []string
 // TestSessionDiff: a real unit that is gone or runs another root process fails the run; an
 // added unit and a changed foreground are only noted.
 func TestSessionDiff(t *testing.T) {
-	sh := paneState{root: "7 2026-10-23T10:00:00 -fish", fg: "7 fish", pid: 7}
+	sh := paneState{root: pane.Ident{PID: 7, Start: time.Date(2026, 10, 23, 10, 0, 0, 0, time.Local), Boot: "b1", Ticks: 500, Program: "-fish"}, fg: "7 fish", pid: 7}
 	pi := sh
 	pi.fg = "9 pi"
+	stepped := sh
+	stepped.root.Start = sh.root.Start.Add(3 * time.Second)
 	respawned := sh
-	respawned.root = "8 2026-10-23T11:00:00 -fish"
+	respawned.root.Ticks = 900
 	base := map[string]paneState{"herdr workspace w1": {}, "herdr tab w1:t1": {}, "herdr pane w1:p1": sh}
 	with := func(k string, v *paneState) snapshot {
 		u := maps.Clone(base)
@@ -362,12 +384,12 @@ func TestSessionDiff(t *testing.T) {
 		after        snapshot
 		fails, infos []string
 	}{
-		{"unchanged", snapshot{units: base}, nil, nil},
+		{"unchanged, the wall clock stepped 3s", with("herdr pane w1:p1", &stepped), nil, nil},
 		{"pane gone", with("herdr pane w1:p1", nil), []string{"herdr pane w1:p1 is gone"}, nil},
 		{"tab gone", with("herdr tab w1:t1", nil), []string{"herdr tab w1:t1 is gone"}, nil},
 		{"workspace gone", with("herdr workspace w1", nil), []string{"herdr workspace w1 is gone"}, nil},
 		{"root process changed", with("herdr pane w1:p1", &respawned),
-			[]string{"herdr pane w1:p1 root process changed: 7 2026-10-23T10:00:00 -fish -> 8 2026-10-23T11:00:00 -fish"}, nil},
+			[]string{"herdr pane w1:p1 root process changed: 7 2026-10-23T10:00:00 ticks 500 -fish -> 7 2026-10-23T10:00:00 ticks 900 -fish"}, nil},
 		{"foreground changed", with("herdr pane w1:p1", &pi), nil,
 			[]string{"herdr pane w1:p1 foreground changed: 7 fish -> 9 pi; likely Human activity"}},
 		{"tab added", with("herdr tab w1:t2", &paneState{}), nil, []string{"herdr tab w1:t2 was added; likely Human activity"}},

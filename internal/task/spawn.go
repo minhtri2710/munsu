@@ -821,7 +821,7 @@ func (t *Task) endGroups(e Env, gs []*ending) ([]string, error) {
 			g.held, g.left = false, nil
 			for _, m := range g.group {
 				p, live := ps[m.PID]
-				if !live || !p.Start.Equal(m.Start) {
+				if !live || !p.SameStart(m) {
 					continue
 				}
 				// An ident gone since the snapshot reads pid 0, and kill(0) is munsu's own group.

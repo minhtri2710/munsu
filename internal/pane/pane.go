@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -30,10 +31,22 @@ const (
 	Dead
 )
 
+// Ident is a process's identity: its pid, its start and its program. Start is when it started by
+// the wall clock, to the second. On Linux, Boot and Ticks are its start: the boot id and the
+// clock ticks since that boot, which a step of the wall clock never moves, while Start, read
+// against the kernel's btime, moves with every step. Elsewhere Boot is "" and Start is its start.
 type Ident struct {
 	PID     int
 	Start   time.Time
+	Boot    string
+	Ticks   uint64
 	Program string
+}
+
+// SameStart says whether id and o started at the same time: by Boot and Ticks on Linux, by Start
+// elsewhere.
+func (id Ident) SameStart(o Ident) bool {
+	return id.Boot == o.Boot && id.Ticks == o.Ticks && (id.Boot != "" || id.Start.Equal(o.Start))
 }
 
 // Host is a pane host. A seat's pane is the pane tagged tag whose process has id's pid: herdr
@@ -295,9 +308,18 @@ func execRun(wait time.Duration) runner {
 	}
 }
 
-// Probe reads pid's start time and command line. ps reports the start time to the second,
-// the same source exec-seat records in ident before it execs.
+// Probe reads pid's start and command line, the same source exec-seat records in ident before
+// it execs: /proc on Linux, ps elsewhere.
 func Probe(pid int) (Ident, error) {
+	if runtime.GOOS == "linux" {
+		return probeProc("/proc", pid)
+	}
+	return probePS(pid)
+}
+
+// probePS reads pid from ps, which reports the start time to the second. On macOS that is the
+// start xnu records once, at fork, which a step of the wall clock never moves.
+func probePS(pid int) (Ident, error) {
 	c := exec.Command("ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := c.Output()
@@ -322,9 +344,12 @@ type Proc struct {
 	PGID int
 }
 
-// Procs reads every process's pid, process group, start time and command name, never its
-// arguments.
+// Procs reads every process's pid, process group, start and command name, never its
+// arguments: /proc on Linux, ps elsewhere.
 func Procs() (map[int]Proc, error) {
+	if runtime.GOOS == "linux" {
+		return procsProc("/proc")
+	}
 	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
 	c.Env = append(os.Environ(), "LC_ALL=C")
 	out, err := c.Output()
@@ -445,7 +470,7 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 		return id, Dead
 	case err != nil:
 		return id, Unknown
-	case !got.Start.Equal(id.Start) || len(tok) == 0:
+	case !got.SameStart(id) || len(tok) == 0:
 		return id, Dead
 	case SameProgram(got.Program, id.Program):
 		return id, Alive
@@ -453,7 +478,8 @@ func Now(id Ident, probe func(int) (Ident, error)) (Ident, State) {
 	if len(tok) > 1 && strings.Contains(tok[1], "/") && !strings.HasPrefix(tok[1], "-") {
 		tok = tok[1:]
 	}
-	return Ident{PID: id.PID, Start: id.Start, Program: filepath.Base(tok[0])}, Alive
+	id.Program = filepath.Base(tok[0])
+	return id, Alive
 }
 
 // Replaced says, for a process id records that is still running, by pid and start time, but

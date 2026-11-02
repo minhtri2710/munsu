@@ -905,7 +905,7 @@ func Readiness(e Env, now time.Time) (string, Beat) {
 		return WatcherStopped, b
 	case err != nil:
 		return WatcherUnknown, b
-	case !got.Start.Equal(b.Ident.Start) || got.Program != b.Ident.Program || !held(e.Home.Path("watch.lock"), 0):
+	case !got.SameStart(b.Ident) || got.Program != b.Ident.Program || !held(e.Home.Path("watch.lock"), 0):
 		return WatcherStopped, b
 	case b.Ready.IsZero():
 		return WatcherStarting, b

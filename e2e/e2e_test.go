@@ -152,19 +152,17 @@ func suite(m *testing.M) (int, error) {
 const identFormat = "munsu-e2e-ident/1"
 
 type identRecord struct {
-	Format  string    `yaml:"format"`
-	PID     int       `yaml:"pid"`
-	Start   time.Time `yaml:"start"`
-	Program string    `yaml:"program"`
+	Format     string `yaml:"format"`
+	pane.Ident `yaml:",inline"`
 }
 
 // record writes pid's identity to path; readIdent is its one parser.
 func record(path string, pid int) error {
-	id, err := pane.Probe(pid)
+	id, err := probe(pid)
 	if err != nil {
 		return err
 	}
-	data, err := yaml.Marshal(identRecord{identFormat, id.PID, id.Start, id.Program})
+	data, err := yaml.Marshal(identRecord{identFormat, id})
 	if err != nil {
 		return err
 	}
@@ -184,7 +182,7 @@ func readIdent(path string) (pane.Ident, error) {
 	if err == nil && (r.Format != identFormat || r.PID <= 0 || r.Start.IsZero() || r.Program == "") {
 		err = fmt.Errorf("%s is not a complete %s record", path, identFormat)
 	}
-	return pane.Ident{PID: r.PID, Start: r.Start, Program: r.Program}, err
+	return r.Ident, err
 }
 
 // state is Dead only when the recorded process is proven gone: no such pid, or the pid now
@@ -200,9 +198,9 @@ func proof(id pane.Ident) (pane.State, error) {
 	if id.PID <= 0 || id.Start.IsZero() || id.Program == "" {
 		return pane.Unknown, nil
 	}
-	got, err := pane.Probe(id.PID)
+	got, err := probe(id.PID)
 	switch {
-	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.Start.Equal(id.Start):
+	case errors.Is(err, pane.ErrNoProcess) || err == nil && !got.SameStart(id):
 		return pane.Dead, nil
 	case err != nil:
 		return pane.Unknown, err
@@ -330,6 +328,9 @@ func within(root string) ([]int, error) {
 // kill sends signals for end; a test swaps it to see them unsent.
 var kill = syscall.Kill
 
+// probe reads a process for end; a test swaps it to fail a read.
+var probe = pane.Probe
+
 // proc is a recorded process proven alive, and whether it then led its own process group.
 type proc struct {
 	pane.Ident
@@ -365,7 +366,7 @@ func alive(root string) ([]proc, error) {
 // is another process.
 func merge(live, more []proc) []proc {
 	for _, p := range more {
-		if !slices.ContainsFunc(live, func(q proc) bool { return q.PID == p.PID && q.Start.Equal(p.Start) }) {
+		if !slices.ContainsFunc(live, func(q proc) bool { return q.PID == p.PID && q.SameStart(p.Ident) }) {
 			live = append(live, p)
 		}
 	}
