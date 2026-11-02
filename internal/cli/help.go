@@ -172,11 +172,12 @@ munsu plugin enable notify
 #   tick        status, one line of at most 200 bytes that munsu ls shows
 #   notice      runs once per exit, attention, answered, silent, failed, decide, stalled, council,
 #               undelivered, held, spawn or close notice first linked into the root task's
-#               lead's inbox, never for a child's notice to its parent seat, with context {task,
-#               project, seat, kind, key, seat_text}: seat is empty for decide, stalled, council
-#               and close, and seat_text is the notice's text, which can hold seat screens and
-#               repo content; a seat that exits while it shows a code other than usage_limit is
-#               kind attention, its key ending _exit, not exit; it prints ok, and no notices
+#               lead's inbox, never for handin or any other kind, nor for a child's notice to
+#               its parent seat, with context {task, project, seat, kind, key, seat_text}: seat
+#               is empty for decide, stalled, council and close, and seat_text is the notice's
+#               text, which can hold seat screens and repo content; a seat that exits while it
+#               shows a code other than usage_limit is kind attention, its key ending _exit, not
+#               exit; it prints ok, and no notices
 #   stop        ok or refuse; the stop's apply step, run once per task after the cleanup
 #               of your stop or of a managed stop, a seat's stop request under can_manage
 #   doctor      checks, a list of lines

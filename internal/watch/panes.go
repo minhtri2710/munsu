@@ -105,12 +105,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		w.once(t.ID, "poll "+t.ID+"/"+s, err.Error())
 		return
 	}
-	tag, k := t.ID+"/"+s, fmt.Sprintf("%s/%s.%d", t.ID, s, st.Gen)
-	sn := w.seen[k]
-	if sn == nil {
-		sn = &seen{since: w.sys.now()}
-		w.seen[k] = sn
-	}
+	tag, sn := t.ID+"/"+s, w.seenOf(t, s, st.Gen)
 	if state := host.Alive(tag, id); state != pane.Alive {
 		sn.away = time.Time{}
 		if state == pane.Dead && !sn.gone {
@@ -137,10 +132,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		}
 		return
 	}
-	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))); h != sn.hash {
-		sn.hash, sn.since = h, w.sys.now()
-		w.save(t, s, rd)
-	}
+	w.kept(t, s, a, sn, rd)
 	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
 	fi, _ := os.Lstat(w.seatPath(t, s, "rw", "busy"))
@@ -267,6 +259,24 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 		}
 	}
 	w.toLead(t, t.NoticeKey("exit", s, st.Gen), text)
+}
+
+// seenOf is what the watcher knows of seat s's generation gen, new from now.
+func (w *watcher) seenOf(t *task.Task, s string, gen int) *seen {
+	k := fmt.Sprintf("%s/%s.%d", t.ID, s, gen)
+	if w.seen[k] == nil {
+		w.seen[k] = &seen{since: w.sys.now()}
+	}
+	return w.seen[k]
+}
+
+// kept saves rd, a read of seat s's pane, when its screen changed since the one sn last saw, a's
+// quiet_ignore lines aside, and dates the change now.
+func (w *watcher) kept(t *task.Task, s string, a *harness.Adapter, sn *seen, rd pane.Screen) {
+	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))); h != sn.hash {
+		sn.hash, sn.since = h, w.sys.now()
+		w.save(t, s, rd)
+	}
 }
 
 // save keeps a read of seat s's pane: its lines in last.txt, and its screen, which the exit of

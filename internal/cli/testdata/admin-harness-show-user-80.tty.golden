@@ -1,9 +1,10 @@
  munsu  harness mine   [user]                                                   
 
 ╭─ Adapter ────────────────────────────────────────────────────────────────────╮
-│ version cmd  echo 1.0                                                        │
-│ command      fakeagent                                                       │
-│ ready        "READY >" "ok\nnext"                                            │
+│ version cmd   echo 1.0                                                       │
+│ command       fakeagent                                                      │
+│ ready         "READY >" "ok\nnext"                                           │
+│ quiet ignore  '^it''s \d+s$'                                                 │
 ╰──────────────────────────────────────────────────────────────────────────────╯
  Live passes
  · none

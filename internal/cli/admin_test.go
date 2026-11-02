@@ -23,7 +23,7 @@ import (
 // to pi, so it needs claude on direct/off and pi on git-worktree/off; claude passed only on clone, pi
 // only at another version. The user layouts are
 // mine, which sets a model, long args and its own silent_after, a broken one and a copy of
-// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. The user adapter mine sets two ready markers, one of two lines, and only the user layouts own and lost, not app's solo, run it; lost names a prompt that does not exist, so check reads it broken and its verify step names own. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
+// council-review, and for deep's own render, deep, which sets max_depth and no max_seats. The user adapter mine sets two ready markers, one of two lines, and a quiet_ignore regex with a quote, and only the user layouts own and lost, not app's solo, run it; lost names a prompt that does not exist, so check reads it broken and its verify step names own. p3 has a manifest but no exec, and p4, with two commands, is installed and in no config. bare drops the enabled plugin from
 // config.yaml.
 func TestAdminGolden(t *testing.T) {
 	for _, c := range []struct {
@@ -97,7 +97,7 @@ func TestAdminGolden(t *testing.T) {
 				write(t, filepath.Join(layouts, "deep.yaml"), []byte("name: deep\nroles:\n  w: {count: 1, access: write, hand_in: true, prompt: soldier.md}\n  r: {count: 1, access: read, prompt: reviewer.md}\nlimits: {max_depth: 2}\n"))
 			}
 			if strings.Contains(c.name, "-user-") {
-				write(t, filepath.Join(r.home, ".munsu", "harnesses", "mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\n"))
+				write(t, filepath.Join(r.home, ".munsu", "harnesses", "mine.yaml"), []byte("name: mine\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nready: [\"READY >\", \"ok\\nnext\"]\nquiet_ignore: ['^it''s \\d+s$']\n"))
 				for n, prompt := range map[string]string{"own": "soldier.md", "lost": "lost.md"} {
 					write(t, filepath.Join(layouts, n+".yaml"), []byte("name: "+n+"\nroles:\n  w: {harness: mine, count: 1, access: write, hand_in: true, prompt: "+prompt+"}\n  r: {count: 1, access: read, prompt: reviewer.md}\n"))
 				}

@@ -349,7 +349,7 @@ type Proc struct {
 // arguments: /proc on Linux, ps elsewhere.
 func Procs() (map[int]Proc, error) {
 	if runtime.GOOS == "linux" {
-		return procsProc("/proc")
+		return procsProc("/proc", readStat)
 	}
 	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
 	c.Env = append(os.Environ(), "LC_ALL=C")

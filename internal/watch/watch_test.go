@@ -2571,15 +2571,15 @@ func TestReportUp(t *testing.T) {
 				f.host.state["t1/helper-1"], tail = pane.Dead, ""
 			case "long":
 				// Trial 33's lines of 4-byte runes: of the bottom 12, the 2 KiB cut lands one byte into
-				// line 07's 57th rune, so the tail starts at its 58th.
+				// line 07's 57th rune, so the tail starts at line 08.
 				for i := range 14 {
 					screen = append(screen, fmt.Sprintf("%02d", i+1)+strings.Repeat("𝐀", 70))
 				}
 				screen = append(screen[2:], "END-OF-WIDE")
-				tail, cut = task.ScreenFrame+strings.Repeat("𝐀", 13)+"\n"+strings.Join(screen[7:], "\n"), true
+				tail, cut = task.ScreenFrame+strings.Join(screen[7:], "\n"), true
 			case "cut":
-				// The cut lands inside [redacted]; one made before redaction would keep 123secret.
-				screen, tail, cut = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted]\n"+strings.Repeat("- ", 1019), true
+				// The cut lands inside [redacted], so the tail starts at the next line.
+				screen, tail, cut = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+strings.Repeat("- ", 1019), true
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")
@@ -2613,6 +2613,10 @@ func TestReportUp(t *testing.T) {
 					t.Fatalf("cut note %q in %q", note, body)
 				}
 				body = head + task.ScreenFrame + rest
+				// The rest that note names is the read it cut, kept before any pane poll.
+				if got := f.read("t1", "seats", "helper-1", "last.txt"); got != strings.Join(screen, "\n")+"\n" {
+					t.Fatalf("last.txt %q", got)
+				}
 			}
 			if !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) ||
 				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") {
