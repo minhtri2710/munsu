@@ -2630,16 +2630,24 @@ func TestRemember(t *testing.T) {
 		f := newFixture(t)
 		os.WriteFile(f.e.Home.Path("layouts", "pair.yaml"), []byte("name: pair\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  helper: {harness: fake, count: 1, access: write, prompt: soldier.md, worktree: clone}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"), 0o600)
 		f.start("t1", "pair")
-		f.host.screen["t1/helper-1"] = []string{"on screen"}
-		f.handInWith("t1", "helper-1", "did it\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n## Next\n- merge")
+		long := strings.Repeat("word ", 500)
+		f.host.screen["t1/helper-1"] = append(slices.Repeat([]string{long[:250]}, 11), "on screen")
+		f.handInWith("t1", "helper-1", "did it\n"+long+"\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n"+long[:2000]+"\n## Next\n- merge")
 		f.files()
 		n := f.inbox("t1", "lead")
 		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", "t1", "helper-1")+"_") {
 			t.Fatalf("lead %v", n)
 		}
-		f.notice("t1", n[0], []string{block("helper-1", "- tests need tmux"), "did it"}, []string{"\x1b", "merge\n[end"})
-		if s := f.read("t1", "seats", "lead", "inbox", n[0]); strings.Count(s, "need tmux") != 1 || !strings.HasSuffix(s, curate+task.ScreenFrame+"on screen\n") {
+		lesson := block("helper-1", "- tests need tmux\n"+strings.TrimSpace(long[:2000]))
+		f.notice("t1", n[0], []string{lesson, "did it"}, []string{"\x1b", "merge\n[end"})
+		if s := f.read("t1", "seats", "lead", "inbox", n[0]); strings.Count(s, "need tmux") != 1 || !strings.Contains(s, curate+task.ScreenFrame) || !strings.HasSuffix(s, "on screen\n") {
 			t.Fatalf("the lead's notice: %q", s)
+		}
+		// Each part at its cap reaches the lead's inbox read whole: the cut text, Remember, the screen.
+		msgs, err := task.Inbox(f.e, "t1", false)
+		if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Text, "[cut at 2 KiB; whole text: ") || !strings.Contains(msgs[0].Text, lesson+task.ScreenFrame) ||
+			!strings.Contains(msgs[0].Text, "on screen\n[whole text: ") || strings.Contains(msgs[0].Text, "cut at 8 KiB") {
+			t.Fatalf("the lead's inbox %v: %+v", err, msgs)
 		}
 	})
 	t.Run("a child worker's hand-in to the seat that leads its task", func(t *testing.T) {
