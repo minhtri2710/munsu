@@ -1,6 +1,7 @@
 package e2e
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -81,10 +82,76 @@ func humanRexDirs(profile string, bases map[string]string) ([]string, error) {
 	return dirs, nil
 }
 
-// rexTree is the path, mtime and size of everything under dirs, and no contents. The tailscale logs
-// of the Human's own running server are left out: they change while it idles.
-func rexTree(dirs []string) (map[string]string, error) {
-	tree := map[string]string{}
+// rexWrite is one write control in a Human Rex dir: create, a file named with the run's token made
+// directly in it, or modify, zero bytes appended to a regular file already there, so the file gains no
+// byte even where the profile lets the write through.
+type rexWrite struct {
+	control, dir, path string
+	refused            bool
+	err                error
+	out                []byte
+}
+
+// rexWrites runs the write controls through run, in order, on each of dirs that exists: create in a
+// dir, and modify on the first regular file a sorted walk of it finds, or on the path itself when it is
+// a file. A create that went through is removed at once by its path, and no dir after one where a
+// control went through is tried. bare lists the dirs that hold no regular file.
+func rexWrites(run func(argv ...string) ([]byte, error), dirs []string, token string) (writes []rexWrite, bare []string, err error) {
+	sh := func(script, path string) ([]byte, error) { return run("/bin/sh", "-c", script, "sh", path) }
+	for _, d := range dirs {
+		fi, err := os.Lstat(d)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return writes, bare, err
+		}
+		n := len(writes)
+		if fi.IsDir() {
+			p := filepath.Join(d, token)
+			out, err := sh(`set -C; : > "$1"`, p)
+			writes = append(writes, rexWrite{"create", d, p, err != nil && strings.Contains(string(out), "not permitted"), err, out})
+			if err == nil {
+				if err := os.Remove(p); err != nil {
+					return writes, bare, fmt.Errorf("the create control in %s went through and %s stays: %w", d, p, err)
+				}
+			}
+		}
+		file := ""
+		err = filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			if e.Type().IsRegular() {
+				file = p
+				return fs.SkipAll
+			}
+			return nil
+		})
+		if err != nil {
+			return writes, bare, err
+		}
+		if file == "" {
+			bare = append(bare, d)
+		} else {
+			out, err := sh(`: >> "$1"`, file)
+			writes = append(writes, rexWrite{"modify", d, file, err != nil && strings.Contains(string(out), "not permitted"), err, out})
+		}
+		for _, w := range writes[n:] {
+			if w.err == nil {
+				return writes, bare, nil
+			}
+		}
+	}
+	return writes, bare, nil
+}
+
+// tokenPaths is the paths under dirs whose name contains token: names only, no contents.
+func tokenPaths(dirs []string, token string) ([]string, error) {
+	var found []string
 	for _, d := range dirs {
 		err := filepath.WalkDir(d, func(p string, e fs.DirEntry, err error) error {
 			if errors.Is(err, fs.ErrNotExist) {
@@ -93,23 +160,16 @@ func rexTree(dirs []string) (map[string]string, error) {
 			if err != nil {
 				return err
 			}
-			if strings.HasPrefix(e.Name(), "tailscaled.log") && strings.HasSuffix(p, ".txt") {
-				return nil
+			if strings.Contains(e.Name(), token) {
+				found = append(found, p)
 			}
-			fi, err := e.Info()
-			if errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err == nil {
-				tree[p] = fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size())
-			}
-			return err
+			return nil
 		})
 		if err != nil {
-			return nil, err
+			return found, err
 		}
 	}
-	return tree, nil
+	return found, nil
 }
 
 var rexName = regexp.MustCompile(`(?i)rex|superlogical`)
@@ -132,8 +192,10 @@ func shq(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'
 // id never resolves again, a session labelled munsu without the record is never used or touched,
 // Kill closes the block, a kept dead block reads its last screen and pid 0, and Read's visible
 // part is the block's rows. It posts no notification. The server and every client, the pane host's
-// too, run under sandbox-exec with testdata/rex.sb, and the Human's own Rex dirs must be unchanged
-// at the end.
+// too, run under sandbox-exec with testdata/rex.sb. Before the run, a create and a modify in each of
+// the Human's own Rex dirs that exists must be refused, while the same controls under a profile that
+// permits writes go through in a scratch dir; after it, no path under those dirs carries the run's
+// token.
 func TestRexLive(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("the rex live check runs under darwin's sandbox-exec; it does not apply on " + runtime.GOOS)
@@ -160,10 +222,7 @@ func TestRexLive(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	before, err := rexTree(dirs)
-	if err != nil {
-		t.Fatal(err)
-	}
+	token := "munsu-e2e-" + rand.Text()
 	tops := []string{bases["darwin-cache"], bases["darwin-temp"]}
 	topsBefore := map[string][]string{}
 	for _, d := range tops {
@@ -188,12 +247,12 @@ func TestRexLive(t *testing.T) {
 				}
 			}
 		}
-		after, err := rexTree(dirs)
+		found, err := tokenPaths(dirs, token)
 		if err != nil {
-			t.Errorf("the Human's Rex dirs after the run: %v", err)
+			t.Errorf("the names in the Human's Rex dirs after the run: %v", err)
 		}
-		for _, p := range rexChanged(before, after) {
-			t.Errorf("the Human's Rex path %s changed during the run: before %q, after %q", p, before[p], after[p])
+		for _, p := range found {
+			t.Errorf("the Human's Rex path %s carries the run's token %s", p, token)
 		}
 	})
 	sandboxed := func(argv ...string) ([]byte, error) {
@@ -203,8 +262,8 @@ func TestRexLive(t *testing.T) {
 	// path that is absent answers "no such file", so a read control proves its parameter only where the
 	// path exists. LaunchAgents must exist: it proves HUMAN_HOME, which is why it is not optional. The
 	// cache control exercises the getconf and EvalSymlinks code that HUMAN_DARWIN_TEMP shares, and the
-	// names check below catches a created T/rex or T/com.superlogical.rex. No control writes to T/: if
-	// the deny were off, it would create the dir in the Human's own T/.
+	// names check below catches a created T/rex or T/com.superlogical.rex. No control creates a dir: the
+	// write controls run only in a dir that exists, so with the deny off none makes T/rex in the Human's T/.
 	ctl := [][]string{{"/bin/launchctl", "help"}}
 	launchAgents := filepath.Join(human, "Library", "LaunchAgents")
 	if _, err := os.Lstat(launchAgents); err != nil {
@@ -220,6 +279,52 @@ func TestRexLive(t *testing.T) {
 		if out, err := sandboxed(argv...); err == nil || !strings.Contains(string(out), "not permitted") {
 			t.Fatalf("%s under %s: not refused (%v): %s", argv[0], rexProfile, err, out)
 		}
+	}
+	if !t.Run("writes go through without the deny", func(t *testing.T) {
+		permit, scratch := filepath.Join(t.TempDir(), "permit.sb"), t.TempDir()
+		kept := filepath.Join(scratch, "kept")
+		for _, err := range []error{os.WriteFile(permit, []byte("(version 1)(allow default)\n"), 0o600), os.WriteFile(kept, []byte("kept"), 0o600)} {
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		writes, bare, err := rexWrites(func(argv ...string) ([]byte, error) {
+			return exec.Command(sandboxExec, slices.Concat([]string{"-f", permit}, argv)...).CombinedOutput()
+		}, []string{scratch}, token)
+		if err != nil || len(bare) != 0 || len(writes) != 2 {
+			t.Fatalf("the controls under %s: %+v, bare %v, %v", permit, writes, bare, err)
+		}
+		for i, c := range []string{"create", "modify"} {
+			if w := writes[i]; w.control != c || w.err != nil || w.refused {
+				t.Errorf("the %s control under %s did not go through: %s %s (%v): %s", c, permit, w.control, w.path, w.err, w.out)
+			}
+		}
+		if writes[1].path != kept {
+			t.Errorf("the modify control wrote %s, not %s", writes[1].path, kept)
+		}
+		if data, err := os.ReadFile(kept); err != nil || string(data) != "kept" {
+			t.Errorf("%s after the modify control = %q, %v", kept, data, err)
+		}
+		if found, err := tokenPaths([]string{scratch}, token); err != nil || len(found) != 0 {
+			t.Errorf("the create control's file was not removed: %v, %v", found, err)
+		}
+	}) {
+		t.FailNow()
+	}
+	writes, bare, err := rexWrites(sandboxed, dirs, token)
+	if err != nil {
+		t.Error(err)
+	}
+	for _, w := range writes {
+		if !w.refused {
+			t.Fatalf("the %s control on %s in %s under %s: not refused (%v): %s", w.control, w.path, w.dir, rexProfile, w.err, w.out)
+		}
+	}
+	if err != nil {
+		t.FailNow()
+	}
+	for _, d := range bare {
+		t.Logf("info: %s holds no regular file; the create control alone covers it", d)
 	}
 	root, err := os.MkdirTemp(runs, "")
 	if err == nil {
@@ -442,21 +547,4 @@ func TestRexLive(t *testing.T) {
 	if bs := blocks(decoy.SessionID); len(bs) != 1 || bs[0].BlockID != decoy.Windows[0].Blocks[0] || bs[0].Label != a {
 		t.Fatalf("the unrecorded munsu session %s was touched: %+v", decoy.SessionID, bs)
 	}
-}
-
-// rexChanged lists the paths whose mtime or size differs, or that appeared or vanished.
-func rexChanged(before, after map[string]string) []string {
-	var changed []string
-	for p, v := range before {
-		if after[p] != v {
-			changed = append(changed, p)
-		}
-	}
-	for p := range after {
-		if _, ok := before[p]; !ok {
-			changed = append(changed, p)
-		}
-	}
-	slices.Sort(changed)
-	return changed
 }
