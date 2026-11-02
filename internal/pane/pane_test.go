@@ -513,7 +513,7 @@ func TestCommands(t *testing.T) {
 	}{
 		{"tmux", func(h Host) error { return h.Ring(seatTag, seat) }, [][]string{resolveT,
 			tm(ring(": munsu message waiting, run munsu inbox")...), tm(ring("\n")...)}},
-		// A pane dead at the listing gets no tmux call; one tmux finds dead in the ring's own call
+		// A pane dead at the listing gets no tmux call; one that tmux finds dead in the ring's own call
 		// gets no paste and no Enter.
 		{"tmux", func(h Host) error {
 			tx := h.(*tmux)

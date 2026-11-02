@@ -394,7 +394,7 @@ func plain(row string) (string, error) {
 	}
 }
 
-// Ring writes the doorbell, then Enter as a key: two writes, as on tmux.
+// Ring writes the doorbell, then Enter as a key: two writes, as tmux makes them.
 func (r *rex) Ring(tag string, id Ident) error {
 	b, err := r.resolve(tag, id)
 	if err != nil {
