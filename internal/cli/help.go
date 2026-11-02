@@ -170,7 +170,7 @@ munsu plugin enable notify
 #   done        ok, refuse, or retry: true in their place to be asked again; it runs for the
 #               hand-in seat's hand-in, never a worker's
 #   tick        status, one line of at most 200 bytes that munsu ls shows
-#   notice      runs once per exit, attention, answered, silent, decide, stalled, council,
+#   notice      runs once per exit, attention, answered, silent, failed, decide, stalled, council,
 #               undelivered, held, spawn or close notice first linked into the root task's
 #               lead's inbox, never for a child's notice to its parent seat, with context {task,
 #               project, seat, kind, key, seat_text}: seat is empty for decide, stalled, council

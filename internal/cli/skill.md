@@ -265,8 +265,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
   the next hand-in.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
-  `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
-- codex writes only `done`, at a turn's end, so after its first turn it reads idle mid-turn: a ring may land then, and a hung turn is never `silent`.
+  `silent`, `failed` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
+- codex writes only `done`, at a turn's end, so after its first turn it reads idle mid-turn: a ring may land then, and a hung turn is never `silent`. A turn an API error ends, hook state `failed`, which only claude writes, gets you one `failed` notice per generation with the seat's screen, in place of `silent`, unless the seat shows an attention code, which gets `attention` instead; munsu does nothing else and never nudges the seat: look with `munsu attach <id>/<seat>`, or relaunch it with `munsu restart <id>/<seat>`.
 - A seat may send 10 messages a minute, counted over the last minute, not per batch. Its mail
   goes out in send order: what fits under that count is delivered, the rest wait held, and you
   get a `held` notice naming the seat; read them where it says, then

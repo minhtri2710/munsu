@@ -1196,9 +1196,9 @@ func startable(t *testing.T, r *rig) string {
 // which stay; spaces inside a line stay.
 
 // TestClocks: a live seat that is not idle and has access counts toward silent_after from its
-// last.txt; an idle seat, one without access or with attention, and a reader with a verdict or
-// off the open round do not, as the watcher never calls them silent; only an open round runs its
-// timer.
+// last.txt; an idle seat, one without access, with attention or whose turn failed, and a reader
+// with a verdict or off the open round do not, as the watcher never calls them silent; only an
+// open round runs its timer.
 func TestClocks(t *testing.T) {
 	sha := strings.Repeat("a", 40)
 	for _, tc := range []struct {
@@ -1210,6 +1210,7 @@ func TestClocks(t *testing.T) {
 		{name: "busy", busy: "gen=0 state=busy", busyOut: true, silent: true},
 		{name: "dead", seat: "soldier-2", busy: "gen=0 state=busy", busyOut: true},
 		{name: "idle", busy: "gen=0 state=idle"},
+		{name: "failed", busy: "gen=0 state=failed"},
 		{name: "no hook state yet", silent: true},
 		{name: "no access", busy: "gen=0 state=busy", access: "none", busyOut: true},
 		{name: "attention", busy: "gen=0 state=busy", attention: "login", busyOut: true},
