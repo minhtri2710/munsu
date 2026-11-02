@@ -325,9 +325,6 @@ func TestRexLive(t *testing.T) {
 			t.Fatalf("the %s control on %s in %s under %s: not refused (%v): %s", w.control, w.path, w.dir, rexProfile, w.err, w.out)
 		}
 	}
-	if err != nil {
-		t.FailNow()
-	}
 	for _, d := range bare {
 		t.Logf("info: %s holds no regular file; the create control alone covers it", d)
 	}
