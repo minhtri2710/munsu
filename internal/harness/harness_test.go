@@ -340,8 +340,12 @@ func TestMarkers(t *testing.T) {
 		{"claude", "mcp_gate", "  2 new MCP servers found in this project", true},
 		{"claude", "mcp_gate", " Space to select · Esc to reject all", true},
 		{"claude", "mcp_gate", "MCP server failed to connect recently; not retrying yet", false},
+		{"claude", "needs_input", "⏺ All tests pass.\n\n" + strings.Repeat("─", 100) + "\n  Resume this conversation?\n\n  This conversation has been inactive for 1h 4m and is 182.3k tokens long. Resuming it will use about 12% of your 5-hour usage limit.\n\n  ❯ Resume\n    Start a new conversation\n\n  Enter to confirm · Esc to dismiss", true},
+		// The same dialog at 50 columns with a draft behind it: 15 lines, its title out of the bottom 12.
+		{"claude", "needs_input", "  Resume this conversation?\n\n  This conversation has been inactive for 1h 4m\n  and is 182.3k tokens long. Resuming it will use\n  about 12% of your 5-hour usage limit.\n  Your unsent message will still be there after\n  you answer.\n\n  ❯ Resume\n    Start a new conversation\n    Claude can look this one up if you refer to\n    it later\n\n  ↑/↓ to pick a row first · Enter to confirm ·\n  Esc to dismiss", true},
+		{"claude", "needs_input", "  Goal active · running 3m · 2 turns · 12.3k tokens\n  /goal clear to stop early · Esc to dismiss", false},
 	} {
-		code, ok := load(t, tc.harness).Attention([]string{tc.line}, Window{Ended: true})
+		code, ok := load(t, tc.harness).Attention(strings.Split(tc.line, "\n"), Window{Ended: true})
 		if ok != tc.want || ok && code != tc.code {
 			t.Errorf("%s %q: %q %v, want %s %v", tc.harness, tc.line, code, ok, tc.code, tc.want)
 		}

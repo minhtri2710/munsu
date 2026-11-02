@@ -34,8 +34,10 @@ attention:
                 "You've hit your Fable limit", "You've hit your usage limit",
                 "You've hit your limit", "You're out of usage credits", "You're out of extra usage"]
   # An elicitation dialog, form or url, ends with its buttons and the confirm:no hint, Esc by
-  # default: with that key rebound it raises no needs_input.
-  needs_input: ["Do you want to proceed?\nEsc to cancel", "Decline\nEsc to cancel"]
+  # default: with that key rebound it raises no needs_input. So does the idle "Resume this
+  # conversation?" dialog, whose hint reads "Esc to dismiss"; at --resume it reads "Esc to resume".
+  needs_input: ["Do you want to proceed?\nEsc to cancel", "Decline\nEsc to cancel",
+                "Start a new conversation\nEsc to dismiss"]
 # The spinner line, a tool call's header in either blink state and its command line, each only
 # while it shows claude's timer: 9s, 1m 37s, 1h 2m 3s. The spinner cycles · ✢ ✳ ✶ ✻ ✽, ✻ for ✽
 # on ghostty, and holds ● in reduced motion; claude also ships an off-darwin frame table with *
