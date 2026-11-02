@@ -364,6 +364,8 @@ func TestMarkers(t *testing.T) {
 	ghost, running := read("claude-idle"), read("claude-busy-late")
 	running[13] = ghost[13]
 	boxed, emptied, picker := read("pi-fresh"), read("omp-multi"), append(read("omp-idle"), "  /model   Select model", "  /new     Start a new session")
+	asked := read("omp-idle")
+	asked[10], asked[11] = "  Always for this session", "  Allow once"
 	emptied[13] = "\x1b[38;2;244;76;43m╰─ \x1b[39m"
 	boxed[11] = "\x1b[39mzqx draft 7731\x1b[7m \x1b[0m"
 	ghost[13] += "\x1b[2mrun the tests\x1b[0m"
@@ -410,6 +412,7 @@ func TestMarkers(t *testing.T) {
 		{"omp turn running, late", read("omp-busy-late"), false},
 		{"omp approval dialog", read("omp-perm"), false},
 		{"omp approval dialog for a cfg:// change, always for this session", read("omp-cfg"), false},
+		{"omp approval dialog's last lines above an empty composer", asked, false},
 		{"omp gone, its last frame above the shell", read("omp-shell"), false},
 	} {
 		plain := make([]string, len(r.screen))
@@ -428,6 +431,7 @@ func TestMarkers(t *testing.T) {
 	}
 	idle := read("claude-herdr-idle")
 	at := func(l string) []string { s := slices.Clone(idle); s[41] = l; return s }
+	above := func(l1, l2 string) []string { s := slices.Clone(idle); s[38], s[39] = l1, l2; return s }
 	for _, r := range []struct {
 		row    string
 		screen []string
@@ -438,6 +442,8 @@ func TestMarkers(t *testing.T) {
 		{"claude draft", at("❯\u00a0zqx draft 7731\r"), false},
 		{"claude ghost text after the prompt", at("❯\u00a0\x1b[0m\x1b[2mrun the tests\x1b[0m\r"), false},
 		{"claude turn running, its prompt grey", at("\x1b[0m\x1b[38;2;153;153;153m❯\u00a0\x1b[0m\r"), false},
+		{"claude resume dialog above an empty composer", above("    Start a new conversation\r", "  Enter to confirm · Esc to dismiss\r"), false},
+		{"claude resume dialog's lines out of order", above("  Enter to confirm · Esc to dismiss\r", "    Start a new conversation\r"), true},
 	} {
 		for h, a := range adapters {
 			if got := a.Empty(r.screen); got != (h == "claude" && r.want) {
