@@ -407,18 +407,43 @@ func TestRexLive(t *testing.T) {
 	if err := c.Start(); err != nil {
 		t.Fatal(err)
 	}
-	go c.Wait()
-	if err := record(filepath.Join(root, "server"), c.Process.Pid); err != nil {
-		t.Fatal(err)
-	}
-	// Registered after end, so it runs first: a stopped server ends its blocks' processes.
-	t.Cleanup(func() { rex("server", "stop") })
+	exited := make(chan struct{})
+	go func() { c.Wait(); close(exited) }()
+	// Registered after end, so it runs first: a stopped server ends its blocks' processes. The
+	// signal goes to the test's own child handle, which no reused pid can answer.
+	t.Cleanup(func() {
+		_, err := rex("server", "stop")
+		if err == nil {
+			select {
+			case <-exited:
+				return
+			case <-time.After(10 * time.Second):
+				err = errors.New("the server still runs 10s after it")
+			}
+		}
+		kerr := c.Process.Kill()
+		select {
+		case <-exited:
+			t.Errorf("rex server stop did not end server pid %d (%v), so it was killed", c.Process.Pid, err)
+		case <-time.After(5 * time.Second):
+			t.Errorf("rex server stop did not end server pid %d (%v), and it still runs 5s after a kill (%v)", c.Process.Pid, err, kerr)
+		}
+	})
 	// Only this server's own pid in its answer proves no call reaches another server.
 	until("an answer from the private rex server", func() bool {
 		var who struct{ PID int }
 		out, err := rex("whoami", "--json")
 		return err == nil && json.Unmarshal(out, &who) == nil && who.PID == c.Process.Pid
 	})
+	// Recorded only now that the pid runs the Rex server, past the wrapper's execs: a later run's end
+	// can end a killed run's server only through a record that proof reads as Alive.
+	srvRecord := filepath.Join(root, "server")
+	if err := record(srvRecord, c.Process.Pid); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := readIdent(srvRecord); err != nil || state(id) != pane.Alive {
+		t.Fatalf("the server record %+v reads %v, not Alive: %v", id, state(id), err)
+	}
 
 	t.Setenv("REX_SERVER", srv)
 	if p, _ := exec.LookPath("rex"); p != bin {
