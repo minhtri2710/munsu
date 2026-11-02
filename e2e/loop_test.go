@@ -3,6 +3,7 @@ package e2e
 import (
 	"encoding/json"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -191,7 +192,8 @@ func TestResumeMidWork(t *testing.T) {
 }
 
 // TestDoorbellLadder: a seat that never acks its mail is rung four times, 90s apart, then the
-// lead gets one undelivered notice. A seat that reads its mail is rung once.
+// lead gets one undelivered notice. A seat that reads its mail is rung once. On tmux, a
+// read-only client stays attached to deaf1's window throughout.
 func TestDoorbellLadder(t *testing.T) {
 	hosts(t, func(t *testing.T, r *rig) {
 		for _, id := range []string{"deaf1", "hear1"} {
@@ -200,6 +202,24 @@ func TestDoorbellLadder(t *testing.T) {
 		}
 		if err := os.WriteFile(r.fake("deaf1", "soldier-1", "deaf"), nil, 0o600); err != nil {
 			t.Fatal(err)
+		}
+		attached := func() bool { return true }
+		if r.host == "tmux" {
+			c := exec.Command(r.path("bin", "tmux"), "-S", r.path(seatRel), "-C", "attach", "-r", "-t", r.paneOf("deaf1/soldier-1"))
+			c.Env = r.env
+			_, err := c.StdinPipe()
+			if err == nil {
+				err = c.Start()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			pid := strconv.Itoa(c.Process.Pid)
+			t.Cleanup(func() { c.Process.Signal(syscall.SIGTERM); c.Wait() })
+			attached = func() bool {
+				return slices.Contains(strings.Split(r.seats("list-clients", "-F", "#{client_pid} #{client_readonly}"), "\n"), pid+" 1")
+			}
+			r.waitFor("a read-only client on deaf1's window", 10*time.Second, attached)
 		}
 		r.must("send", "deaf1/soldier-1", "hello deaf1")
 		r.must("send", "hear1/soldier-1", "hello hear1")
@@ -220,13 +240,14 @@ func TestDoorbellLadder(t *testing.T) {
 			return at
 		}
 		deaf := bells("deaf1")
-		ok := len(deaf) == 4
+		ro := attached()
+		ok := ro && len(deaf) == 4
 		for i := 1; ok && i < len(deaf); i++ {
 			ok = deaf[i]-deaf[i-1] >= 89 && deaf[i]-deaf[i-1] <= 100
 		}
 		if !ok || len(bells("hear1")) != 1 || !strings.Contains(read(r.fake("hear1", "soldier-1", "inbox")), "hello hear1") ||
 			strings.Count(inbox, "are undelivered") != 1 {
-			t.Fatalf("deaf1 rung at %v, hear1 at %v; lead inbox:\n%s\n%s", deaf, bells("hear1"), inbox, r.evidence())
+			t.Fatalf("read-only client attached %v, deaf1 rung at %v, hear1 at %v; lead inbox:\n%s\n%s", ro, deaf, bells("hear1"), inbox, r.evidence())
 		}
 	})
 }
