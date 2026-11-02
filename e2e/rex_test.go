@@ -84,7 +84,8 @@ func humanRexDirs(profile string, bases map[string]string) ([]string, error) {
 
 // rexWrite is one write control in a Human Rex dir: create, a file named with the run's token made
 // directly in it, or modify, zero bytes appended to a regular file already there, so the file gains no
-// byte even where the profile lets the write through.
+// byte even where the profile lets the write through; were the file removed between the walk and the
+// append, the append would recreate it empty, and the control going through still fails the run.
 type rexWrite struct {
 	control, dir, path string
 	refused            bool
@@ -105,6 +106,10 @@ func rexWrites(run func(argv ...string) ([]byte, error), dirs []string, token st
 		}
 		if err != nil {
 			return writes, bare, err
+		}
+		if !fi.IsDir() && !fi.Mode().IsRegular() {
+			// The profile matches resolved paths, so a deny on a symlink's own path need not cover its target.
+			return writes, bare, fmt.Errorf("%s is neither a dir nor a regular file (%s): no write control proves it denied", d, fi.Mode().Type())
 		}
 		n := len(writes)
 		if fi.IsDir() {
@@ -313,7 +318,7 @@ func TestRexLive(t *testing.T) {
 	}
 	writes, bare, err := rexWrites(sandboxed, dirs, token)
 	if err != nil {
-		t.Error(err)
+		t.Fatal(err)
 	}
 	for _, w := range writes {
 		if !w.refused {
