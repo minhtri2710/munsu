@@ -48,7 +48,8 @@ var allSteps = sim{busy: true, ack: true, touch: true, reply: true}
 // simHost is the fake host the sim's seats run on. A seat steps only while its pane is
 // alive, and Kill waits out its current step, as a real seat stops writing once its pane
 // closes, so no step writes into a tree while teardown removes it. A seat's screen is the
-// fake's for its first answer reads, then the Human has answered it; 0 never answers.
+// fake's for its first answer reads, then the Human has answered it; 0 never answers. The
+// Human typed the answer in the pane, so the host holds the seat's first answer rings.
 type simHost struct {
 	*fakeHost
 	mu     sync.Mutex
@@ -69,6 +70,15 @@ func (h *simHost) Read(tag string, id pane.Ident, n int) (pane.Screen, error) {
 		return pane.Screen{Lines: []string{"last screen"}, Visible: 1}, nil
 	}
 	return h.fakeHost.Read(tag, id, n)
+}
+
+func (h *simHost) Ring(tag string, id pane.Ident) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.reads["ring "+tag]++; h.reads["ring "+tag] <= h.answer {
+		return pane.ErrHeld
+	}
+	return h.fakeHost.Ring(tag, id)
 }
 
 func (h *simHost) Spawn(tag, cwd, transcript string, argv []string) (int, error) {

@@ -105,7 +105,7 @@ type Lead struct {
 	pane  string
 }
 
-// ErrHeld is LeadRing refused by the host: the host typed nothing.
+// ErrHeld is Ring or LeadRing held by the host: the host typed nothing.
 var ErrHeld = errors.New("the host typed nothing")
 
 // JoinedReader is implemented by a host that can read a pane's screen with its wrapped lines
@@ -147,6 +147,7 @@ type deps struct {
 	run   runner
 	probe func(pid int) (Ident, error)
 	env   func(string) string
+	now   func() time.Time
 }
 
 // ErrNotInstalled matches the error for a pane host whose binary is not on PATH.
@@ -174,7 +175,7 @@ func New(name, home string) (Host, error) {
 	if err != nil {
 		return nil, fmt.Errorf("pane host %s: %w", name, err)
 	}
-	d := deps{execRun(callWait), Probe, os.Getenv}
+	d := deps{execRun(callWait), Probe, os.Getenv, time.Now}
 	switch name {
 	case "tmux":
 		sock := filepath.Join(home, "tmux.sock")

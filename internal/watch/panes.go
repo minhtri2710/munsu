@@ -460,6 +460,7 @@ const (
 	wait ringState = iota
 	rang
 	busy
+	typed // someone typed in its pane: the host held the ring
 	dead
 )
 
@@ -513,7 +514,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings++
 			continue
 		}
-		switch w.ring(b, bl.rings == 0 && bl.steer) {
+		switch rs := w.ring(b, bl.rings == 0 && bl.steer); rs {
 		case rang:
 			bl.rings++
 			bl.next = w.sys.now().Add(reRing)
@@ -526,9 +527,13 @@ func (w *watcher) doorbells(t *task.Task) {
 				w.undelivered(b, why+"; "+w.waits(b), false, false)
 			}
 			bl.rings = rings + 1
-		case busy:
+		case busy, typed:
 			if w.sys.now().Sub(bl.first) >= silentAfter(t) {
-				w.undelivered(b, "it stayed busy for "+silentAfter(t).String(), true, false)
+				why := "it stayed busy for "
+				if rs == typed {
+					why = "someone is typing in its pane, and its mail has waited "
+				}
+				w.undelivered(b, why+silentAfter(t).String(), true, false)
 				bl.rings = rings + 1
 				continue
 			}
@@ -662,7 +667,10 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return hold
 	}
-	if host.Ring(b.addr(), id) != nil {
+	switch err := host.Ring(b.addr(), id); {
+	case errors.Is(err, pane.ErrHeld):
+		return typed
+	case err != nil:
 		return hold
 	}
 	return rang

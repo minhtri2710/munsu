@@ -83,7 +83,7 @@ func rexCall(block, method string, args ...string) []string {
 // host error would. Each host also lists an untagged pane.
 func fakeHost(t *testing.T, kind string, panePID int, listErr error, env map[string]string, probe func(int) (Ident, error)) (Host, *fake) {
 	f := &fake{}
-	d := deps{f.run, probe, func(k string) string { return env[k] }}
+	d := deps{f.run, probe, func(k string) string { return env[k] }, func() time.Time { return start }}
 	if kind == "tmux" {
 		f.reply = func(a []string) (string, error) {
 			switch a[3] {
@@ -372,7 +372,7 @@ func TestHostStates(t *testing.T) {
 	}
 	for _, r := range rows {
 		f := &fake{reply: r.reply}
-		d := deps{f.run, func(int) (Ident, error) { return live, nil }, func(string) string { return "" }}
+		d := deps{f.run, func(int) (Ident, error) { return live, nil }, func(string) string { return "" }, func() time.Time { return start }}
 		herdrRec, rexRec := owns(t, "herdr", "w9"), owns(t, "rex", "s9")
 		if strings.Contains(r.name, "unrecorded") {
 			herdrRec.path, rexRec.path = filepath.Join(t.TempDir(), "herdr.yaml"), filepath.Join(t.TempDir(), "rex.yaml")
@@ -424,6 +424,7 @@ func TestCommands(t *testing.T) {
 	}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	clients := []string{"list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}"}
 	// ring is one of Ring's two tmux calls into %7: the paste, or in a dead pane only the buffer's
 	// delete and the token.
 	ring := func(text string) []string {
@@ -511,8 +512,29 @@ func TestCommands(t *testing.T) {
 		op   func(Host) error
 		want [][]string
 	}{
-		{"tmux", func(h Host) error { return h.Ring(seatTag, seat) }, [][]string{resolveT,
-			tm(ring(": munsu message waiting, run munsu inbox")...), tm(ring("\n")...)}},
+		// A key a writable client on the seat's pane pressed under 3s ago holds the ring; one 3s old
+		// or stamped ahead of the clock, a read-only client's, and one on another pane ring.
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run, now := tx.run, start.Unix()
+			keys := fmt.Sprintf("1 %d %%7\n0 %d %%7\n0 %d %%7\n0 %d %%0\n", now, now-3, now+1, now)
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				if a[3] == "list-clients" {
+					return []byte(keys), nil
+				}
+				return out, err
+			}
+			if err := h.Ring(seatTag, seat); err != nil {
+				return err
+			}
+			keys = fmt.Sprintf("0 %d %%7\n", now-2)
+			if err := h.Ring(seatTag, seat); !errors.Is(err, ErrHeld) {
+				return fmt.Errorf("Ring after a key 2s ago = %v, want ErrHeld", err)
+			}
+			return nil
+		}, [][]string{resolveT, tm(clients...), tm(ring(": munsu message waiting, run munsu inbox")...), tm(ring("\n")...),
+			resolveT, tm(clients...)}},
 		// A pane dead at the listing gets no tmux call; one that tmux finds dead in the ring's own call
 		// gets no paste and no Enter.
 		{"tmux", func(h Host) error {
@@ -535,7 +557,7 @@ func TestCommands(t *testing.T) {
 				}
 			}
 			return nil
-		}, [][]string{resolveT, resolveT, tm(ring(Doorbell)...)}},
+		}, [][]string{resolveT, resolveT, tm(clients...), tm(ring(Doorbell)...)}},
 		{"herdr", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveH,
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
 		{"rex", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveR,
@@ -605,7 +627,7 @@ func TestCommands(t *testing.T) {
 		{"rex", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveR},
 		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, Ident{}) }, [][]string{
 			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
-			append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
+			append([]string{"tmux", "-S", sock}, clients...), append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
