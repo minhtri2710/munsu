@@ -4361,7 +4361,7 @@ func TestPanes(t *testing.T) {
 		{"usage_limit while busy", state("gen=1 state=busy"), []string{"working"}, []string{"QUOTA"}, nil, "", 0, 0},
 		{"a resumed seat's old usage_limit line before its first turn ends", hook, []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"usage_limit after a turn ends on it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, nil, "usage_limit", 1, 0},
-		{"usage_limit after an API error ends the first turn, a harness list", func(f *fixture) { state("gen=1 state=failed")(f); listed(f) }, []string{"QUOTA"}, nil, nil, "usage_limit", 1, 0},
+		{"usage_limit after an API error ends the first turn, a harness list, seat.yaml unwritable", func(f *fixture) { state("gen=1 state=failed")(f); listed(f); unwritable(f, "soldier-1") }, []string{"QUOTA"}, nil, nil, "", 1, 0},
 		{"model_unavailable on the closing poll", hook, []string{"NOMODEL"}, nil, nil, "model_unavailable", 1, 0},
 		{"usage_limit after an earlier generation's turn", state("gen=0 state=done"), []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"a code still showing after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "trust_gate", 1, 0},
@@ -4435,8 +4435,11 @@ func TestPanes(t *testing.T) {
 							continue
 						}
 						want, not := []string{"cannot answer " + code, once, "munsu restart t1/soldier-1, which clears its flag"}, []string{"munsu hold", "--harness"}
+						if strings.HasSuffix(k, "_unrecorded") {
+							want, not = append(want[:2], "could not record "+code, "run munsu restart t1/soldier-1"), append(not, "clears its flag")
+						}
 						if len(f.load("t1").Layout.Roles["soldier"].Harness) > 1 {
-							want, not = append(want, "munsu restart t1/soldier-1 --harness H"), not[:1]
+							want, not = append(want, "munsu restart t1/soldier-1 --harness H"), slices.DeleteFunc(not, func(s string) bool { return s == "--harness" })
 						}
 						f.notice("t1", k, want, not)
 					}

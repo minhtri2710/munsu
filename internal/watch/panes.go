@@ -302,7 +302,10 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	// usage_limit and model_unavailable are no dialog: only a relaunch takes the seat on.
 	relaunch := map[string]string{"usage_limit": "Once the limit resets", "model_unavailable": "Once " + st.Harness + " is updated"}[code]
 	if relaunch != "" {
-		relaunch = fmt.Sprintf("Its pane cannot answer %s. %s, run %s, which clears its flag", code, relaunch, restart)
+		relaunch = fmt.Sprintf("Its pane cannot answer %s. %s, run %s", code, relaunch, restart)
+		if recorded {
+			relaunch += ", which clears its flag"
+		}
 		if len(t.Layout.Roles[st.Role].Harness) > 1 {
 			relaunch += "; or switch it now to another harness of its role with " + restart + " --harness H"
 		}
