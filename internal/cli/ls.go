@@ -273,13 +273,13 @@ func (a *app) taskView(t *task.Task, statuses []plugin.Status) (dashboard.Task, 
 		}
 		// The watcher's silent rule: a seat with access that is not idle and whose capture,
 		// saved to last.txt on each change outside its adapter's quiet_ignore lines, has not
-		// changed for silent_after. The watcher skips a seat with attention and a reader that is
-		// done.
+		// changed for silent_after. The watcher skips a seat with attention, a reader that is
+		// done, and a seat whose turn failed, which gets failed instead.
 		data, _ := store.ReadNoFollow(dir("seats", d.Name(), "rw", "busy"), 256)
 		bz := harness.ParseBusy(data, st.Gen)
 		sv.Busy = bz == harness.Working
 		access := t.Layout.Roles[st.Role].Access
-		skipped := st.Attention != "" || access == "read" && t.ReaderDone(d.Name())
+		skipped := st.Attention != "" || access == "read" && t.ReaderDone(d.Name()) || harness.Failed(data, st.Gen)
 		if fi, err := os.Stat(dir("seats", d.Name(), "last.txt")); err == nil && sv.State == "alive" && bz != harness.Idle && access != "none" && !skipped {
 			sv.Quiet, sv.SilentAfter = time.Since(fi.ModTime()).Truncate(time.Second), cmp.Or(t.Layout.Watch.SilentAfter, 20*time.Minute)
 		}
