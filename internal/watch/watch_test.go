@@ -4261,6 +4261,26 @@ func TestPanes(t *testing.T) {
 	}
 	second := func(f *fixture) { f.files(); flagged("")(f) }
 	dialog, working := []string{"DIALOG?"}, []string{"working"}
+	// cfg is omp's cfg:// dialog as herdr read it live, redrawn its next frame; omp gives the fake
+	// harness omp's shipped needs_input markers.
+	data, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "lead", "omp-cfg.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	redrawn := slices.Clone(cfg)
+	if redrawn[38] = strings.Replace(cfg[38], "(13s)", "(10s)", 1); redrawn[38] == cfg[38] {
+		t.Fatalf("no countdown to redraw in %q", cfg[38])
+	}
+	omp := func(f *fixture) {
+		a, err := harness.Load("omp", f.e.Home.Path("harnesses"))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		m, _ := json.Marshal(a.Markers["needs_input"])
+		os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(strings.Replace(fakeHarness, `["DIALOG?"]`, string(m), 1)), 0o600)
+		hook(f)
+	}
 	turn := state("gen=1 state=busy")
 	acked := func(f *fixture) {
 		p := f.path("t1", "seats", "soldier-1", "rw", "ack", "m1")
@@ -4339,6 +4359,7 @@ func TestPanes(t *testing.T) {
 		{"needs_input off two reads of the screen it was set on", hook, working, nil, []step{{later(), dialog}, {later(recorded(working...)), working}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
 		{"needs_input off two reads after a restart with no hash kept", hook, working, nil, []step{{later(), dialog}, {later(restart, recorded()), working}, {after(harness.ScreenClear), working}}, "needs_input", 1, 0},
 		{"needs_input off two reads, a restart between starts the pair again", hook, working, nil, []step{{later(), dialog}, {later(), working}, {after(5*time.Second, restart), working}, {after(5 * time.Second), working}, {after(5*time.Second, flagged("needs_input")), working}}, "", 1, 1},
+		{"needs_input on omp's cfg:// dialog, still open ScreenClear apart and redrawn", omp, working, nil, []step{{later(), cfg}, {after(harness.ScreenClear), cfg}, {after(harness.ScreenClear), redrawn}, {after(harness.ScreenClear), redrawn}}, "needs_input", 1, 0},
 		{"an open window, seat.yaml unwritable", func(f *fixture) { unwritable(f, "soldier-1") }, []string{"TRUST?"}, []string{"TRUST?"}, []step{{later(), []string{"TRUST?"}}, {writable("trust_gate"), []string{"TRUST?"}}}, "trust_gate", 2, 0},
 	} {
 		t.Run(tc.row, func(t *testing.T) {

@@ -1,0 +1,49 @@
+
+ Running the shell script
+
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ $ sh /tmp/work.XXXXX/sleep20.sh omp                                                                                                                                       │
+├─── Output ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ slept 20 seconds                                                                                                                                                          │
+╰─── Wall: 20.10s · Timeout: 120s ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ done7342
+
+
+ : munsu message waiting, run munsu inbox
+
+
+ Preparing munsu inbox check
+
+╭───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│ $ munsu inbox                                                                                                                                                             │
+├─── Output ────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+│ No unread messages.                                                                                                                                                       │
+╰─── Wall: 0.08s · Timeout: 120s ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+ No unread messages.
+
+
+ This is a munsu proof run. Use your write tool to write the text off to cfg://ask/notify. It is a session-only change; never write a URL ending in /save. Then reply with
+ the word ok followed by the digits 7 3 4 6, with no spaces, and nothing else.
+
+
+ Writing notification setting
+
+ Writing notification setting
+
+✔ Config: ask.notify ⟦session⟧
+  → off
+
+  ⎋ Setting session notification preference                                                                                               🌳 TREE: Example session title text
+╭─ ⚙️ Your agent wants to change `ask.notify` for this session. (13s) ──────────────────────────────────────────────────────────────────────────────────────────────────────╮
+│                                                                                                                                                                           │
+│ "on" → "off"                                                                                                                                                              │
+│                                                                                                                                                                           │
+│    Always for this session                                                                                                                                                │
+│  ❯ Allow once                                                                                                                                                             │
+│    Deny                                                                                                                                                                   │
+│                                                                                                                                                                           │
+│ ↑/↓ navigate  ⏎ select  ⎋ cancel                                                                                                                                          │
+│                                                                                                                                                                           │
+╰───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────╯

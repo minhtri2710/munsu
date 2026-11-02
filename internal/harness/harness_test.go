@@ -403,6 +403,7 @@ func TestMarkers(t *testing.T) {
 		{"omp turn running, early", read("omp-busy-early"), false},
 		{"omp turn running, late", read("omp-busy-late"), false},
 		{"omp approval dialog", read("omp-perm"), false},
+		{"omp approval dialog for a cfg:// change, always for this session", read("omp-cfg"), false},
 		{"omp gone, its last frame above the shell", read("omp-shell"), false},
 	} {
 		plain := make([]string, len(r.screen))
@@ -414,7 +415,7 @@ func TestMarkers(t *testing.T) {
 			if got := a.Empty(plain); got != (own && r.herdr) {
 				t.Errorf("%s: %s reads it empty on herdr %v, want %v", r.row, h, got, own && r.herdr)
 			}
-			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || r.row == "omp approval dialog" || strings.HasPrefix(r.row, "claude elicitation"))) {
+			if code, _ := a.Attention(plain, Window{}); (code == "needs_input") != (own && (r.row == "claude permission dialog" || strings.HasPrefix(r.row, "omp approval dialog") || strings.HasPrefix(r.row, "claude elicitation"))) {
 				t.Errorf("%s: %s reads attention %q", r.row, h, code)
 			}
 		}
