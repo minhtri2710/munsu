@@ -116,7 +116,7 @@ func TestChain(t *testing.T) {
 			}
 			git("init", "-q")
 			git("commit", "-q", "--allow-empty", "-m", "x")
-			args := []string{filepath.Join(lanes, "chain.sh"), repo, git("rev-parse", "HEAD"), "t"}
+			args := []string{"-f", filepath.Join(lanes, "chain.sh"), repo, git("rev-parse", "HEAD"), "t"}
 			if r.only != "" {
 				args = append(args, r.only)
 			}

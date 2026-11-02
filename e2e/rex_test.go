@@ -412,6 +412,12 @@ func TestRexLive(t *testing.T) {
 	// Registered after end, so it runs first: a stopped server ends its blocks' processes. The
 	// signal goes to the test's own child handle, which no reused pid can answer.
 	t.Cleanup(func() {
+		select {
+		case <-exited:
+			t.Errorf("rex server pid %d exited before the cleanup", c.Process.Pid)
+			return
+		default:
+		}
 		_, err := rex("server", "stop")
 		if err == nil {
 			select {
@@ -424,7 +430,11 @@ func TestRexLive(t *testing.T) {
 		kerr := c.Process.Kill()
 		select {
 		case <-exited:
-			t.Errorf("rex server stop did not end server pid %d (%v), so it was killed", c.Process.Pid, err)
+			if kerr != nil {
+				t.Errorf("rex server stop failed for server pid %d (%v), and it ended before the kill could signal it (%v)", c.Process.Pid, err, kerr)
+			} else {
+				t.Errorf("rex server stop did not end server pid %d (%v), so it was killed", c.Process.Pid, err)
+			}
 		case <-time.After(5 * time.Second):
 			t.Errorf("rex server stop did not end server pid %d (%v), and it still runs 5s after a kill (%v)", c.Process.Pid, err, kerr)
 		}
