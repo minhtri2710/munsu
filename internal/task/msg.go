@@ -21,21 +21,30 @@ import (
 )
 
 // Preview caps each seat-authored text a reader sees whole: a message's body, and in a notice a
-// seat's text, its ## Remember and its screen tail.
+// seat's text, a ## Remember and a screen tail.
 const Preview = 2 << 10
 
-// noticeCap holds the largest one-seat notice, the lead's hand-in: a Preview each for the seat's
-// text, its ## Remember and its screen tail, and one for the head line and the frames.
-const noticeCap = 4 * Preview
+// pathRoom bounds one path or git ref name a notice quotes: macOS's PATH_MAX. A notice whose
+// paths run longer may be cut, and then says so.
+const pathRoom = 1 << 10
+
+// noticeCap holds the largest notice about one seat, a one-reader round's PASS decide to the
+// lead: a Preview each for the reader's text, its ## Remember, the hand-in seat's ## Remember and
+// the reader's screen tail; two for the head, the tally, the integrate step of a moved branch
+// and the frames, 2766 bytes with the longest task id, sha and seat names; and a pathRoom each
+// for the reader's text's path, the primary and up to four base branch names.
+const noticeCap = 6*Preview + 6*pathRoom
+
+// CutAt is why a text cut at n bytes, for Whole.
+func CutAt(n int) string { return fmt.Sprintf("cut at %d KiB", n>>10) }
 
 // Whole ends a preview with where the whole text is: path now, and rel under the record of task
-// id once the task stops. A preview cut at cut bytes says so first; cut 0 is uncut.
-func Whole(cut int, path, id, rel string) string {
-	s := "["
-	if cut > 0 {
-		s += fmt.Sprintf("cut at %d KiB; ", cut>>10)
+// id once the task stops. A cut preview says why first; cut "" is uncut.
+func Whole(cut, path, id, rel string) string {
+	if cut != "" {
+		cut += "; "
 	}
-	return s + fmt.Sprintf("whole text: %s; once %s stops: %s under the record path munsu ls %s prints]", path, id, rel, id)
+	return fmt.Sprintf("[%swhole text: %s; once %s stops: %s under the record path munsu ls %s prints]", cut, path, id, rel, id)
 }
 
 // Up is the seat the caller, a seat, reports to, which its steps name. A task that
@@ -674,9 +683,12 @@ func (m *Message) read(id, rel, parent string) error {
 		}
 		body += string(more)
 	}
-	cut := 0
-	if len(body) > limit || !found && len(data) == 2*Preview {
-		cut = limit
+	cut := ""
+	switch {
+	case len(body) > limit:
+		cut = CutAt(limit)
+	case !found && len(data) == 2*Preview:
+		cut = fmt.Sprintf("header past the %d KiB read, no body shown", 2*Preview>>10)
 	}
 	// Strip drops a rune the cut splits.
 	text := plugin.Strip(body[:min(len(body), limit)])

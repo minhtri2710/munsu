@@ -2617,8 +2617,9 @@ func TestReportUp(t *testing.T) {
 
 // TestRemember: a body's ## Remember section reaches the task's lead once, framed and with who
 // may keep it, in every notice that carries the body, and the hand-in seat's in the round's
-// decide, before any seat's screen; a seat that gets the same notice gets the rest of the body
-// but none of the section.
+// decide, before any seat's screen, and says so when cut at its cap; a seat that gets the same
+// notice gets the rest of the body but none of the section. A one-reader PASS decide with every
+// part at its cap reads whole from the lead's inbox.
 func TestRemember(t *testing.T) {
 	t.Parallel()
 	const curate = "The lead or the Human may curate it into ~/.munsu/prompts/<file>; seats never write there, and neither does munsu."
@@ -2632,22 +2633,47 @@ func TestRemember(t *testing.T) {
 		f.start("t1", "pair")
 		long := strings.Repeat("word ", 500)
 		f.host.screen["t1/helper-1"] = append(slices.Repeat([]string{long[:250]}, 11), "on screen")
-		f.handInWith("t1", "helper-1", "did it\n"+long+"\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n"+long[:2000]+"\n## Next\n- merge")
+		f.handInWith("t1", "helper-1", "did it\n"+long+"\n## Remember\n- \x1b[31mtests\x1b[0m need tmux\n"+long+"\n## Next\n- merge")
 		f.files()
 		n := f.inbox("t1", "lead")
 		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("handin", "t1", "helper-1")+"_") {
 			t.Fatalf("lead %v", n)
 		}
-		lesson := block("helper-1", "- tests need tmux\n"+strings.TrimSpace(long[:2000]))
+		// The 2 KiB cap counts the section's raw bytes, 27 before the long run.
+		lesson := strings.Replace(block("helper-1", "- tests need tmux\n"+long[:task.Preview-27]), "## Remember]", "## Remember, cut at 2 KiB]", 1)
 		f.notice("t1", n[0], []string{lesson, "did it"}, []string{"\x1b", "merge\n[end"})
 		if s := f.read("t1", "seats", "lead", "inbox", n[0]); strings.Count(s, "need tmux") != 1 || !strings.Contains(s, curate+task.ScreenFrame) || !strings.HasSuffix(s, "on screen\n") {
 			t.Fatalf("the lead's notice: %q", s)
 		}
-		// Each part at its cap reaches the lead's inbox read whole: the cut text, Remember, the screen.
+		// The text and the Remember over their caps say they were cut, and the screen still reaches
+		// the lead's inbox read.
 		msgs, err := task.Inbox(f.e, "t1", false)
 		if err != nil || len(msgs) != 1 || !strings.Contains(msgs[0].Text, "[cut at 2 KiB; whole text: ") || !strings.Contains(msgs[0].Text, lesson+task.ScreenFrame) ||
-			!strings.Contains(msgs[0].Text, "on screen\n[whole text: ") || strings.Contains(msgs[0].Text, "cut at 8 KiB") {
+			!strings.Contains(msgs[0].Text, "on screen\n[whole text: ") || strings.Contains(msgs[0].Text, "cut at 18 KiB") {
 			t.Fatalf("the lead's inbox %v: %+v", err, msgs)
+		}
+	})
+	t.Run("a one-reader PASS with every part at its cap", func(t *testing.T) {
+		t.Parallel()
+		f := newFixture(t)
+		long := filepath.Join(filepath.Dir(f.primary), strings.Repeat("p", 150), strings.Repeat("q", 150), strings.Repeat("r", 150))
+		os.MkdirAll(filepath.Dir(long), 0o700)
+		if err := os.Rename(f.primary, long); err != nil {
+			t.Fatal(err)
+		}
+		f.primary, f.e.Config.Projects["p"] = long, store.Project{Path: long}
+		f.start("t1", "trio")
+		part := strings.Repeat("abcd ", task.Preview/5+1)[:task.Preview]
+		f.handInWith("t1", "soldier-1", "summary\n## Remember\n"+part)
+		f.files()
+		f.host.screen["t1/reviewer-1.r1"] = append(slices.Repeat([]string{part[:250]}, 11), "on screen")
+		task.Done(f.seatEnv("t1", "reviewer-1.r1"), "PASS", []byte(part+"\n## Remember\n"+part))
+		f.files()
+		msgs, err := task.Inbox(f.e, "t1", false)
+		i := slices.IndexFunc(msgs, func(m task.Message) bool { return filepath.Base(m.Path) == f.key("decide", "t1", "1") })
+		if err != nil || i < 0 || strings.Count(msgs[i].Text, part) != 3 || !strings.Contains(msgs[i].Text, "from the primary "+long) ||
+			!strings.Contains(msgs[i].Text, task.ScreenFrame) || !strings.Contains(msgs[i].Text, "on screen\n[whole text: ") || strings.Contains(msgs[i].Text, "cut at") {
+			t.Fatalf("the lead's decide %v: %+v", err, msgs)
 		}
 	})
 	t.Run("a child worker's hand-in to the seat that leads its task", func(t *testing.T) {

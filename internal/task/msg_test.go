@@ -268,7 +268,7 @@ func TestInbox(t *testing.T) {
 // TestInboxPreview: the preview drops the newlines that end a body, so no blank line sits before
 // the whole-text line, while the stored message keeps them and an inner blank line stays. A seat's
 // or the lead's body is cut at a Preview and a munsu notice's at noticeCap, from a rune start,
-// and a cut says so before the whole text.
+// and a cut, or a header that runs past the read, says so before the whole text.
 func TestInboxPreview(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("n", 3*Preview)
@@ -280,7 +280,8 @@ func TestInboxPreview(t *testing.T) {
 		{"inner blank line", "lead", "a\n\nb\n", "a\n\nb", "[whole text: "},
 		{"lead body over a preview", "lead", long, long[:Preview], "[cut at 2 KiB; whole text: "},
 		{"notice over a preview", "munsu", long, long, "[whole text: "},
-		{"notice over the cap", "munsu", runes, runes[:len(runes)-2], "[cut at 8 KiB; whole text: "},
+		{"notice over the cap", "munsu", runes, runes[:len(runes)-2], "[cut at 18 KiB; whole text: "},
+		{"header over the read", "lead\npad: " + long, "hi", "", "[header past the 4 KiB read, no body shown; whole text: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -292,7 +293,8 @@ func TestInboxPreview(t *testing.T) {
 			if err != nil || len(msgs) != 1 {
 				t.Fatalf("inbox %+v: %v", msgs, err)
 			}
-			frame := map[string]string{"lead": fmt.Sprintf(leadFrame, "lead"), "munsu": noticeFrame}[tc.from]
+			from, _, _ := strings.Cut(tc.from, "\n")
+			frame := map[string]string{"lead": fmt.Sprintf(leadFrame, "lead"), "munsu": noticeFrame}[from]
 			if want := frame + "\n" + tc.preview + "\n" + tc.end + msgs[0].Path + ";"; !strings.HasPrefix(msgs[0].Text, want) {
 				t.Fatalf("text %q, want prefix %q", msgs[0].Text, want)
 			}
