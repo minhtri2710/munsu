@@ -3859,7 +3859,8 @@ func TestDeadStepMail(t *testing.T) {
 // TestPanes: attention sets seat.yaml and tells the lead; a writer that goes on past its code
 // is cleared and the lead told once; a reader at attention or past review_timeout is absent,
 // and one that exited without a verdict gets the lead an exit notice and stays a reader of its
-// round; munsu never restarts a seat on its own; a quiet, non-idle seat gets silent once.
+// round; munsu never restarts a seat on its own; a quiet, non-idle seat gets silent once, the
+// lines its quiet_ignore matches aside.
 func TestPanes(t *testing.T) {
 	t.Parallel()
 	// hookAt writes seat's hook state as written at the fixture's clock.
@@ -4417,31 +4418,72 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("lead %v", n)
 		}
 	})
-	t.Run("silent", func(t *testing.T) {
-		t.Parallel()
-		f := newFixture(t)
-		f.clock = f.clock.In(time.FixedZone("UTC+5", 5*3600))
-		f.start("t1", "")
-		f.host.screen["t1/soldier-1"] = []string{"working"}
-		f.panes()
-		f.clock = f.clock.Add(20 * time.Minute)
-		f.panes()
-		f.panes()
-		n := f.inbox("t1", "lead")
-		if len(n) != 1 || !strings.HasPrefix(n[0], f.key("silent", "t1", "soldier-1", "1")+"_") {
-			t.Fatalf("lead %v", n)
+	// claude-sleep-early and -late are frames 92s apart of one claude tool call that changes
+	// only its timers; quiet gives the fake harness claude's shipped quiet_ignore.
+	frame := func(name string) []string {
+		data, err := os.ReadFile(filepath.Join("..", "harness", "testdata", "lead", name+".txt"))
+		if err != nil {
+			t.Fatal(err)
 		}
-		f.notice("t1", n[0], []string{"quiet since 2026-10-19T12:00:00Z"}, nil)
-		if l := f.read("t1", "seats", "soldier-1", "last.txt"); l != "working\n" {
-			t.Fatalf("last.txt %q", l)
-		}
-		os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
-		f.clock = f.clock.Add(time.Hour)
-		f.panes()
-		if len(f.inbox("t1", "lead")) != 1 {
-			t.Fatal("an idle seat went silent")
-		}
-	})
+		return strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	}
+	early, late := frame("claude-sleep-early"), frame("claude-sleep-late")
+	edited, editedLate := slices.Clone(early), slices.Clone(late)
+	edited[10], editedLate[10] = "⏺ I'll run it now.", "⏺ I'll run it now."
+	type poll struct {
+		at     time.Duration // past 12:00
+		screen []string
+	}
+	for _, tc := range []struct {
+		name  string
+		quiet bool
+		polls []poll
+		since string // the silent notice's quiet since, "" for none
+		saved int    // the poll whose screen last.txt keeps
+	}{
+		{"one screen", false, []poll{{0, []string{"working"}}, {20 * time.Minute, []string{"working"}}}, "2026-10-19T12:00:00Z", 0},
+		{"claude's tool call, only its timers changed", true, []poll{{0, early}, {20 * time.Minute, late}}, "2026-10-19T12:00:00Z", 0},
+		{"claude's tool call, no quiet_ignore", false, []poll{{0, early}, {20 * time.Minute, late}}, "", 1},
+		{"claude's tool call, a line outside its timers changed", true, []poll{{0, early}, {10 * time.Minute, edited}, {30 * time.Minute, editedLate}}, "2026-10-19T12:10:00Z", 1},
+	} {
+		t.Run("silent, "+tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			if tc.quiet {
+				a, err := harness.Load("claude", t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				q, _ := json.Marshal(a.QuietIgnore)
+				os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"quiet_ignore: "+string(q)+"\n"), 0o600)
+			}
+			f.clock = f.clock.In(time.FixedZone("UTC+5", 5*3600))
+			start := f.clock
+			f.start("t1", "")
+			for _, p := range tc.polls {
+				f.clock = start.Add(p.at)
+				f.host.screen["t1/soldier-1"] = p.screen
+				f.panes()
+			}
+			f.panes()
+			n := f.inbox("t1", "lead")
+			if tc.since == "" && len(n) != 0 || tc.since != "" && (len(n) != 1 || !strings.HasPrefix(n[0], f.key("silent", "t1", "soldier-1", "1")+"_")) {
+				t.Fatalf("lead %v", n)
+			}
+			if tc.since != "" {
+				f.notice("t1", n[0], []string{"quiet since " + tc.since}, nil)
+			}
+			if l := f.read("t1", "seats", "soldier-1", "last.txt"); l != strings.Join(tc.polls[tc.saved].screen, "\n")+"\n" {
+				t.Fatalf("last.txt %q", l)
+			}
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+			f.clock = f.clock.Add(time.Hour)
+			f.panes()
+			if len(f.inbox("t1", "lead")) != len(n) {
+				t.Fatal("an idle seat went silent")
+			}
+		})
+	}
 }
 
 // TestTick: status is written per plugin, and notices are delivered; a refused notice the

@@ -56,8 +56,12 @@ type Adapter struct {
 	ReadyMarkers []string            `yaml:"ready,omitempty"`
 	Composer     Composer            `yaml:",omitempty"`
 	Markers      map[string][]string `yaml:"attention,omitempty"`
+	// QuietIgnore are RE2 patterns for the lines that tick while a turn runs, which the silent
+	// hash leaves out.
+	QuietIgnore []string `yaml:"quiet_ignore,omitempty"`
 
 	assets fs.FS
+	quiet  []*regexp.Regexp
 }
 
 type Isolate struct {
@@ -108,6 +112,13 @@ func Load(name, userDir string) (*Adapter, error) {
 		if !slices.Contains(Codes, code) {
 			return nil, fmt.Errorf("%s: unknown attention code %q", at, code)
 		}
+	}
+	for _, p := range a.QuietIgnore {
+		re, err := regexp.Compile(p)
+		if err != nil {
+			return nil, fmt.Errorf("%s: quiet_ignore %q: %w", at, p, err)
+		}
+		a.quiet = append(a.quiet, re)
 	}
 	a.assets, _ = fs.Sub(builtin, "builtin/assets")
 	values := func(m map[string]string) (out []string) {
@@ -332,6 +343,13 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 }
 
 func (a *Adapter) Ready(screen []string) bool { return anyMarker(screen, a.ReadyMarkers) }
+
+// Loud is lines without those a quiet_ignore pattern matches: what the silent hash reads.
+func (a *Adapter) Loud(lines []string) []string {
+	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
+		return slices.ContainsFunc(a.quiet, func(re *regexp.Regexp) bool { return re.MatchString(l) })
+	})
+}
 
 // Empty proves the composer empty on a lead's screen as herdr's visible read gives it with SGR:
 // HerdrEmpty shows in order as the last composer in the bottom 12, and no Busy or attention

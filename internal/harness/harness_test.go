@@ -198,6 +198,8 @@ func TestLoad(t *testing.T) {
 		{"asset missing", "fake", base + "env: {A: \"{asset:nope.json}\"}\n", "fake.yaml: harness fake: {asset:nope.json}: no such asset"},
 		{"{model} in env", "fake", base + "env: {A: \"{model}\"}\n", "fake.yaml: harness fake: {model}: only the model key takes it, not env"},
 		{"{effort} in the model key", "fake", base + "model: [--model, \"{model}-{effort}\"]\n", "{effort}: only the effort key takes it, not model"},
+		{"quiet_ignore that compiles", "fake", base + "quiet_ignore: ['^\\($']\n", ""},
+		{"quiet_ignore that does not compile", "fake", base + "quiet_ignore: ['^($']\n", `fake.yaml: quiet_ignore "^($": error parsing regexp`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -438,6 +440,52 @@ func TestMarkers(t *testing.T) {
 				t.Errorf("herdr's read, %s: %s reads it empty %v, want %v", r.row, h, got, h == "claude" && r.want)
 			}
 		}
+	}
+	// quiet_ignore leaves out of the silent hash only the lines that tick while a turn runs. The
+	// claude-sleep and claude-list fixtures are frames 006, 052 and 061 of a live tmux capture of
+	// a 100s tool call and the list after it; tmux gives a fixture as a seat's tmux read gives it.
+	tmux := func(name string) []string {
+		s := read(name)
+		for i, l := range s {
+			s[i] = strings.TrimRight(sgr.ReplaceAllString(l, ""), " ")
+		}
+		return s
+	}
+	with := func(s []string, i int, l string) []string { s = slices.Clone(s); s[i] = l; return s }
+	early, late, list := read("claude-sleep-early"), read("claude-sleep-late"), read("claude-list")
+	ended := with(with(with(late, 12, "⏺ Running the sleep script and waiting for it to finish"), 13, "  ⎿  $ sh /tmp/work.XXXXX/ga-sleep.sh"), 14, "")
+	omp, ompLate := tmux("omp-busy-early"), tmux("omp-busy-late")
+	for _, r := range []struct {
+		harness, row string
+		a, b         []string
+		same         bool
+	}{
+		{"claude", "a tool call 92s apart, only timers changed", early, late, true},
+		{"claude", "a tool call, its spinner drawn as * (claude's other frame table)", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
+		{"claude", "a tool call off macOS in reduced motion, its ⎿ with a no-break space",
+			with(with(with(early, 12, strings.Replace(early[12], "⏺", "●", 1)), 13, strings.Replace(early[13], "⎿  ", "⎿  ", 1)), 45, strings.Replace(early[45], "✻", "●", 1)),
+			with(late, 45, strings.Replace(late[45], "✽", "●", 1)), true},
+		{"claude", "a tool call, a line outside its timers changed", late, with(late, 10, "⏺ I'll run it now."), false},
+		{"claude", "a list streaming, a line in its middle changed", list, with(list, 24, "  40. Dams hold back lakes."), false},
+		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
+		{"claude", "a tool's header blinking with no timer, after the tool ends", ended, with(ended, 12, "  Running the sleep script and waiting for it to finish"), false},
+		{"pi", "a turn running, early and late: its spinner and tool timer changed", tmux("pi-busy-early"), tmux("pi-busy-late"), true},
+		{"omp", "a turn running, early with late's status line and tool footer", omp, with(with(omp, 11, ompLate[11]), 14, ompLate[14]), true},
+		{"omp", "a turn running, early and late: a task label showed", omp, ompLate, false},
+		{"codex", "claude's tool call, no quiet_ignore", early, late, false},
+	} {
+		a := adapters[r.harness]
+		if got := slices.Equal(a.Loud(r.a), a.Loud(r.b)); got != r.same {
+			t.Errorf("%s %s: the same to the silent hash %v, want %v", r.harness, r.row, got, r.same)
+		}
+	}
+	for _, l := range []string{"  Rivers · 5s) of silt, then more", "⏺ It took · 5s to start", "  ⎿  $ sleep (5s) && echo", "* Working… (5s) later"} {
+		if got := adapters["claude"].Loud([]string{l}); len(got) != 1 {
+			t.Errorf("claude left out %q", l)
+		}
+	}
+	if got := adapters["codex"].Loud(early); !slices.Equal(got, early) {
+		t.Error("an adapter with no quiet_ignore left out lines")
 	}
 }
 

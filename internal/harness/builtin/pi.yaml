@@ -20,3 +20,7 @@ composer:
 attention:
   usage_limit: ["You have hit your ChatGPT usage limit", "You've reached your ChatGPT workspace's usage limit",
                 "subscription_sharing_usage_limit_exceeded", "insufficient_quota"]
+# The working spinner and a running tool's timer: 4.2s, 1m 30s, 2h 3m 4s.
+quiet_ignore:
+  - '^ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] Working$'
+  - '^ Elapsed (?:\d+\.\d|(?:(?:\d+h )?\d+m )?\d+)s$'

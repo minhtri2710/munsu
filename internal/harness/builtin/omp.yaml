@@ -22,3 +22,8 @@ composer:
 attention:
   usage_limit: ["You have hit your ChatGPT usage limit", "insufficient_quota"]
   needs_input: ["Allow tool:", "type to deny and steer", "Always for this session\nAllow once"]
+# The status line while its spinner and turn timer show (7s, 1m, 1h), and a running tool's box
+# footer while it shows only its timer (1.0s, 1m5s, 2h5m, 1d3h).
+quiet_ignore:
+  - '^ [⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏] \d+[smh] > '
+  - '^╰─── elapsed (?:\d+\.\ds|\d+m(?:\d+s)?|\d+h(?:\d+m)?|\d+d(?:\d+h)?) ─+╯$'

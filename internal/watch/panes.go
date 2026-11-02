@@ -34,7 +34,7 @@ type seen struct {
 	closed  bool // the attention window closed: started, or an ack of this generation
 	gone    bool // its exit was handled
 	hash    [32]byte
-	since   time.Time // the screen last changed
+	since   time.Time // the screen last changed, its quiet_ignore lines aside
 	// away is the first of the unbroken proven reads that show none of a needs_input flag's
 	// markers on a screen other than the one it was set on.
 	away time.Time
@@ -136,7 +136,7 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		}
 		return
 	}
-	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(rd.Lines, "\n"))); h != sn.hash {
+	if h := sha256.Sum256(fmt.Appendf(nil, "%d\n%s", rd.Visible, strings.Join(a.Loud(rd.Lines), "\n"))); h != sn.hash {
 		sn.hash, sn.since = h, w.sys.now()
 		w.save(t, s, rd)
 	}
