@@ -109,7 +109,8 @@ func probeProc(root string, pid int) (Ident, error) {
 	return s.ident(pid, bootID, btime, program), nil
 }
 
-// procsProc is Procs read from the procfs at root. A process gone while it reads is left out.
+// procsProc is Procs read from the procfs at root. As ps does, it leaves out a process it cannot
+// see: one gone while it reads, or one whose stat it may not read; any other error fails it.
 func procsProc(root string) (map[int]Proc, error) {
 	bootID, btime, err := boot(root)
 	if err != nil {
@@ -125,9 +126,14 @@ func procsProc(root string) (map[int]Proc, error) {
 		if err != nil {
 			continue
 		}
-		if s, err := readStat(root, pid); err == nil {
-			ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm), s.pgid}
+		s, err := readStat(root, pid)
+		switch {
+		case errors.Is(err, ErrNoProcess) || errors.Is(err, fs.ErrPermission):
+			continue
+		case err != nil:
+			return nil, err
 		}
+		ps[pid] = Proc{s.ident(pid, bootID, btime, s.comm), s.pgid}
 	}
 	return ps, nil
 }

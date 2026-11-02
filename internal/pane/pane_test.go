@@ -1171,12 +1171,21 @@ func TestParseProcessTable(t *testing.T) {
 			t.Errorf("%s: probeProc = %+v, %v; procsProc = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, probe), r.want)
 		}
 	}
+	if err := os.Mkdir(filepath.Join(root, "8"), 0o700); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := probe(8); !errors.Is(err, ErrNoProcess) {
 		t.Errorf("probeProc(gone) = %v, want ErrNoProcess", err)
+	}
+	if ps, err := procsProc(root); err != nil || len(ps) != 1 {
+		t.Errorf("procsProc with pid 8 gone = %+v, %v; want pid 7 alone", ps, err)
 	}
 	put("7/stat", "7 (x) S 1\n")
 	if _, err := probe(7); err == nil || errors.Is(err, ErrNoProcess) || !strings.Contains(err.Error(), "read process table") {
 		t.Errorf("probeProc(short stat) = %v, want a process-table error", err)
+	}
+	if _, err := procsProc(root); err == nil || !strings.Contains(err.Error(), "read process table") {
+		t.Errorf("procsProc(short stat) = %v, want a process-table error", err)
 	}
 }
 
