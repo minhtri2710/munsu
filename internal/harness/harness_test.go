@@ -461,6 +461,7 @@ func TestMarkers(t *testing.T) {
 		same         bool
 	}{
 		{"claude", "a tool call 92s apart, only timers changed", early, late, true},
+		{"claude", "a tool call on linux, its spinner drawn as *", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
 		{"claude", "a tool call, a line outside its timers changed", late, with(late, 10, "⏺ I'll run it now."), false},
 		{"claude", "a list streaming, a line in its middle changed", list, with(list, 24, "  40. Dams hold back lakes."), false},
 		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
@@ -475,7 +476,7 @@ func TestMarkers(t *testing.T) {
 			t.Errorf("%s %s: the same to the silent hash %v, want %v", r.harness, r.row, got, r.same)
 		}
 	}
-	for _, l := range []string{"  Rivers · 5s) of silt, then more", "⏺ It took · 5s to start", "  ⎿  $ sleep (5s) && echo", "✽ Working… (5s) later"} {
+	for _, l := range []string{"  Rivers · 5s) of silt, then more", "⏺ It took · 5s to start", "  ⎿  $ sleep (5s) && echo", "* Working… (5s) later"} {
 		if got := adapters["claude"].Loud([]string{l}); len(got) != 1 {
 			t.Errorf("claude left out %q", l)
 		}

@@ -36,10 +36,11 @@ attention:
   # An elicitation dialog, form or url, ends with its buttons and the confirm:no hint, Esc by
   # default: with that key rebound it raises no needs_input.
   needs_input: ["Do you want to proceed?\nEsc to cancel", "Decline\nEsc to cancel"]
-# The spinner line, a tool call's header in either blink state and its command line, each only
-# while it shows claude's timer: 9s, 1m 37s, 1h 2m 3s. A header with no timer still counts: it
-# blinks only between a tool's end and its result.
+# The spinner line, its ✳ drawn as * off darwin and ghostty, a tool call's header in either
+# blink state and its command line, each only while it shows claude's timer: 9s, 1m 37s,
+# 1h 2m 3s. A header with no timer still counts: it blinks only between a tool's end and its
+# result.
 quiet_ignore:
-  - '^[·✢✳✶✻✽] \S[^()]*… \((?:[^()]* · )?(?:(?:\d+h )?\d+m )?\d+s(?: · [^()]*)?\)$'
+  - '^[·✢✳*✶✻✽] \S[^()]*… \((?:[^()]* · )?(?:(?:\d+h )?\d+m )?\d+s(?: · [^()]*)?\)$'
   - '^(?:⏺ | {2})\S.* · (?:(?:\d+h )?\d+m )?\d+s$'
   - '^  ⎿  .* \((?:(?:\d+h )?\d+m )?\d+s\)$'
