@@ -76,7 +76,7 @@ func TestEndProvesOwnership(t *testing.T) {
 		if recycle != nil {
 			id = recycle(id)
 		}
-		var v any = identRecord{identFormat, id.PID, id.Start, id.Program}
+		var v any = identRecord{identFormat, id}
 		switch filepath.Base(path) {
 		case "watch.beat":
 			v = map[string]any{"ident": id, "version": "e2e"}
@@ -102,7 +102,7 @@ func TestEndProvesOwnership(t *testing.T) {
 	gone.Process.Kill()
 	<-exited
 	alive, _ := sleep(nil)
-	laterStart := func(id pane.Ident) pane.Ident { id.Start = id.Start.Add(time.Second); return id }
+	laterStart := func(id pane.Ident) pane.Ident { id.Start, id.Ticks = id.Start.Add(time.Second), id.Ticks+1; return id }
 	otherProgram := func(id pane.Ident) pane.Ident { id.Program = "other"; return id }
 
 	for _, tc := range []struct {

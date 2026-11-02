@@ -89,7 +89,7 @@ func (h *fakeHost) PanePID(string, pane.Ident) (int, error) { return os.Getpid()
 func (h *fakeHost) proven(tag string, id pane.Ident) bool {
 	t, seat, ok := strings.Cut(tag, "/")
 	var rec pane.Ident
-	return !ok || store.ReadYAML(h.f.e.Home.Path("tasks", t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.Start.Equal(id.Start)
+	return !ok || store.ReadYAML(h.f.e.Home.Path("tasks", t, "seats", seat, "ident"), 1<<20, &rec) == nil && rec.PID == id.PID && rec.SameStart(id)
 }
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	h.mu.Lock()

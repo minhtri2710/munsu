@@ -1687,7 +1687,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				}
 				maps.DeleteFunc(ps, func(k int, p pane.Proc) bool {
 					was, ok := seen[k]
-					return p.PGID != pid && (twin == 0 || p.PGID != twin) && !(ok && was.Start.Equal(p.Start))
+					return p.PGID != pid && (twin == 0 || p.PGID != twin) && !(ok && was.SameStart(p.Ident))
 				})
 				maps.Copy(seen, ps)
 				return ps
@@ -1703,7 +1703,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				ps := ours()
 				for k, p := range ps {
 					if tc.reused && slices.Contains(f.host.killed, tag) {
-						p.Start = p.Start.Add(time.Hour)
+						p.Start, p.Ticks = p.Start.Add(time.Hour), p.Ticks+1
 					}
 					ps[k] = p
 					was, ok := snap[k]

@@ -203,20 +203,20 @@ func TestAliveAndKill(t *testing.T) {
 		replaced string
 		execd    bool
 	}{
-		{"matching ident kills", seatTag, 4242, nil, is(Ident{4242, start, "claude --resume x"}, nil), Alive, "", "", false},
-		{"interpreter-run program matches", seatTag, 4242, nil, is(Ident{4242, start, "node /usr/local/bin/claude"}, nil), Alive, "", "", false},
-		{"start time mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start.Add(time.Second), "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
-		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
-		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(Ident{4242, start, "/bin/sh /opt/bin/fake --x"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
-		{"another program in another pane never signals", seatTag, 999, nil, is(Ident{4242, start, "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
-		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{4242, start, "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
+		{"matching ident kills", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude --resume x"}, nil), Alive, "", "", false},
+		{"interpreter-run program matches", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "node /usr/local/bin/claude"}, nil), Alive, "", "", false},
+		{"start time mismatch never signals", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start.Add(time.Second), Program: "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
+		{"program mismatch never signals", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", true},
+		{"a script an interpreter runs is the program", seatTag, 4242, nil, is(Ident{PID: 4242, Start: start, Program: "/bin/sh /opt/bin/fake --x"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs fake, not claude", true},
+		{"another program in another pane never signals", seatTag, 999, nil, is(Ident{PID: 4242, Start: start, Program: "vim notes.txt"}, nil), Dead, ErrMismatch.Error(), "pid 4242 now runs vim, not claude", false},
+		{"pane pid differs never signals", seatTag, 999, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Dead, ErrMismatch.Error(), "", false},
 		{"process gone never signals", seatTag, 4242, nil, is(Ident{}, ErrNoProcess), Dead, ErrMismatch.Error(), "", false},
 		{"dead kept pane reads dead and closes without a probe", seatTag, -1, nil, is(Ident{}, errors.New("ps failed")), Dead, "", "", false},
 		{"process table error reads unknown", seatTag, 4242, nil, is(Ident{}, errors.New("ps failed")), Unknown, "cannot read the seat process", "", false},
-		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(Ident{4242, start, "claude"}, nil), Unknown, "Permission denied", "", false},
-		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{4242, start, "claude"}, nil), Dead, "-", "", false},
-		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error(), "", false},
-		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{4242, start, "claude"}, nil), Unknown, errBadTag.Error(), "", false},
+		{"host error reads unknown", seatTag, 4242, errors.New("error connecting to " + seatSock + " (Permission denied)"), is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, "Permission denied", "", false},
+		{"pane gone reads dead", "t1/gone", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Dead, "-", "", false},
+		{"empty tag matches no untagged pane", "", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, errBadTag.Error(), "", false},
+		{"empty lead tag matches no untagged pane", "lead:", 4242, nil, is(Ident{PID: 4242, Start: start, Program: "claude"}, nil), Unknown, errBadTag.Error(), "", false},
 	}
 	for _, kind := range []string{"tmux", "herdr", "rex"} {
 		closeCmd := map[string][]string{"tmux": {"tmux", "-S", seatSock, "kill-pane", "-t", "%7"}, "herdr": {"herdr", "pane", "close", "w9:p2"},
@@ -1114,10 +1114,12 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-func TestParsePS(t *testing.T) {
+// TestParseProcessTable reads ps's output and a fake procfs. On Linux a start is the boot id and
+// the starttime ticks, so a stepped wall clock, which moves btime, keeps an ident.
+func TestParseProcessTable(t *testing.T) {
 	id, err := parsePS(7, []byte("Mon Oct  5 09:01:02 2026     /usr/local/bin/node /x/bin/pi --flag\n"))
-	want := Ident{7, time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), "/usr/local/bin/node /x/bin/pi --flag"}
-	if err != nil || !id.Start.Equal(want.Start) || id.Program != want.Program {
+	want := Ident{PID: 7, Start: time.Date(2026, 10, 5, 9, 1, 2, 0, time.Local), Program: "/usr/local/bin/node /x/bin/pi --flag"}
+	if err != nil || !id.SameStart(want) || id.Program != want.Program {
 		t.Fatalf("parsePS = %+v, %v", id, err)
 	}
 	for _, bad := range []string{"garbage\n", "Mon Oct 45 09:01:02 2026 /bin/pi\n"} {
@@ -1125,12 +1127,66 @@ func TestParsePS(t *testing.T) {
 			t.Errorf("parsePS(%q) = %v, want a process-table error", bad, err)
 		}
 	}
+	root := t.TempDir()
+	put := func(name, data string) {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	proc := func(btime, boot, state string, ticks int, cmdline string) {
+		put("stat", "cpu 1 2\nbtime "+btime+"\n")
+		put("sys/kernel/random/boot_id", boot+"\n")
+		put("7/stat", fmt.Sprintf("7 (we(ird) x) %s 1 7 7 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 %d 0 0\n", state, ticks))
+		put("7/cmdline", cmdline)
+	}
+	proc("1000", "b1", "S", 250, "/usr/local/bin/node\x00/x/bin/pi\x00--flag\x00")
+	rec, err := probeProc(root, 7)
+	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
+		t.Fatalf("probeProc = %+v, %v; want %+v", rec, err, want)
+	}
+	if ps, err := procsProc(root); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
+		t.Fatalf("procsProc = %+v, %v", ps, err)
+	}
+	rec.Program = "pi"
+	probe := func(pid int) (Ident, error) { return probeProc(root, pid) }
+	for _, r := range []struct {
+		name, btime, boot, state string
+		ticks                    int
+		cmdline, program, comm   string
+		same                     bool
+		want                     State
+	}{
+		{"the wall clock stepped 3s", "1003", "b1", "S", 250, "pi\x00", "pi", "we(ird) x", true, Alive},
+		{"another start", "1000", "b1", "S", 251, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"another boot", "1000", "b2", "S", 250, "pi\x00", "pi", "we(ird) x", false, Dead},
+		{"a zombie, as ps names it", "1000", "b1", "Z", 250, "", "[we(ird) x] <defunct>", "we(ird) x <defunct>", true, Dead},
+	} {
+		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
+		got, err := probe(7)
+		ps, perr := procsProc(root)
+		if err != nil || perr != nil || got.Program != r.program || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, probe) != r.want {
+			t.Errorf("%s: probeProc = %+v, %v; procsProc = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, probe), r.want)
+		}
+	}
+	if _, err := probe(8); !errors.Is(err, ErrNoProcess) {
+		t.Errorf("probeProc(gone) = %v, want ErrNoProcess", err)
+	}
+	put("7/stat", "7 (x) S 1\n")
+	if _, err := probe(7); err == nil || errors.Is(err, ErrNoProcess) || !strings.Contains(err.Error(), "read process table") {
+		t.Errorf("probeProc(short stat) = %v, want a process-table error", err)
+	}
 }
 
 func TestProbe(t *testing.T) {
 	id, err := Probe(os.Getpid())
 	if err != nil || !SameProgram(id.Program, os.Args[0]) || time.Since(id.Start) > time.Hour {
 		t.Fatalf("Probe(self) = %+v, %v", id, err)
+	}
+	if ps, err := Procs(); err != nil || !ps[os.Getpid()].SameStart(id) {
+		t.Fatalf("Procs()[self] = %+v, %v; want the start of %+v", ps[os.Getpid()], err, id)
 	}
 	c := exec.Command("true")
 	if err := c.Run(); err != nil {
@@ -1162,12 +1218,12 @@ func TestProbePSFailures(t *testing.T) {
 				}
 			}
 			t.Setenv("PATH", dir)
-			_, err := Probe(4242)
+			_, err := probePS(4242)
 			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
-				t.Fatalf("Probe = %v, want no-such-process %v", err, r.gone)
+				t.Fatalf("probePS = %v, want no-such-process %v", err, r.gone)
 			}
 			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) {
-				t.Fatalf("Probe = %v, want a process-table error", err)
+				t.Fatalf("probePS = %v, want a process-table error", err)
 			}
 		})
 	}
