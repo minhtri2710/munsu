@@ -2554,7 +2554,7 @@ func TestReportUp(t *testing.T) {
 		{"the base sha", trio, "soldier-1", false, "t1/helper-1 handed in %s, the task's base sha: helper-1 has no commit since the task started, so there is nothing to merge.\n", "", ""},
 		{"a dead pane", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "dead"},
 		{"a screen over 2 KiB", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "long"},
-		{"a 2 KiB cut inside a redacted token", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "cut"},
+		{"a one-line screen cut in its last line, after redaction", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "cut"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -2578,8 +2578,8 @@ func TestReportUp(t *testing.T) {
 				screen = append(screen[2:], "END-OF-WIDE")
 				tail, cut = task.ScreenFrame+strings.Join(screen[7:], "\n"), true
 			case "cut":
-				// The cut lands inside [redacted], so the tail starts at the next line.
-				screen, tail, cut = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+strings.Repeat("- ", 1019), true
+				// One line, so the cut lands in it at a rune start: inside [redacted], as redaction runs first; cut first, inside abc123secret.
+				screen, tail, cut = []string{"token: abc123secret " + strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted] "+strings.Repeat("- ", 1019), true
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")

@@ -279,7 +279,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
   reply with `munsu send <id>/<seat>`. `send` refuses a seat the task has not recorded, such as a
   reader of a round not open yet, and a retired seat, queueing nothing; `munsu ls <id>` lists its
   seats. Every layout seat is recorded when `start` begins, so mail to a sibling still starting
-  waits for it. You get `undelivered`, naming each message's sender, for mail to a seat that retired or whose round ended, a request a retired seat left, mail to a dead seat (it may come before the `exit`; the mail waits and is rung once the seat runs again), mail rung four times without an ack,
+  waits for it. You get `undelivered`, naming each message's sender, for mail to a seat that retired or whose round ended, a request a retired seat left, mail to a dead seat (it may come before the `exit`; the mail waits, rung once a restart revives the seat, else named to you once the seat ends), mail rung four times without an ack,
   mail to a seat that stays busy, or that someone types in, past `silent_after`, and mail a seat never read when its task stops.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
