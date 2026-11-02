@@ -113,7 +113,14 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		return "", err
 	}
 	if steer && seat == "lead" && t.Parent == "" {
-		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead pane is rung only at an idle, empty composer; send it with munsu send %s TEXT", to)
+		how := "is only notified on " + t.Host + ", never rung"
+		switch {
+		case t.Lead == "":
+			how = "has no pane, so nothing rings or notifies it"
+		case t.Host == "herdr":
+			how = "pane is rung only at an idle, empty composer"
+		}
+		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead %s; send it with munsu send %s TEXT", how, to)
 	}
 	from, fromAddr, out := "lead", "lead", t.seatDir("lead", "outbox")
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat
@@ -764,6 +771,8 @@ func resolve(e Env, addr string, has func(*Task, string) bool) (id, seat string,
 		return "", "", err
 	case len(hits) == 0 && slices.ContainsFunc(ts, func(t *Task) bool { return t.ID == addr }):
 		return "", "", fmt.Errorf("%s is a task, not a seat; name one of its seats as %[1]s/<seat>, or list them with munsu ls %[1]s", addr)
+	case len(hits) == 0 && addr == "lead":
+		return "", "", errors.New("a bare lead names its own task's lead only in a seat; name it as <id>/lead")
 	case len(hits) == 0:
 		return "", "", fmt.Errorf("no live task has a seat %s; name it as <id>/%s", addr, addr)
 	case len(hits) > 1:

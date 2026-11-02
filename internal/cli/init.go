@@ -169,10 +169,10 @@ func (a *app) initCmd() *cobra.Command {
 				notes = append(notes, "not in a git repository: no project recorded; run munsu init inside one to add it")
 			}
 			if !a.registered() {
-				if w, _ := task.Readiness(a.e, time.Now()); w == task.WatcherReady {
-					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so install one with munsu service install to keep a watcher across logins")
+				if w, b := task.Readiness(a.e, time.Now()); w == task.WatcherReady {
+					notes = append(notes, "a watcher is ready, so tasks start while it runs; no watcher service is registered for this home, so nothing runs one after it ends: "+task.InstallStep)
 				} else {
-					notes = append(notes, "no watcher service runs this home, so no task can start; install it with munsu service install")
+					notes = append(notes, "no watcher service runs this home, so no task can start; "+stepClause(task.ServiceStep(w, b.Ident.PID, false)))
 				}
 			}
 			hv, wv, lv = cmp.Or(pc.Host, hv), cmp.Or(pc.Worktree, wv), cmp.Or(pc.Layout, lv)

@@ -453,7 +453,9 @@ func (s *Service) Status(e task.Env) (Status, error) {
 		if len(st.Differs) > 0 {
 			st.Next += "; the registration differs: " + Names(st.Differs)
 		}
-	case st.State == "unregistered" || st.State == "registered" || st.State == "failed" || !st.Current:
+	case st.State == "unregistered":
+		st.Next = task.InstallStep
+	case st.State == "registered" || st.State == "failed" || !st.Current:
 		st.Next = installCmd
 		if drops {
 			pairs := make([]string, len(st.Differs))

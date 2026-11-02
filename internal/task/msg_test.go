@@ -72,7 +72,16 @@ func TestSendRoutes(t *testing.T) {
 	notes := map[string]string{"lead to a dead seat": "seat t1/soldier-1 is dead, so the message waits and is rung once the seat runs again: revive it with munsu restart t1/soldier-1",
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
 	// steers are the rows sent with --steer; --steer to a root task's lead is refused.
-	steers := map[string]bool{"reader steers lead": true, "lead steers a seat": true, "child's seat steers its lead": true}
+	steers := map[string]bool{"reader steers lead": true, "reader steers a herdr lead": true, "reader steers a lead with no pane": true, "lead steers a seat": true, "child's seat steers its lead": true}
+	// lead sets t1's host and lead pane.
+	lead := func(host, tag string) func(*fixture, *Task) {
+		return func(f *fixture, tk *Task) {
+			tk.Host, tk.Lead = host, tag
+			if err := tk.save(); err != nil {
+				f.t.Fatal(err)
+			}
+		}
+	}
 	for _, tc := range []struct {
 		name, task, seat, to string
 		err, from, outbox    string
@@ -96,7 +105,9 @@ func TestSendRoutes(t *testing.T) {
 		{"lead to a reader role's base name", "", "", "t1/reviewer-1", "reviewer-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1; reviewer is a reader role, and its readers are named reviewer-<i>.r<round>", "", "t1/seats/lead/outbox", nil},
 		{"lead to a name of no role", "", "", "t1/painter-1", "painter-1 is not a seat of layout duo; list the seats of t1 with munsu ls t1", "", "t1/seats/lead/outbox", nil},
 		{"reader to lead", "t1", "reviewer-1.r1", "lead", "", "t1/reviewer-1.r1", "t1/seats/reviewer-1.r1/rw/outbox", nil},
-		{"reader steers lead", "t1", "reviewer-1.r1", "lead", "--steer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"reader steers lead", "t1", "reviewer-1.r1", "lead", "--steer…only notified on fake, never rung…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", nil},
+		{"reader steers a herdr lead", "t1", "reviewer-1.r1", "lead", "--steer…rung only at an idle, empty composer…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("herdr", "lead:%1")},
+		{"reader steers a lead with no pane", "t1", "reviewer-1.r1", "lead", "--steer…has no pane…munsu send lead TEXT", "", "t1/seats/reviewer-1.r1/rw/outbox", lead("fake", "")},
 		{"lead steers a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
@@ -342,6 +353,7 @@ func TestResolve(t *testing.T) {
 		{"bare name is a task id", "", "t1", "", "t1 is a task, not a seat; name one of its seats as t1/<seat>, or list them with munsu ls t1", []string{"t1"}},
 		{"bare name in one task", "", "soldier-1", "t1", "", []string{"t1"}},
 		{"bare name nowhere", "", "nope-1", "", "no live task has a seat nope-1; name it as <id>/nope-1", []string{"t1"}},
+		{"bare lead from the lead", "", "lead", "", "only in a seat…<id>/lead", []string{"t1"}},
 		{"bare name in a seat", "soldier-1", "soldier-1", "t2", "", []string{"t1", "t2"}},
 		{"full address", "", "t2/soldier-1", "t2", "", []string{"t1", "t2"}},
 		{"full address with a bad id", "", "T2/soldier-1", "", "task id \"T2\" is not valid", []string{"t1"}},

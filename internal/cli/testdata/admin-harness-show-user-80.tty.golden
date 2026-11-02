@@ -8,5 +8,5 @@
  Live passes
  · none
 ╭─ Next steps ─────────────────────────────────────────────────────────────────╮
-│ → munsu harness verify mine                                                  │
+│ → munsu harness verify mine --layout own --project app                       │
 ╰──────────────────────────────────────────────────────────────────────────────╯

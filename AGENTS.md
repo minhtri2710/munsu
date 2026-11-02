@@ -11,7 +11,8 @@ gofmt -l .          # must print nothing
 go test -race ./...
 ```
 
-CI runs the last three on ubuntu and macos, with tmux installed.
+CI runs the last three on ubuntu and macos, with tmux installed. `go test -race ./...` includes
+`./e2e`, which starts tmux servers and fake seats under `/tmp/munsu-e2e.*`.
 
 Heavy lanes test one exact full sha from a `git archive`, never the checkout:
 
@@ -20,6 +21,12 @@ zsh scripts/lanes/chain.sh <checkout> <full sha> <tag> [e2e|linux]   # linux lan
 sh scripts/lanes/linux.sh <sha>                                      # linux lane on beos-max
 sh scripts/lanes/darwin.sh <sha> all <tag>                           # darwin lanes on beos-max
 ```
+
+`<tag>` (letters, digits, `.`, `_`, `-`) names the run's log dir `<sha7>-<tag>`, in a dir under
+`~/.paseo/reports/munsu/`. The lanes need ssh to `beos-max` (BatchMode), colima profile `ci`
+there for `linux.sh`, and for `chain.sh` a `prod-health.sh` container list in
+`~/.config/munsu-lanes/prod-containers`: chain.sh stops when production is unhealthy or
+unconfigured.
 
 Run one darwin lane at a time. The tmux e2e selection skips the herdr, rex and gate tests; a new
 top-level e2e test owned by herdr, rex or a gate joins the `-skip` list in `chain.sh`,
