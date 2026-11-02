@@ -82,8 +82,9 @@ func (w *watcher) young(t *task.Task, s string) {
 	}
 }
 
-// poll checks one seat's pane for an exit and, when full, for attention, review_timeout and
-// silence, or, for a writer whose code is set, for a later code and whether it went on past it.
+// poll checks one seat's pane for an exit and, when full, for attention, review_timeout, a turn
+// an API error ended, told once per generation in silence's place, and silence, or, for a writer
+// whose code is set, for a later code and whether it went on past it.
 // The caller holds the flock.
 func (w *watcher) poll(t *task.Task, s string, full bool) {
 	st, id, err := w.seat(t, s)
@@ -179,6 +180,8 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 			sn.closed = hooked
 		}
 	case reader && w.lapsed(t, s, "review_timeout"):
+	case harness.Failed(data, st.Gen):
+		w.toLead(t, t.NoticeKey("failed", s, st.Gen), fmt.Sprintf("seat %[1]s, generation %[2]d: its last turn ended on an API error, and munsu does nothing more. Look with munsu attach %[1]s, or relaunch it with munsu restart %[1]s.", tag, st.Gen)+task.Evidence(screen))
 	case t.Layout.Roles[st.Role].Access != "none" && busy != harness.Idle && w.sys.now().Sub(sn.since) >= silentAfter(t):
 		w.toLead(t, t.NoticeKey("silent", s, st.Gen, sn.since.Unix()), fmt.Sprintf("seat %s has been quiet since %s and is not idle; look with munsu attach %s", tag, sn.since.UTC().Format(time.RFC3339), tag))
 	}

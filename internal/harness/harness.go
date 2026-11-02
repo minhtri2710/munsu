@@ -459,6 +459,9 @@ func Ended(data []byte, gen int) bool {
 	return s == "done" || s == "failed"
 }
 
+// Failed reports an API error ending a turn as generation gen's latest hook state.
+func Failed(data []byte, gen int) bool { return state(data, gen) == "failed" }
+
 func state(data []byte, gen int) string {
 	f := strings.Fields(string(data))
 	if len(f) == 2 && f[0] == "gen="+strconv.Itoa(gen) {

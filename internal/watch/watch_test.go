@@ -3141,7 +3141,7 @@ func TestRingGuards(t *testing.T) {
 		{"busy, steer, a dialog showing", "soldier-1", "gen=1 state=busy", []string{"DIALOG?"}, 0, 0, nil, false, nil},
 		{"an ack is no first state", "soldier-1", "", []string{"hi"}, 0, 0, []string{"hi"}, true, nil},
 		{"ready seen at an earlier poll", "soldier-1", "", []string{"hi"}, 1, 0, []string{"READY"}, false, nil},
-		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 0, []string{"hi"}, false, nil},
+		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 1, []string{"hi"}, false, nil},
 		{"a code set at an earlier poll, its marker gone", "soldier-1", "gen=1 state=idle", []string{"hi"}, 0, 1, []string{"TRUST?"}, false, nil},
 		{"a code cleared at a later poll, its marker scrolled off", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 1, []string{"TRUST?"}, false, []string{"hi"}},
 	} {
@@ -3860,7 +3860,8 @@ func TestDeadStepMail(t *testing.T) {
 // is cleared and the lead told once; a reader at attention or past review_timeout is absent,
 // and one that exited without a verdict gets the lead an exit notice and stays a reader of its
 // round; munsu never restarts a seat on its own; a quiet, non-idle seat gets silent once, the
-// lines its quiet_ignore matches aside.
+// lines its quiet_ignore matches aside; a turn an API error ended, with no code, gets failed
+// once per generation in silent's place.
 func TestPanes(t *testing.T) {
 	t.Parallel()
 	// hookAt writes seat's hook state as written at the fixture's clock.
@@ -4385,6 +4386,9 @@ func TestPanes(t *testing.T) {
 			if s.Attention != tc.attention || (s.Attention == "") != s.AttentionAt.IsZero() || s.Gen != st.Gen || s.Session != st.Session || len(f.host.spawned) != spawned {
 				t.Fatalf("seat %+v spawned %v", s, f.host.spawned)
 			}
+			if slices.Contains(n, f.key("failed", "t1", "soldier-1", st.Gen)) {
+				t.Fatalf("a failed turn with a code told failed: lead %v", n)
+			}
 			set, cleared, pre, ans := 0, 0, f.key("attention", "t1", "soldier-1", st.Gen)+"_", f.key("answered", "t1", "soldier-1", st.Gen)+"_"
 			for _, k := range n {
 				switch {
@@ -4406,7 +4410,7 @@ func TestPanes(t *testing.T) {
 			}
 		})
 	}
-	t.Run("access none is never silent", func(t *testing.T) {
+	t.Run("access none is never silent, but told failed once", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
 		f.start("boss", "stand")
@@ -4415,6 +4419,13 @@ func TestPanes(t *testing.T) {
 		f.clock = f.clock.Add(time.Hour)
 		f.panes()
 		if n := f.inbox("boss", "lead"); len(n) != 0 {
+			t.Fatalf("lead %v", n)
+		}
+		os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "busy"), []byte("gen=1 state=failed\n"), 0o600)
+		f.panes()
+		f.clock = f.clock.Add(time.Hour)
+		f.panes()
+		if n := f.inbox("boss", "lead"); !slices.Equal(n, []string{f.key("failed", "boss", "captain-1", 1)}) {
 			t.Fatalf("lead %v", n)
 		}
 	})
@@ -4430,21 +4441,28 @@ func TestPanes(t *testing.T) {
 	early, late := frame("claude-sleep-early"), frame("claude-sleep-late")
 	edited, editedLate := slices.Clone(early), slices.Clone(late)
 	edited[10], editedLate[10] = "⏺ I'll run it now.", "⏺ I'll run it now."
+	// hook is the state written before a poll, "" for none; a later gen restarts the seat first.
 	type poll struct {
 		at     time.Duration // past 12:00
 		screen []string
+		hook   string
 	}
 	for _, tc := range []struct {
-		name  string
-		quiet bool
-		polls []poll
-		since string // the silent notice's quiet since, "" for none
-		saved int    // the poll whose screen last.txt keeps
+		name   string
+		quiet  bool
+		polls  []poll
+		since  string // the silent notice's quiet since, "" for none
+		saved  int    // the poll whose screen last.txt keeps
+		failed []int  // the generations told failed
 	}{
-		{"one screen", false, []poll{{0, []string{"working"}}, {20 * time.Minute, []string{"working"}}}, "2026-10-19T12:00:00Z", 0},
-		{"claude's tool call, only its timers changed", true, []poll{{0, early}, {20 * time.Minute, late}}, "2026-10-19T12:00:00Z", 0},
-		{"claude's tool call, no quiet_ignore", false, []poll{{0, early}, {20 * time.Minute, late}}, "", 1},
-		{"claude's tool call, a line outside its timers changed", true, []poll{{0, early}, {10 * time.Minute, edited}, {30 * time.Minute, editedLate}}, "2026-10-19T12:10:00Z", 1},
+		{"one screen", false, []poll{{0, working, ""}, {20 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil},
+		{"claude's tool call, only its timers changed", true, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "2026-10-19T12:00:00Z", 0, nil},
+		{"claude's tool call, no quiet_ignore", false, []poll{{0, early, ""}, {20 * time.Minute, late, ""}}, "", 1, nil},
+		{"claude's tool call, a line outside its timers changed", true, []poll{{0, early, ""}, {10 * time.Minute, edited, ""}, {30 * time.Minute, editedLate, ""}}, "2026-10-19T12:10:00Z", 1, nil},
+		{"busy", false, []poll{{0, working, "gen=1 state=busy"}, {20 * time.Minute, working, ""}}, "2026-10-19T12:00:00Z", 0, nil},
+		{"done", false, []poll{{0, working, "gen=1 state=done"}, {20 * time.Minute, working, ""}}, "", 0, nil},
+		{"a failed turn, told once and never silent", false, []poll{{0, working, "gen=1 state=failed"}, {20 * time.Minute, working, ""}}, "", 0, []int{1}},
+		{"a failed turn, then a new generation's", false, []poll{{0, working, "gen=1 state=failed"}, {time.Minute, working, "gen=2 state=failed"}}, "", 0, []int{1, 2}},
 	} {
 		t.Run("silent, "+tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -4462,11 +4480,27 @@ func TestPanes(t *testing.T) {
 			f.start("t1", "")
 			for _, p := range tc.polls {
 				f.clock = start.Add(p.at)
+				if p.hook != "" && !strings.HasPrefix(p.hook, fmt.Sprintf("gen=%d ", f.seat("t1", "soldier-1").Gen)) {
+					if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if p.hook != "" {
+					hookAt(f, "soldier-1", p.hook)
+				}
 				f.host.screen["t1/soldier-1"] = p.screen
 				f.panes()
 			}
 			f.panes()
 			n := f.inbox("t1", "lead")
+			for _, g := range tc.failed {
+				k := f.key("failed", "t1", "soldier-1", g)
+				if !slices.Contains(n, k) {
+					t.Fatalf("lead %v lacks %s", n, k)
+				}
+				f.notice("t1", k, []string{"t1/soldier-1", fmt.Sprintf("generation %d", g), "API error", "munsu attach t1/soldier-1", "munsu restart t1/soldier-1", "working"}, nil)
+				n = slices.DeleteFunc(n, func(s string) bool { return s == k })
+			}
 			if tc.since == "" && len(n) != 0 || tc.since != "" && (len(n) != 1 || !strings.HasPrefix(n[0], f.key("silent", "t1", "soldier-1", "1")+"_")) {
 				t.Fatalf("lead %v", n)
 			}
@@ -4476,10 +4510,10 @@ func TestPanes(t *testing.T) {
 			if l := f.read("t1", "seats", "soldier-1", "last.txt"); l != strings.Join(tc.polls[tc.saved].screen, "\n")+"\n" {
 				t.Fatalf("last.txt %q", l)
 			}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+			os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "busy"), fmt.Appendf(nil, "gen=%d state=idle", f.seat("t1", "soldier-1").Gen), 0o600)
 			f.clock = f.clock.Add(time.Hour)
 			f.panes()
-			if len(f.inbox("t1", "lead")) != len(n) {
+			if len(f.inbox("t1", "lead")) != len(n)+len(tc.failed) {
 				t.Fatal("an idle seat went silent")
 			}
 		})
@@ -4562,6 +4596,7 @@ func TestNoticeHook(t *testing.T) {
 		{"spawn of another task's seat runs", func() { f.w.notice(lead, f.key("spawn", "t2", "captain-1", 1), "x") }, 7},
 		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
 		{"answered to the pane lead runs", func() { f.w.notice(lead, f.key("answered", "t1", "soldier-1", 1, 5), "x") }, 9},
+		{"failed to the pane lead runs", func() { f.w.notice(lead, f.key("failed", "t1", "soldier-1", 1), "x") }, 10},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {

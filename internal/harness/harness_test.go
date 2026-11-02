@@ -577,6 +577,7 @@ func TestParseBusy(t *testing.T) {
 		{"gen=3 state=idle extra", Unknown, false},
 		{"gen=3 state=done\n", Idle, true},
 		{"gen=3 state=failed\n", Unknown, true},
+		{"gen=2 state=failed\n", Unknown, false},
 		{"gen=2 state=done\n", Unknown, false},
 		{"gen=3 state=done extra", Unknown, false},
 		{"gen=3 busy", Unknown, false},
@@ -584,8 +585,8 @@ func TestParseBusy(t *testing.T) {
 	}
 	for _, tt := range tests {
 		d := []byte(tt.data)
-		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended {
-			t.Errorf("ParseBusy(%q) = %v ended %v, want %v %v", tt.data, got, ended, tt.want, tt.ended)
+		if got, ended := ParseBusy(d, 3), Ended(d, 3); got != tt.want || ended != tt.ended || Failed(d, 3) != (ended && got == Unknown) {
+			t.Errorf("ParseBusy(%q) = %v ended %v failed %v, want %v %v", tt.data, got, ended, Failed(d, 3), tt.want, tt.ended)
 		}
 	}
 }
