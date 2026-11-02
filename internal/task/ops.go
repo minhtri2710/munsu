@@ -344,7 +344,7 @@ func checkFiles(e Env, c *store.Config, cerr error, over map[string][]byte) (err
 			}
 			// Record puts a harness's latest pass first.
 			if i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Harness == n }); i >= 0 && v.Rows[i].Hookless && len(a.Markers["needs_input"]) > 0 {
-				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $MUNSU_BUSY", "munsu harness verify "+n+" again"))
+				warns = append(warns, noBusyHook(a, "harness "+n+"'s latest live pass saw no hook state written to $MUNSU_BUSY", "munsu harness verify "+n))
 			}
 		}
 	}

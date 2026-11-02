@@ -234,7 +234,7 @@ func TestCheck(t *testing.T) {
 		{"empty home", nil, 0, `"errors": [],`},
 		{"valid layout and harness", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"warnings": []`},
 		{"a needs_input adapter whose latest pass saw no hook state", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake + needs,
-			"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: clone, hookless: true}\n"}, 0, "harness fake's latest live pass saw no hook state written to $MUNSU_BUSY, and fake has needs_input markers"},
+			"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: clone, hookless: true}\n"}, 0, `$MUNSU_BUSY once a dialog closes, then run munsu harness verify fake"`},
 		{"a needs_input adapter whose latest pass saw one", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake + needs,
 			"verified.yaml": passed + "- {harness: fake, version: \"0.9\", provider: clone, hookless: true}\n"}, 0, `"warnings": []`},
 		{"config does not parse", map[string]string{"config.yaml": "projects: [\n"}, 1, `"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content"`},
