@@ -174,6 +174,22 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 	if p.dead {
 		return ErrNoProcess
 	}
+	// The doorbell would land in a draft: hold while a writable client whose active pane is this
+	// one pressed a key in the last 3 s, by tmux's whole-second stamp. A read-only client cannot type.
+	out, err := t.tm(p.srv, "list-clients", "-F", "#{client_readonly} #{client_activity} #{pane_id}")
+	if err != nil {
+		return err
+	}
+	now := t.now().Unix()
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) != 3 || f[0] != "0" || f[2] != p.id {
+			continue
+		}
+		if at, err := strconv.ParseInt(f[1], 10, 64); err == nil && now-at >= 0 && now-at < 3 {
+			return ErrHeld
+		}
+	}
 	// tmux >= 3.7 refuses send-keys when its target client, with no -c the most recently active
 	// one, is read-only; paste-buffer has no target client. 3.3a's paste-buffer writes into a
 	// dead pane and crashes the server, so if-shell -F checks the pane in the same call. Two

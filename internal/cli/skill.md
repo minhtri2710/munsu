@@ -163,13 +163,13 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    it showed; on tmux its `--transcript` keeps that run's output. On
    tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
    `munsu ls <id>/<seat>` and talk to it with `munsu send`, or have the Human run the same attach
-   in a terminal. The seats live on the home's own tmux server,
-   `~/.munsu/tmux.sock` (`tmux -S ~/.munsu/tmux.sock ls`), which a plain `tmux attach` misses. A live
-   seat's `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an
-   attach with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat
-   running; from inside tmux, press the prefix twice, then `d`. To type in
-   a seat's pane yourself, hold it first, because the watcher rings unheld seats by typing a
-   line into their pane and would land in the middle of your text.
+   in a terminal. The seats live on the home's own tmux server, `~/.munsu/tmux.sock`
+   (`tmux -S ~/.munsu/tmux.sock ls`), which a plain `tmux attach` misses. A live seat's
+   `--transcript` is buffered, so it may lag the screen by a few KiB or read empty. Leave an attach
+   with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat running; from
+   inside tmux, press the prefix twice, then `d`. To type in a seat's pane yourself, hold it first,
+   or the watcher's ring lands in your text. On tmux it waits until 3 s after a writable client's
+   last key in that pane, but a draft left longer still gets the ring; herdr and rex never wait.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}

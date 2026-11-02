@@ -51,6 +51,7 @@ type fakeHost struct {
 	fail     string   // a tag whose spawn fails
 	killFail string   // a tag whose kill fails
 	readFail string   // a tag whose screen read fails
+	held     string   // a tag whose Ring the host holds, as tmux does while someone types in it
 	gone     []string // tags whose pane is gone, by Kill or by hand: Read answers pane.ErrGone
 	// husk is the screen of a pane under a seat's tag whose process is not the seat's, as herdr
 	// restores after its server restarts. A call whose ident is not the seat's reaches it; with
@@ -128,6 +129,9 @@ func (h *fakeHost) Ring(tag string, id pane.Ident) error {
 			return pane.ErrGone
 		}
 		tag = "husk " + tag
+	}
+	if tag == h.held {
+		return pane.ErrHeld
 	}
 	h.rings = append(h.rings, tag)
 	return nil
@@ -3675,31 +3679,33 @@ func TestRetiredClimb(t *testing.T) {
 }
 
 // TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
-// pass, and its mail escalates after silent_after.
+// pass, and its mail escalates after silent_after; so does an idle seat's whose host holds the
+// ring while someone types in its pane.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		row, seat, why string
 		// steer sends the mail with --steer, shown is the busy seat's screen, plain sends plain
 		// mail next, once shown is gone and, with ack, the first mail is acked, and rings is how
-		// often it is rung while busy.
-		steer, plain, ack bool
-		shown             []string
-		rings             int
-		end               func(f *fixture)
+		// often it is rung while busy. held makes the seat idle and its host hold every ring.
+		steer, plain, ack, held bool
+		shown                   []string
+		rings                   int
+		end                     func(f *fixture)
 	}{
-		{"live", "soldier-1", "", false, false, false, nil, 0, func(*fixture) {}},
-		{"live, steer", "soldier-1", "", true, false, false, nil, 1, func(*fixture) {}},
-		{"live, steer, then plain mail", "soldier-1", "", true, true, false, nil, 1, func(*fixture) {}},
-		{"live, steer, attention showing", "soldier-1", "", true, false, false, []string{"TRUST?"}, 0, func(*fixture) {}},
-		{"live, steer held by attention, then plain mail", "soldier-1", "", true, true, false, []string{"TRUST?"}, 1, func(*fixture) {}},
-		{"live, steer held by attention and acked, then plain mail", "soldier-1", "", true, true, true, []string{"TRUST?"}, 0, func(*fixture) {}},
-		{"then retired", "soldier-1", "it is retired.", false, false, false, nil, 0, func(f *fixture) {
+		{"live", "soldier-1", "", false, false, false, false, nil, 0, func(*fixture) {}},
+		{"live, held while typed in", "soldier-1", "", false, false, false, true, nil, 0, func(*fixture) {}},
+		{"live, steer", "soldier-1", "", true, false, false, false, nil, 1, func(*fixture) {}},
+		{"live, steer, then plain mail", "soldier-1", "", true, true, false, false, nil, 1, func(*fixture) {}},
+		{"live, steer, attention showing", "soldier-1", "", true, false, false, false, []string{"TRUST?"}, 0, func(*fixture) {}},
+		{"live, steer held by attention, then plain mail", "soldier-1", "", true, true, false, false, []string{"TRUST?"}, 1, func(*fixture) {}},
+		{"live, steer held by attention and acked, then plain mail", "soldier-1", "", true, true, true, false, []string{"TRUST?"}, 0, func(*fixture) {}},
+		{"then retired", "soldier-1", "it is retired.", false, false, false, false, nil, 0, func(f *fixture) {
 			st := f.seat("t1", "soldier-1")
 			st.Retired = true
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
 		}},
-		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, false, false, nil, 0, func(f *fixture) {
+		{"then its round is over", "reviewer-1.r1", "it belongs to ended round 1", false, false, false, false, nil, 0, func(f *fixture) {
 			f.vote("t1", "reviewer-1.r1", "PASS")
 			f.vote("t1", "reviewer-2.r1", "PASS")
 		}},
@@ -3712,7 +3718,12 @@ func TestBusyHold(t *testing.T) {
 				f.handIn("t1")
 				f.files()
 			}
-			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+			state, why := "busy", "it stayed busy"
+			if tc.held {
+				state, why = "idle", "someone kept typing in its pane"
+				f.host.held = "t1/" + tc.seat
+			}
+			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state="+state), 0o600)
 			if tc.shown != nil {
 				f.host.screen["t1/"+tc.seat] = tc.shown
 			}
@@ -3743,7 +3754,7 @@ func TestBusyHold(t *testing.T) {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
-			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: it stayed busy for 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
+			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " for 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
 			mail := f.load("t1").UnackedMail(tc.seat)
 			tc.end(f)
 			f.files()
