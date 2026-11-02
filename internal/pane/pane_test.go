@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 	"unicode/utf8"
@@ -1169,7 +1171,7 @@ func TestParseProcessTable(t *testing.T) {
 	if want := (Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "/usr/local/bin/node /x/bin/pi --flag"}); err != nil || rec != want {
 		t.Fatalf("probeProc = %+v, %v; want %+v", rec, err, want)
 	}
-	if ps, err := procsProc(root); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
+	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 1 || ps[7] != (Proc{Ident{PID: 7, Start: time.Unix(1002, 0), Boot: "b1", Ticks: 250, Program: "we(ird) x"}, 7}) {
 		t.Fatalf("procsProc = %+v, %v", ps, err)
 	}
 	rec.Program = "pi"
@@ -1188,7 +1190,7 @@ func TestParseProcessTable(t *testing.T) {
 	} {
 		proc(r.btime, r.boot, r.state, r.ticks, r.cmdline)
 		got, err := probe(7)
-		ps, perr := procsProc(root)
+		ps, perr := procsProc(root, readStat)
 		if err != nil || perr != nil || got.Program != r.program || ps[7].Program != r.comm || got.SameStart(rec) != r.same || !ps[7].SameStart(got) || Running(rec, probe) != r.want {
 			t.Errorf("%s: probeProc = %+v, %v; procsProc = %+v, %v; Running = %v, want %v", r.name, got, err, ps[7], perr, Running(rec, probe), r.want)
 		}
@@ -1199,14 +1201,28 @@ func TestParseProcessTable(t *testing.T) {
 	if _, err := probe(8); !errors.Is(err, ErrNoProcess) {
 		t.Errorf("probeProc(gone) = %v, want ErrNoProcess", err)
 	}
-	if ps, err := procsProc(root); err != nil || len(ps) != 1 {
+	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 1 {
 		t.Errorf("procsProc with pid 8 gone = %+v, %v; want pid 7 alone", ps, err)
+	}
+	// A chmod 000 stat reads as root, so pid 9's stat, readable, is refused as EACCES would be.
+	put("9/stat", "9 (x) S 1 9 9 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 250 0 0\n")
+	denied := func(root string, pid int) (procStat, error) {
+		if pid == 9 {
+			return procStat{}, procErr(&fs.PathError{Op: "open", Path: "9/stat", Err: syscall.EACCES})
+		}
+		return readStat(root, pid)
+	}
+	if ps, err := procsProc(root, denied); err != nil || len(ps) != 1 {
+		t.Errorf("procsProc with pid 9's stat denied = %+v, %v; want pid 7 alone", ps, err)
+	}
+	if ps, err := procsProc(root, readStat); err != nil || len(ps) != 2 {
+		t.Errorf("procsProc with pid 9 readable = %+v, %v; want pids 7 and 9", ps, err)
 	}
 	put("7/stat", "7 (x) S 1\n")
 	if _, err := probe(7); err == nil || errors.Is(err, ErrNoProcess) || !strings.Contains(err.Error(), "read process table") {
 		t.Errorf("probeProc(short stat) = %v, want a process-table error", err)
 	}
-	if _, err := procsProc(root); err == nil || !strings.Contains(err.Error(), "read process table") {
+	if _, err := procsProc(root, readStat); err == nil || !strings.Contains(err.Error(), "read process table") {
 		t.Errorf("procsProc(short stat) = %v, want a process-table error", err)
 	}
 }

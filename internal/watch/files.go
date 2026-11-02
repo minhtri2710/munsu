@@ -20,6 +20,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/plugin"
 	"github.com/minhtri2710/munsu/internal/store"
@@ -530,10 +531,11 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 		t.ID, s, plugin.Strip(body[:min(len(body), task.Preview)]), task.Whole(cut, w.path(t, rel), t.ID, rel))
 }
 
-// tail is one live read of seat s's screen as evidence, its last task.Preview from a rune start, cut
-// after redaction; a cut tail says so first, with the munsu ls that shows the rest, which a seat
-// can run too and which reads the last.txt a killed seat's pane left. A retired seat, a pane that
-// is not alive and a failed read give "".
+// tail is one live read of seat s's screen as evidence, its last task.Preview cut after redaction
+// at the first line start past the cut, or at a rune start when the cut lands in its last line. The
+// read is kept as the poll keeps its own, so a cut tail's note, the munsu ls that shows the rest,
+// shows this read to a seat too, which reads last.txt. A retired seat, a pane that is not alive
+// and a failed read give "".
 func (w *watcher) tail(t *task.Task, s string) string {
 	st, id, err := w.seat(t, s)
 	if err != nil || st.Retired {
@@ -544,9 +546,12 @@ func (w *watcher) tail(t *task.Task, s string) string {
 	if err != nil || host.Alive(tag, id) != pane.Alive {
 		return ""
 	}
-	rd, err := host.Read(tag, id, 0)
+	rd, err := host.Read(tag, id, 200)
 	if err != nil {
 		return ""
+	}
+	if a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses")); err == nil {
+		w.kept(t, s, a, w.seenOf(t, s, st.Gen), rd)
 	}
 	screen, ok := strings.CutPrefix(task.Evidence(rd.Shown()), task.ScreenFrame)
 	if !ok {
@@ -556,8 +561,12 @@ func (w *watcher) tail(t *task.Task, s string) string {
 		return task.ScreenFrame + screen
 	}
 	n := len(screen) - task.Preview
-	for !utf8.RuneStart(screen[n]) {
-		n++
+	if i := strings.IndexByte(screen[n-1:len(screen)-1], '\n'); i >= 0 {
+		n += i
+	} else {
+		for !utf8.RuneStart(screen[n]) {
+			n++
+		}
 	}
 	return task.ScreenFrame + "[" + task.CutAt(task.Preview) + " to the screen's last lines; munsu ls " + tag + " shows the rest]\n" + screen[n:]
 }

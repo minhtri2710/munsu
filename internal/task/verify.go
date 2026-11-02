@@ -374,6 +374,9 @@ func (t *Task) checks(e Env, host pane.Host, a *harness.Adapter, name string, sp
 				}
 				return false, nil
 			})
+			if errors.Is(err, errNotWithin) {
+				err = fmt.Errorf("someone was typing in its pane, so %w, %w", pane.ErrHeld, err)
+			}
 		}
 		if err == nil {
 			err = wait(func() bool {

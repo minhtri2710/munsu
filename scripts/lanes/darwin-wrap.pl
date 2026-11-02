@@ -153,8 +153,6 @@ sub sweep {
     remove($old);
   }
 }
-my $kb = (split ' ', `/usr/bin/du -sk $L/cache 2>/dev/null` // '0')[0] || 0;
-if ($kb > $GOCAP_KB) { note("GOCACHE ${kb}KB over cap: go clean -cache"); my $p = fork // die; if (!$p) { env_for($R); exec 'go', 'clean', '-cache' or exit 127 } waitpid($p, 0) }
 length(tmp_of($R) . $SOCKTAIL) <= 100 or do { note("refused: TMPDIR " . tmp_of($R) . " leaves no room for $SOCKTAIL under 100 bytes"); exit 3 };
 mkdir $R or die "$R: $!\n";
 mkdir "$R/$_" or die "$R/$_: $!\n" for qw(src out h tmux);
@@ -162,6 +160,9 @@ mkdir tmp_of($R) or die tmp_of($R) . ": $!\n";
 rec("$R/wrapper", $$);
 rec(tmp_of($R) . "/.runner", $$, $id);
 for ("$R/.metadata_never_index", tmp_of($R) . "/.metadata_never_index") { open my $h, '>', $_ or die "$_: $!\n" }
+# go writes under env_for's HOME and TMPDIR, so it runs once the run's dirs exist.
+my $kb = (split ' ', `/usr/bin/du -sk $L/cache 2>/dev/null` // '0')[0] || 0;
+if ($kb > $GOCAP_KB) { note("GOCACHE ${kb}KB over cap: go clean -cache"); my $p = fork // die; if (!$p) { env_for($R); exec 'go', 'clean', '-cache' or exit 127 } waitpid($p, 0) }
 { open my $h, '>', "$R/e2e-before" or die; print $h "$_\n" for glob('/tmp/munsu-e2e.*'); close $h }
 system('/usr/bin/tar', '-x', '-C', "$R/src") == 0 or do { note("source tar failed"); remove($R); exit 3 };
 open STDIN, '<', '/dev/null';

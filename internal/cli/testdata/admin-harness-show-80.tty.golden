@@ -16,7 +16,7 @@
 │ composer        ─                                                            │
 │ herdr empty     "─" "\x1b[0m❯" "─"                                           │
 │ busy            "esc to interrupt" "Do you want to proceed?" "Esc to cancel" │
-│ quiet ignore    "^[·✢✳*✶✻✽●] \\S[^()]*… \\((?:[^()]* · )?(?:(?:\\d+h )?\\d+… │
+│ quiet ignore    '^[·✢✳*✶✻✽●] \S[^()]*… \((?:[^()]* · )?(?:(?:\d+h )?\d+m )?… │
 ╰──────────────────────────────────────────────────────────────────────────────╯
 ╭─ Isolate ────────────────────────────────────────────────────────────────────╮
 │ argv   --setting-sources user --strict-mcp-config --mcp-config {asset:empty… │

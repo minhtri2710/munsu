@@ -613,10 +613,15 @@ func (a *app) harnessTable(hs []harnessRow, needErr error) string {
 func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) string {
 	r, short, name := a.r(), false, plugin.Strip(ad.Name)
 	argv := func(s []string) string { return plugin.Strip(strings.Join(s, " ")) }
+	// Each pattern copies back into the YAML as is: one with a backslash single-quoted, as regexes
+	// are, unless it has a byte only a double-quoted escape can write.
 	quoted := func(s []string) string {
 		q := make([]string, len(s))
 		for i, l := range s {
 			q[i] = strconv.Quote(l)
+			if strings.Contains(l, `\`) && !strings.ContainsFunc(l, func(r rune) bool { return !strconv.IsPrint(r) }) {
+				q[i] = "'" + strings.ReplaceAll(l, "'", "''") + "'"
+			}
 		}
 		return plugin.Strip(strings.Join(q, " "))
 	}

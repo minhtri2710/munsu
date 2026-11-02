@@ -60,13 +60,13 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`, `needs_input`); a marker matches only
    in the bottom 12 lines of the visible screen, never its scrollback, from spawn until the first
    hook state, ready match or ack, and once more at exit, except `usage_limit`, which matches
-   only after a turn's end, and `needs_input`, which matches at any time but exit: it has markers for claude's permission, MCP elicitation and idle "Resume this conversation?" dialogs and omp's approval and `cfg://` dialogs; the watcher rings no seat then.
+   only while the seat's latest hook state is `done` or `failed`, never `idle`, and `needs_input`, which matches at any time but exit: it has markers for claude's permission, MCP elicitation and idle "Resume this conversation?" dialogs and omp's approval and `cfg://` dialogs; the watcher rings no seat then.
    A marker of several lines, written with `\n`, matches when its lines show in that order, each on
    its own line, within the bottom 12; one line alone does not.
    The adapter's `ready:` markers match the same bottom 12 lines: the watcher rings no seat before
    its first hook state or ready match. Its `quiet_ignore` lists RE2 regexes tried on each screen
    line, trailing spaces trimmed; a line one matches is left out of the `silent` hash only, and a
-   bad regex fails that adapter's load. A seat's hook state is the one line `gen=$MUNSU_GEN state=<s>` its harness writes to the file `$MUNSU_BUSY`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about 10s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
+   bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `gen=$MUNSU_GEN state=<s>` its harness writes to the file `$MUNSU_BUSY`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about 10s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
    `munsu plugin list` shows it as installed, and it runs only after `munsu plugin enable <name>`.
@@ -87,7 +87,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    but it sets no `reports_to`, so the sergeant and each soldier reach only you and cannot message one
    another; for that, copy it with `munsu layout new` and set `reports_to: sergeant` on `soldier`.
    `munsu layout new` copies one to change with `munsu layout edit`; for a council layout (any
-   layout with a `council:` key), copy `council`, `scout` or `advisor`. A role's `prompt:` names a file beside the layout, in `~/.munsu/layouts/`, or a built-in prompt; its seat reads `$MUNSU_ROLE`, the task's copy of it with the `config.yaml` `prompts` for the role appended, taken at start, so a later edit does not reach it.
+   layout with a `council:` key), copy `council`, `scout` or `advisor`. A role's `prompt:` names a file beside the layout, in `~/.munsu/layouts/`, or a built-in prompt; its seat reads `$MUNSU_ROLE`, the task's copy of it with the `config.yaml` `prompts` for the role appended, taken at start, so a later edit does not reach it. It reads its brief in `$MUNSU_BRIEF`: the task's, plus the `-m` text of the `munsu spawn` that added it. A role's `count`, its seats, is at least 1.
    A role that sets no harness runs yours, the agent running munsu, or the one `--harness` names,
    and every built-in layout sets none; run from a shell no harness runs in, pass `--harness`. To
    pin a role, set `harness:` on it in a copy of the layout, or the role's in `config.yaml` with
@@ -279,8 +279,8 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
   reply with `munsu send <id>/<seat>`. `send` refuses a seat the task has not recorded, such as a
   reader of a round not open yet, and a retired seat, queueing nothing; `munsu ls <id>` lists its
   seats. Every layout seat is recorded when `start` begins, so mail to a sibling still starting
-  waits for it. Mail queued before a seat retired, and a request it left, come back to you as
-  `undelivered`, which names each message's sender.
+  waits for it. You get `undelivered`, naming each message's sender, for mail to a seat that retired or whose round ended, a request a retired seat left, mail to a dead seat (it may come before the `exit`; the mail waits, rung once a restart revives the seat, else named to you once the seat ends), mail rung four times without an ack,
+  mail to a seat that stays busy, or that someone types in, past `silent_after`, and mail a seat never read when its task stops.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.
@@ -327,7 +327,7 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   seat asks the seat it reports to. `can_spawn` lists the roles a seat may add in its own
   task, such as `can_spawn: [soldier]`, never `true`. `limits.max_depth`, 1 when the layout leaves it out or sets 0, caps the chain: a seat you or the layout's
   seats spawn is at depth 1, and it spawns only under a `max_depth` of 2 or more;
-  `limits.max_seats` counts every layout seat, readers included before their round opens, and each live spawned seat;
+  `limits.max_seats` counts every layout seat, readers included before their round opens, and each live spawned seat, and is checked before `max_depth`;
   `can_manage` is a captain's power over its child tasks, in a standing layout only, whose
   roles are all `access: none`; its `review` runs only after STALLED or a new hand-in commit.
   A seat's `stop` request carries no `--discard` or `--children`, which are yours: a child with

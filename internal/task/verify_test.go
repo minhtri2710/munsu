@@ -191,6 +191,7 @@ func TestVerify(t *testing.T) {
 		{"busy is a symlink", "", "", "", nil, "", 0, sim{busyLink: true, ack: true, touch: true, reply: true},
 			duo("spawn !idle plant"), "not within", "failed its live pass"},
 		{"no hook state but a ready marker", "", "", "", []string{"READY"}, "", 0, sim{ack: true, touch: true, reply: true}, duo(pass), "", ""},
+		{"rings held past the wait", "", "", "", nil, "", 1 << 30, allSteps, duo("spawn idle !ring plant"), "typing", "failed its live pass"},
 		{"no ack", "", "", "", nil, "", 0, sim{busy: true, touch: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
