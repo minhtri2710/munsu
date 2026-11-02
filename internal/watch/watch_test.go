@@ -2560,16 +2560,21 @@ func TestReportUp(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("layouts", name+".yaml"), []byte(tc.layout), 0o600)
 			}
 			f.start("t1", name)
-			screen, tail := []string{"did it", "token: abc123secret"}, task.ScreenFrame+"did it\ntoken: [redacted]"
+			screen, tail, cut := []string{"did it", "token: abc123secret"}, task.ScreenFrame+"did it\ntoken: [redacted]", false
 			switch tc.screen {
 			case "dead":
 				f.host.state["t1/helper-1"], tail = pane.Dead, ""
 			case "long":
-				// The 2 KiB cut lands inside an é, so the tail starts at the space after it.
-				screen, tail = []string{"x" + strings.Repeat("é ", 1100)}, task.ScreenFrame+" "+strings.Repeat("é ", 682)
+				// Trial 33's lines of 4-byte runes: of the bottom 12, the 2 KiB cut lands one byte into
+				// line 07's 57th rune, so the tail starts at its 58th.
+				for i := range 14 {
+					screen = append(screen, fmt.Sprintf("%02d", i+1)+strings.Repeat("𝐀", 70))
+				}
+				screen = append(screen[2:], "END-OF-WIDE")
+				tail, cut = task.ScreenFrame+strings.Repeat("𝐀", 13)+"\n"+strings.Join(screen[7:], "\n"), true
 			case "cut":
 				// The cut lands inside [redacted]; one made before redaction would keep 123secret.
-				screen, tail = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted]\n"+strings.Repeat("- ", 1019)
+				screen, tail, cut = []string{"token: abc123secret", strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted]\n"+strings.Repeat("- ", 1019), true
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")
@@ -2594,7 +2599,17 @@ func TestReportUp(t *testing.T) {
 			if rs := f.handins("t1", "helper-1"); !slices.Equal(rs, []string{"ok"}) || len(n) != 1 || !strings.HasPrefix(n[0], tc.reader+"/") {
 				t.Fatalf("results %v hand-in notices %v, want one to %s", rs, n, tc.reader)
 			}
-			if body := f.read("t1", "seats", n[0]); !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) ||
+			body := f.read("t1", "seats", n[0])
+			if cut {
+				// A cut tail opens with a note of the cut and where the rest shows.
+				head, rest, _ := strings.Cut(body, task.ScreenFrame+"[")
+				note, rest, _ := strings.Cut(rest, "]\n")
+				if !strings.Contains(note, task.CutAt(task.Preview)) || !strings.Contains(note, "last lines") || !strings.Contains(note, "munsu attach t1/helper-1") {
+					t.Fatalf("cut note %q in %q", note, body)
+				}
+				body = head + task.ScreenFrame + rest
+			}
+			if !strings.Contains(body, "summary of helper-1") || !strings.Contains(body, fmt.Sprintf(tc.want, sha)) ||
 				!strings.HasSuffix(body, "prints]"+tail+"\n") || strings.Contains(body, "123secret") {
 				t.Fatalf("notice %q", body)
 			}
@@ -2688,7 +2703,8 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the lead's notice: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 2})
-		if m := read(t, f, id, n[0]); strings.Count(m.Text, task.CutAt(task.Preview)) != 2 || !strings.Contains(m.Text, task.ScreenFrame) ||
+		// The body, its ## Remember and the screen tail are each cut, and the tail names its seat to attach.
+		if m := read(t, f, id, n[0]); strings.Count(m.Text, task.CutAt(task.Preview)) != 3 || !strings.Contains(m.Text, "munsu attach "+id+"/"+s+" shows the rest") ||
 			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) {
 			t.Fatalf("the lead's inbox: %q", m.Text)
 		}
@@ -2720,7 +2736,8 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the root lead's decide: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 3, primary: 1, base: 4})
-		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 3 || !strings.Contains(m.Text, task.ScreenFrame) ||
+		// The killed reader's cut tail names no attach.
+		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 4 || !strings.Contains(m.Text, task.ScreenFrame) || strings.Contains(m.Text, "munsu attach") ||
 			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) {
 			t.Fatalf("the root lead's inbox: %q", m.Text)
 		}
@@ -4262,6 +4279,14 @@ func TestPanes(t *testing.T) {
 		}
 	}
 	second := func(f *fixture) { f.files(); flagged("")(f) }
+	// listed gives soldier a harness list, as munsu restart --harness picks from.
+	listed := func(f *fixture) {
+		l := f.load("t1").Layout
+		r := l.Roles["soldier"]
+		r.Harness = store.Names{"fake", "fake"}
+		l.Roles["soldier"] = r
+		store.WriteYAML(f.path("t1", "layout.yaml"), l)
+	}
 	dialog, working := []string{"DIALOG?"}, []string{"working"}
 	// cfg is omp's cfg:// dialog as herdr read it live, redrawn its next frame; omp gives the fake
 	// harness omp's shipped needs_input markers.
@@ -4335,7 +4360,7 @@ func TestPanes(t *testing.T) {
 		{"usage_limit while busy", state("gen=1 state=busy"), []string{"working"}, []string{"QUOTA"}, nil, "", 0, 0},
 		{"a resumed seat's old usage_limit line before its first turn ends", hook, []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"usage_limit after a turn ends on it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, nil, "usage_limit", 1, 0},
-		{"usage_limit after an API error ends the first turn", state("gen=1 state=failed"), []string{"QUOTA"}, nil, nil, "usage_limit", 1, 0},
+		{"usage_limit after an API error ends the first turn, a harness list", func(f *fixture) { state("gen=1 state=failed")(f); listed(f) }, []string{"QUOTA"}, nil, nil, "usage_limit", 1, 0},
 		{"usage_limit after an earlier generation's turn", state("gen=0 state=done"), []string{"QUOTA"}, nil, nil, "", 0, 0},
 		{"a code still showing after a turn since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"TRUST?"}}}, "trust_gate", 1, 0},
 		{"a code whose marker is gone, with no hook state since", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(), []string{"working"}}}, "trust_gate", 1, 0},
@@ -4403,6 +4428,13 @@ func TestPanes(t *testing.T) {
 					f.notice("t1", k, []string{"t1/soldier-1", code, "cleared"}, nil)
 				case strings.HasPrefix(k, pre):
 					set++
+					if strings.Contains(f.read("t1", "seats", "lead", "inbox", k), " shows usage_limit.") {
+						want, not := []string{"cannot answer usage_limit", "the limit resets", "munsu restart t1/soldier-1, which clears its flag"}, []string{"munsu hold", "--harness"}
+						if len(f.load("t1").Layout.Roles["soldier"].Harness) > 1 {
+							want, not = append(want, "munsu restart t1/soldier-1 --harness H"), not[:1]
+						}
+						f.notice("t1", k, want, not)
+					}
 				}
 			}
 			if set != tc.set || cleared != tc.cleared {

@@ -485,7 +485,7 @@ func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	merge, toHandin := t.HandinMerge(st.Branch)
-	pv, screen := w.preview(t, s, req), w.tail(t, s)
+	pv, screen := w.preview(t, s, req), w.tail(t, s, true)
 	text := func(reader string) string {
 		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
 		switch {
@@ -531,8 +531,9 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 }
 
 // tail is one live read of seat s's screen as evidence, its last task.Preview from a rune start, cut
-// after redaction; a retired seat, a pane that is not alive and a failed read give "".
-func (w *watcher) tail(t *task.Task, s string) string {
+// after redaction; a cut tail says so first, and, when the seat lives on, where to see the rest.
+// A retired seat, a pane that is not alive and a failed read give "".
+func (w *watcher) tail(t *task.Task, s string, lives bool) string {
 	st, id, err := w.seat(t, s)
 	if err != nil || st.Retired {
 		return ""
@@ -550,11 +551,17 @@ func (w *watcher) tail(t *task.Task, s string) string {
 	if !ok {
 		return ""
 	}
-	n := max(0, len(screen)-task.Preview)
+	if len(screen) <= task.Preview {
+		return task.ScreenFrame + screen
+	}
+	n, cut := len(screen)-task.Preview, "["+task.CutAt(task.Preview)+" to the screen's last lines"
 	for !utf8.RuneStart(screen[n]) {
 		n++
 	}
-	return task.ScreenFrame + screen[n:]
+	if lives {
+		cut += "; munsu attach " + tag + " shows the rest"
+	}
+	return task.ScreenFrame + cut + "]\n" + screen[n:]
 }
 
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches
