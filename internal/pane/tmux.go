@@ -168,13 +168,18 @@ func (t *tmux) Ring(tag string, _ Ident) error {
 	if err != nil {
 		return err
 	}
-	// tmux >= 3.7 refuses send-keys when its target client is read-only, and with no -c that is
-	// a client attached anywhere on the server; a -c naming no client leaves none to refuse.
-	if _, err := t.tm(p.srv, "send-keys", "-c", "munsu", "-t", p.id, "-l", Doorbell); err != nil {
-		return err
+	// tmux >= 3.7 refuses send-keys while a read-only client is attached; paste-buffer has no
+	// target client to refuse, back to 3.3. Two pastes keep the text and Enter two writes.
+	b := "munsu-ring-" + p.id
+	for _, text := range []string{Doorbell, "\n"} {
+		if _, err := t.tm(p.srv, "set-buffer", "-b", b, text); err != nil {
+			return err
+		}
+		if _, err := t.tm(p.srv, "paste-buffer", "-d", "-b", b, "-t", p.id); err != nil {
+			return err
+		}
 	}
-	_, err = t.tm(p.srv, "send-keys", "-c", "munsu", "-t", p.id, "Enter")
-	return err
+	return nil
 }
 
 func (*tmux) Report(string, Ident, string, string) error { return nil }

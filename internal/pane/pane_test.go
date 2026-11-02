@@ -506,7 +506,8 @@ func TestCommands(t *testing.T) {
 		want [][]string
 	}{
 		{"tmux", func(h Host) error { return h.Ring(seatTag, seat) }, [][]string{resolveT,
-			tm("send-keys", "-c", "munsu", "-t", "%7", "-l", ": munsu message waiting, run munsu inbox"), tm("send-keys", "-c", "munsu", "-t", "%7", "Enter")}},
+			tm("set-buffer", "-b", "munsu-ring-%7", ": munsu message waiting, run munsu inbox"), tm("paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"),
+			tm("set-buffer", "-b", "munsu-ring-%7", "\n"), tm("paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7")}},
 		{"herdr", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveH,
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
 		{"rex", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveR,
@@ -576,7 +577,8 @@ func TestCommands(t *testing.T) {
 		{"rex", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveR},
 		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, Ident{}) }, [][]string{
 			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
-			{"tmux", "-S", sock, "send-keys", "-c", "munsu", "-t", "%7", "-l", Doorbell}, {"tmux", "-S", sock, "send-keys", "-c", "munsu", "-t", "%7", "Enter"}}},
+			{"tmux", "-S", sock, "set-buffer", "-b", "munsu-ring-%7", Doorbell}, {"tmux", "-S", sock, "paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"},
+			{"tmux", "-S", sock, "set-buffer", "-b", "munsu-ring-%7", "\n"}, {"tmux", "-S", sock, "paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"}}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
