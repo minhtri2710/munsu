@@ -235,7 +235,7 @@ func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string) (
 			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
 			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
-			if s := w.tail(t, readers[i], false); s != "" {
+			if s := w.tail(t, readers[i]); s != "" {
 				screens += "\n\n" + readers[i] + ":" + s
 			}
 		}

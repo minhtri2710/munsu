@@ -2605,7 +2605,7 @@ func TestReportUp(t *testing.T) {
 				// A cut tail opens with a note of the cut and where the rest shows.
 				head, rest, _ := strings.Cut(body, task.ScreenFrame+"[")
 				note, rest, _ := strings.Cut(rest, "]\n")
-				if !strings.Contains(note, task.CutAt(task.Preview)) || !strings.Contains(note, "last lines") || !strings.Contains(note, "munsu attach t1/helper-1") {
+				if !strings.Contains(note, task.CutAt(task.Preview)) || !strings.Contains(note, "last lines") || !strings.Contains(note, "munsu ls t1/helper-1") || strings.Contains(body, "munsu attach") {
 					t.Fatalf("cut note %q in %q", note, body)
 				}
 				body = head + task.ScreenFrame + rest
@@ -2704,8 +2704,8 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the lead's notice: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 2})
-		// The body, its ## Remember and the screen tail are each cut, and the tail names its seat to attach.
-		if m := read(t, f, id, n[0]); strings.Count(m.Text, task.CutAt(task.Preview)) != 3 || !strings.Contains(m.Text, "munsu attach "+id+"/"+s+" shows the rest") ||
+		// The body, its ## Remember and the screen tail are each cut, and the tail names its seat to ls.
+		if m := read(t, f, id, n[0]); strings.Count(m.Text, task.CutAt(task.Preview)) != 3 || !strings.Contains(m.Text, "munsu ls "+id+"/"+s+" shows the rest") || strings.Contains(m.Text, "munsu attach") ||
 			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) {
 			t.Fatalf("the lead's inbox: %q", m.Text)
 		}
@@ -2737,9 +2737,9 @@ func TestRemember(t *testing.T) {
 			t.Fatalf("the root lead's decide: %q", raw)
 		}
 		within(t, raw, map[string]int{f.e.Home.Root: 3, primary: 1, base: 4})
-		// The killed reader's cut tail names no attach.
-		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 4 || !strings.Contains(m.Text, task.ScreenFrame) || strings.Contains(m.Text, "munsu attach") ||
-			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) {
+		// The killed reader's cut tail names its ls, which reads the last.txt its kill saved.
+		if m := read(t, f, pid, k); strings.Count(m.Text, task.CutAt(task.Preview)) != 4 || !strings.Contains(m.Text, "munsu ls "+id+"/"+reader+" shows the rest") || strings.Contains(m.Text, "munsu attach") ||
+			!strings.Contains(m.Text, "on screen\n[whole text: ") || strings.Contains(m.Text, task.CutAt(task.NoticeCap)) || !strings.HasSuffix(f.read(id, "seats", reader, "last.txt"), "on screen\n") {
 			t.Fatalf("the root lead's inbox: %q", m.Text)
 		}
 	})
