@@ -24,9 +24,9 @@ sh scripts/lanes/darwin.sh <sha> all <tag>                           # darwin la
 
 `<tag>` (letters, digits, `.`, `_`, `-`) names the run's log dir `<sha7>-<tag>`, in a dir under
 `~/.paseo/reports/munsu/`. The lanes need ssh to `beos-max` (BatchMode), colima profile `ci`
-there for `linux.sh`, and for `chain.sh` a `prod-health.sh` container list in
-`~/.config/munsu-lanes/prod-containers`: chain.sh stops when production is unhealthy or
-unconfigured.
+there for `linux.sh`, and for `chain.sh` ssh to `prod-vm` (BatchMode; `prod-health.sh` runs only
+its `status`) and a `prod-health.sh` container list in `~/.config/munsu-lanes/prod-containers`:
+chain.sh stops when production is unhealthy, unreachable or unconfigured.
 
 Run one darwin lane at a time. The tmux e2e selection skips the herdr, rex and gate tests; a new
 top-level e2e test owned by herdr, rex or a gate joins the `-skip` list in `chain.sh`,
