@@ -39,21 +39,23 @@ func TestRexVerdict(t *testing.T) {
 func TestProdHealth(t *testing.T) {
 	const up = "jay-app Up 20 minutes (healthy)\napex-prod-gateway Up 20 minutes (healthy)\napex-prod-app Up 21 minutes (healthy)\n"
 	for _, r := range []struct {
-		name, list, out, rc string
-		want                int
-		tokens              []string
+		name, list, out, rc, free string
+		want                      int
+		tokens                    []string
 	}{
-		{"all healthy", "", up + "jay-db Up 22 minutes (healthy)", "0", 0, []string{"jay-app=healthy", "jay-db=healthy", "apex-prod-app=healthy", "disk_free=100GiB"}},
-		{"unhealthy", "", up + "jay-db Up 22 minutes (unhealthy)", "0", 1, []string{"jay-app=healthy", "jay-db=unhealthy"}},
-		{"starting", "", up + "jay-db Up 5 seconds (health: starting)", "0", 1, []string{"jay-db=starting"}},
-		{"exited", "", up + "jay-db Exited (1) 3 minutes ago", "0", 1, []string{"jay-db=exited"}},
-		{"missing", "", up, "0", 1, []string{"jay-app=healthy", "jay-db=missing"}},
-		{"no healthcheck up", "jay-app\ncloudflared # no healthcheck\n", up + "cloudflared Up 21 minutes", "0", 0, []string{"jay-app=healthy", "cloudflared=up"}},
-		{"unlisted unhealthy", "", "jay-app Up 1 hour (healthy)\napex-prod-gateway Up 1 hour (unhealthy)\napex-prod-app Up 1 hour (healthy)\njay-db Up 1 hour (healthy)", "0", 0, []string{"jay-db=healthy"}},
-		{"ssh fails", "", "ssh: connect to host prod-vm port 22: Connection refused", "255", 8, []string{"blocked", "exited 255", "Connection refused"}},
-		{"gate refuses", "", "refused: verb not allowed", "1", 8, []string{"blocked", "exited 1", "refused"}},
-		{"empty output", "", "", "0", 8, []string{"blocked", "no 'name status' line"}},
-		{"list names two on a line", "jay-app jay-db\n", up, "0", 2, []string{"blocked", "more than one"}},
+		{"all healthy", "", up + "jay-db Up 22 minutes (healthy)", "0", "100", 0, []string{"jay-app=healthy", "jay-db=healthy", "apex-prod-app=healthy", "disk_free=100GiB"}},
+		{"unhealthy", "", up + "jay-db Up 22 minutes (unhealthy)", "0", "100", 1, []string{"jay-app=healthy", "jay-db=unhealthy"}},
+		{"starting", "", up + "jay-db Up 5 seconds (health: starting)", "0", "100", 1, []string{"jay-db=starting"}},
+		{"exited", "", up + "jay-db Exited (1) 3 minutes ago", "0", "100", 1, []string{"jay-db=exited"}},
+		{"missing", "", up, "0", "100", 1, []string{"jay-app=healthy", "jay-db=missing"}},
+		{"no healthcheck up", "jay-app\ncloudflared # no healthcheck\n", up + "cloudflared Up 21 minutes", "0", "100", 0, []string{"jay-app=healthy", "cloudflared=up"}},
+		{"unlisted unhealthy", "", "jay-app Up 1 hour (healthy)\napex-prod-gateway Up 1 hour (unhealthy)\napex-prod-app Up 1 hour (healthy)\njay-db Up 1 hour (healthy)", "0", "100", 0, []string{"jay-db=healthy"}},
+		{"ssh fails", "", "ssh: connect to host prod-vm port 22: Connection refused", "255", "100", 8, []string{"blocked", "exited 255", "Connection refused"}},
+		{"gate refuses", "", "refused: verb not allowed", "1", "100", 8, []string{"blocked", "exited 1", "refused"}},
+		{"empty output", "", "", "0", "100", 8, []string{"blocked", "no 'name status' line"}},
+		{"duplicate listed name", "", up + "jay-db Up 22 minutes (unhealthy)\njay-db Up 22 minutes (healthy)", "0", "100", 1, []string{"jay-app=healthy", "jay-db=duplicate"}},
+		{"df prints no count", "", up + "jay-db Up 22 minutes (healthy)", "0", "", 1, []string{"jay-db=healthy", "disk_free=?", "blocked"}},
+		{"list names two on a line", "jay-app jay-db\n", up, "0", "100", 2, []string{"blocked", "more than one"}},
 	} {
 		t.Run(r.name, func(t *testing.T) {
 			home, bin := t.TempDir(), t.TempDir()
@@ -68,14 +70,14 @@ func TestProdHealth(t *testing.T) {
 				filepath.Join(home, ".config", "munsu-lanes", "prod-containers"): list,
 				filepath.Join(bin, "ssh"): "#!/bin/sh\n[ \"$(printf '<%s>' \"$@\")\" = '<-o><BatchMode=yes><-o><ConnectTimeout=10><prod-vm><status>' ] || { echo bad >> \"$HOME/ssh.log\"; exit 99; }\n" +
 					"echo ok >> \"$HOME/ssh.log\"\nprintf '%s' \"$STUB_OUT\"\nexit $STUB_RC\n",
-				filepath.Join(bin, "df"): "#!/bin/sh\necho 'Filesystem 1G-blocks Used Available'\necho '/dev/disk3s5 460 360 100'\n",
+				filepath.Join(bin, "df"): "#!/bin/sh\necho 'Filesystem 1G-blocks Used Available'\n[ -z \"$STUB_FREE\" ] || echo \"/dev/disk3s5 460 360 $STUB_FREE\"\n",
 			} {
 				if err := os.WriteFile(f, []byte(body), 0o700); err != nil {
 					t.Fatal(err)
 				}
 			}
 			c := exec.Command("sh", "lanes/prod-health.sh", "t")
-			c.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "STUB_OUT="+r.out, "STUB_RC="+r.rc)
+			c.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "STUB_OUT="+r.out, "STUB_RC="+r.rc, "STUB_FREE="+r.free)
 			out, err := c.CombinedOutput()
 			calls, _ := os.ReadFile(filepath.Join(home, "ssh.log"))
 			wantCalls := "ok\n"
