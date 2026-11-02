@@ -212,17 +212,17 @@ func TestInitProjectFlags(t *testing.T) {
 			}
 			c.check(t, got, repo)
 			// With no service and no ready watcher no task can start; a ready watcher, a
-			// foreground munsu watch, starts them, so the note keeps only the install; a
-			// registered service ends the note.
+			// foreground munsu watch, starts them, so the note keeps only the step; both name the
+			// install and a foreground munsu watch; a registered service ends the note.
 			s, _ := r.a.svc()
 			reg, err := s.Registration(r.a.e)
 			if err != nil || !slices.ContainsFunc(out.Notes, func(n string) bool {
-				return strings.Contains(n, "no task can start; install it with munsu service install")
+				return strings.Contains(n, "no task can start; install its service with munsu service install, or munsu watch in the foreground")
 			}) {
 				t.Errorf("notes %q (%v), want one naming munsu service install", out.Notes, err)
 			}
 			r.watcher(t)
-			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), "tasks start while it runs") || !strings.Contains(r.out.String(), "munsu service install") || strings.Contains(r.out.String(), "no task can start") {
+			if code := r.run(append([]string{"init"}, c.args...)...); code != 0 || !strings.Contains(r.out.String(), "tasks start while it runs") || !strings.Contains(r.out.String(), "munsu service install, or munsu watch in the foreground") || strings.Contains(r.out.String(), "no task can start") {
 				t.Errorf("ready watcher: exit %d %s%s", code, r.out.String(), r.err.String())
 			}
 			write(t, reg, []byte{})

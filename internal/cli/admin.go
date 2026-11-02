@@ -662,7 +662,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 	}
 	if len(passes) == 0 {
 		out = append(out, " "+ui.Mark(ui.Unset, "none"))
-		steps = append(steps, "munsu harness verify "+name)
+		steps = append(steps, plugin.Strip(task.VerifyStep(a.e, ad)))
 	} else {
 		rows := make([][]string, len(passes))
 		for i, p := range passes {
@@ -674,7 +674,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		}
 		out = append(out, r.Table([]string{"VERSION", "PROVIDER", "DATE", "STATE"}, rows))
 		if len(notes) > 0 {
-			steps = append(steps, "munsu harness verify "+name)
+			steps = append(steps, plugin.Strip(task.VerifyStep(a.e, ad)))
 		}
 	}
 	if len(notes)+len(steps) > 0 {

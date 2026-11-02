@@ -8,7 +8,9 @@ lead, integrates the branch with git, gh or gh-axi. Outside integrations, such a
 worktree provider, are plugins.
 
 Pre-release. `munsu --help` lists the commands: `init`, `start`, `spawn`, `ls`, `dashboard`,
-`attach`, `send`, `inbox`, `done`, `review`, `stop`, `doctor`, `plugin` and more.
+`attach`, `send`, `inbox`, `done`, `review`, `stop`, `doctor`, `plugin` and more. `munsu skill`
+prints the guide for the agent that leads tasks. No task starts until the home's watcher runs:
+`munsu service install`, or `munsu watch` in the foreground where no user manager should run it.
 
 ## Install
 
@@ -18,10 +20,11 @@ go install github.com/minhtri2710/munsu@latest
 
 The repo is private, so set `GOPRIVATE=github.com/minhtri2710/munsu` first.
 
-To uninstall, run `munsu stop` on every task, then remove munsu's home and the binary
-`go install` placed:
+To uninstall, run `munsu stop` on every task, then remove the watcher service, munsu's home and
+the binary `go install` placed:
 
 ```sh
+munsu service uninstall
 rm -rf ~/.munsu
 rm "$(go env GOBIN)/munsu"         # when GOBIN is set
 rm "$(go env GOPATH)/bin/munsu"    # when GOBIN is unset

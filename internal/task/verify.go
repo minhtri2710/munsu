@@ -509,7 +509,7 @@ func runs(e Env, r layout.Role, h string) bool {
 func Needs(e Env, a *harness.Adapter) ([]Need, error) {
 	var out []Need
 	for _, p := range slices.Sorted(maps.Keys(e.Config.Projects)) {
-		l, err := layout.Load(cmp.Or(e.Config.Projects[p].Layout, e.Config.Defaults.Layout), e.Home.Path("layouts"))
+		l, err := layout.Load(ownLayout(e, p), e.Home.Path("layouts"))
 		if errors.Is(err, layout.ErrNoLayout) {
 			return nil, fmt.Errorf("project %s: %w", p, err)
 		} else if err != nil {

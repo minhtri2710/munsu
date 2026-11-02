@@ -8,8 +8,7 @@ description: Lead a team of coding agents with munsu, a CLI that runs Claude, pi
 munsu runs a task as a team of seats: each seat is a coding-agent harness in its own pane.
 Writers change the code and hand in; readers review the hand-in and vote. You are the lead:
 the agent in the pane that ran `munsu start`. You start the task, answer the seats, and
-integrate the work that passed review. munsu never pushes and never types into your pane, so
-nothing reaches the remote or your session unless you act.
+integrate the work that passed review. munsu never pushes, so nothing reaches the remote unless you act.
 
 ## Workflow
 
@@ -47,15 +46,16 @@ nothing reaches the remote or your session unless you act.
    For a harness with no live pass it warns, without failing, and names the `harness verify` to
    run. It and `munsu doctor` also warn, without failing, when a role that sets no harness would
    run one whose `version_cmd` is not on `PATH`, with the step `munsu start --dry-run` gives.
-   A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`;
-   there is no add command, and `munsu harness show claude --yaml` shows the shape. Its
-   `command` must stay the program in the pane: munsu checks a seat's pid, start time and
-   program, so a wrapper runs the harness as its child and never `exec`s it, or the seat reads as
-   dead, its pid running another program in a pane munsu leaves open; `munsu restart <id>/<seat>`
-   closes that pane and starts the seat again. If that pane was closed by hand, the pid may run
-   on in the seat's tree; munsu names it and never signals it: end it, then restart. Its
-   `env_pass` copies variables from the pane server's env: a tmux seat server the watcher
-   service started first has only the service's env, so its seats get none of them. The adapter's
+   A harness munsu does not ship is a YAML adapter file, `~/.munsu/harnesses/<name>.yaml`; there
+   is no add command; the `adapter:` block `munsu harness show claude --yaml` prints is the
+   file's shape, without that key or `verified:`. Its `command` must stay the program in the
+   pane: munsu checks a seat's pid, start time and program, so a wrapper runs the harness as its
+   child and never `exec`s it, or the seat reads as dead, its pid running another program in a
+   pane munsu leaves open; `munsu restart <id>/<seat>` closes that pane and starts the seat
+   again. If that pane was closed by hand, the pid may run on in the seat's tree; munsu names it
+   and never signals it: end it, then restart. Its `env_pass` copies variables from the pane
+   server's env: a tmux seat server the watcher service started first has only the service's env,
+   so its seats get none of them. The adapter's
    `attention:` block lists marker lines for codes of a closed set (`trust_gate`,
    `hook_trust_gate`, `update_gate`, `login_required`, `mcp_gate`, `bypass_consent_gate`,
    `resume_menu`, `session_not_found`, `model_unavailable`, `usage_limit`, `needs_input`); a marker matches only
@@ -144,7 +144,7 @@ nothing reaches the remote or your session unless you act.
    Hand-ins, verdicts, questions and notices land in your inbox, not in your pane. Wait for
    them with `munsu inbox --wait`: it blocks until a message lands, then prints and acks it;
    it exits 3 when `--timeout` (default 10m) passes with nothing, so set `--timeout` below your shell tool's
-   limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. A session that ran `munsu start` in a herdr pane gets the doorbell line typed into the pane when lead mail waits, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; then run `munsu inbox`. A tmux lead gets a notification. Else keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
+   limit and run it again; `--timeout` is refused without `--wait` and when negative, on `start` too, and `--timeout 0` checks once and returns at once, exit 3 when nothing waits. No command starts a stopped watcher: `send` and a seat's `done` still queue, and what they queue waits for it; `munsu ls` shows the watcher state and names its step when it is stopped or stale and a task is live, a lead's `inbox --wait` warns so once, then waits, and `send` and `done` warn so too. A seat's `send` cannot tell whether the mail cap will hold that message, since the watcher counts it; while the cap holds some of the seat's mail, its `send` says how many under `held`. Between steps, `munsu inbox` reads what waits. Reading acks: every message printed is acked, and `acked: false` in the JSON only means it was new. While lead mail waits, the pane that ran `munsu start` is notified `munsu: unread messages for task <id>; run munsu inbox`: on herdr a herdr notification, on Rex a desktop notification, on tmux a `display-message` on the attached client's status line, not in the pane. A herdr lead also gets the doorbell line typed into its pane, once per message, only while herdr reads its agent idle or done and its composer has stayed empty and still for 10s, never over a draft, a dialog or a running turn; munsu types nothing else into your pane. A lead with no pane gets neither: read `munsu ls` and `munsu inbox`. Else keep `munsu inbox --wait` running as a background job, where your harness wakes you at its end.
    In `munsu ls --json`, a task's `done` is true once it has a seat, none alive or unknown, no
    live child task, and its latest round has an outcome; a stopped task's record reads the same.
    ```sh
@@ -266,13 +266,13 @@ nothing reaches the remote or your session unless you act.
 - Hold a seat before typing in its pane, and take it off hold with `munsu hold --off <id>/<seat>` after.
 - The watcher reads files every second but polls panes about every 30s, so a seat's exit,
   `silent` and `review_timeout` show up on that tick; hold and the mail cap act on the 1s pass.
+- codex writes only `done`, at a turn's end, so after its first turn it reads idle mid-turn: a ring may land then, and a hung turn is never `silent`.
 - A seat may send 10 messages a minute, counted over the last minute, not per batch. Its mail
   goes out in send order: what fits under that count is delivered, the rest wait held, and you
   get a `held` notice naming the seat; read them where it says, then
   `munsu release <id>/<seat>` delivers them. Mail the seat sends after a hold can arrive before
   the held mail you have not released.
-- munsu never types into your pane, so it can never land in the middle of your own turn. Your
-  inbox is the only channel: check it before deciding anything.
+- Your inbox is the only channel; a notification or doorbell only says mail waits: check it before deciding anything.
 - Seats ask the seat they report to (you, unless their role's `reports_to` names a role);
   reply with `munsu send <id>/<seat>`.
   `send` refuses a seat the task has not recorded, such as a reader of a round not open yet,
@@ -412,8 +412,8 @@ a child task, or a `--seat` stop, releases while the task is live, so their `to`
 above. A stop the watcher runs, a seat's `stop` request or
 a council's end, refuses the same `to`s and puts the rest of its release and `stop` notices in
 the stopped task's lead's inbox, framed `[plugin <name> notice to <seat>; ...]` when `to` named
-a seat; a root task's go in its record, and the ring of the lead's pane names that path. A lead
-with no pane is never rung: `munsu ls <id>` names where its unacked mail is.
+a seat; a root task's go in its record, and the notification to the lead's pane names that path. A
+lead with no pane gets none: `munsu ls <id>` names where its unacked mail is.
 A command is never retried; Ctrl-C kills the plugin's processes. Output that breaks this shape
 quarantines the plugin, and so does a change
 to its manifest or exec; the commands its manifest now declares refuse until you fix it and run
