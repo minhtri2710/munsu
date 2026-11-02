@@ -163,20 +163,30 @@ func (t *tmux) ReadJoined(tag string, _ Ident, lines int) ([]string, error) {
 	return l, nil
 }
 
+// ringDead is what Ring's tmux call prints when the pane is dead.
+const ringDead = "munsu-ring-dead"
+
 func (t *tmux) Ring(tag string, _ Ident) error {
 	p, err := t.resolve(tag)
 	if err != nil {
 		return err
 	}
-	// tmux >= 3.7 refuses send-keys while a read-only client is attached; paste-buffer has no
-	// target client to refuse, back to 3.3. Two pastes keep the text and Enter two writes.
+	if p.dead {
+		return ErrNoProcess
+	}
+	// tmux >= 3.7 refuses send-keys when its target client, with no -c the most recently active
+	// one, is read-only; paste-buffer has no target client. 3.3a's paste-buffer writes into a
+	// dead pane and crashes the server, so if-shell -F checks the pane in the same call. Two
+	// calls keep the text and Enter two writes.
 	b := "munsu-ring-" + p.id
 	for _, text := range []string{Doorbell, "\n"} {
-		if _, err := t.tm(p.srv, "set-buffer", "-b", b, text); err != nil {
+		out, err := t.tm(p.srv, "set-buffer", "-b", b, text, ";", "if-shell", "-F", "-t", p.id, "#{pane_dead}",
+			"delete-buffer -b "+b+" ; display-message -p "+ringDead, "paste-buffer -d -b "+b+" -t "+p.id)
+		if err != nil {
 			return err
 		}
-		if _, err := t.tm(p.srv, "paste-buffer", "-d", "-b", b, "-t", p.id); err != nil {
-			return err
+		if strings.TrimSpace(string(out)) == ringDead {
+			return ErrNoProcess
 		}
 	}
 	return nil

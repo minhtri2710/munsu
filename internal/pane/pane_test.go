@@ -424,6 +424,12 @@ func TestCommands(t *testing.T) {
 	}
 	seat := Ident{PID: 4242}
 	tm := func(a ...string) []string { return append([]string{"tmux", "-S", seatSock}, a...) }
+	// ring is one of Ring's two tmux calls into %7: the paste, or in a dead pane only the buffer's
+	// delete and the token.
+	ring := func(text string) []string {
+		return []string{"set-buffer", "-b", "munsu-ring-%7", text, ";", "if-shell", "-F", "-t", "%7", "#{pane_dead}",
+			"delete-buffer -b munsu-ring-%7 ; display-message -p munsu-ring-dead", "paste-buffer -d -b munsu-ring-%7 -t %7"}
+	}
 	// cut is where a read of a 1000000-byte output takes its last reply's worth from.
 	const cut = 1000000 - rexReply
 	// long is that output: y, then at cut-1 the bytes at, x, then sep and screen at the end.
@@ -506,8 +512,30 @@ func TestCommands(t *testing.T) {
 		want [][]string
 	}{
 		{"tmux", func(h Host) error { return h.Ring(seatTag, seat) }, [][]string{resolveT,
-			tm("set-buffer", "-b", "munsu-ring-%7", ": munsu message waiting, run munsu inbox"), tm("paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"),
-			tm("set-buffer", "-b", "munsu-ring-%7", "\n"), tm("paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7")}},
+			tm(ring(": munsu message waiting, run munsu inbox")...), tm(ring("\n")...)}},
+		// A pane dead at the listing gets no tmux call; one tmux finds dead in the ring's own call
+		// gets no paste and no Enter.
+		{"tmux", func(h Host) error {
+			tx := h.(*tmux)
+			run, listed := tx.run, false
+			tx.run = func(tty bool, a ...string) ([]byte, error) {
+				out, err := run(tty, a...)
+				switch {
+				case a[3] == "list-panes" && !listed:
+					listed = true
+					return []byte("%7 1  " + seatTag + "\n"), nil
+				case a[3] == "set-buffer":
+					return []byte("munsu-ring-dead\n"), nil
+				}
+				return out, err
+			}
+			for range 2 {
+				if err := h.Ring(seatTag, seat); !errors.Is(err, ErrNoProcess) {
+					return fmt.Errorf("Ring into a dead pane = %v, want ErrNoProcess", err)
+				}
+			}
+			return nil
+		}, [][]string{resolveT, resolveT, tm(ring(Doorbell)...)}},
 		{"herdr", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveH,
 			[]string{"herdr", "pane", "run", "w9:p2", ": munsu message waiting, run munsu inbox"})},
 		{"rex", func(h Host) error { return h.Ring(seatTag, seat) }, append(resolveR,
@@ -577,8 +605,7 @@ func TestCommands(t *testing.T) {
 		{"rex", func(h Host) error { _, err := h.PanePID(seatTag, seat); return err }, resolveR},
 		{"tmux", func(h Host) error { return h.Ring("lead:ab12:"+sock, Ident{}) }, [][]string{
 			{"tmux", "-S", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_dead} #{pane_pid} #{@munsu_lead}"},
-			{"tmux", "-S", sock, "set-buffer", "-b", "munsu-ring-%7", Doorbell}, {"tmux", "-S", sock, "paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"},
-			{"tmux", "-S", sock, "set-buffer", "-b", "munsu-ring-%7", "\n"}, {"tmux", "-S", sock, "paste-buffer", "-d", "-b", "munsu-ring-%7", "-t", "%7"}}},
+			append([]string{"tmux", "-S", sock}, ring(Doorbell)...), append([]string{"tmux", "-S", sock}, ring("\n")...)}},
 		{"herdr", func(h Host) error { return h.Ring("lead:w9:p2", Ident{}) }, [][]string{
 			{"herdr", "pane", "list"}, {"herdr", "pane", "run", "w9:p2", Doorbell}}},
 		// herdr reads the screen of a lead whose agent it reads idle or done, unscrolled, and rings
