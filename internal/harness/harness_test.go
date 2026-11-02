@@ -461,7 +461,10 @@ func TestMarkers(t *testing.T) {
 		same         bool
 	}{
 		{"claude", "a tool call 92s apart, only timers changed", early, late, true},
-		{"claude", "a tool call on linux, its spinner drawn as *", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
+		{"claude", "a tool call, its spinner drawn as * (claude's other frame table)", early, with(late, 45, strings.Replace(late[45], "✽", "*", 1)), true},
+		{"claude", "a tool call off macOS in reduced motion, its ⎿ with a no-break space",
+			with(with(with(early, 12, strings.Replace(early[12], "⏺", "●", 1)), 13, strings.Replace(early[13], "⎿  ", "⎿  ", 1)), 45, strings.Replace(early[45], "✻", "●", 1)),
+			with(late, 45, strings.Replace(late[45], "✽", "●", 1)), true},
 		{"claude", "a tool call, a line outside its timers changed", late, with(late, 10, "⏺ I'll run it now."), false},
 		{"claude", "a list streaming, a line in its middle changed", list, with(list, 24, "  40. Dams hold back lakes."), false},
 		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
