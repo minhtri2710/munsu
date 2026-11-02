@@ -344,10 +344,11 @@ func (a *Adapter) Attention(screen []string, w Window) (code string, ok bool) {
 
 func (a *Adapter) Ready(screen []string) bool { return anyMarker(bottom(screen), a.ReadyMarkers) }
 
-// Loud is lines without those a quiet_ignore pattern matches: what the silent hash reads.
+// Loud is lines without those a quiet_ignore pattern matches, each tried with its trailing spaces
+// trimmed (herdr keeps them): what the silent hash reads.
 func (a *Adapter) Loud(lines []string) []string {
 	return slices.DeleteFunc(slices.Clone(lines), func(l string) bool {
-		return slices.ContainsFunc(a.quiet, func(re *regexp.Regexp) bool { return re.MatchString(l) })
+		return slices.ContainsFunc(a.quiet, func(re *regexp.Regexp) bool { return re.MatchString(strings.TrimRight(l, " ")) })
 	})
 }
 

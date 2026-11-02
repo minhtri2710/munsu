@@ -299,9 +299,22 @@ func (w *watcher) attention(t *task.Task, s string, st *task.Seat, code string, 
 	next := "Jump to it with munsu attach " + tag + ", then run " + restart + "."
 	// A waiting doorbell rings once the flag clears; a hold keeps it out while the Human types.
 	answer := "Hold it with munsu hold " + tag + ", answer it in its pane: munsu attach " + tag + ", then munsu hold --off " + tag
+	// usage_limit and model_unavailable are no dialog: only a relaunch takes the seat on.
+	relaunch := map[string]string{"usage_limit": "Once the limit resets", "model_unavailable": "Once " + st.Harness + " is updated"}[code]
+	if relaunch != "" {
+		relaunch = fmt.Sprintf("Its pane cannot answer %s. %s, run %s", code, relaunch, restart)
+		if recorded {
+			relaunch += ", which clears its flag"
+		}
+		if len(t.Layout.Roles[st.Role].Harness) > 1 {
+			relaunch += "; or switch it now to another harness of its role with " + restart + " --harness H"
+		}
+	}
 	switch {
 	case exited != "":
 		next = w.e.RestartStep(t, s, "Run "+restart) + "."
+	case relaunch != "":
+		next = relaunch + "."
 	case code != "session_not_found" && recorded:
 		next = answer + ". munsu clears its flag and tells you once the seat goes on; run " + restart + " only if it exits or you want it relaunched."
 	case code != "session_not_found":

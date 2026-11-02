@@ -531,7 +531,9 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 }
 
 // tail is one live read of seat s's screen as evidence, its last task.Preview from a rune start, cut
-// after redaction; a retired seat, a pane that is not alive and a failed read give "".
+// after redaction; a cut tail says so first, with the munsu ls that shows the rest, which a seat
+// can run too and which reads the last.txt a killed seat's pane left. A retired seat, a pane that
+// is not alive and a failed read give "".
 func (w *watcher) tail(t *task.Task, s string) string {
 	st, id, err := w.seat(t, s)
 	if err != nil || st.Retired {
@@ -550,11 +552,14 @@ func (w *watcher) tail(t *task.Task, s string) string {
 	if !ok {
 		return ""
 	}
-	n := max(0, len(screen)-task.Preview)
+	if len(screen) <= task.Preview {
+		return task.ScreenFrame + screen
+	}
+	n := len(screen) - task.Preview
 	for !utf8.RuneStart(screen[n]) {
 		n++
 	}
-	return task.ScreenFrame + screen[n:]
+	return task.ScreenFrame + "[" + task.CutAt(task.Preview) + " to the screen's last lines; munsu ls " + tag + " shows the rest]\n" + screen[n:]
 }
 
 // body is a seat's body as notices and other seats get it: its `## Remember` section reaches

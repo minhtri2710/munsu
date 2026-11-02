@@ -462,6 +462,14 @@ func TestMarkers(t *testing.T) {
 		return s
 	}
 	with := func(s []string, i int, l string) []string { s = slices.Clone(s); s[i] = l; return s }
+	// spaced is s as herdr's read gives it, each line's trailing spaces kept.
+	spaced := func(s []string) []string {
+		s = slices.Clone(s)
+		for i := range s {
+			s[i] += " "
+		}
+		return s
+	}
 	early, late, list := read("claude-sleep-early"), read("claude-sleep-late"), read("claude-list")
 	ended := with(with(with(late, 12, "⏺ Running the sleep script and waiting for it to finish"), 13, "  ⎿  $ sh /tmp/work.XXXXX/ga-sleep.sh"), 14, "")
 	omp, ompLate := tmux("omp-busy-early"), tmux("omp-busy-late")
@@ -480,6 +488,7 @@ func TestMarkers(t *testing.T) {
 		{"claude", "a timer line with a new line above it", late, slices.Insert(slices.Clone(late), 12, "⏺ Read the script first"), false},
 		{"claude", "a tool's header blinking with no timer, after the tool ends", ended, with(ended, 12, "  Running the sleep script and waiting for it to finish"), false},
 		{"pi", "a turn running, early and late: its spinner and tool timer changed", tmux("pi-busy-early"), tmux("pi-busy-late"), true},
+		{"pi", "a turn running, its lines as herdr gives them, trailing spaces kept", spaced(tmux("pi-busy-early")), spaced(tmux("pi-busy-late")), true},
 		{"omp", "a turn running, early with late's status line and tool footer", omp, with(with(omp, 11, ompLate[11]), 14, ompLate[14]), true},
 		{"omp", "a turn running, early and late: a task label showed", omp, ompLate, false},
 		{"codex", "claude's tool call, no quiet_ignore", early, late, false},

@@ -31,7 +31,7 @@ const PathRoom = 4 << 10
 // NoticeText bounds the text of a notice about one seat but its paths: a Preview each for the four
 // seat-authored parts of a one-reader round's PASS decide to the root lead (the reader's text, its
 // ## Remember, the hand-in seat's ## Remember, the reader's screen tail), and two for its head,
-// tally, integrate step of a moved branch and frames, 3467 bytes with the longest task ids,
+// tally, integrate step of a moved branch and frames, 3571 bytes with the longest task ids,
 // seat names, shas and request names.
 const NoticeText = 6 * Preview
 

@@ -643,6 +643,7 @@ func (a *app) harnessView(ad *harness.Adapter, from string, passes []shownPass) 
 		[3]string{"composer", plugin.Strip(ad.Composer.Border), ""},
 		[3]string{"herdr empty", quoted(ad.Composer.HerdrEmpty), ""},
 		[3]string{"busy", quoted(ad.Composer.Busy), ""},
+		[3]string{"quiet ignore", quoted(ad.QuietIgnore), ""},
 	), &short)}
 	if iso := some([3]string{"argv", argv(ad.Isolate.Argv), ""}, [3]string{"plant", plugin.Strip(ad.Isolate.Plant), ""},
 		[3]string{"env", keys(ad.Isolate.Env), ""}); len(iso) > 0 {
