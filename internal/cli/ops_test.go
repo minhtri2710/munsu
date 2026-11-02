@@ -205,6 +205,7 @@ func TestCheck(t *testing.T) {
 	const layout = "name: mine\nroles:\n  soldier: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\n"
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"
 	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone}\n"
+	const needs = "attention: {needs_input: [\"NEED?\"]}\n"
 	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
 	// probe is mine with a role on plugin provider probe, and passes of fake for providers.
 	probe := func(providers ...string) map[string]string {
@@ -232,6 +233,10 @@ func TestCheck(t *testing.T) {
 	}{
 		{"empty home", nil, 0, `"errors": [],`},
 		{"valid layout and harness", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake, "verified.yaml": passed}, 0, `"warnings": []`},
+		{"a needs_input adapter whose latest pass saw no hook state", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake + needs,
+			"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: clone, hookless: true}\n"}, 0, `$MUNSU_BUSY once a dialog closes, then run munsu harness verify fake"`},
+		{"a needs_input adapter whose latest pass saw one", map[string]string{"layouts/mine.yaml": layout, "harnesses/fake.yaml": fake + needs,
+			"verified.yaml": passed + "- {harness: fake, version: \"0.9\", provider: clone, hookless: true}\n"}, 0, `"warnings": []`},
 		{"config does not parse", map[string]string{"config.yaml": "projects: [\n"}, 1, `"$HOME/.munsu/config.yaml: yaml: line 1: did not find expected node content"`},
 		{"unknown config key", map[string]string{"config.yaml": "max_lode: 1\n"}, 1,
 			`"errors": [` + "\n    " + `"$HOME/.munsu/config.yaml: yaml: line 1: max_lode is not a key at the top level"` + "\n  ],"},

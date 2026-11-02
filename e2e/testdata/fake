@@ -4,7 +4,9 @@
 # FAKE_DIR/log records every start and step with the session id, and FAKE_DIR/bells the time
 # of each doorbell. --die TEXT prints "fake: TEXT" and exits 1 at once, as a bad flag would.
 # A new soldier whose brief has "attn: TEXT" first prints TEXT and reads a line, then clears
-# its screen and goes on, or prints "fake: bye" and exits 2 when the line is exit.
+# its screen and goes on, or prints "fake: bye" and exits 2 when the line is exit. One whose brief
+# has "need: TEXT" prints TEXT once its steps are done and it is idle, reads a line, then clears
+# its screen and goes on, writing no hook state for it.
 if [ "$1" = --version ]; then
 	echo "fake 1.0.0"
 	exit 0
@@ -45,6 +47,13 @@ while IFS= read -r cmd; do
 done < "$st/steps"
 busy idle
 echo "fake ready"
+m=$(sed -n 's/^need: //p' "$MUNSU_BRIEF" | head -1)
+if [ "$mode" = new ] && [ "$role" = soldier ] && [ -n "$m" ]; then
+	echo "$m"
+	IFS= read -r a
+	printf '\033[2J\033[H'
+	echo "fake ready"
+fi
 while IFS= read -r line; do
 	case $line in
 	*"munsu message waiting"*)

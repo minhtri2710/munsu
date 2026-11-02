@@ -6,5 +6,5 @@ session_resume: [--resume, "{session}"]
 isolate: {argv: [--isolated]}
 prompt_arg: [--, "{prompt}"]
 ready: ["fake ready"]
-attention: {trust_gate: ["ATTN trust this folder?"]}
+attention: {trust_gate: ["ATTN trust this folder?"], needs_input: ["NEED approve the tool call?"]}
 env: {FAKE_DIR: "{cfg}"}

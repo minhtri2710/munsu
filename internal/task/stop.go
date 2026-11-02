@@ -1819,7 +1819,7 @@ func Restart(e Env, id, name string, fresh bool, harn, by string) error {
 	if err := t.Kill(e, host, name); err != nil {
 		return err
 	}
-	s.Harness, s.Attention, s.AttentionAt, s.Retired = cmp.Or(harn, s.Harness), "", time.Time{}, false
+	s.Harness, s.Attention, s.AttentionAt, s.AttentionHash, s.Retired = cmp.Or(harn, s.Harness), "", time.Time{}, "", false
 	if fresh {
 		s.Session = ""
 	}

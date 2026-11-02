@@ -437,7 +437,9 @@ func (a *app) harnessCmd() *cobra.Command {
 			})
 		}}, &raw),
 		a.verifyCmd())
-	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them."
+	c.Long = "Adapters and live passes; " + task.CommandRule + ". An adapter's env_pass copies variables from the pane server's env: a tmux seat server the watcher service started first has only the service's env, so its seats get none of them. " +
+		"A seat reports its hook state by writing the one line gen=$MUNSU_GEN state=<s> to the file $MUNSU_BUSY, <s> being busy, idle, done (a turn ended) or failed (an API error ended it). " +
+		"An adapter with needs_input markers should write it once its dialog closes; without that, the watcher clears the flag about " + harness.ScreenClear.String() + " after the dialog leaves the screen, as a slower fallback."
 	return c
 }
 

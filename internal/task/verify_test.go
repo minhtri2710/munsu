@@ -27,7 +27,8 @@ isolate: {argv: [--isolate], plant: "{asset:claude-plant/}"}
 model: [--model, "{model}"]
 effort: [--effort, "{effort}"]
 prompt_arg: ["{prompt}"]
-attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"]}
+ready: [READY]
+attention: {trust_gate: ["Yes, I trust this folder"], login_required: ["Please log in"], needs_input: ["Allow tool:"]}
 `
 
 // verifyLayouts mix fake with other, a harness verify never runs.
@@ -154,7 +155,8 @@ func (m sim) step(h *simHost, id, sd string) {
 
 // TestVerify runs the four checks per provider and args. The project's primary does
 // not exist, so any use of it fails, and the Human's git config ignores the plant and
-// signs commits. A pass records a row per provider and args; a failed check records
+// signs commits. A pass records a row per provider and args, hookless and warned when its seat
+// wrote no hook state, as the adapter has needs_input markers; a failed check records
 // none. Every row leaves no verify dir, seat tmp or live pane, and nothing in tasks/.
 func TestVerify(t *testing.T) {
 	const pass = "spawn idle ring plant"
@@ -178,6 +180,7 @@ func TestVerify(t *testing.T) {
 		{"the seat execs another program", "", "", "", nil, "execs", 0, allSteps, duo("spawn !idle plant"), "now runs munsu, not fakeagent; an adapter's command must stay the program in the pane", "failed its live pass"},
 		{"busy is a symlink", "", "", "", nil, "", 0, sim{busyLink: true, ack: true, touch: true, reply: true},
 			duo("spawn !idle plant"), "not within", "failed its live pass"},
+		{"no hook state but a ready marker", "", "", "", []string{"READY"}, "", 0, sim{ack: true, touch: true, reply: true}, duo(pass), "", ""},
 		{"no ack", "", "", "", nil, "", 0, sim{busy: true, touch: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no touched file", "", "", "", nil, "", 0, sim{busy: true, ack: true, reply: true}, duo("spawn idle !ring plant"), "not within", "failed its live pass"},
 		{"no reply", "", "", "", nil, "", 0, sim{busy: true, ack: true, touch: true}, duo("spawn idle !ring plant"), "not within", "a failed idle or ring check shows the seat's screen. A failure fake prints there, such as a login, API key, model or quota error, is fixed in fake's own config, which munsu never changes; fix it there, then run munsu harness verify fake --project p"},
@@ -265,6 +268,12 @@ func TestVerify(t *testing.T) {
 				if !slices.Equal(warns, wantWarns) {
 					t.Fatalf("%s trust warns %q, want %q", p.Seat, warns, wantWarns)
 				}
+				hooked := slices.ContainsFunc(f.warns, func(w string) bool {
+					return strings.Contains(w, "/"+p.Seat+" wrote no hook state to $MUNSU_BUSY") && strings.Contains(w, "needs_input") && strings.Contains(w, "then run munsu harness verify fake")
+				})
+				if want := p.OK() && !tc.sim.busy; p.Hookless != want || hooked != want {
+					t.Fatalf("%s hookless %v, warned %v, want %v: %q", p.Seat, p.Hookless, hooked, want, f.warns)
+				}
 			}
 			if strings.Join(got, " | ") != tc.want {
 				t.Fatalf("passes\n%s\nwant\n%s", strings.Join(got, " | "), tc.want)
@@ -275,8 +284,9 @@ func TestVerify(t *testing.T) {
 			v, _ := harness.LoadVerified(f.e.Home)
 			rows := 0
 			for _, p := range ps {
-				if ok, _ := v.Pass("fake", "1.0", harness.Key{Provider: p.Provider, Args: p.Args}); ok != p.OK() {
-					t.Fatalf("pass for %s recorded %v, checks ok %v", p.Provider, ok, p.OK())
+				i := slices.IndexFunc(v.Rows, func(r harness.VerifiedRow) bool { return r.Provider == p.Provider && r.Args == p.Args })
+				if ok, _ := v.Pass("fake", "1.0", harness.Key{Provider: p.Provider, Args: p.Args}); ok != p.OK() || ok && v.Rows[i].Hookless != p.Hookless {
+					t.Fatalf("pass for %s recorded %v %+v, checks ok %v", p.Provider, ok, v.Rows, p.OK())
 				} else if ok {
 					rows++
 				}

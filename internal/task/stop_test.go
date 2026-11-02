@@ -1487,7 +1487,7 @@ func TestRestartSession(t *testing.T) {
 		}
 		withSessionDir("fake", file)(f, tk)
 		w, _ := tk.seat("soldier-1")
-		w.Attention, w.AttentionAt = "trust_gate", time.Now()
+		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
 		if err := Restart(f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
@@ -1497,7 +1497,7 @@ func TestRestartSession(t *testing.T) {
 		if fresh {
 			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
 		}
-		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || !s.AttentionAt.IsZero() || fresh == (s.Session == w.Session) ||
+		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || !s.AttentionAt.IsZero() || s.AttentionHash != "" || fresh == (s.Session == w.Session) ||
 			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
 			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
 		}
