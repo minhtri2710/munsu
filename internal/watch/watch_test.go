@@ -2542,7 +2542,7 @@ func TestReportUp(t *testing.T) {
 		commit              bool
 		want                string // its %s is the sha
 		merge               string // the step the reader runs in its tree, or ""
-		screen              string // helper-1's pane at the hand-in: "" shows a token, "dead" is dead, "long" and "cut" show over 2 KiB
+		screen              string // helper-1's pane at the hand-in: "" shows a token, "dead" is dead, "long", "cut" and "wide" show over 2 KiB
 	}{
 		{"the hand-in seat in a git worktree", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "git merge --no-ff --no-edit munsu/t1-helper-1", ""},
 		{"the hand-in seat in a clone", clone, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git fetch origin munsu/t1-helper-1 && git merge --no-ff --no-edit FETCH_HEAD.\n",
@@ -2555,6 +2555,7 @@ func TestReportUp(t *testing.T) {
 		{"a dead pane", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "dead"},
 		{"a screen over 2 KiB", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "long"},
 		{"a one-line screen cut in its last line, after redaction", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "cut"},
+		{"a one-line screen cut inside a rune", trio, "soldier-1", true, "t1/helper-1 handed in %s; merge it with git merge --no-ff --no-edit munsu/t1-helper-1.\n", "", "wide"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -2580,6 +2581,9 @@ func TestReportUp(t *testing.T) {
 			case "cut":
 				// One line, so the cut lands in it at a rune start: inside [redacted], as redaction runs first; cut first, inside abc123secret.
 				screen, tail, cut = []string{"token: abc123secret " + strings.Repeat("- ", 1019)}, task.ScreenFrame+"redacted] "+strings.Repeat("- ", 1019), true
+			case "wide":
+				// 600 4-byte runes then 3 ASCII bytes: the 2 KiB cut lands 3 bytes into rune 89, so the tail starts at rune 90.
+				screen, tail, cut = []string{strings.Repeat("𝐀", 600) + "END"}, task.ScreenFrame+strings.Repeat("𝐀", 511)+"END", true
 			}
 			f.host.screen["t1/helper-1"] = screen
 			tk, _ := task.Load(f.e, "t1")
