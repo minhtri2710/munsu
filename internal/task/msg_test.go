@@ -267,12 +267,12 @@ func TestInbox(t *testing.T) {
 
 // TestInboxPreview: the preview drops the newlines that end a body, so no blank line sits before
 // the whole-text line, while the stored message keeps them and an inner blank line stays. A seat's
-// or the lead's body is cut at a Preview and a munsu notice's at noticeCap, from a rune start,
+// or the lead's body is cut at a Preview and a munsu notice's at NoticeCap, from a rune start,
 // and a cut, or a header that runs past the read, says so before the whole text.
 func TestInboxPreview(t *testing.T) {
 	t.Parallel()
 	long := strings.Repeat("n", 3*Preview)
-	runes := "x" + strings.Repeat("é", noticeCap/2)
+	runes := "x" + strings.Repeat("é", NoticeCap/2)
 	for _, tc := range []struct{ name, from, body, preview, end string }{
 		{"trailing newline", "lead", "hi\n", "hi", "[whole text: "},
 		{"several trailing newlines", "lead", "hi\n\n\n", "hi", "[whole text: "},
@@ -280,7 +280,7 @@ func TestInboxPreview(t *testing.T) {
 		{"inner blank line", "lead", "a\n\nb\n", "a\n\nb", "[whole text: "},
 		{"lead body over a preview", "lead", long, long[:Preview], "[cut at 2 KiB; whole text: "},
 		{"notice over a preview", "munsu", long, long, "[whole text: "},
-		{"notice over the cap", "munsu", runes, runes[:len(runes)-2], "[cut at 18 KiB; whole text: "},
+		{"notice over the cap", "munsu", runes, runes[:len(runes)-2], "[cut at 44 KiB; whole text: "},
 		{"header over the read", "lead\npad: " + long, "hi", "", "[header past the 4 KiB read, no body shown; whole text: "},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

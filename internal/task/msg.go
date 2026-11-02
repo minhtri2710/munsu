@@ -24,16 +24,20 @@ import (
 // seat's text, a ## Remember and a screen tail.
 const Preview = 2 << 10
 
-// pathRoom bounds one path or git ref name a notice quotes: macOS's PATH_MAX. A notice whose
-// paths run longer may be cut, and then says so.
-const pathRoom = 1 << 10
+// PathRoom bounds one path or git ref name a notice quotes: Linux's PATH_MAX, the largest of the
+// OSes munsu runs on.
+const PathRoom = 4 << 10
 
-// noticeCap holds the largest notice about one seat, a one-reader round's PASS decide to the
-// lead: a Preview each for the reader's text, its ## Remember, the hand-in seat's ## Remember and
-// the reader's screen tail; two for the head, the tally, the integrate step of a moved branch
-// and the frames, 2766 bytes with the longest task id, sha and seat names; and a pathRoom each
-// for the reader's text's path, the primary and up to four base branch names.
-const noticeCap = 6*Preview + 6*pathRoom
+// NoticeText bounds the text of a notice about one seat but its paths: a Preview each for the four
+// seat-authored parts of a one-reader round's PASS decide to the root lead (the reader's text, its
+// ## Remember, the hand-in seat's ## Remember, the reader's screen tail), and two for its head,
+// tally, integrate step of a moved branch and frames, 3467 bytes with the longest task ids,
+// seat names, shas and request names.
+const NoticeText = 6 * Preview
+
+// NoticeCap holds that decide whole: NoticeText and a PathRoom each for the eight paths and ref
+// names it quotes, the three cut texts' paths, the primary and the base branch four times.
+const NoticeCap = NoticeText + 8*PathRoom
 
 // CutAt is why a text cut at n bytes, for Whole.
 func CutAt(n int) string { return fmt.Sprintf("cut at %d KiB", n>>10) }
@@ -645,7 +649,7 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 }
 
 // read takes the header and a body preview without following links: a Preview, or a notice's
-// noticeCap. The body has no cap, so it is never read whole. Text ends with Whole. A body from
+// NoticeCap. The body has no cap, so it is never read whole. Text ends with Whole. A body from
 // lead, or from a non-empty parent, reads as the reader's lead's direction.
 func (m *Message) read(id, rel, parent string) error {
 	f, err := store.OpenNoFollow(m.Path)
@@ -672,7 +676,7 @@ func (m *Message) read(id, rel, parent string) error {
 	case parent != "" && m.From == parent:
 		frame = fmt.Sprintf(leadFrame, m.From+", your lead")
 	case m.From == "munsu" && !UUIDName.MatchString(filepath.Base(m.Path)):
-		frame, limit = noticeFrame, noticeCap
+		frame, limit = noticeFrame, NoticeCap
 		_, _, m.plugin = plugin.Unframe(body)
 	}
 	if found {
