@@ -3809,7 +3809,7 @@ func TestBusyHold(t *testing.T) {
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
 			held(n[busy], "20m0s", map[int]string{1: "once"}[tc.rings])
-			if tc.why == "" && !tc.steer {
+			if tc.why == "" && (!tc.steer || tc.plain && tc.shown == nil) {
 				// free rings the seat once it is free; a ring ends the busy spell.
 				free := func(rung int) {
 					if !tc.held {
@@ -3849,7 +3849,8 @@ func TestBusyHold(t *testing.T) {
 					held(again[0], waited, rung)
 					n = f.inbox("t1", "lead")
 				}
-				// An ack of the first mail starts the wait over with the plain mail, which it carried.
+				// An ack of the first mail starts the wait over with the plain mail, which it carried, and
+				// drops the ring without an ack a steer gave the first mail alone before the plain mail landed.
 				if tc.plain {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
 					f.files()
@@ -3857,26 +3858,28 @@ func TestBusyHold(t *testing.T) {
 				} else {
 					wait(20 * time.Minute)
 				}
-				// The rings without an ack carry over the steady mail, which starts the ladder's
-				// rings over.
-				free(1)
-				spell("second spell", false, map[bool]string{false: "1h0m30s", true: "40m30s"}[tc.plain], "once")
-				free(2)
-				spell("third spell", false, map[bool]string{false: "1h21m0s", true: "1h1m0s"}[tc.plain], "2 times")
-				free(3)
-				for range rings {
-					f.clock = f.clock.Add(reRing)
-					f.files()
+				if !tc.steer {
+					// The rings without an ack carry over the steady mail, which starts the ladder's
+					// rings over.
+					free(1)
+					spell("second spell", false, map[bool]string{false: "1h0m30s", true: "40m30s"}[tc.plain], "once")
+					free(2)
+					spell("third spell", false, map[bool]string{false: "1h21m0s", true: "1h1m0s"}[tc.plain], "2 times")
+					free(3)
+					for range rings {
+						f.clock = f.clock.Add(reRing)
+						f.files()
+					}
+					deaf := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
+					// The later spells' new mail, with every, starts the rings over after the first two.
+					if len(deaf) != 1 || len(f.host.rings) != rings+2*min(int(tc.every), 1) {
+						t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
+					}
+					f.notice("t1", deaf[0], []string{"t1/" + tc.seat, "rung four times", unread()}, nil)
+					n = f.inbox("t1", "lead")
+					f.clock = f.clock.Add(time.Hour)
+					spell("new mail after four rings", true, "20m0s", "")
 				}
-				deaf := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
-				// The later spells' new mail, with every, starts the rings over after the first two.
-				if len(deaf) != 1 || len(f.host.rings) != rings+2*min(int(tc.every), 1) {
-					t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
-				}
-				f.notice("t1", deaf[0], []string{"t1/" + tc.seat, "rung four times", unread()}, nil)
-				n = f.inbox("t1", "lead")
-				f.clock = f.clock.Add(time.Hour)
-				spell("new mail after four rings", true, "20m0s", "")
 			}
 			mail := f.load("t1").UnackedMail(tc.seat)
 			tc.end(f)
