@@ -26,6 +26,10 @@ const (
 	rings  = 4 // the first ring and three re-rings
 	// mailCap is the messages a seat may send a minute; the rest are held until released.
 	mailCap = 10
+	// gcWait bounds git gc --auto, which detaches and returns at once unless gc.autoDetach is
+	// false; a foreground gc of a large primary can take minutes. Run's ctx ending cuts it
+	// unlogged.
+	gcWait = 10 * time.Minute
 )
 
 // seen is what the watcher knows of one seat generation.
@@ -60,8 +64,12 @@ func (w *watcher) panes() {
 		g := w.e.Git(dir, strip)
 		w.job("gc "+dir, "gc "+dir, func() {
 			var err error
-			w.off(func() { _, err = g.Run(context.Background(), "gc", "--auto") })
-			if err != nil {
+			w.off(func() {
+				ctx, cancel := context.WithTimeout(w.ctx, gcWait)
+				defer cancel()
+				_, err = g.Run(ctx, "gc", "--auto")
+			})
+			if err != nil && w.ctx.Err() == nil {
 				w.once("", "gc "+dir, err.Error())
 			}
 		})

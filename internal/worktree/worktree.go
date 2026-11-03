@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
 )
@@ -91,6 +92,9 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 		return "", noDir(g.Dir)
 	}
 	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
+	// A child of git that holds its pipes, as a foreground gc's repack does, would hold Output
+	// past ctx's end.
+	cmd.WaitDelay = time.Second
 	cmd.Dir = g.Dir
 	cmd.Env = append(g.env(), "PATH="+path)
 	var stderr bytes.Buffer

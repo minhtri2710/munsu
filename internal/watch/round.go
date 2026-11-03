@@ -10,11 +10,16 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/task"
 )
+
+// gitWait bounds tally's read of the passed branch, as callWait bounds a host call: tally runs
+// under mu, so a git that hangs would stall every pass.
+const gitWait = 10 * time.Second
 
 // roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
@@ -70,8 +75,14 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		proj := w.e.Config.Projects[t.Project]
 		b, primary := t.Branch(hs), proj.Path
 		// The branch as the primary holds it, which a push from there pushes; no fetch runs on the
-		// pass, and a ref that cannot be read keeps the integrate step of a branch still at the sha.
-		tip, err := w.e.Git(primary, proj.CacheEnv).Run(context.Background(), "rev-parse", "--verify", "refs/heads/"+b)
+		// pass, and a ref that cannot be read, in gitWait too, keeps the integrate step of a branch
+		// still at the sha.
+		ctx, cancel := context.WithTimeout(w.ctx, gitWait)
+		tip, err := w.e.Git(primary, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+b)
+		if ctx.Err() != nil {
+			w.once(t.ID, fmt.Sprintf("rev-parse %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, primary, ctx.Err(), rd.Sha))
+		}
+		cancel()
 		moved := err == nil && tip != rd.Sha
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
 		if moved {
