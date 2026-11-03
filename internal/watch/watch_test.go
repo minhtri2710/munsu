@@ -3385,14 +3385,20 @@ func TestRungFour(t *testing.T) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
 		}, []string{"munsu attach"}},
 		{"live reader, verdict final", "reviewer-1.r1", func(f *fixture) { f.vote("t1", "reviewer-1.r1", "BLOCKED") }, []string{"munsu restart", "..", "do not send"}},
+		{"council advisor, verdict final, round open", "advisor-1.r1", func(f *fixture) { f.vote("t1", "advisor-1.r1", "BLOCKED") }, []string{"munsu restart", "new round", "do not send"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.start("t1", "")
-			if tc.seat != "soldier-1" {
+			switch tc.seat {
+			case "advisor-1.r1":
+				f.start("t1", "poll")
+			case "reviewer-1.r1":
+				f.start("t1", "")
 				f.handIn("t1")
 				f.files()
+			default:
+				f.start("t1", "")
 			}
 			f.host.screen["t1/"+tc.seat] = []string{"READY"}
 			lead := f.inbox("t1", "lead")
@@ -3415,8 +3421,11 @@ func TestRungFour(t *testing.T) {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			want := "so do not send them again; if it is stuck, restart it with munsu restart t1/soldier-1: a new generation"
-			if tc.seat != "soldier-1" {
+			switch tc.seat {
+			case "reviewer-1.r1":
 				want = "its mail is not carried to a new round, so send it again to the new round's reader; open a new round with munsu review t1. " + unread + " Look with munsu ls t1/" + tc.seat
+			case "advisor-1.r1":
+				want = "the watcher restarts; council t1's round 1 is open and waits for advisor-2.r1, advisor-3.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1"
 			}
 			f.notice("t1", n[0], []string{"messages to t1/" + tc.seat + " are undelivered: rung four times without an ack;", want, unread}, tc.not)
 		})

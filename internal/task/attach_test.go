@@ -105,6 +105,9 @@ func TestDeadStep(t *testing.T) {
 			if got, revives := f.e.DeadStep(tk, tc.seat); got != want || revives != tc.revives {
 				t.Errorf("DeadStep(%s) = %q, %v; want %q, %v", tc.seat, got, revives, want, tc.revives)
 			}
+			if nr := tk.NewRound(tc.seat); nr != (want == "open a new round with munsu review t1") {
+				t.Errorf("NewRound(%s) = %v", tc.seat, nr)
+			}
 		})
 	}
 }
