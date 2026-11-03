@@ -79,7 +79,7 @@ type Host struct {
 	mu    sync.Mutex
 	cache map[[5]int64]string
 	// CallerSignals is set by a caller that takes Signals itself and ends the ctx it passes on
-	// each, as munsu watch does; see exec.
+	// each, as the watcher does; see exec.
 	CallerSignals bool
 }
 

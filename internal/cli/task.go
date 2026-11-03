@@ -10,7 +10,6 @@ import (
 	"log"
 	"maps"
 	"os"
-	"os/signal"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -897,9 +896,7 @@ func (a *app) watchCmd() *cobra.Command {
 					return err
 				}
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), plugin.Signals()...)
-			defer stop()
-			end, err := watch.Run(ctx, a.e, once)
+			end, err := watch.Run(context.Background(), a.e, once)
 			if err == nil && end == watch.Held {
 				holder, res := "another watcher", map[string]any{"ran": false}
 				b, _ := store.ReadNoFollow(a.e.Home.Path("watch.pid"), 64)

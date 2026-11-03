@@ -13,7 +13,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -5141,7 +5140,7 @@ func TestRunStaysUp(t *testing.T) {
 	}
 }
 
-// TestRunSIGTERM: a SIGTERM or SIGHUP, which munsu watch takes as the end of Run's ctx, kills a
+// TestRunSIGTERM: a SIGTERM or SIGHUP, which the watcher takes as the end of Run's ctx, kills a
 // notice hook in flight and Run returns Stopped once the hook's result is logged; with none in
 // flight it returns after that pass. A real signal must not reach the test binary, so each case
 // runs the watcher in a subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir
@@ -5158,8 +5157,6 @@ func TestRunSIGTERM(t *testing.T) {
 		}
 		var logged bytes.Buffer
 		f.sys.log = log.New(io.MultiWriter(os.Stderr, &logged), "", 0)
-		ctx, stop := signal.NotifyContext(context.Background(), plugin.Signals()...)
-		defer stop()
 		sleeps := 0
 		f.sys.sleep = func(time.Duration) {
 			sleeps++
@@ -5172,7 +5169,7 @@ func TestRunSIGTERM(t *testing.T) {
 			}
 			time.Sleep(10 * time.Millisecond)
 		}
-		if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
+		if end, err := serve(context.Background(), f.e, f.sys, false); end != Stopped || err != nil {
 			t.Fatalf("Run returned %v, end %v", err, end)
 		}
 		if os.Getenv("MUNSU_TEST_HOOK") == "true" && !strings.Contains(logged.String(), "notice was interrupted") {

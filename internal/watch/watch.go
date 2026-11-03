@@ -12,6 +12,7 @@ import (
 	"log"
 	"maps"
 	"os"
+	"os/signal"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -192,10 +193,17 @@ const (
 // Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
 // holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and its
-// jobs, whose hooks ctx's end interrupts, and returns. Every return after it writes watch.pid
-// removes it before it frees watch.lock, so a successor's pid is never removed.
+// jobs, whose hooks ctx's end interrupts, and returns; it takes plugin.Signals itself, each
+// ending ctx. Every return after it writes watch.pid removes it before it frees watch.lock, so a
+// successor's pid is never removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
-	return run(ctx, e, realSys(), once)
+	return serve(ctx, e, realSys(), once)
+}
+
+func serve(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
+	ctx, stop := signal.NotifyContext(ctx, plugin.Signals()...)
+	defer stop()
+	return run(ctx, e, s, once)
 }
 
 func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
