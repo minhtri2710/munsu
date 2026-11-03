@@ -3334,7 +3334,7 @@ func TestLadder(t *testing.T) {
 		t.Fatalf("lead %v rings %v", n, f.host.rings)
 	}
 	first := f.inbox("t1", "lead")[0]
-	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;", "queued", "again only for new mail", "munsu restart t1/soldier-1", "new generation", "unless --fresh", "keeps its unread mail and rings it once it runs", "Unread: 1 notice from munsu. Look with munsu ls t1/soldier-1"}, nil)
+	f.notice("t1", first, []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;", "queued", "again only once new mail comes, a hold on it ends or the watcher restarts;", "if it is stuck, restart it with munsu restart t1/soldier-1: a new generation", "unless --fresh", "keeps its unread mail and is rung for it once it runs. Unread: 1 notice from munsu. Look with munsu ls t1/soldier-1"}, nil)
 	os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
 	for range 6 {
 		f.clock = f.clock.Add(90 * time.Second)
@@ -3370,36 +3370,48 @@ func TestLadder(t *testing.T) {
 }
 
 // TestRungFour: a pane not proven alive in the gap after the fourth ring escalates without
-// the attach hint.
+// the attach hint; a live reader whose verdict is final gets the step restart allows instead.
 func TestRungFour(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
-		row  string
-		gone func(f *fixture)
+		row, seat string
+		gone      func(f *fixture)
+		not       []string
 	}{
-		{"dead", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }},
-		{"unknown", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }},
-		{"ident unreadable", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }},
-		{"host error", func(f *fixture) {
+		{"dead", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Dead }, []string{"munsu attach"}},
+		{"unknown", "soldier-1", func(f *fixture) { f.host.state["t1/soldier-1"] = pane.Unknown }, []string{"munsu attach"}},
+		{"ident unreadable", "soldier-1", func(f *fixture) { os.Remove(f.path("t1", "seats", "soldier-1", "ident")) }, []string{"munsu attach"}},
+		{"host error", "soldier-1", func(f *fixture) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
-		}},
+		}, []string{"munsu attach"}},
+		{"live reader, verdict final", "reviewer-1.r1", func(f *fixture) { f.vote("t1", "reviewer-1.r1", "BLOCKED") }, []string{"munsu restart", ".."}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("t1", "")
-			f.host.screen["t1/soldier-1"] = []string{"READY"}
-			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			if tc.seat != "soldier-1" {
+				f.handIn("t1")
+				f.files()
+			}
+			f.host.screen["t1/"+tc.seat] = []string{"READY"}
+			lead := f.inbox("t1", "lead")
+			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
 			for range 4 {
 				f.files()
 				f.clock = f.clock.Add(reRing)
 			}
 			tc.gone(f)
 			f.files()
-			if n := f.inbox("t1", "lead"); len(n) != 1 || len(f.host.rings) != 4 {
+			n := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(lead, k) })
+			if len(n) != 1 || len(f.host.rings) != 4 {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
-			f.notice("t1", f.inbox("t1", "lead")[0], []string{"messages to t1/soldier-1 are undelivered: rung four times without an ack;"}, []string{"munsu attach"})
+			want := "if it is stuck, restart it with munsu restart t1/soldier-1: a new generation"
+			if tc.seat != "soldier-1" {
+				want = "the watcher restarts; open a new round with munsu review t1. Unread: 1 notice from munsu. Look with munsu ls t1/" + tc.seat
+			}
+			f.notice("t1", n[0], []string{"messages to t1/" + tc.seat + " are undelivered: rung four times without an ack;", want}, tc.not)
 		})
 	}
 }
@@ -3689,8 +3701,9 @@ func TestRetiredClimb(t *testing.T) {
 // TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
 // pass, and its mail escalates once after silent_after from the first, also through another, a
 // partial ack and steady new mail; so does an idle seat's whose host holds the ring while
-// someone types in its pane. The mail stays queued, rings once the seat is free, and four rings
-// unacked, within the hour, escalates again.
+// someone types in its pane. The mail stays queued and rings once the seat is free; a seat busy
+// again after that ring escalates once more silent_after after it, and four rings unacked,
+// within the hour, escalates again.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3733,7 +3746,7 @@ func TestBusyHold(t *testing.T) {
 			}
 			state, why := "busy", "it stayed busy for"
 			if tc.held {
-				state, why = "idle", "someone is typing in its pane, and its mail has waited"
+				state, why = "idle", "someone is typing in its pane, and munsu has waited to ring it for"
 				f.host.held = "t1/" + tc.seat
 			}
 			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state="+state), 0o600)
@@ -3791,21 +3804,44 @@ func TestBusyHold(t *testing.T) {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
 				}
 				wait(20 * time.Minute)
-				if !tc.held {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+				// free rings the seat once it is free; a ring ends the busy spell.
+				free := func(rung int) {
+					if !tc.held {
+						os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+					}
+					f.host.held = ""
+					f.clock = f.clock.Add(panePoll)
+					f.files()
+					if m := f.inbox("t1", "lead"); len(m) != len(n) || len(f.host.rings) != rung {
+						t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
+					}
 				}
-				f.host.held = ""
-				f.clock = f.clock.Add(panePoll)
+				free(1)
+				if tc.held {
+					f.host.held = "t1/" + tc.seat
+				} else {
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+				}
+				wait(19 * time.Minute)
+				if m := f.inbox("t1", "lead"); len(m) != len(n) {
+					t.Fatalf("second spell escalated before silent_after: %v", m)
+				}
+				f.clock = f.clock.Add(time.Minute)
 				f.files()
-				if m := f.inbox("t1", "lead"); len(m) != len(n) || len(f.host.rings) != 1 {
-					t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
+				again := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
+				if len(again) != 1 {
+					t.Fatalf("second spell: lead %v", again)
 				}
+				f.notice("t1", again[0], []string{"undelivered: " + why + " 20m0s;", unread()}, nil)
+				n = f.inbox("t1", "lead")
+				free(2)
 				for range rings {
 					f.clock = f.clock.Add(reRing)
 					f.files()
 				}
 				deaf := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
-				if len(deaf) != 1 || len(f.host.rings) != rings {
+				// The second spell's new mail, with every, starts the rings over after the first.
+				if len(deaf) != 1 || len(f.host.rings) != rings+min(int(tc.every), 1) {
 					t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
 				}
 				f.notice("t1", deaf[0], []string{"t1/" + tc.seat, "rung four times", unread()}, nil)

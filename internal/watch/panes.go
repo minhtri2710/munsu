@@ -460,7 +460,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
-	told        bool // the lead was told the seat kept its mail waiting past silent_after
+	told        bool // the lead was told the seat kept its mail waiting past silent_after since first
 	steer       bool // its first ring passes the busy hold
 	first, next time.Time
 }
@@ -498,8 +498,9 @@ func (w *watcher) doorbells(t *task.Task) {
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
 		// nor escalated, while that mail is unacked. While mail of the ladder it replaces waits
-		// unacked, the held clock and its one notice carry over, so they are the oldest mail's;
-		// the rings start over, as the new mail has not been rung.
+		// unacked, the held clock, from when munsu began waiting to ring that mail or from the
+		// seat's last ring, and its one notice carry over; the rings start over, as the new mail
+		// has not been rung. A ring ends the busy spell, so it starts the clock over.
 		if bl == nil || st.Gen != bl.gen {
 			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
@@ -527,7 +528,11 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		if bl.rings == rings {
 			_, _, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only for new mail. If the seat is stuck, munsu restart "+b.addr()+" relaunches it as a new generation, resuming its session unless --fresh, keeps its unread mail and rings it once it runs", s == pane.Alive, "")
+			step, revives := w.e.DeadStep(b.t, b.seat)
+			if revives {
+				step = w.e.RestartStep(b.t, b.seat, "if it is stuck, restart it with munsu restart "+b.addr()) + ": a new generation, resuming its session unless --fresh, that keeps its unread mail and is rung for it once it runs"
+			}
+			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts; "+step, s == pane.Alive, "")
 			bl.rings++
 			continue
 		}
@@ -535,6 +540,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		case rang:
 			bl.rings++
 			bl.next = w.sys.now().Add(reRing)
+			bl.first, bl.told = w.sys.now(), false
 		case dead:
 			if b.seat != "lead" {
 				why, ok := w.gone(b, st.Gen)
@@ -548,7 +554,7 @@ func (w *watcher) doorbells(t *task.Task) {
 			if !bl.told && w.sys.now().Sub(bl.first) >= silentAfter(t) {
 				why := "it stayed busy for "
 				if rs == typed {
-					why = "someone is typing in its pane, and its mail has waited "
+					why = "someone is typing in its pane, and munsu has waited to ring it for "
 				}
 				w.undelivered(b, why+silentAfter(t).String()+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
 				bl.told = true
@@ -824,6 +830,7 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 	}
 	mail := b.t.UnackedMail(b.seat)
 	names := task.UnreadMail(w.inbox(b), mail)
+	why = strings.TrimSuffix(why, ".")
 	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)
 	if part == "end" {
 		msg = fmt.Sprintf("messages to %s are undelivered: %s. Never read, in %s/: %s.", b.addr(), why, w.inbox(b), names)
@@ -832,12 +839,15 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 		msg += " Look with munsu ls " + b.addr()
 	}
 	// The key comes from the mail itself, so a restarted watcher links the same one and runs
-	// no notice hook again.
+	// no notice hook again; "held" adds its busy spell's start, so each spell gets its notice.
 	st, _, _ := w.seat(b.t, b.seat)
 	sum := sha256.Sum256([]byte(strings.Join(mail, "\n")))
 	parts := []any{b.seat, st.Gen, hex.EncodeToString(sum[:6])}
 	if part != "" {
 		parts = append(parts, part)
+	}
+	if part == "held" {
+		parts = append(parts, w.bells[b.addr()].first.UnixNano())
 	}
 	w.notice(lb, b.t.NoticeKey("undelivered", parts...), msg)
 }
