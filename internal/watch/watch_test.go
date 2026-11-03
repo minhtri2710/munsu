@@ -4351,9 +4351,14 @@ func TestPanes(t *testing.T) {
 			f.host.screen["boss/captain-2"] = []string{"TRUST?"}
 			f.host.onRead, f.host.onAlive = map[string]func(){"boss/captain-2": func() { tc.during(f) }}, map[string]func(){}
 			f.panes()
+			// A second stuck episode, after the first pass ended, is logged again.
+			if tc.row == "two pane passes come due" {
+				f.host.onRead["boss/captain-2"] = func() { tc.during(f) }
+				f.panes()
+			}
 			told := slices.ContainsFunc(f.inbox("boss", "lead"), func(k string) bool { return strings.HasPrefix(k, "attention_boss_") })
 			stuck := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "pane pass that started at") })
-			if len(stuck) != map[bool]int{true: 1}[tc.row == "two pane passes come due"] {
+			if len(stuck) != map[bool]int{true: 2}[tc.row == "two pane passes come due"] {
 				t.Fatalf("%s: stuck pane pass lines %q", tc.row, stuck)
 			}
 			if tc.gen == 0 {
@@ -5433,7 +5438,11 @@ func TestRunStaysUp(t *testing.T) {
 				if tc.hung != "" {
 					switch {
 					case sleeps == 1:
-						<-polled
+						select {
+						case <-polled:
+						case <-time.After(hostWait):
+							t.Fatalf("the first pane pass did not read %s within %s", tc.hung, hostWait)
+						}
 						if tc.bell {
 							if _, err := task.Send(f.e, tc.hung, []byte("hello"), false, false); err != nil {
 								t.Error(err)
@@ -5813,7 +5822,7 @@ council: true
 // seat it ended never read: a managed stop's tells the stopped task's lead seat, not the
 // requester; a root council's goes into the record's lead inbox, and the ring names that inbox,
 // where a live task's ring names munsu inbox. A root task's release notices go there too, under
-// the same one ring. Mail that was read, and a reader's of an ended round, named when its round
+// the same one ring, rung even when the stop is acted after Run's ctx ended. Mail that was read, and a reader's of an ended round, named when its round
 // ended, is not named. A start by request retires a read child council once: a first stop that
 // refuses refuses the start, and the stop that then succeeds still tells its lead. A managed
 // stop whose apply fails answers managed: the task is stopped, with the branches it deleted, and
@@ -5906,6 +5915,10 @@ func TestStopUnread(t *testing.T) {
 						t.Fatal(err)
 					}
 					r.Notices = append(r.Notices, plugin.Notice{Plugin: "tree", Kind: "wt", Text: "MARK-release"})
+					// As the act of a request consumed before the signal runs it, after Run's ctx ended.
+					ctx, cancel := context.WithCancel(context.Background())
+					cancel()
+					f.w.ctx = ctx
 					f.w.afterStop(k, r)
 					break
 				}

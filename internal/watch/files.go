@@ -27,9 +27,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// files is the 1s pass over every live task, which makes no host call: it routes every task's
-// mail, and queues each host call as a job of its host. A task whose flock another holds is
-// routed and rung, and the rest of it waits for a pass that finds the flock free.
+// files is the 1s pass over every live task. It routes every task's mail, and queues each host
+// call as a job of its host but tally's, which reads its readers' screens and kills their panes
+// under mu and the flock. A task whose flock another holds is routed and rung, and the rest of it
+// waits for a pass that finds the flock free.
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1304,7 +1305,7 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 // each seat the stop ended never read, as an ended seat's undelivered notice does, and posts the
 // stop's notices into that lead's inbox: its stop apply hooks', and the release notices the stop
 // held, one whose to names a seat of t framed as sent to it. A root task's lead inbox moved with
-// it into its record, so all go there, and one ring, a job of its host, names it: munsu inbox
+// it into its record, so all go there, and one ring, a must of its host, names it: munsu inbox
 // reads live tasks only.
 func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	// A --seat stop moves no record, and the ladder names its retired seat's unread mail.
@@ -1336,7 +1337,7 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	}
 	if host, err := w.e.Host(t.Host); err == nil && posted && t.Parent == "" && t.Lead != "" {
 		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.Inbox("lead") + "/"
-		w.job("host "+t.Host, "", func() { w.off(func() { host.Notify(t.Lead, text) }) })
+		w.must("host "+t.Host, func() { w.off(func() { host.Notify(t.Lead, text) }) })
 	}
 }
 

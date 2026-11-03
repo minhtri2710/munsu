@@ -133,7 +133,9 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 				r.rd, r.err = host.Read(tag, id, 200)
 			}
 			if r.state == pane.Dead && !gone {
-				r.why = cmp.Or(known, whyFrom(r.err, id, probe))
+				if r.why = known; r.why == "" {
+					r.why = whyFrom(r.err, id, probe)
+				}
 				if r.why == task.RunsOther {
 					r.other = pane.Replaced(id, probe)
 				}
