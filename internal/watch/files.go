@@ -866,7 +866,7 @@ type startReq struct {
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one as a job. Requests are taken in the order the seat wrote them,
 // and every answer to the seat is posted by its task's jobs, after the flock, in that order.
-// Once Run's ctx ended none is consumed, as no job would act on it: the next watcher does.
+// Once Run's ctx ended none is consumed, so the shutdown starts no act: the next watcher does.
 func (w *watcher) requests(t *task.Task, s string) {
 	if w.ctx.Err() != nil {
 		return
@@ -897,7 +897,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 			continue
 		}
 		if why != "" {
-			w.job(t.UUID, "", func() {
+			w.must(t.UUID, func() {
 				w.locked(t, func(t *task.Task) {
 					var st task.Seat
 					store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
@@ -910,7 +910,7 @@ func (w *watcher) requests(t *task.Task, s string) {
 			})
 			continue
 		}
-		w.job(t.UUID, "", func() { w.act(t, s, name, cmd, data, act) })
+		w.must(t.UUID, func() { w.act(t, s, name, cmd, data, act) })
 	}
 }
 

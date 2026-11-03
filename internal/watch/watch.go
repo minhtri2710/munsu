@@ -154,8 +154,10 @@ func (p *pool) drain(key string) {
 func (p *pool) Wait() { p.all.Wait() }
 
 // job queues f, which runs holding mu, on key's queue, unless a job that acts on what is queued
-// or running. A job that starts after Run's ctx ended runs nothing, so a shutdown waits only for
-// the jobs already running: what a skipped job would act on stays on disk for the next watcher.
+// or running. A job that starts after Run's ctx ended runs nothing, as the next watcher redoes it
+// from disk: panes, gc and tick run on its passes, retire once it finds the notice acked, a
+// hand-in's worker or done once it finds the hand-in unanswered in handin/, and replay once it
+// finds the Acting record. A consumed request's act or refusal is queued by must instead.
 func (w *watcher) job(key, what string, f func()) {
 	if what != "" {
 		if w.busy[what] {
@@ -170,6 +172,16 @@ func (w *watcher) job(key, what string, f func()) {
 		if w.ctx.Err() == nil {
 			f()
 		}
+	})
+}
+
+// must queues f, which runs holding mu, on key's queue, and runs it even after Run's ctx ended:
+// a consumed request's act or refusal, which the next watcher would answer "interrupted".
+func (w *watcher) must(key string, f func()) {
+	w.jobs.Go(key, func() {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		f()
 	})
 }
 
@@ -195,11 +207,12 @@ const (
 
 // Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
-// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and the
-// jobs already running, whose hooks ctx's end interrupts, and returns; a queued job runs nothing,
-// and a queued notice hook fails at once; it takes plugin.Signals itself, each
-// ending ctx. Every return after it writes watch.pid removes it before it frees watch.lock, so a
-// successor's pid is never removed.
+// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass, its
+// running jobs and the acts and refusals of requests it consumed, whose hooks ctx's end
+// interrupts or fails at once, and returns; its other queued jobs run nothing, leaving their work
+// on disk for the next watcher. It takes plugin.Signals itself, each ending ctx. Every return
+// after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
+// removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
 	return serve(ctx, e, realSys(), once)
 }

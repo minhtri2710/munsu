@@ -1868,8 +1868,9 @@ func TestManageVerb(t *testing.T) {
 // restart that began, or a start whose child is gone, is refused as perhaps run. A replay
 // checks the request as the consumer does. One a crash left beside its answer is answered, and
 // only leaves req/. A crash ends the job in the host's spawn or kill. Crash "ctx" ends the
-// watcher's ctx after the pass queued the job and before it runs, so it runs nothing; "ctx first"
+// watcher's ctx after the pass queued the job and before it runs, which still acts; "ctx first"
 // ends it before that pass, which leaves the request unconsumed for the next watcher to act on.
+// Either leaves kid's hand-in, whose job runs nothing, unanswered for the next watcher.
 // between lands after recovery queues the replay and before it runs.
 func TestRequestInterrupted(t *testing.T) {
 	t.Parallel()
@@ -1906,7 +1907,7 @@ func TestRequestInterrupted(t *testing.T) {
 			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
 		}, func(f *fixture) bool { return true }},
 		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"stop queued as the watcher stops", name, stop, "ctx", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
@@ -1929,6 +1930,7 @@ func TestRequestInterrupted(t *testing.T) {
 					if tc.crash == "ctx first" {
 						cancel()
 					}
+					f.handIn("kid")
 					for range workers {
 						f.w.jobs.slots <- struct{}{}
 					}
@@ -1938,6 +1940,9 @@ func TestRequestInterrupted(t *testing.T) {
 						<-f.w.jobs.slots
 					}
 					f.w.jobs.Wait()
+					if h := f.handins("kid", "soldier-1"); !slices.Equal(h, []string{""}) {
+						t.Fatalf("kid's hand-in %q after the watcher stopped", h)
+					}
 				} else {
 					f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
 					f.w.files()
@@ -1980,6 +1985,9 @@ func TestRequestInterrupted(t *testing.T) {
 			}
 			if !tc.done(f) {
 				t.Fatalf("%s: the action's state is wrong", tc.row)
+			}
+			if h := f.handins("kid", "soldier-1"); strings.HasPrefix(tc.crash, "ctx") && (len(h) != 1 || h[0] == "") {
+				t.Fatalf("kid's hand-in %q after the next watcher", h)
 			}
 			box, key := "captain-1", f.key(tokens[0], "boss", "captain-1", strings.TrimSuffix(tc.file, ".yaml"))
 			if tokens[0] == "undelivered" {
