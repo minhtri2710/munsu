@@ -3700,10 +3700,12 @@ func TestRetiredClimb(t *testing.T) {
 
 // TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
 // pass, and its mail escalates once after silent_after from the first, also through another, a
-// partial ack and steady new mail; so does an idle seat's whose host holds the ring while
-// someone types in its pane. The mail stays queued and rings once the seat is free; a seat busy
-// again after that ring escalates once more silent_after after it, four rings unacked, within
-// the hour, escalates again, and new mail an hour later escalates silent_after after it.
+// partial ack and steady new mail, and again once the steady mail has waited silent_after after
+// the first is acked; so does an idle seat's whose host holds the ring while someone types in
+// its pane. The mail stays queued and rings once the seat is free; a seat busy again after that
+// ring escalates once more silent_after after it, with the rings the oldest waiting mail got,
+// four rings unacked, within the hour, escalates again, and new mail an hour later escalates
+// silent_after after it.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3809,7 +3811,7 @@ func TestBusyHold(t *testing.T) {
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
 			held(n[busy], "20m0s", map[int]string{1: "once"}[tc.rings])
-			if tc.why == "" && (!tc.steer || tc.plain && tc.shown == nil) {
+			if tc.why == "" && (!tc.steer || tc.plain && !tc.ack) {
 				// free rings the seat once it is free; a ring ends the busy spell.
 				free := func(rung int) {
 					if !tc.held {
@@ -3818,7 +3820,7 @@ func TestBusyHold(t *testing.T) {
 					f.host.held = ""
 					f.clock = f.clock.Add(panePoll)
 					f.files()
-					if m := f.inbox("t1", "lead"); len(m) != len(n) || len(f.host.rings) != rung {
+					if m := f.inbox("t1", "lead"); len(m) != len(n) || len(f.host.rings) != tc.rings+rung {
 						t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
 					}
 				}
@@ -3849,22 +3851,33 @@ func TestBusyHold(t *testing.T) {
 					held(again[0], waited, rung)
 					n = f.inbox("t1", "lead")
 				}
-				// An ack of the first mail starts the wait over with the plain mail, which it carried, and
-				// drops the ring without an ack a steer gave the first mail alone before the plain mail landed.
-				if tc.plain {
+				// An ack of the first mail leaves the spell to the plain mail, which came with it and
+				// was told of, and ends it for steady mail, which came later: that escalates once it
+				// has waited silent_after.
+				if tc.plain || tc.every > 0 {
 					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
 					f.files()
-					spell("first mail acked", false, "20m0s", "")
-				} else {
-					wait(20 * time.Minute)
 				}
+				wait(20 * time.Minute)
+				steady := tc.every > 0
+				m := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
+				if len(m) > 0 && !steady {
+					t.Fatalf("escalated again in the spell: %q", f.read("t1", "seats", "lead", "inbox", m[0]))
+				}
+				if steady {
+					if len(m) != 1 {
+						t.Fatalf("the ack did not end the spell: lead %v", m)
+					}
+					f.notice("t1", m[0], []string{why + ", and munsu has waited to ring it for 20m0s;"}, []string{"without an ack"})
+					n = f.inbox("t1", "lead")
+				}
+				// The oldest waiting mail's wait and rings carry over the steady mail, which starts
+				// the ladder's rings over; the plain mail got the ring that a screen held for both.
+				free(1)
+				spell("second spell", false, map[bool]string{false: "1h0m30s", true: "55m30s"}[steady], map[bool]string{false: "once", true: "2 times"}[tc.shown != nil])
 				if !tc.steer {
-					// The rings without an ack carry over the steady mail, which starts the ladder's
-					// rings over.
-					free(1)
-					spell("second spell", false, map[bool]string{false: "1h0m30s", true: "40m30s"}[tc.plain], "once")
 					free(2)
-					spell("third spell", false, map[bool]string{false: "1h21m0s", true: "1h1m0s"}[tc.plain], "2 times")
+					spell("third spell", false, map[bool]string{false: "1h21m0s", true: "1h16m0s"}[steady], "2 times")
 					free(3)
 					for range rings {
 						f.clock = f.clock.Add(reRing)

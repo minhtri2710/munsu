@@ -457,15 +457,35 @@ func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 }
 
 type bell struct {
-	mail        []string // the unacked mail it rings for
-	rings, gen  int
-	rung        int  // the rings since since, which a ring does not reset
-	ended       bool // the lead was told which mail the ended seat never read
-	told        bool // the lead was told the seat kept its mail waiting past silent_after since first
-	steer       bool // its first ring passes the busy hold
-	first, next time.Time
-	since       time.Time // munsu began waiting to ring its mail; a ring does not reset it
-	began       []string  // the mail its wait began with; once none of it is unacked, the wait starts over
+	mail       []string // the unacked mail it rings for
+	rings, gen int
+	ended      bool // the lead was told which mail the ended seat never read
+	steer      bool // its first ring passes the busy hold
+	next       time.Time
+	waits      map[string]*waiting // each unacked mail's wait
+	rang       time.Time           // the seat's last ring
+	told       time.Time           // the start of the busy spell the lead was told of
+}
+
+// waiting is when munsu first saw a mail and how often it rang the seat while that mail waited.
+type waiting struct {
+	seen time.Time
+	rung int
+}
+
+// wait is when the oldest waiting mail came, the rings it got, and the busy spell's start: the
+// later of that and the seat's last ring. A ring rings for all waiting mail, so the oldest got most.
+func (bl *bell) wait() (since time.Time, rung int, start time.Time) {
+	for _, m := range bl.waits {
+		if since.IsZero() || m.seen.Before(since) {
+			since = m.seen
+		}
+		rung = max(rung, m.rung)
+	}
+	if bl.rang.After(since) {
+		return since, rung, bl.rang
+	}
+	return since, rung, since
 }
 
 type ringState int
@@ -500,28 +520,31 @@ func (w *watcher) doorbells(t *task.Task) {
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
-		// nor escalated, while that mail is unacked. While the ladder it replaces still rings, its
-		// wait carries over: the held clock, from when munsu began waiting to ring that mail or
-		// from the seat's last ring, its one notice, since, rung and began; the rings start over,
-		// as the new mail has not been rung. Once none of the mail the wait began with is unacked,
-		// the wait starts over with the mail now waiting. A ring ends the busy spell, so it starts
-		// the clock over, but not since and rung; the clock is next read when the re-ring is due.
+		// nor escalated, while that mail is unacked. While the ladder it replaces still rings, the
+		// waits carry over; the rings start over, as the new mail has not been rung. New mail after
+		// a stopped ladder begins a new wait, as munsu stopped waiting to ring the seat.
 		if bl == nil || st.Gen != bl.gen {
-			bl = &bell{gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
+			bl = &bell{gen: st.Gen, steer: b.t.Steered(b.seat, mail), waits: map[string]*waiting{}}
 			w.bells[b.addr()] = bl
 		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
 			if bl.steer && bl.rings == 0 {
 				fresh = mail
 			}
-			nb := &bell{gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
-			if bl.rings <= rings {
-				nb.first, nb.told, nb.since, nb.rung, nb.began = bl.first, bl.told, bl.since, bl.rung, bl.began
+			if bl.rings > rings {
+				bl = &bell{gen: st.Gen, waits: map[string]*waiting{}}
+				w.bells[b.addr()] = bl
 			}
-			bl = nb
-			w.bells[b.addr()] = bl
+			bl.rings, bl.ended, bl.next, bl.steer = 0, false, time.Time{}, b.t.Steered(b.seat, fresh)
 		}
-		if !slices.ContainsFunc(bl.began, func(m string) bool { return slices.Contains(mail, m) }) {
-			bl.first, bl.since, bl.told, bl.rung, bl.began = w.sys.now(), w.sys.now(), false, 0, mail
+		for m := range bl.waits {
+			if !slices.Contains(mail, m) {
+				delete(bl.waits, m)
+			}
+		}
+		for _, m := range mail {
+			if bl.waits[m] == nil {
+				bl.waits[m] = &waiting{seen: w.sys.now()}
+			}
 		}
 		bl.mail = mail
 		if why := ended(b, st); why != "" {
@@ -547,9 +570,11 @@ func (w *watcher) doorbells(t *task.Task) {
 		switch rs := w.ring(b, bl.rings == 0 && bl.steer); rs {
 		case rang:
 			bl.rings++
-			bl.rung++
 			bl.next = w.sys.now().Add(reRing)
-			bl.first, bl.told = w.sys.now(), false
+			bl.rang = w.sys.now()
+			for _, m := range bl.waits {
+				m.rung++
+			}
 		case dead:
 			if b.seat != "lead" {
 				why, ok := w.gone(b, st.Gen)
@@ -560,23 +585,25 @@ func (w *watcher) doorbells(t *task.Task) {
 			}
 			bl.rings = rings + 1
 		case busy, typed:
-			if !bl.told && w.sys.now().Sub(bl.first) >= silentAfter(t) {
+			// A ring ends the busy spell, and so does an ack of every mail that came before the rest;
+			// the spell is next read when the re-ring is due, 90s after a ring.
+			if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= silentAfter(t) {
 				why := "it stayed busy"
 				if rs == typed {
 					why = "someone is typing in its pane"
 				}
-				waited := w.sys.now().Sub(bl.since).Round(time.Second).String()
-				if bl.rung == 0 {
+				waited := w.sys.now().Sub(since).Round(time.Second).String()
+				if rung == 0 {
 					why += ", and munsu has waited to ring it for " + waited
 				} else {
 					times := "once"
-					if bl.rung > 1 {
-						times = fmt.Sprintf("%d times", bl.rung)
+					if rung > 1 {
+						times = fmt.Sprintf("%d times", rung)
 					}
 					why += "; it was rung " + times + " without an ack, and its oldest mail has waited " + waited
 				}
 				w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
-				bl.told = true
+				bl.told = start
 			}
 			fallthrough
 		default:
@@ -866,7 +893,8 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 		parts = append(parts, part)
 	}
 	if part == "held" {
-		parts = append(parts, w.bells[b.addr()].first.UnixNano())
+		_, _, start := w.bells[b.addr()].wait()
+		parts = append(parts, start.UnixNano())
 	}
 	w.notice(lb, b.t.NoticeKey("undelivered", parts...), msg)
 }
