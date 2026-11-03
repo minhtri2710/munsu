@@ -3384,19 +3384,32 @@ func TestRungFour(t *testing.T) {
 		{"host error", "soldier-1", func(f *fixture) {
 			f.w.e.Host = func(string) (pane.Host, error) { return nil, os.ErrNotExist }
 		}, []string{"munsu attach"}},
-		{"live reader, verdict final", "reviewer-1.r1", func(f *fixture) { f.vote("t1", "reviewer-1.r1", "BLOCKED") }, []string{"munsu restart", ".."}},
+		{"live reader, verdict final", "reviewer-1.r1", func(f *fixture) { f.vote("t1", "reviewer-1.r1", "BLOCKED") }, []string{"munsu restart", "..", "do not send"}},
+		{"council advisor, verdict final, round open", "advisor-1.r1", func(f *fixture) { f.vote("t1", "advisor-1.r1", "BLOCKED") }, []string{"munsu restart", "new round", "do not send"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			f.start("t1", "")
-			if tc.seat != "soldier-1" {
+			switch tc.seat {
+			case "advisor-1.r1":
+				f.start("t1", "poll")
+			case "reviewer-1.r1":
+				f.start("t1", "")
 				f.handIn("t1")
 				f.files()
+			default:
+				f.start("t1", "")
 			}
 			f.host.screen["t1/"+tc.seat] = []string{"READY"}
 			lead := f.inbox("t1", "lead")
-			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m1"), []byte("from: lead\n\nx"), 0o600)
+			// Unread lists the mail as it arrived, not by name.
+			mail := []string{"b0000000-0000-4000-8000-000000000000", "a0000000-0000-4000-8000-000000000000"}
+			for i, m := range mail {
+				p := f.path("t1", "seats", tc.seat, "inbox", m)
+				os.WriteFile(p, []byte("from: lead\n\nx"), 0o600)
+				os.Chtimes(p, f.clock.Add(time.Duration(i)*time.Second), f.clock.Add(time.Duration(i)*time.Second))
+			}
+			unread := "Unread: " + mail[0] + " from lead, " + mail[1] + " from lead."
 			for range 4 {
 				f.files()
 				f.clock = f.clock.Add(reRing)
@@ -3407,11 +3420,14 @@ func TestRungFour(t *testing.T) {
 			if len(n) != 1 || len(f.host.rings) != 4 {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
-			want := "if it is stuck, restart it with munsu restart t1/soldier-1: a new generation"
-			if tc.seat != "soldier-1" {
-				want = "so do not send them again; open a new round with munsu review t1. Unread: 1 notice from munsu. Look with munsu ls t1/" + tc.seat
+			want := "so do not send them again; if it is stuck, restart it with munsu restart t1/soldier-1: a new generation"
+			switch tc.seat {
+			case "reviewer-1.r1":
+				want = "its mail is not carried to a new round, so send it again to the new round's reader; open a new round with munsu review t1. " + unread + " Look with munsu ls t1/" + tc.seat
+			case "advisor-1.r1":
+				want = "the watcher restarts; council t1's round 1 is open and waits for advisor-2.r1, advisor-3.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1"
 			}
-			f.notice("t1", n[0], []string{"messages to t1/" + tc.seat + " are undelivered: rung four times without an ack;", want}, tc.not)
+			f.notice("t1", n[0], []string{"messages to t1/" + tc.seat + " are undelivered: rung four times without an ack;", want, unread}, tc.not)
 		})
 	}
 }

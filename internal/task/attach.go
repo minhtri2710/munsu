@@ -19,6 +19,11 @@ type refusal struct{ why, step string }
 
 func (r *refusal) Error() string { return r.why + "; " + r.step }
 
+// lostReader is the refusal of a reader that cannot come back, whose step is roundStep.
+type lostReader struct{ error }
+
+func (l lostReader) Unwrap() error { return l.error }
+
 // DeadStep is the next step for seat of t with no live pane: how to revive it, or, when Restart
 // refuses it, the command that is runnable instead. It applies the state rules Restart applies.
 // revives is true only when the step restarts this seat.
@@ -41,6 +46,12 @@ func (e Env) DeadStep(t *Task, seat string) (step string, revives bool) {
 		return r.step, false
 	}
 	return fmt.Sprintf("its state cannot be read (%v); check it with munsu ls %s/%s", err, t.ID, seat), false
+}
+
+// NewRound reports whether DeadStep's step for seat opens a new round: seat is a reader that
+// cannot come back, and the layout has a hand-in seat.
+func (t *Task) NewRound(seat string) bool {
+	return t.HandinSeat() != "" && errors.As(t.restartable(seat), new(lostReader))
 }
 
 // AllDeadStep is the lead's step once every seat of the task reads dead at once, as when the
@@ -99,14 +110,15 @@ func (t *Task) NotSpawned(seat string) error {
 }
 
 // restartable returns nil when the state of seat lets Restart respawn it, a *refusal when it
-// does not, and any other error when the state cannot be read.
+// does not, wrapped in a lostReader for a reader that cannot come back, and any other error
+// when the state cannot be read.
 func (t *Task) restartable(seat string) error {
 	_, r, err := t.role(seat)
 	if err != nil {
 		return err
 	}
 	if t.ReaderEnded(seat) {
-		return &refusal{"reader " + seat + " belongs to an ended round", t.roundStep()}
+		return lostReader{&refusal{"reader " + seat + " belongs to an ended round", t.roundStep()}}
 	}
 	if err := t.NotSpawned(seat); err != nil {
 		return err
@@ -133,7 +145,7 @@ func (t *Task) restartable(seat string) error {
 			return err
 		}
 		if w := strings.Fields(string(v)); s.Attention != "" || len(w) > 0 && (w[0] == "BLOCKED" || w[0] == "ABSENT") {
-			return &refusal{"reader " + seat + " is absent, and absence is final", t.roundStep()}
+			return lostReader{&refusal{"reader " + seat + " is absent, and absence is final", t.roundStep()}}
 		}
 	}
 	return nil
