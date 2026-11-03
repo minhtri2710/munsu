@@ -230,7 +230,8 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 // refusedNotice tells from, "lead" or a seat of t, why munsu refused its message name to to,
 // "" when unread; a seat that never reads its mail again has its lead told instead. The key's
 // "mail" keeps it apart from a refused hand-in's or request's; a name that is not a uuid is keyed
-// by its sha256, so a long or odd name still makes a short, plain key.
+// by its sha256, so a long or odd name still makes a short, plain key. to comes from the seat's
+// header and some whys repeat it, so the text cuts name, to and why.
 func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 	part := name
 	if !task.UUIDName.MatchString(name) {
@@ -239,14 +240,14 @@ func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
 	}
 	k, whose := t.NoticeKey("refused", from, "mail", part), "your"
 	if to != "" {
-		name += " to " + to
+		name += " to " + plugin.Ends(to, 60, 20)
 	}
 	st, _, _ := w.seat(t, from)
 	gone := ended(box{t, from}, st) != ""
 	if gone {
 		whose = t.ID + "/" + from + "'s"
 	}
-	text := oneLine(errors.New(plugin.Strip(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, why))))
+	text := oneLine(errors.New(plugin.Strip(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, plugin.Ends(why, 150, 250)))))
 	if from == "lead" || gone {
 		w.toLead(t, k, text)
 		return

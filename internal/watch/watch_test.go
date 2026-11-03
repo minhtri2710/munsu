@@ -1997,8 +1997,8 @@ const (
 // the outbox's owner. A reader route, a non-regular file and a non-UUID name (which could take a
 // notice's key) are refused and logged once, and the loop goes on; each refused message gives its
 // sender, or the lead for a retired one, one refused notice with the reason, and a delivered
-// message gives none. A name already in the inbox
-// is a pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
+// message gives none; a notice cuts a long name, to and reason. A name already in the inbox is a
+// pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
 // A header longer than the watcher's read keeps one from: line, the stamp.
 func TestRoute(t *testing.T) {
 	t.Parallel()
@@ -2035,7 +2035,7 @@ func TestRoute(t *testing.T) {
 				t.Fatalf("%s has %d refused notices, want %d: %v logs %v", s, n, len(keys), f.inbox("t1", s), f.logs)
 			}
 			for k, why := range keys {
-				if body := f.read("t1", "seats", s, "inbox", k); !strings.Contains(body, "munsu refused") || !strings.Contains(body, why) {
+				if body := f.read("t1", "seats", s, "inbox", k); !strings.Contains(body, "munsu refused") || !strings.Contains(body, why) || len(body) > 1<<10 {
 					t.Fatalf("%s notice %s: %q, want %q", s, k, body, why)
 				}
 			}
@@ -2051,7 +2051,7 @@ func TestRoute(t *testing.T) {
 		f.key("refused", "t1", "soldier-1", "mail", hashed("decide_t1_1")): "decide_t1_1: its name is not a uuid",
 		f.key("refused", "t1", "soldier-1", "mail", m5):                    "not a regular file",
 		f.key("refused", "t1", "soldier-1", "mail", hashed("dir")):         "its name is not a uuid",
-		f.key("refused", "t1", "soldier-1", "mail", hashed(long)):          "long-xxx",
+		f.key("refused", "t1", "soldier-1", "mail", hashed(long)):          "message long-" + strings.Repeat("x", 55) + " ... " + strings.Repeat("x", 20) + ":",
 	}
 	refused(map[string]map[string]string{"soldier-1": soldierRefused, "lead": {f.key("refused", "t1", "lead", "mail", m6): "t1/soldier-9 is not a spawned seat"}})
 	if _, err := os.Lstat(f.path("t1", "seats", "soldier-9")); err == nil {
@@ -2085,14 +2085,14 @@ func TestRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
-	os.WriteFile(filepath.Join(out, m2), []byte("to: t1/reviewer-1.r1\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(out, m2), []byte("to: t1/"+strings.Repeat("r", 3000)+"\n\nx"), 0o600)
 	f.files()
 	if n := mail("soldier-1"); len(n) != 2 || !slices.Contains(n, m7) {
 		t.Fatalf("retired seat inbox %v", n)
 	}
 	refused(map[string]map[string]string{"soldier-1": soldierRefused, "lead": {
 		f.key("refused", "t1", "lead", "mail", m6):      "t1/soldier-9 is not a spawned seat",
-		f.key("refused", "t1", "soldier-1", "mail", m2): "t1/soldier-1's message " + m2 + " to t1/reviewer-1.r1",
+		f.key("refused", "t1", "soldier-1", "mail", m2): "t1/soldier-1's message " + m2 + " to t1/" + strings.Repeat("r", 57) + " ... " + strings.Repeat("r", 20) + ":",
 	}})
 }
 
