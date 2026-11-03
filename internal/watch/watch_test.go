@@ -3702,8 +3702,8 @@ func TestRetiredClimb(t *testing.T) {
 // pass, and its mail escalates once after silent_after from the first, also through another, a
 // partial ack and steady new mail; so does an idle seat's whose host holds the ring while
 // someone types in its pane. The mail stays queued and rings once the seat is free; a seat busy
-// again after that ring escalates once more silent_after after it, and four rings unacked,
-// within the hour, escalates again.
+// again after that ring escalates once more silent_after after it, four rings unacked, within
+// the hour, escalates again, and new mail an hour later escalates silent_after after it.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3816,24 +3816,35 @@ func TestBusyHold(t *testing.T) {
 						t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
 					}
 				}
+				// spell makes the seat busy again, or typed in, and, with send, sends it new mail; it
+				// escalates once, silent_after later.
+				spell := func(row string, send bool) {
+					if tc.held {
+						f.host.held = "t1/" + tc.seat
+					} else {
+						os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
+					}
+					if send {
+						if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("w"), false, false); err != nil {
+							t.Fatal(err)
+						}
+						f.files()
+					}
+					wait(19 * time.Minute)
+					if m := f.inbox("t1", "lead"); len(m) != len(n) {
+						t.Fatalf("%s escalated before silent_after: %v", row, m)
+					}
+					f.clock = f.clock.Add(time.Minute)
+					f.files()
+					again := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
+					if len(again) != 1 {
+						t.Fatalf("%s: lead %v", row, again)
+					}
+					f.notice("t1", again[0], []string{"undelivered: " + why + " 20m0s;", unread()}, nil)
+					n = f.inbox("t1", "lead")
+				}
 				free(1)
-				if tc.held {
-					f.host.held = "t1/" + tc.seat
-				} else {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=busy"), 0o600)
-				}
-				wait(19 * time.Minute)
-				if m := f.inbox("t1", "lead"); len(m) != len(n) {
-					t.Fatalf("second spell escalated before silent_after: %v", m)
-				}
-				f.clock = f.clock.Add(time.Minute)
-				f.files()
-				again := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
-				if len(again) != 1 {
-					t.Fatalf("second spell: lead %v", again)
-				}
-				f.notice("t1", again[0], []string{"undelivered: " + why + " 20m0s;", unread()}, nil)
-				n = f.inbox("t1", "lead")
+				spell("second spell", false)
 				free(2)
 				for range rings {
 					f.clock = f.clock.Add(reRing)
@@ -3845,6 +3856,9 @@ func TestBusyHold(t *testing.T) {
 					t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
 				}
 				f.notice("t1", deaf[0], []string{"t1/" + tc.seat, "rung four times", unread()}, nil)
+				n = f.inbox("t1", "lead")
+				f.clock = f.clock.Add(time.Hour)
+				spell("new mail after four rings", true)
 			}
 			mail := f.load("t1").UnackedMail(tc.seat)
 			tc.end(f)

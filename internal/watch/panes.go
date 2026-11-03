@@ -498,9 +498,10 @@ func (w *watcher) doorbells(t *task.Task) {
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
 		// nor escalated, while that mail is unacked. While mail of the ladder it replaces waits
-		// unacked, the held clock, from when munsu began waiting to ring that mail or from the
-		// seat's last ring, and its one notice carry over; the rings start over, as the new mail
-		// has not been rung. A ring ends the busy spell, so it starts the clock over.
+		// unacked and that ladder still rings, the held clock, from when munsu began waiting to
+		// ring that mail or from the seat's last ring, and its one notice carry over; the rings
+		// start over, as the new mail has not been rung. A ring ends the busy spell, so it starts
+		// the clock over.
 		if bl == nil || st.Gen != bl.gen {
 			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
@@ -509,7 +510,7 @@ func (w *watcher) doorbells(t *task.Task) {
 				fresh = mail
 			}
 			nb := &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
-			if slices.ContainsFunc(bl.mail, func(m string) bool { return slices.Contains(mail, m) }) {
+			if bl.rings <= rings && slices.ContainsFunc(bl.mail, func(m string) bool { return slices.Contains(mail, m) }) {
 				nb.first, nb.told = bl.first, bl.told
 			}
 			bl = nb
