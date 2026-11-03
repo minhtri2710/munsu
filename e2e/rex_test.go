@@ -177,7 +177,29 @@ func tokenPaths(dirs []string, token string) ([]string, error) {
 	return found, nil
 }
 
-var rexName = regexp.MustCompile(`(?i)rex|superlogical`)
+var rexName = regexp.MustCompile(`(?i)^(rex|com\.superlogical\.)`)
+
+// TestRexName: the names the profile fences in the darwin cache and temp dirs, and names that start
+// with one, match; the temp dirs other tests make there do not.
+func TestRexName(t *testing.T) {
+	dirs, err := humanRexDirs(rexProfile, map[string]string{"human": "/h", "darwin-cache": "/c", "darwin-temp": "/t"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]bool{"REX": true, "rex-4185865139": true, "com.superlogical.rex.4185865139": true,
+		"TestDoctorExit4185865139": false, "TestDoctorExitproject_layout_a_built-in4249899124": false,
+		"TestRexName123": false, "TestStopRefusalsunmerged_work3871414775": false, "go-build123": false}
+	for _, d := range dirs {
+		if !strings.HasPrefix(d, "/h/") {
+			names[filepath.Base(d)] = true
+		}
+	}
+	for n, want := range names {
+		if got := rexName.MatchString(n); got != want {
+			t.Errorf("rexName.MatchString(%q) = %v, want %v", n, got, want)
+		}
+	}
+}
 
 // topNames is the names directly in dir: nothing below them and no contents.
 func topNames(dir string) ([]string, error) {
@@ -246,7 +268,7 @@ func TestRexLive(t *testing.T) {
 				switch {
 				case slices.Contains(topsBefore[d], n):
 				case rexName.MatchString(n):
-					t.Errorf("%s gained the entry %s, which is named rex or superlogical", d, n)
+					t.Errorf("%s gained the entry %s, whose name starts with rex or com.superlogical.", d, n)
 				default:
 					t.Logf("info: %s gained %s; other processes write there", d, n)
 				}
