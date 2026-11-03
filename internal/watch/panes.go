@@ -497,7 +497,9 @@ func (w *watcher) doorbells(t *task.Task) {
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
-		// nor escalated, while that mail is unacked.
+		// nor escalated, while that mail is unacked. While mail of the ladder it replaces waits
+		// unacked, the held clock and its one notice carry over, so they are the oldest mail's;
+		// the rings start over, as the new mail has not been rung.
 		if bl == nil || st.Gen != bl.gen {
 			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
@@ -505,7 +507,11 @@ func (w *watcher) doorbells(t *task.Task) {
 			if bl.steer && bl.rings == 0 {
 				fresh = mail
 			}
-			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
+			nb := &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
+			if slices.ContainsFunc(bl.mail, func(m string) bool { return slices.Contains(mail, m) }) {
+				nb.first, nb.told = bl.first, bl.told
+			}
+			bl = nb
 			w.bells[b.addr()] = bl
 		}
 		bl.mail = mail
@@ -521,7 +527,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		if bl.rings == rings {
 			_, _, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack", s == pane.Alive, "")
+			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only for new mail. If the seat is stuck, munsu restart "+b.addr()+" relaunches it as a new generation, resuming its session unless --fresh, keeps its unread mail and rings it once it runs", s == pane.Alive, "")
 			bl.rings++
 			continue
 		}
@@ -800,8 +806,9 @@ func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.Ident, pane.State) {
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
-// same seat. The ladder's last word, part "", goes at most once per seat per hour. Part "end",
-// for a seat that ended, names the mail it never read; it and part "held", for mail a busy or
+// same seat, naming that mail and its senders. The ladder's last word, part "", goes at most once
+// per seat per hour. Part "end", for a seat that ended, names the mail as never read and where it
+// is; it and part "held", for mail a busy or
 // typed-in seat keeps waiting, go past the hour under their own key, and "held" starts no hour,
 // so it never hides the ladder's later word on the same mail and generation.
 func (w *watcher) undelivered(b box, why string, live bool, part string) {
@@ -816,9 +823,10 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 		w.undel[b.addr()] = w.sys.now()
 	}
 	mail := b.t.UnackedMail(b.seat)
-	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
+	names := task.UnreadMail(w.inbox(b), mail)
+	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)
 	if part == "end" {
-		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(w.inbox(b), mail))
+		msg = fmt.Sprintf("messages to %s are undelivered: %s. Never read, in %s/: %s.", b.addr(), why, w.inbox(b), names)
 	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()
