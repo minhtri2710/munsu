@@ -45,7 +45,7 @@ func (a *app) serviceCmd() *cobra.Command {
 				}
 			}, err
 		}),
-		act("restart", "Stop the service's watcher and wait until the next is ready", func(s *service.Service) (any, func(io.Writer), error) {
+		act("restart", "Stop the service's watcher and wait until the next is ready, which can take up to about 3 minutes", func(s *service.Service) (any, func(io.Writer), error) {
 			r, err := s.Restart(a.e)
 			return map[string]any{"service": r.Service, "pid": r.PID, "previous_pid": r.PreviousPID, "state": "ready"}, func(w io.Writer) {
 				fmt.Fprintf(w, "%s %s %s\n", ui.Good("restarted"), r.Service, ui.Dim(fmt.Sprintf("pid %d, was %d", r.PID, r.PreviousPID)))

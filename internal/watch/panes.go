@@ -560,10 +560,12 @@ func (w *watcher) doorbells(t *task.Task) {
 		if bl.rings == rings {
 			_, _, _, s := w.alive(b)
 			step, revives := w.e.DeadStep(b.t, b.seat)
+			again := "; its mail is not carried to a new round, so send it again to the new round's reader; "
 			if revives {
 				step = w.e.RestartStep(b.t, b.seat, "if it is stuck, restart it with munsu restart "+b.addr()) + ": a new generation, resuming its session unless --fresh, that keeps its unread mail and is rung for it once it runs"
+				again = ", so do not send them again; "
 			}
-			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts, so do not send them again; "+step, s == pane.Alive, "")
+			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts"+again+step, s == pane.Alive, "")
 			bl.rings++
 			continue
 		}

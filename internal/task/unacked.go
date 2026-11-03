@@ -28,19 +28,19 @@ func (t *Task) EndedRound(seat string) (int, bool) {
 	return round, err == nil
 }
 
-// UnackedMail lists, sorted, the messages in a seat's inbox, or the lead's, with no ack. In a
-// reader of an ended round only mail the lead sent, named by a uuid, counts: the answers and
-// notices munsu wrote while its round was open, and could not read, are not waiting for it.
+// UnackedMail lists, oldest first as SendOrder orders them, the messages in a seat's inbox, or
+// the lead's, with no ack. In a reader of an ended round only mail the lead sent, named by a
+// uuid, counts: the answers and notices munsu wrote while its round was open, and could not read,
+// are not waiting for it.
 func (t *Task) UnackedMail(seat string) []string {
 	_, ended := t.EndedRound(seat)
-	ents, _ := os.ReadDir(t.seatDir(seat, "inbox"))
+	ents, _ := SendOrder(t.seatDir(seat, "inbox"))
 	var names []string
 	for _, d := range ents {
 		if !t.acked(seat, d.Name()) && (!ended || UUIDName.MatchString(d.Name())) {
 			names = append(names, d.Name())
 		}
 	}
-	slices.Sort(names)
 	return names
 }
 
