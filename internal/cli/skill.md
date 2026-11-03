@@ -346,7 +346,7 @@ A seat's brief names its commands; knowing them tells you what it can and cannot
   checkout or another seat's tree, and `stop` names uncommitted changes as the tree owner's
   whoever wrote them. A reader can commit in its tree, but stop keeps none of its commits and
   names none. munsu still checks a seat's mail against `reports_to` and its requests against
-  its role's grants.
+  its role's grants. munsu does not authenticate who sends mail: a seat runs as your user and could send as another seat or as the lead.
 
 ## Many tasks at once
 

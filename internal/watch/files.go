@@ -148,20 +148,21 @@ func (w *watcher) route(t *task.Task) {
 }
 
 // A message stays inside its sender's seat dir: one in an outbox that is a link is refused
-// and never touched.
+// and never touched. Any other refused message is deleted, and its sender told why.
 func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
-	own := o.Own
+	own, name, to := o.Own, filepath.Base(p), ""
 	if err := o.Contained(); err != nil {
 		w.once(t.ID, "message "+p, fmt.Sprintf("message %s refused: %v", p, err))
 		return
 	}
 	refuse := func(why string) {
 		w.once(t.ID, "message "+p, fmt.Sprintf("message %s refused: %s", p, why))
+		w.refusedNotice(t, o.From, name, to, why)
 		if store.RemoveAll(own, p) == nil {
 			delete(w.logged, "message "+p)
 		}
 	}
-	if !task.UUIDName.MatchString(filepath.Base(p)) {
+	if !task.UUIDName.MatchString(name) {
 		refuse("its name is not a uuid, so it could take a notice's key")
 		return
 	}
@@ -179,7 +180,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	head := make([]byte, 4<<10)
 	n, _ := io.ReadFull(f, head)
 	hdr, _, ended := strings.Cut(string(head[:n]), "\n\n")
-	sender, to := o.Sender, ""
+	sender := o.Sender
 	stamped := []string{"from: " + sender}
 	for _, l := range strings.Split(hdr, "\n") {
 		if strings.HasPrefix(l, "from: ") {
@@ -202,9 +203,8 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 			w.hold(t, o.From, own, p)
 			return
 		}
-		w.sent[k] = append(w.sent[k], w.sys.now())
 	}
-	dst := filepath.Join(w.inbox(b), filepath.Base(p))
+	dst := filepath.Join(w.inbox(b), name)
 	if err := os.MkdirAll(w.inbox(b), 0o700); err != nil {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
@@ -221,7 +221,37 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
+	if o.Capped {
+		w.sent[o.Sender] = append(w.sent[o.Sender], w.sys.now())
+	}
 	store.RemoveAll(own, p)
+}
+
+// refusedNotice tells from, "lead" or a seat of t, why munsu refused its message name to to,
+// "" when unread; a seat that never reads its mail again has its lead told instead. The key's
+// "mail" keeps it apart from a refused hand-in's or request's; a name that is not a uuid is keyed
+// by its sha256, so a long or odd name still makes a short, plain key.
+func (w *watcher) refusedNotice(t *task.Task, from, name, to, why string) {
+	part := name
+	if !task.UUIDName.MatchString(name) {
+		sum := sha256.Sum256([]byte(name))
+		part, name = hex.EncodeToString(sum[:])[:16], plugin.Ends(name, 60, 20)
+	}
+	k, whose := t.NoticeKey("refused", from, "mail", part), "your"
+	if to != "" {
+		name += " to " + to
+	}
+	st, _, _ := w.seat(t, from)
+	gone := ended(box{t, from}, st) != ""
+	if gone {
+		whose = t.ID + "/" + from + "'s"
+	}
+	text := oneLine(errors.New(plugin.Strip(fmt.Sprintf("munsu refused %s message %s: %s", whose, name, why))))
+	if from == "lead" || gone {
+		w.toLead(t, k, text)
+		return
+	}
+	w.notice(box{t, from}, k, text)
 }
 
 // stampFrom replaces outbox message p, read through f, with a copy whose header's one from: line

@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1993,7 +1995,9 @@ const (
 
 // TestRoute: the watcher links a message once its route checks, its from line stamped from
 // the outbox's owner. A reader route, a non-regular file and a non-UUID name (which could take a
-// notice's key) are refused and logged once, and the loop goes on. A name already in the inbox
+// notice's key) are refused and logged once, and the loop goes on; each refused message gives its
+// sender, or the lead for a retired one, one refused notice with the reason, and a delivered
+// message gives none. A name already in the inbox
 // is a pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
 // A header longer than the watcher's read keeps one from: line, the stamp.
 func TestRoute(t *testing.T) {
@@ -2015,17 +2019,48 @@ func TestRoute(t *testing.T) {
 	syscall.Mkfifo(filepath.Join(out, m5), 0o600)
 	os.MkdirAll(filepath.Join(out, "dir", "x"), 0o700)
 	os.WriteFile(filepath.Join(out, ".tmp-1"), nil, 0o600)
+	long := "long-" + strings.Repeat("x", 250)
+	os.WriteFile(filepath.Join(out, long), []byte("to: t1/lead\n\nx"), 0o600)
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m6), []byte("from: lead\nto: t1/soldier-9\n\nx"), 0o600)
 	for range 3 {
 		f.files()
 	}
+	mail := func(s string) []string {
+		return slices.DeleteFunc(f.inbox("t1", s), func(n string) bool { return strings.HasPrefix(n, "refused_") })
+	}
+	refused := func(want map[string]map[string]string) {
+		t.Helper()
+		for s, keys := range want {
+			if n := len(f.inbox("t1", s)) - len(mail(s)); n != len(keys) {
+				t.Fatalf("%s has %d refused notices, want %d: %v logs %v", s, n, len(keys), f.inbox("t1", s), f.logs)
+			}
+			for k, why := range keys {
+				if body := f.read("t1", "seats", s, "inbox", k); !strings.Contains(body, "munsu refused") || !strings.Contains(body, why) {
+					t.Fatalf("%s notice %s: %q, want %q", s, k, body, why)
+				}
+			}
+		}
+	}
+	// A name that is not a uuid, up to NAME_MAX long, is keyed by its sha256.
+	hashed := func(name string) string {
+		sum := sha256.Sum256([]byte(name))
+		return hex.EncodeToString(sum[:])[:16]
+	}
+	soldierRefused := map[string]string{
+		f.key("refused", "t1", "soldier-1", "mail", m2):                    "only lead reaches it",
+		f.key("refused", "t1", "soldier-1", "mail", hashed("decide_t1_1")): "decide_t1_1: its name is not a uuid",
+		f.key("refused", "t1", "soldier-1", "mail", m5):                    "not a regular file",
+		f.key("refused", "t1", "soldier-1", "mail", hashed("dir")):         "its name is not a uuid",
+		f.key("refused", "t1", "soldier-1", "mail", hashed(long)):          "long-xxx",
+	}
+	refused(map[string]map[string]string{"soldier-1": soldierRefused, "lead": {f.key("refused", "t1", "lead", "mail", m6): "t1/soldier-9 is not a spawned seat"}})
 	if _, err := os.Lstat(f.path("t1", "seats", "soldier-9")); err == nil {
 		t.Fatal("a message to an unspawned seat made its seat dir")
 	}
-	if n := f.inbox("t1", "soldier-1"); len(n) != 1 || !strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "hello") {
+	if n := mail("soldier-1"); len(n) != 1 || !strings.Contains(f.read("t1", "seats", "soldier-1", "inbox", n[0]), "hello") {
 		t.Fatalf("soldier inbox %v", n)
 	}
-	if n := f.inbox("t1", "lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read("t1", "seats", "lead", "inbox", m4) != "earlier" || f.read("t1", "seats", "lead", "inbox", m1) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
+	if n := mail("lead"); !slices.Equal(n, []string{m1, m3, m4, m8}) || f.read("t1", "seats", "lead", "inbox", m4) != "earlier" || f.read("t1", "seats", "lead", "inbox", m1) != "from: t1/soldier-1\nto: t1/lead\n\nforged" {
 		t.Fatalf("lead inbox %v", n)
 	}
 	msgs, err := task.Inbox(f.e, "t1", false)
@@ -2034,7 +2069,7 @@ func TestRoute(t *testing.T) {
 		t.Fatalf("inbox %v %+v", err, msgs)
 	}
 	ents, _ := os.ReadDir(out)
-	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 5 {
+	if len(ents) != 1 || ents[0].Name() != ".tmp-1" || len(f.logs) != 6 {
 		t.Fatalf("outbox %v logs %v", ents, f.logs)
 	}
 	for i, want := range []string{"not a regular file", "only lead reaches it", "decide_t1_1 refused: its name is not a uuid", "dir refused", "t1/soldier-9 is not a spawned seat"} {
@@ -2042,17 +2077,23 @@ func TestRoute(t *testing.T) {
 			t.Fatalf("log %d: %v", i, f.logs)
 		}
 	}
-	// A retired seat has a seat.yaml, so mail to it is linked, not refused.
+	// A retired seat has a seat.yaml, so mail to it is linked, not refused; the refused notice
+	// of its own message goes to the lead.
 	st := f.seat("t1", "soldier-1")
 	st.Retired = true
 	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "lead", "outbox"), m7), []byte("from: lead\nto: t1/soldier-1\n\nx"), 0o600)
+	os.WriteFile(filepath.Join(out, m2), []byte("to: t1/reviewer-1.r1\n\nx"), 0o600)
 	f.files()
-	if n := f.inbox("t1", "soldier-1"); len(n) != 2 || !slices.Contains(n, m7) {
+	if n := mail("soldier-1"); len(n) != 2 || !slices.Contains(n, m7) {
 		t.Fatalf("retired seat inbox %v", n)
 	}
+	refused(map[string]map[string]string{"soldier-1": soldierRefused, "lead": {
+		f.key("refused", "t1", "lead", "mail", m6):      "t1/soldier-9 is not a spawned seat",
+		f.key("refused", "t1", "soldier-1", "mail", m2): "t1/soldier-1's message " + m2 + " to t1/reviewer-1.r1",
+	}})
 }
 
 // TestSeatDirContainment holds one blocking row and its nearest valid row per seat-dir
@@ -2172,6 +2213,22 @@ func TestMailCap(t *testing.T) {
 	send(soldier, "lead", 1)
 	if len(f.inbox("t1", "lead")) != mailCap+5 || held() != 0 {
 		t.Fatalf("a minute later: lead %d, held %d", len(f.inbox("t1", "lead")), held())
+	}
+	// A message whose link fails on every pass is not counted against the cap: once its inbox
+	// is back, it and the next message are delivered, not held.
+	f.clock = f.clock.Add(time.Minute)
+	in := f.path("t1", "seats", "lead", "inbox")
+	os.Rename(in, in+".keep")
+	os.WriteFile(in, nil, 0o600)
+	send(soldier, "lead", 1)
+	for range mailCap {
+		f.files()
+	}
+	os.Remove(in)
+	os.Rename(in+".keep", in)
+	send(soldier, "lead", 1)
+	if len(f.inbox("t1", "lead")) != mailCap+7 || held() != 0 {
+		t.Fatalf("after failed links: lead %d, held %d", len(f.inbox("t1", "lead")), held())
 	}
 	crash := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f"
 	os.WriteFile(filepath.Join(f.path("t1", "seats", "soldier-1", "held"), crash), []byte("from: t1/soldier-1\nto: lead\n\nx"), 0o600)
@@ -2489,7 +2546,8 @@ func TestHoldMode(t *testing.T) {
 }
 
 // TestChildRoute: a seat acting as a child's lead reaches only that child's writers, never a
-// task it does not lead; a child's mail to lead lands in the parent seat's inbox.
+// task it does not lead, and each refusal's notice tells the seat why; a child's mail to lead
+// lands in the parent seat's inbox.
 func TestChildRoute(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -2509,8 +2567,13 @@ func TestChildRoute(t *testing.T) {
 	if _, err := os.Lstat(f.path("kid", "seats", "soldier-9")); err == nil {
 		t.Fatal("a message to an unspawned child seat made its seat dir")
 	}
-	if len(f.inbox("kid", "soldier-1")) != 1 || len(f.inbox("boss", "captain-1")) != 1 || len(f.inbox("other", "soldier-1")) != 0 {
+	if len(f.inbox("kid", "soldier-1")) != 1 || len(f.inbox("boss", "captain-1")) != 4 || len(f.inbox("other", "soldier-1")) != 0 {
 		t.Fatalf("kid %v boss %v other %v", f.inbox("kid", "soldier-1"), f.inbox("boss", "captain-1"), f.inbox("other", "soldier-1"))
+	}
+	for m, why := range map[string]string{m1: "reaches only that child's writers", m2: "captain-1 does not lead task other", m3: "kid/soldier-9 is not a spawned seat"} {
+		if n := f.read("boss", "seats", "captain-1", "inbox", f.key("refused", "boss", "captain-1", "mail", m)); !strings.Contains(n, why) {
+			t.Fatalf("refused notice of %s: %q", m, n)
+		}
 	}
 	if msgs, err := task.Inbox(f.seatEnv("kid", "soldier-1"), "", false); err != nil || len(msgs) != 1 || !strings.HasPrefix(msgs[0].Text, "[message from boss/captain-1, your lead; your lead's direction;") {
 		t.Fatalf("kid inbox %+v: %v", msgs, err)
