@@ -76,10 +76,10 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 		b, primary := t.Branch(hs), proj.Path
 		// The branch as the primary holds it, which a push from there pushes; no fetch runs on the
 		// pass, and a ref that cannot be read, in gitWait too, keeps the integrate step of a branch
-		// still at the sha.
-		ctx, cancel := context.WithTimeout(w.ctx, gitWait)
+		// still at the sha. A shutdown mid-pass still reads it: run finishes its pass.
+		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), gitWait)
 		tip, err := w.e.Git(primary, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+b)
-		if ctx.Err() != nil {
+		if err != nil && ctx.Err() != nil {
 			w.once(t.ID, fmt.Sprintf("rev-parse %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, primary, ctx.Err(), rd.Sha))
 		}
 		cancel()

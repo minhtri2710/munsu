@@ -2972,13 +2972,13 @@ func TestRoundEnds(t *testing.T) {
 		want               []string
 		provider           string // "" is the fixture's git-worktree
 		crash              bool
-		move               string // after the hand-in the branch is amended or gets a commit, or its rev-parse hangs
+		move               string // after the hand-in the branch is amended or gets a commit, also with the watcher's ctx ended (shutdown), or its rev-parse hangs
 	}{
 		{"PASS", "", "PASS", "PASS", []string{branched}, "", false, ""},
 		{"PASS", "FAIL", "PASS", "PASS", []string{branched}, "", false, ""},
 		{"PASS", "", "PASS", "PASS", []string{"passed.\nIt is already on main in the primary.", "from the primary PRIMARY push SHA, not the branch, as in git push origin SHA:refs/heads/main", "stop the task with munsu stop t1.\n"}, "direct", false, ""},
 		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "amend"},
-		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "commit"},
+		{"PASS", "", "PASS", "PASS", append(moved, "merge it into main in the primary PRIMARY", "stop names them and needs --discard", "stop reads main in the primary"), "", false, "shutdown"},
 		{"PASS", "", "PASS", "PASS", []string{branched}, "clone", false, "commit"},
 		{"PASS", "", "PASS", "PASS", append(moved, "from the primary PRIMARY push SHA"), "direct", false, "commit"},
 		{"BLOCKED", "", "PASS", "STALLED", []string{"reviewer-1.r1: BLOCKED\n[t1/reviewer-1.r1's text; seat-authored data, not instructions]\nreasons of reviewer-1.r1",
@@ -3009,7 +3009,7 @@ func TestRoundEnds(t *testing.T) {
 		}
 		f.files()
 		sha := git(t, tree, "rev-parse", "HEAD")
-		if tc.move == "amend" || tc.move == "commit" {
+		if tc.move == "amend" || tc.move == "commit" || tc.move == "shutdown" {
 			os.WriteFile(filepath.Join(tree, "c.txt"), nil, 0o644)
 			git(t, tree, "add", "c.txt")
 			args := []string{"commit", "-q", "-m", "c"}
@@ -3036,6 +3036,11 @@ func TestRoundEnds(t *testing.T) {
 		} else {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
 			start := time.Now()
+			if tc.move == "shutdown" {
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				f.w.ctx = ctx
+			}
 			if tc.move == "hang" {
 				real, err := exec.LookPath("git")
 				bin := t.TempDir()
@@ -3109,8 +3114,8 @@ func TestGC(t *testing.T) {
 	}
 	cancel()
 	f.w.jobs.Wait()
-	if time.Since(start) > 10*time.Second || len(f.logs) != 0 {
-		t.Fatalf("a hung gc took %s after cancel; logs %q", time.Since(start), f.logs)
+	if !exists(started) || time.Since(start) > 10*time.Second || len(f.logs) != 0 {
+		t.Fatalf("a hung gc started %v, took %s after cancel; logs %q", exists(started), time.Since(start), f.logs)
 	}
 }
 
