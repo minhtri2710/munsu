@@ -353,8 +353,9 @@ const unregistered = "munsu service install, or munsu watch in the foreground wh
 // TestLifecycle: what each command asks of each manager, step by step: status needs a restart
 // once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
-// through systemd and fails on one its stop leaves; every call that starts the watcher is bounded
-// past the rendered ThrottleInterval or RestartSec, which a start can wait out; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
+// through systemd and fails on one its stop leaves; every call that waits for the watcher to
+// start is bounded past the rendered ThrottleInterval or RestartSec, which a start can wait out;
+// uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's; status
 // reports the watcher's readiness apart from the registration, a foreground watcher's too, its
 // beat in UTC, and for a watcher not ready the step every command names: restart only for a

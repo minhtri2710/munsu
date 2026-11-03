@@ -14,8 +14,8 @@ import (
 
 const (
 	callWait = 10 * time.Second
-	// startWait bounds every call that starts the watcher. It outlasts ThrottleInterval and
-	// RestartSec, 10s: a start waits out a throttled spawn.
+	// startWait outlasts ThrottleInterval and RestartSec, 10s, for the calls that wait for the
+	// watcher to start: such a call waits out a throttled spawn.
 	startWait = 30 * time.Second
 	// stopWait outlasts the 60s stop bound, for the calls that wait for the watcher to exit.
 	stopWait = 70 * time.Second
