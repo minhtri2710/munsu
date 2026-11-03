@@ -64,9 +64,8 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
-	// onRead runs once, at the start of the next Read of onReadTag, outside mu.
-	onRead    func()
-	onReadTag string
+	// onRead runs once per tag, at the start of that tag's next Read, outside mu.
+	onRead map[string]func()
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
@@ -102,9 +101,8 @@ func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 }
 func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
 	h.mu.Lock()
-	fn := h.onRead
-	if fn != nil && tag == h.onReadTag {
-		h.onRead = nil
+	if fn := h.onRead[tag]; fn != nil {
+		delete(h.onRead, tag)
 		h.mu.Unlock()
 		fn()
 		h.mu.Lock()
@@ -3580,11 +3578,11 @@ func TestRetiredSeat(t *testing.T) {
 			}
 			if tc.during {
 				f.host.state["boss/captain-2"] = pane.Dead
-				f.host.onRead, f.host.onReadTag = func() {
+				f.host.onRead = map[string]func(){"boss/captain-2": func() {
 					if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 						t.Error(err)
 					}
-				}, "boss/captain-2"
+				}}
 			}
 			mail("m1")
 			if tc.during {
@@ -5180,20 +5178,26 @@ func TestRunLockHeld(t *testing.T) {
 
 // TestRunStaysUp: the watcher never exits on its own. An empty home, a home whose last task
 // stopped, and one where a task appears after an idle stretch keep it up, and a task that appears
-// is routed with no lead call. It returns only once ctx ends, after that pass, logging its start
-// and stop, with watch.pid removed and watch.lock free.
+// is routed with no lead call. Mail the lead sends while the pane reads of one or two other seats
+// hang, each until the mail is routed or a host call's bound ends, is routed within routeBound. It
+// returns only once ctx ends, after that pass, logging its start and stop, with watch.pid removed
+// and watch.lock free.
 func TestRunStaysUp(t *testing.T) {
 	t.Parallel()
+	// hostWait is pane's callWait, the bound of one host call; routeBound is what a pass that waits
+	// on no hung host call meets.
+	const hostWait, routeBound = 10 * time.Second, 3 * time.Second
 	for _, tc := range []struct {
 		row  string
 		step func(f *fixture, sleeps int)
+		hung []string // the seats whose pane read in the second pane pass hangs
 	}{
-		{"an empty home", nil},
+		{"an empty home", nil, nil},
 		{"the last task stopped", func(f *fixture, sleeps int) {
 			if sleeps == 1 {
 				f.stopped("t0")
 			}
-		}},
+		}, nil},
 		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
 			if sleeps == 2 {
 				f.start("t1", "")
@@ -5201,32 +5205,88 @@ func TestRunStaysUp(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			}
-		}},
+		}, nil},
+		{"mail while a seat's pane read hangs", nil, []string{"t1/soldier-1"}},
+		{"mail while two seats' pane reads hang", nil, []string{"t1/soldier-1", "t2/soldier-1"}},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			h := f.e.Home
-			if tc.row == "the last task stopped" {
+			if tc.row == "the last task stopped" || tc.hung != nil {
 				f.start("t0", "")
+			}
+			for _, tag := range tc.hung {
+				id, _, _ := strings.Cut(tag, "/")
+				f.start(id, "")
+			}
+			// The first hung read sends the mail to t0/soldier-1, whose pane reads answer.
+			release, sent, send := make(chan struct{}), make(chan time.Time, 1), sync.Once{}
+			free := sync.OnceFunc(func() { close(release) })
+			t.Cleanup(free)
+			hang := func() {
+				send.Do(func() {
+					if _, err := task.Send(f.e, "t0/soldier-1", []byte("hello"), false, false); err != nil {
+						t.Error(err)
+					}
+					sent <- time.Now()
+				})
+				select {
+				case <-release:
+				case <-time.After(hostWait):
+				}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			sleeps := 0
+			sleeps, stopAt, began := 0, 0, time.Now()
+			var routed time.Time
 			f.sys.sleep = func(time.Duration) {
 				sleeps++
 				if tc.step != nil {
 					tc.step(f, sleeps)
 				}
-				if sleeps == 4 {
+				if tc.hung != nil {
+					switch {
+					case sleeps == 1:
+						f.clock = f.clock.Add(panePoll)
+						f.host.mu.Lock()
+						f.host.onRead = map[string]func(){}
+						for _, tag := range tc.hung {
+							f.host.onRead[tag] = hang
+						}
+						f.host.mu.Unlock()
+					case routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0:
+						routed = time.Now()
+						free()
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
+				late := time.Since(began) > time.Duration(len(tc.hung)+1)*hostWait
+				if sleeps >= 4 && stopAt == 0 && (tc.hung == nil || !routed.IsZero() || late) {
+					stopAt = sleeps
 					cancel()
 				}
 			}
 			var logs strings.Builder
 			f.sys.log.SetOutput(&logs)
 			end, err := run(ctx, f.e, f.sys, false)
-			if end != Stopped || err != nil || sleeps != 4 {
-				t.Fatalf("end %v err %v after %d sleeps", end, err, sleeps)
+			if end != Stopped || err != nil || sleeps != stopAt {
+				t.Fatalf("end %v err %v after %d sleeps, cancelled at %d", end, err, sleeps, stopAt)
+			}
+			if tc.hung != nil {
+				var at time.Time
+				select {
+				case at = <-sent:
+				default:
+					t.Fatal("no hung pane read ran")
+				}
+				took := "never"
+				if !routed.IsZero() {
+					took = routed.Sub(at).Round(time.Millisecond).String()
+				}
+				if routed.IsZero() || routed.Sub(at) > routeBound {
+					t.Fatalf("mail sent while %d pane read(s) hung was routed after %s, over %s", len(tc.hung), took, routeBound)
+				}
 			}
 			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
 				t.Fatalf("watcher %s after Run returned", st)
