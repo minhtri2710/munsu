@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"maps"
@@ -5140,11 +5141,11 @@ func TestRunStaysUp(t *testing.T) {
 	}
 }
 
-// TestRunSIGTERM: a SIGTERM, which munsu watch takes as the end of Run's ctx, kills a notice hook
-// in flight and Run returns Stopped; with none in flight it returns after that pass. A real
-// signal must not reach the test binary, so each case runs the watcher in a subprocess, this test
-// binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid once the hook runs, pass
-// once a pass after the dead pane's has run.
+// TestRunSIGTERM: a SIGTERM or SIGHUP, which munsu watch takes as the end of Run's ctx, kills a
+// notice hook in flight and Run returns Stopped once the hook's result is logged; with none in
+// flight it returns after that pass. A real signal must not reach the test binary, so each case
+// runs the watcher in a subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir
+// it reports to: pid once the hook runs, pass once a pass after the dead pane's has run.
 func TestRunSIGTERM(t *testing.T) {
 	if dir := os.Getenv("MUNSU_TEST_SIGTERM"); dir != "" {
 		f := newFixture(t)
@@ -5155,7 +5156,9 @@ func TestRunSIGTERM(t *testing.T) {
 			pdir := f.plugin("pager", "notice", nil)
 			os.WriteFile(filepath.Join(pdir, "notice.sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
 		}
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		var logged bytes.Buffer
+		f.sys.log = log.New(io.MultiWriter(os.Stderr, &logged), "", 0)
+		ctx, stop := signal.NotifyContext(context.Background(), plugin.Signals()...)
 		defer stop()
 		sleeps := 0
 		f.sys.sleep = func(time.Duration) {
@@ -5172,12 +5175,22 @@ func TestRunSIGTERM(t *testing.T) {
 		if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
 			t.Fatalf("Run returned %v, end %v", err, end)
 		}
+		if os.Getenv("MUNSU_TEST_HOOK") == "true" && !strings.Contains(logged.String(), "notice was interrupted") {
+			t.Fatal("hook result unlogged when Run returned")
+		}
 		return
 	}
 	t.Parallel()
-	for _, hook := range []bool{true, false} {
-		t.Run(fmt.Sprint(hook), func(t *testing.T) {
+	for _, tc := range []struct {
+		hook bool
+		sig  syscall.Signal
+	}{{true, syscall.SIGTERM}, {false, syscall.SIGTERM}, {true, syscall.SIGHUP}} {
+		hook := tc.hook
+		t.Run(fmt.Sprint(hook, " ", tc.sig), func(t *testing.T) {
 			t.Parallel()
+			if !slices.Contains(plugin.Signals(), os.Signal(tc.sig)) {
+				t.Skipf("%v was ignored when the test started", tc.sig)
+			}
 			dir := t.TempDir()
 			var out bytes.Buffer
 			cmd := exec.Command(os.Args[0], "-test.run=^TestRunSIGTERM$", "-test.count=1")
@@ -5209,13 +5222,13 @@ func TestRunSIGTERM(t *testing.T) {
 					fail("the watcher never reached " + ready)
 				}
 			}
-			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+			if err := cmd.Process.Signal(tc.sig); err != nil {
 				t.Fatal(err)
 			}
 			select {
 			case <-exited:
 			case <-time.After(5 * time.Second):
-				fail("the watcher still runs 5s after its SIGTERM")
+				fail(fmt.Sprintf("the watcher still runs 5s after its %v", tc.sig))
 			}
 			if werr != nil {
 				t.Fatalf("the watcher exited %v\n%s", werr, out.String())
@@ -5223,8 +5236,8 @@ func TestRunSIGTERM(t *testing.T) {
 			if !hook {
 				return
 			}
-			if _, err := os.Stat(filepath.Join(dir, "ended")); err == nil || !strings.Contains(out.String(), "notice was interrupted") {
-				t.Fatalf("the hook ran to its end or was not interrupted\n%s", out.String())
+			if _, err := os.Stat(filepath.Join(dir, "ended")); err == nil {
+				t.Fatalf("the hook ran to its end\n%s", out.String())
 			}
 			data, _ := os.ReadFile(filepath.Join(dir, "pid"))
 			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))

@@ -16,7 +16,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"charm.land/bubbles/v2/spinner"
@@ -888,7 +887,7 @@ func (a *app) attachCmd() *cobra.Command {
 func (a *app) watchCmd() *cobra.Command {
 	var once bool
 	c := &cobra.Command{Use: "watch", Short: "Run the watcher", Args: args(0, 0), Annotations: map[string]string{configOptional: configReports},
-		Long: "Run the home's watcher in the foreground until SIGTERM or Ctrl-C, logging to stderr. The service is the usual way to run it: munsu service install registers it with the real user's launchd or systemd --user, whatever HOME is, and its watcher logs to ~/.munsu/watch.log. Run munsu watch where no user manager should: CI, a container or a sandbox HOME. One watcher runs per home; another waits for watch.lock, and with --once runs no pass.",
+		Long: "Run the home's watcher in the foreground until SIGTERM, SIGHUP or Ctrl-C, logging to stderr. The service is the usual way to run it: munsu service install registers it with the real user's launchd or systemd --user, whatever HOME is, and its watcher logs to ~/.munsu/watch.log. Run munsu watch where no user manager should: CI, a container or a sandbox HOME. One watcher runs per home; another waits for watch.lock, and with --once runs no pass.",
 		RunE: func(*cobra.Command, []string) error {
 			if a.e.Seat != "" {
 				return errors.New("munsu watch runs outside a seat; the home's watcher service runs it; " + task.Step(a.e.Up(), "ask %s"))
@@ -898,7 +897,7 @@ func (a *app) watchCmd() *cobra.Command {
 					return err
 				}
 			}
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+			ctx, stop := signal.NotifyContext(context.Background(), plugin.Signals()...)
 			defer stop()
 			end, err := watch.Run(ctx, a.e, once)
 			if err == nil && end == watch.Held {

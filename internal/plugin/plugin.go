@@ -78,8 +78,8 @@ type Host struct {
 	self  func() (string, error)
 	mu    sync.Mutex
 	cache map[[5]int64]string
-	// CallerSignals is set by a caller that takes the signals itself and ends the ctx it passes,
-	// as the watcher does; see exec.
+	// CallerSignals is set by a caller that takes Signals itself and ends the ctx it passes on
+	// each, as munsu watch does; see exec.
 	CallerSignals bool
 }
 
