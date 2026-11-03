@@ -49,7 +49,7 @@ func TestSkill(t *testing.T) {
 				t.Errorf("tty=%v: attention code %s not listed", tty, code)
 			}
 		}
-		for _, tok := range []string{"visible screen, never its scrollback", "200 lines of scrollback", "`ready:`", "drops the seat's saved capture", "take in turn", "never `exec`s it", "from its start again", "the one its task started with", "munsu help dashboard", "not on `PATH`", "`ready:` markers match the same bottom", "nor saves a new screen", "cut to its last 2 KiB", "never holds it", "rings once the seat is free", "`unread` in `--json`", "from the seat's last ring, the latter checked no sooner than the next ring is due, 90s after it", "rang the seat without an ack", "a hold on the seat ends or the watcher restarts", "an ack of every earlier mail, ends a spell"} {
+		for _, tok := range []string{"visible screen, never its scrollback", "200 lines of scrollback", "`ready:`", "drops the seat's saved capture", "take in turn", "never `exec`s it", "from its start again", "the one its task started with", "munsu help dashboard", "not on `PATH`", "`ready:` markers match the same bottom", "nor saves a new screen", "cut to its last 2 KiB", "never holds it", "rings once the seat is free", "`unread` in `--json`", "from the seat's last ring, the latter checked no sooner than the next ring is due, 90s after it", "the rings without an ack, if any, and how long the oldest waiting mail has waited", "once all the mail it began with is acked", "a hold on the seat ends or the watcher restarts", "an ack of every earlier mail, ends a spell"} {
 			if !strings.Contains(out, tok) {
 				t.Errorf("tty=%v: %q missing", tty, tok)
 			}

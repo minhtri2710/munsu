@@ -3744,9 +3744,9 @@ func TestBusyHold(t *testing.T) {
 				f.handIn("t1")
 				f.files()
 			}
-			state, why := "busy", "it stayed busy, and munsu has waited to ring it for"
+			state, why := "busy", "it stayed busy"
 			if tc.held {
-				state, why = "idle", "someone is typing in its pane, and munsu has waited to ring it for"
+				state, why = "idle", "someone is typing in its pane"
 				f.host.held = "t1/" + tc.seat
 			}
 			os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state="+state), 0o600)
@@ -3757,10 +3757,11 @@ func TestBusyHold(t *testing.T) {
 				t.Fatal(err)
 			}
 			f.files()
+			first := f.inbox("t1", tc.seat)[0]
 			if tc.plain {
 				delete(f.host.screen, "t1/"+tc.seat)
 				if tc.ack {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
 				}
 				if _, err := task.Send(f.e, "t1/"+tc.seat, []byte("y"), false, false); err != nil {
 					t.Fatal(err)
@@ -3788,12 +3789,12 @@ func TestBusyHold(t *testing.T) {
 			}
 			// held checks a held notice: the oldest mail's wait and the rings without an ack, if any.
 			held := func(name, waited, rung string) {
-				want := []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " " + waited + ";", "queued", "do not send them again. " + unread() + " Look with munsu ls t1/" + tc.seat}
+				want := []string{"queued", "do not send them again. " + unread() + " Look with munsu ls t1/" + tc.seat}
 				if rung == "" {
-					f.notice("t1", name, want, []string{"without an ack"})
+					f.notice("t1", name, append(want, "messages to t1/"+tc.seat+" are undelivered: "+why+", and munsu has waited to ring it for "+waited+";"), []string{"without an ack"})
 					return
 				}
-				f.notice("t1", name, append(want, "; it was rung "+rung+" without an ack;"), nil)
+				f.notice("t1", name, append(want, "messages to t1/"+tc.seat+" are undelivered: "+why+"; it was rung "+rung+" without an ack, and its oldest mail has waited "+waited+";"), []string{"waited to ring"})
 			}
 			lead := len(f.inbox("t1", "lead"))
 			wait(19 * time.Minute)
@@ -3809,10 +3810,6 @@ func TestBusyHold(t *testing.T) {
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
 			held(n[busy], "20m0s", map[int]string{1: "once"}[tc.rings])
 			if tc.why == "" && !tc.steer {
-				if tc.plain {
-					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
-				}
-				wait(20 * time.Minute)
 				// free rings the seat once it is free; a ring ends the busy spell.
 				free := func(rung int) {
 					if !tc.held {
@@ -3852,12 +3849,20 @@ func TestBusyHold(t *testing.T) {
 					held(again[0], waited, rung)
 					n = f.inbox("t1", "lead")
 				}
+				// An ack of the first mail starts the wait over with the plain mail, which it carried.
+				if tc.plain {
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", first), nil, 0o600)
+					f.files()
+					spell("first mail acked", false, "20m0s", "")
+				} else {
+					wait(20 * time.Minute)
+				}
 				// The rings without an ack carry over the steady mail, which starts the ladder's
 				// rings over.
 				free(1)
-				spell("second spell", false, "1h0m30s", "once")
+				spell("second spell", false, map[bool]string{false: "1h0m30s", true: "40m30s"}[tc.plain], "once")
 				free(2)
-				spell("third spell", false, "1h21m0s", "2 times")
+				spell("third spell", false, map[bool]string{false: "1h21m0s", true: "1h1m0s"}[tc.plain], "2 times")
 				free(3)
 				for range rings {
 					f.clock = f.clock.Add(reRing)

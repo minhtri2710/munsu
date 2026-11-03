@@ -465,6 +465,7 @@ type bell struct {
 	steer       bool // its first ring passes the busy hold
 	first, next time.Time
 	since       time.Time // munsu began waiting to ring its mail; a ring does not reset it
+	began       []string  // the mail its wait began with; once none of it is unacked, the wait starts over
 }
 
 type ringState int
@@ -499,25 +500,28 @@ func (w *watcher) doorbells(t *task.Task) {
 		st, _, _ := w.seat(b.t, b.seat)
 		// New mail starts the ladder over, also when an ack since the last pass kept the count.
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
-		// nor escalated, while that mail is unacked. While mail of the ladder it replaces waits
-		// unacked and that ladder still rings, the held clock, from when munsu began waiting to
-		// ring that mail or from the seat's last ring, its one notice, since and rung carry over;
-		// the rings start over, as the new mail has not been rung. A ring ends the busy spell, so
-		// it starts the clock over, but not since and rung; the clock is next read when the
-		// re-ring is due.
+		// nor escalated, while that mail is unacked. While the ladder it replaces still rings, its
+		// wait carries over: the held clock, from when munsu began waiting to ring that mail or
+		// from the seat's last ring, its one notice, since, rung and began; the rings start over,
+		// as the new mail has not been rung. Once none of the mail the wait began with is unacked,
+		// the wait starts over with the mail now waiting. A ring ends the busy spell, so it starts
+		// the clock over, but not since and rung; the clock is next read when the re-ring is due.
 		if bl == nil || st.Gen != bl.gen {
-			bl = &bell{first: w.sys.now(), since: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
+			bl = &bell{gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
 		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
 			if bl.steer && bl.rings == 0 {
 				fresh = mail
 			}
-			nb := &bell{first: w.sys.now(), since: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
-			if bl.rings <= rings && slices.ContainsFunc(bl.mail, func(m string) bool { return slices.Contains(mail, m) }) {
-				nb.first, nb.told, nb.since, nb.rung = bl.first, bl.told, bl.since, bl.rung
+			nb := &bell{gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
+			if bl.rings <= rings {
+				nb.first, nb.told, nb.since, nb.rung, nb.began = bl.first, bl.told, bl.since, bl.rung, bl.began
 			}
 			bl = nb
 			w.bells[b.addr()] = bl
+		}
+		if !slices.ContainsFunc(bl.began, func(m string) bool { return slices.Contains(mail, m) }) {
+			bl.first, bl.since, bl.told, bl.rung, bl.began = w.sys.now(), w.sys.now(), false, 0, mail
 		}
 		bl.mail = mail
 		if why := ended(b, st); why != "" {
@@ -561,11 +565,15 @@ func (w *watcher) doorbells(t *task.Task) {
 				if rs == typed {
 					why = "someone is typing in its pane"
 				}
-				why += ", and munsu has waited to ring it for " + w.sys.now().Sub(bl.since).Round(time.Second).String()
-				if bl.rung == 1 {
-					why += "; it was rung once without an ack"
-				} else if bl.rung > 1 {
-					why += fmt.Sprintf("; it was rung %d times without an ack", bl.rung)
+				waited := w.sys.now().Sub(bl.since).Round(time.Second).String()
+				if bl.rung == 0 {
+					why += ", and munsu has waited to ring it for " + waited
+				} else {
+					times := "once"
+					if bl.rung > 1 {
+						times = fmt.Sprintf("%d times", bl.rung)
+					}
+					why += "; it was rung " + times + " without an ack, and its oldest mail has waited " + waited
 				}
 				w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
 				bl.told = true
