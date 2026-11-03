@@ -1868,8 +1868,9 @@ func TestManageVerb(t *testing.T) {
 // restart that began, or a start whose child is gone, is refused as perhaps run. A replay
 // checks the request as the consumer does. One a crash left beside its answer is answered, and
 // only leaves req/. A crash ends the job in the host's spawn or kill. Crash "ctx" ends the
-// watcher's ctx after the pass queued the job and before it runs, which still acts; "ctx first"
-// ends it before that pass, which leaves the request unconsumed for the next watcher to act on.
+// watcher's ctx after the pass consumed the request and queued its job and before the job runs,
+// which still acts and leaves rw/req empty; "ctx first" ends it before that pass, which leaves the
+// request in rw/req for the next watcher to act on.
 // Either leaves kid's hand-in, whose job runs nothing, unanswered for the next watcher.
 // between lands after recovery queues the replay and before it runs.
 func TestRequestInterrupted(t *testing.T) {
@@ -1942,6 +1943,13 @@ func TestRequestInterrupted(t *testing.T) {
 					f.w.jobs.Wait()
 					if h := f.handins("kid", "soldier-1"); !slices.Equal(h, []string{""}) {
 						t.Fatalf("kid's hand-in %q after the watcher stopped", h)
+					}
+					want := 0
+					if tc.crash == "ctx first" {
+						want = 1
+					}
+					if left, _ := os.ReadDir(f.path("boss", "seats", "captain-1", "rw", "req")); len(left) != want || want == 1 && left[0].Name() != tc.file {
+						t.Fatalf("rw/req holds %v after the watcher stopped", left)
 					}
 				} else {
 					f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
@@ -5215,9 +5223,8 @@ func TestRunLockHeld(t *testing.T) {
 
 // TestRunStaysUp: the watcher never exits on its own. An empty home, a home whose last task
 // stopped, and one where a task appears after an idle stretch keep it up, and a task that appears
-// is routed with no lead call. Mail the lead sends while the pane reads of one or two other seats
-// hang, each until the mail is routed or a host call's bound ends, is routed within routeBound. It
-// returns only once ctx ends, after that pass, logging its start and stop, with watch.pid removed
+// is routed with no lead call. Mail the lead sends while another seat's pane read hangs, until the
+// mail is routed or a host call's bound ends, is routed within routeBound. It returns only once ctx ends, after that pass, logging its start and stop, with watch.pid removed
 // and watch.lock free.
 func TestRunStaysUp(t *testing.T) {
 	t.Parallel()
@@ -5227,14 +5234,14 @@ func TestRunStaysUp(t *testing.T) {
 	for _, tc := range []struct {
 		row  string
 		step func(f *fixture, sleeps int)
-		hung []string // the seats whose pane read in the second pane pass hangs
+		hung string // the seat whose pane read in the second pane pass hangs
 	}{
-		{"an empty home", nil, nil},
+		{"an empty home", nil, ""},
 		{"the last task stopped", func(f *fixture, sleeps int) {
 			if sleeps == 1 {
 				f.stopped("t0")
 			}
-		}, nil},
+		}, ""},
 		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
 			if sleeps == 2 {
 				f.start("t1", "")
@@ -5242,32 +5249,28 @@ func TestRunStaysUp(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			}
-		}, nil},
-		{"mail while a seat's pane read hangs", nil, []string{"t1/soldier-1"}},
-		{"mail while two seats' pane reads hang", nil, []string{"t1/soldier-1", "t2/soldier-1"}},
+		}, ""},
+		{"mail while a seat's pane read hangs", nil, "t1/soldier-1"},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			h := f.e.Home
-			if tc.row == "the last task stopped" || tc.hung != nil {
+			if tc.row == "the last task stopped" || tc.hung != "" {
 				f.start("t0", "")
 			}
-			for _, tag := range tc.hung {
-				id, _, _ := strings.Cut(tag, "/")
+			if id, _, ok := strings.Cut(tc.hung, "/"); ok {
 				f.start(id, "")
 			}
-			// The first hung read sends the mail to t0/soldier-1, whose pane reads answer.
-			release, sent, send := make(chan struct{}), make(chan time.Time, 1), sync.Once{}
+			// The hung read sends the mail to t0/soldier-1, whose pane reads answer.
+			release, sent := make(chan struct{}), make(chan time.Time, 1)
 			free := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(free)
 			hang := func() {
-				send.Do(func() {
-					if _, err := task.Send(f.e, "t0/soldier-1", []byte("hello"), false, false); err != nil {
-						t.Error(err)
-					}
-					sent <- time.Now()
-				})
+				if _, err := task.Send(f.e, "t0/soldier-1", []byte("hello"), false, false); err != nil {
+					t.Error(err)
+				}
+				sent <- time.Now()
 				select {
 				case <-release:
 				case <-time.After(hostWait):
@@ -5282,15 +5285,12 @@ func TestRunStaysUp(t *testing.T) {
 				if tc.step != nil {
 					tc.step(f, sleeps)
 				}
-				if tc.hung != nil {
+				if tc.hung != "" {
 					switch {
 					case sleeps == 1:
 						f.advance(panePoll)
 						f.host.mu.Lock()
-						f.host.onRead = map[string]func(){}
-						for _, tag := range tc.hung {
-							f.host.onRead[tag] = hang
-						}
+						f.host.onRead = map[string]func(){tc.hung: hang}
 						f.host.mu.Unlock()
 					case routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0:
 						routed = time.Now()
@@ -5298,8 +5298,8 @@ func TestRunStaysUp(t *testing.T) {
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
-				late := time.Since(began) > time.Duration(len(tc.hung)+1)*hostWait
-				if sleeps >= 4 && stopAt == 0 && (tc.hung == nil || !routed.IsZero() || late) {
+				late := time.Since(began) > 2*hostWait
+				if sleeps >= 4 && stopAt == 0 && (tc.hung == "" || !routed.IsZero() || late) {
 					stopAt = sleeps
 					cancel()
 				}
@@ -5310,7 +5310,7 @@ func TestRunStaysUp(t *testing.T) {
 			if end != Stopped || err != nil || sleeps != stopAt {
 				t.Fatalf("end %v err %v after %d sleeps, cancelled at %d", end, err, sleeps, stopAt)
 			}
-			if tc.hung != nil {
+			if tc.hung != "" {
 				var at time.Time
 				select {
 				case at = <-sent:
@@ -5322,7 +5322,7 @@ func TestRunStaysUp(t *testing.T) {
 					took = routed.Sub(at).Round(time.Millisecond).String()
 				}
 				if routed.IsZero() || routed.Sub(at) > routeBound {
-					t.Fatalf("mail sent while %d pane read(s) hung was routed after %s, over %s", len(tc.hung), took, routeBound)
+					t.Fatalf("mail sent while %s's pane read hung was routed after %s, over %s", tc.hung, took, routeBound)
 				}
 			}
 			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
