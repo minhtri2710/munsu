@@ -65,7 +65,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    its own line, within the bottom 12; one line alone does not.
    The adapter's `ready:` markers match the same bottom 12 lines: the watcher rings no seat before
    its first hook state or ready match. Its `quiet_ignore` lists RE2 regexes tried on each screen
-   line, trailing spaces trimmed; a line one matches is left out of the `silent` hash only, and a
+   line, trailing spaces trimmed; a line one matches is left out of the screen's hash, so a change in such lines alone neither restarts the `silent` wait nor saves a new screen, the one `munsu ls` shows from inside a seat, and a
    bad regex fails that adapter's load. Its `composer:` block (`border`, `herdr_empty`, `busy`) proves a herdr lead's composer empty before munsu types there. A seat's hook state is the one line `gen=$MUNSU_GEN state=<s>` its harness writes to the file `$MUNSU_BUSY`, `<s>` being `busy`, `idle`, `done` (a turn ended) or `failed` (an API error ended it); another generation's line or other text is none. An adapter with `needs_input` markers should write it once its dialog closes; without that, the watcher clears the flag about 10s after the dialog leaves the screen, as a slower fallback, and `munsu check` and `munsu harness verify` warn when a live pass saw no hook state. An adapter's argv takes only the placeholders `{session}`, `{cwd}`, `{prompt}`, `{cfg}`, `{model}`, `{effort}` and `{asset:f}`; `{model}` goes only in the `model` key and `{effort}` only in the `effort` key. No
    task starts it until `munsu harness verify <name> --project P` passes, with `--layout L` when
    the project's default layout runs no role on that harness; an edit to a role's `args`, or to the adapter's `command`, `version_cmd`, `session_new`, `session_resume`, `prompt_arg`, `args`, `approval`, `deny_tools`, `isolate`, `env` or `env_pass`, needs a new pass. A third-party plugin lives in `~/.munsu/plugins/<name>/plugin.yaml`;
@@ -158,7 +158,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    `munsu spawn <id> <role>` adds a seat of a worker role, never a reader or the hand-in role,
    so `solo` has none to spawn; `munsu layout show <name>` lists the roles. `munsu ls <id>/<seat>`
    prints a seat's capture: up to 200 lines of scrollback with the visible screen at the bottom
-   (on herdr the screen alone). `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
+   (on herdr the screen alone); run inside a seat, it reads the seat's state as `unknown` and shows the screen the watcher last saved. A hand-in or verdict notice ends with the seat's screen, cut to its last 2 KiB when longer, and the cut's note names that `munsu ls`. `munsu restart` respawns a stuck seat; it, like `munsu start <id>`
    resuming a dead seat, drops the seat's saved capture, so read the seat first if you need what
    it showed; on tmux its `--transcript` keeps that run's output. On
    tmux, `munsu attach <id>/<seat>` needs a terminal; from a shell tool read the seat with
@@ -169,7 +169,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
    with your tmux prefix, then `d` (`Ctrl-b d` by default), which leaves the seat running; from
    inside tmux, press the prefix twice, then `d`. To type in a seat's pane yourself, hold it first,
    or the watcher's ring lands in your text. On tmux it waits while a writable client's last key
-   there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a held ring tries again at the next 30 s poll, draft or not. herdr and rex never wait.
+   there is under 3 s old in tmux's whole seconds, so it may ring just over 2 s after it; a read-only client, or one whose active pane is another, never holds it. A held ring tries again at the next 30 s poll, draft or not. herdr and rex never wait.
    ```sh
 {{ex "munsu send"}}
 {{ex "munsu hold"}}
@@ -280,7 +280,7 @@ integrate the work that passed review. munsu never pushes, so nothing reaches th
   reader of a round not open yet, and a retired seat, queueing nothing; `munsu ls <id>` lists its
   seats. Every layout seat is recorded when `start` begins, so mail to a sibling still starting
   waits for it. You get `undelivered`, naming each message's sender, for mail to a seat that retired or whose round ended, a request a retired seat left, mail to a dead seat (it may come before the `exit`; the mail waits, rung once a restart revives the seat, else named to you once the seat ends), mail rung four times without an ack,
-  mail to a seat that stays busy, or that someone types in, past `silent_after`, and mail a seat never read when its task stops.
+  mail to a seat that stays busy, or that someone types in, past `silent_after`, which stays queued and rings once the seat is free, and mail a seat never read when a stop the watcher runs, such as a council's end or a seat's stop request, ends its task; your own `munsu stop` prints that mail instead, as `unread` in `--json`.
 - A reader of a hand-in round, or a seat spawned by request, that fails to start sends you
   "seat <id>/<seat> did not start: <cause>" with its step. Your own start, review and restart
   print the error to you.

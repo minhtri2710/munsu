@@ -460,6 +460,7 @@ type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
 	ended       bool // the lead was told which mail the ended seat never read
+	told        bool // the lead was told the seat kept its mail waiting past silent_after
 	steer       bool // its first ring passes the busy hold
 	first, next time.Time
 }
@@ -510,7 +511,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		bl.mail = mail
 		if why := ended(b, st); why != "" {
 			if !bl.ended {
-				w.undelivered(b, why, false, true)
+				w.undelivered(b, why, false, "end")
 				bl.ended = true
 			}
 			continue
@@ -520,7 +521,7 @@ func (w *watcher) doorbells(t *task.Task) {
 		}
 		if bl.rings == rings {
 			_, _, _, s := w.alive(b)
-			w.undelivered(b, "rung four times without an ack", s == pane.Alive, false)
+			w.undelivered(b, "rung four times without an ack", s == pane.Alive, "")
 			bl.rings++
 			continue
 		}
@@ -534,18 +535,17 @@ func (w *watcher) doorbells(t *task.Task) {
 				if !ok {
 					continue
 				}
-				w.undelivered(b, why+"; "+w.waits(b), false, false)
+				w.undelivered(b, why+"; "+w.waits(b), false, "")
 			}
 			bl.rings = rings + 1
 		case busy, typed:
-			if w.sys.now().Sub(bl.first) >= silentAfter(t) {
+			if !bl.told && w.sys.now().Sub(bl.first) >= silentAfter(t) {
 				why := "it stayed busy for "
 				if rs == typed {
 					why = "someone is typing in its pane, and its mail has waited "
 				}
-				w.undelivered(b, why+silentAfter(t).String(), true, false)
-				bl.rings = rings + 1
-				continue
+				w.undelivered(b, why+silentAfter(t).String()+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
+				bl.told = true
 			}
 			fallthrough
 		default:
@@ -800,21 +800,24 @@ func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.Ident, pane.State) {
 }
 
 // undelivered escalates b's unacked mail to its task's lead, up the tree, never back to the
-// same seat, and at most once per seat per hour. A seat that ended escalates past the hour,
-// naming the mail it never read, under its own key, so an earlier escalation of the same mail
-// does not hide it.
-func (w *watcher) undelivered(b box, why string, live, end bool) {
-	if last, ok := w.undel[b.addr()]; b.seat == "lead" || !end && ok && w.sys.now().Sub(last) < time.Hour {
+// same seat. The ladder's last word, part "", goes at most once per seat per hour. Part "end",
+// for a seat that ended, names the mail it never read; it and part "held", for mail a busy or
+// typed-in seat keeps waiting, go past the hour under their own key, and "held" starts no hour,
+// so it never hides the ladder's later word on the same mail and generation.
+func (w *watcher) undelivered(b box, why string, live bool, part string) {
+	if last, ok := w.undel[b.addr()]; b.seat == "lead" || part == "" && ok && w.sys.now().Sub(last) < time.Hour {
 		return
 	}
 	lb, err := w.leadBox(b.t)
 	if err != nil || lb.addr() == b.addr() {
 		return
 	}
-	w.undel[b.addr()] = w.sys.now()
+	if part != "held" {
+		w.undel[b.addr()] = w.sys.now()
+	}
 	mail := b.t.UnackedMail(b.seat)
 	msg := fmt.Sprintf("messages to %s are undelivered: %s.", b.addr(), why)
-	if end {
+	if part == "end" {
 		msg += fmt.Sprintf(" Never read, in %s/: %s.", w.inbox(b), task.UnreadMail(w.inbox(b), mail))
 	}
 	if live {
@@ -825,8 +828,8 @@ func (w *watcher) undelivered(b box, why string, live, end bool) {
 	st, _, _ := w.seat(b.t, b.seat)
 	sum := sha256.Sum256([]byte(strings.Join(mail, "\n")))
 	parts := []any{b.seat, st.Gen, hex.EncodeToString(sum[:6])}
-	if end {
-		parts = append(parts, "end")
+	if part != "" {
+		parts = append(parts, part)
 	}
 	w.notice(lb, b.t.NoticeKey("undelivered", parts...), msg)
 }

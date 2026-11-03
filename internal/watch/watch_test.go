@@ -3687,8 +3687,9 @@ func TestRetiredClimb(t *testing.T) {
 }
 
 // TestBusyHold: a busy seat is not rung, except once per steer message, when the ring guards
-// pass, and its mail escalates after silent_after; so does an idle seat's whose host holds the
-// ring while someone types in its pane.
+// pass, and its mail escalates once after silent_after, also through another and a partial ack;
+// so does an idle seat's whose host holds the ring while someone types in its pane. The mail
+// stays queued, rings once the seat is free, and four rings unacked, within the hour, escalates again.
 func TestBusyHold(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -3702,7 +3703,7 @@ func TestBusyHold(t *testing.T) {
 		end                     func(f *fixture)
 	}{
 		{"live", "soldier-1", "", false, false, false, false, nil, 0, func(*fixture) {}},
-		{"live, held while typed in", "soldier-1", "", false, false, false, true, nil, 0, func(*fixture) {}},
+		{"live, held while typed in, then plain mail", "soldier-1", "", false, true, false, true, nil, 0, func(*fixture) {}},
 		{"live, steer", "soldier-1", "", true, false, false, false, nil, 1, func(*fixture) {}},
 		{"live, steer, then plain mail", "soldier-1", "", true, true, false, false, nil, 1, func(*fixture) {}},
 		{"live, steer, attention showing", "soldier-1", "", true, false, false, false, []string{"TRUST?"}, 0, func(*fixture) {}},
@@ -3762,7 +3763,32 @@ func TestBusyHold(t *testing.T) {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
 			}
 			busy := slices.IndexFunc(n, func(k string) bool { return strings.HasPrefix(k, "undelivered_") })
-			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " 20m0s. Look with munsu ls t1/" + tc.seat}, nil)
+			f.notice("t1", n[busy], []string{"messages to t1/" + tc.seat + " are undelivered: " + why + " 20m0s;", "queued", "do not send them again. Look with munsu ls t1/" + tc.seat}, nil)
+			if tc.why == "" && !tc.steer {
+				if tc.plain {
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "ack", f.inbox("t1", tc.seat)[0]), nil, 0o600)
+				}
+				f.clock = f.clock.Add(20 * time.Minute)
+				f.files()
+				if !tc.held {
+					os.WriteFile(f.path("t1", "seats", tc.seat, "rw", "busy"), []byte("gen=1 state=idle"), 0o600)
+				}
+				f.host.held = ""
+				f.clock = f.clock.Add(panePoll)
+				f.files()
+				if m := f.inbox("t1", "lead"); len(m) != len(n) || len(f.host.rings) != 1 {
+					t.Fatalf("once free: lead %v rings %v", m, f.host.rings)
+				}
+				for range rings {
+					f.clock = f.clock.Add(reRing)
+					f.files()
+				}
+				deaf := slices.DeleteFunc(f.inbox("t1", "lead"), func(k string) bool { return slices.Contains(n, k) })
+				if len(deaf) != 1 || len(f.host.rings) != rings {
+					t.Fatalf("deaf: lead %v rings %v", deaf, f.host.rings)
+				}
+				f.notice("t1", deaf[0], []string{"t1/" + tc.seat, "rung four times"}, nil)
+			}
 			mail := f.load("t1").UnackedMail(tc.seat)
 			tc.end(f)
 			f.files()

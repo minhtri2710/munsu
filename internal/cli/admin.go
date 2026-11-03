@@ -696,7 +696,7 @@ func (a *app) userAdapterAt(err error) error {
 
 func (a *app) verifyCmd() *cobra.Command {
 	var project, ly string
-	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
+	c := &cobra.Command{Use: "verify <name>", Short: "Run an adapter's live pass", Long: "Run an adapter's live pass. A ring tmux holds while someone types in the seat's pane is tried again for up to 3m; held past that, the pass fails saying someone was typing.", Args: args(1, 1), RunE: func(_ *cobra.Command, as []string) error {
 		if project == "" {
 			project, _, _ = a.repoProject()
 		}
