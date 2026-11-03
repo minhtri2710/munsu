@@ -63,13 +63,17 @@ func (w *watcher) panes() {
 	for dir, strip := range gc {
 		g := w.e.Git(dir, strip)
 		w.job("gc "+dir, "gc "+dir, func() {
+			ctx := w.ctx
 			var err error
 			w.off(func() {
-				ctx, cancel := context.WithTimeout(w.ctx, gcWait)
+				gctx, cancel := context.WithTimeout(ctx, gcWait)
 				defer cancel()
-				_, err = g.Run(ctx, "gc", "--auto")
+				_, err = g.Run(gctx, "gc", "--auto")
+				if err != nil && errors.Is(gctx.Err(), context.DeadlineExceeded) {
+					err = fmt.Errorf("git gc --auto in %s: cut after %s", dir, gcWait)
+				}
 			})
-			if err != nil && w.ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil {
 				w.once("", "gc "+dir, err.Error())
 			}
 		})
