@@ -585,8 +585,8 @@ func (w *watcher) doorbells(t *task.Task) {
 			}
 			bl.rings = rings + 1
 		case busy, typed:
-			// A ring ends the busy spell, and so does an ack of every mail that came before the rest;
-			// the spell is next read when the re-ring is due, 90s after a ring.
+			// A ring ends the busy spell, and so does an ack of every mail that came before the rest if the
+			// rest came after the last ring; the spell is next read when the re-ring is due, 90s after a ring.
 			if since, rung, start := bl.wait(); start.After(bl.told) && w.sys.now().Sub(start) >= silentAfter(t) {
 				why := "it stayed busy"
 				if rs == typed {
