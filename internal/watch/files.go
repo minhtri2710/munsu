@@ -27,14 +27,17 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// files is the 1s pass over every live task. A task whose flock another holds is routed and
-// rung, and the rest of it waits for a pass that finds the flock free.
+// files is the 1s pass over every live task. It routes every task's mail before any host call.
+// A task whose flock another holds is routed and rung, and the rest of it waits for a pass that
+// finds the flock free.
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	ts := w.tasks()
 	for _, t := range ts {
 		w.route(t)
+	}
+	for _, t := range ts {
 		w.try(t, func(t *task.Task) {
 			if w.recovered[t.ID] != t.UUID {
 				w.recovered[t.ID] = t.UUID
@@ -863,7 +866,11 @@ type startReq struct {
 // requests validates each rw/req file, consumes it by a move under the flock, and runs a
 // valid one as a job. Requests are taken in the order the seat wrote them,
 // and every answer to the seat is posted by its task's jobs, after the flock, in that order.
+// Once Run's ctx ended none is consumed, as no job would act on it: the next watcher does.
 func (w *watcher) requests(t *task.Task, s string) {
+	if w.ctx.Err() != nil {
+		return
+	}
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	ents, _ := task.SendOrder(w.seatPath(t, s, "rw", "req"))

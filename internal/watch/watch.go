@@ -154,7 +154,8 @@ func (p *pool) drain(key string) {
 func (p *pool) Wait() { p.all.Wait() }
 
 // job queues f, which runs holding mu, on key's queue, unless a job that acts on what is queued
-// or running.
+// or running. A job that starts after Run's ctx ended runs nothing, so a shutdown waits only for
+// the jobs already running: what a skipped job would act on stays on disk for the next watcher.
 func (w *watcher) job(key, what string, f func()) {
 	if what != "" {
 		if w.busy[what] {
@@ -166,7 +167,9 @@ func (w *watcher) job(key, what string, f func()) {
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		defer delete(w.busy, what)
-		f()
+		if w.ctx.Err() == nil {
+			f()
+		}
 	})
 }
 
@@ -192,8 +195,9 @@ const (
 
 // Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
-// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and its
-// jobs, whose hooks ctx's end interrupts, and returns; it takes plugin.Signals itself, each
+// holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and the
+// jobs already running, whose hooks ctx's end interrupts, and returns; a queued job runs nothing,
+// and a queued notice hook fails at once; it takes plugin.Signals itself, each
 // ending ctx. Every return after it writes watch.pid removes it before it frees watch.lock, so a
 // successor's pid is never removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {

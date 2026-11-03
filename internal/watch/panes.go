@@ -44,41 +44,47 @@ type seen struct {
 	away time.Time
 }
 
-// panes is the 30s pass: every seat's pane, then, as jobs, the tick hooks and git gc --auto per
+// panes queues the 30s pass as a job, none while the last one still runs: every seat's pane,
+// its host calls off mu under the task flock, then, as jobs, the tick hooks and git gc --auto per
 // primary.
 func (w *watcher) panes() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	gc := map[string][]string{}
-	for _, t := range w.tasks() {
-		w.try(t, func(t *task.Task) {
-			for _, s := range w.seatNames(t) {
-				w.poll(t, s, true)
-			}
-		})
-		w.tick(t)
-		p := w.e.Config.Projects[t.Project]
-		gc[p.Path] = p.CacheEnv
-	}
-	for dir, strip := range gc {
-		g := w.e.Git(dir, strip)
-		w.job("gc "+dir, "gc "+dir, func() {
-			ctx := w.ctx
-			var err error
-			w.off(func() {
-				gctx, cancel := context.WithTimeout(ctx, gcWait)
-				defer cancel()
-				_, err = g.Run(gctx, "gc", "--auto")
-				if err != nil && errors.Is(gctx.Err(), context.DeadlineExceeded) {
-					err = fmt.Errorf("git gc --auto in %s: cut after %s", dir, gcWait)
+	w.job("panes", "panes", func() {
+		gc := map[string][]string{}
+		for _, t := range w.tasks() {
+			w.try(t, func(t *task.Task) {
+				for _, s := range w.seatNames(t) {
+					w.poll(t, s, true, w.off)
 				}
 			})
-			if err != nil && ctx.Err() == nil {
-				w.once("", "gc "+dir, err.Error())
-			}
-		})
-	}
+			w.tick(t)
+			p := w.e.Config.Projects[t.Project]
+			gc[p.Path] = p.CacheEnv
+		}
+		for dir, strip := range gc {
+			g := w.e.Git(dir, strip)
+			w.job("gc "+dir, "gc "+dir, func() {
+				ctx := w.ctx
+				var err error
+				w.off(func() {
+					gctx, cancel := context.WithTimeout(ctx, gcWait)
+					defer cancel()
+					_, err = g.Run(gctx, "gc", "--auto")
+					if err != nil && errors.Is(gctx.Err(), context.DeadlineExceeded) {
+						err = fmt.Errorf("git gc --auto in %s: cut after %s", dir, gcWait)
+					}
+				})
+				if err != nil && ctx.Err() == nil {
+					w.once("", "gc "+dir, err.Error())
+				}
+			})
+		}
+	})
 }
+
+// inline runs a host call holding mu, as the 1s pass makes them.
+func inline(f func()) { f() }
 
 // young checks a seat spawned less than 30s ago on every 1s pass, so the lead gets an exit
 // within 30s at once, and reads a seat whose needs_input flag its screen may clear, so the flag
@@ -88,17 +94,17 @@ func (w *watcher) young(t *task.Task, s string) {
 	switch {
 	case err != nil:
 	case st.Attention == "needs_input" && st.AttentionHash != "":
-		w.poll(t, s, true)
+		w.poll(t, s, true, inline)
 	case w.sys.now().Sub(id.Start) < quick:
-		w.poll(t, s, false)
+		w.poll(t, s, false, inline)
 	}
 }
 
 // poll checks one seat's pane for an exit and, when full, for attention, review_timeout, a turn
 // an API error ended, told once per generation in silence's place, and silence, or, for a writer
 // whose code is set, for a later code and whether it went on past it.
-// The caller holds the flock.
-func (w *watcher) poll(t *task.Task, s string, full bool) {
+// The caller holds the flock; call runs each host call, with or without mu.
+func (w *watcher) poll(t *task.Task, s string, full bool, call func(func())) {
 	st, id, err := w.seat(t, s)
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
 		w.lapsed(t, s, "review_timeout")
@@ -118,11 +124,13 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 		return
 	}
 	tag, sn := t.ID+"/"+s, w.seenOf(t, s, st.Gen)
-	if state := host.Alive(tag, id); state != pane.Alive {
+	var state pane.State
+	call(func() { state = host.Alive(tag, id) })
+	if state != pane.Alive {
 		sn.away = time.Time{}
 		if state == pane.Dead && !sn.gone {
 			sn.gone = true
-			w.exited(t, s, st, id, a, host)
+			w.exited(t, s, st, id, a, host, call)
 		}
 		if reader && full {
 			why := "review_timeout"
@@ -136,7 +144,8 @@ func (w *watcher) poll(t *task.Task, s string, full bool) {
 	if !full {
 		return
 	}
-	rd, err := host.Read(tag, id, 200)
+	var rd pane.Screen
+	call(func() { rd, err = host.Read(tag, id, 200) })
 	if err != nil {
 		sn.away = time.Time{}
 		if reader {
@@ -223,20 +232,33 @@ func silentAfter(t *task.Task) time.Duration {
 // runs another program, which only a command that ends the seat closes, once the reason is kept in seats/<s>/exit, so a restarted watcher,
 // which finds the pane it closed gone, still gives the one the lead was told. A reason that
 // could not be kept leaves the pane open, so a later read still finds it kept.
-func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host) {
-	rd, err := host.Read(t.ID+"/"+s, id, 200)
-	last := rd.Shown()
+func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a *harness.Adapter, host pane.Host, call func(func())) {
+	tag, probe := t.ID+"/"+s, w.sys.probe
 	why, kept := t.ExitWhy(s, st.Gen), true
-	if why == "" {
-		why = w.whyFrom(err, id)
+	known, other := why != "", ""
+	var rd pane.Screen
+	var err error
+	call(func() {
+		rd, err = host.Read(tag, id, 200)
+		if !known {
+			why = whyFrom(err, id, probe)
+		}
+		if why == task.RunsOther {
+			other = pane.Replaced(id, probe)
+		}
+	})
+	last := rd.Shown()
+	if !known {
 		kept = w.keep(t, s, st.Gen, why)
 	}
 	defer func() {
 		if !kept {
 			return
 		}
-		if err := host.Kill(t.ID+"/"+s, id); err != nil && !errors.Is(err, pane.ErrMismatch) {
-			w.once(t.ID, "close "+t.ID+"/"+s, fmt.Sprintf("close the exited pane of %s/%s: %v", t.ID, s, err))
+		var err error
+		call(func() { err = host.Kill(tag, id) })
+		if err != nil && !errors.Is(err, pane.ErrMismatch) {
+			w.once(t.ID, "close "+tag, fmt.Sprintf("close the exited pane of %s: %v", tag, err))
 		}
 	}()
 	head, next := fmt.Sprintf("seat %s/%s exited on its own.", t.ID, s), fmt.Sprintf("Restart it with munsu restart %s/%s", t.ID, s)
@@ -244,7 +266,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, id pane.Ident, a
 	case task.PaneGone:
 		head = fmt.Sprintf("the pane of seat %s/%s is gone.", t.ID, s)
 	case task.RunsOther:
-		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(pane.Replaced(id, w.sys.probe), task.RunsOther), task.CommandRule)
+		head = fmt.Sprintf("seat %s/%s no longer runs its harness: %s; %s.", t.ID, s, cmp.Or(other, task.RunsOther), task.CommandRule)
 	}
 	next = w.e.RestartStep(t, s, next)
 	if err == nil && len(rd.Lines) > 0 {
@@ -654,7 +676,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	if err == nil {
 		_, err = host.Read(b.addr(), id, 1)
 	}
-	why, retired := w.whyFrom(err, id), false
+	why, retired := whyFrom(err, id, w.sys.probe), false
 	ok := w.try(b.t, func(t *task.Task) {
 		if st, _, _ := w.seat(t, b.seat); st.Retired {
 			retired = true
@@ -678,11 +700,11 @@ func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
 // whyFrom is the reason a read of a dead seat's pane gives: a pane the host no longer has is
 // gone; one it kept means the seat exited on its own, unless its process id still runs, as
 // another program.
-func (w *watcher) whyFrom(err error, id pane.Ident) string {
+func whyFrom(err error, id pane.Ident, probe func(int) (pane.Ident, error)) string {
 	switch {
 	case errors.Is(err, pane.ErrGone):
 		return task.PaneGone
-	case pane.Replaced(id, w.sys.probe) != "":
+	case pane.Replaced(id, probe) != "":
 		return task.RunsOther
 	}
 	return task.ExitedOwn

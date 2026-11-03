@@ -275,6 +275,7 @@ type fixture struct {
 	host    *fakeHost
 	primary string
 	clock   time.Time
+	cmu     sync.Mutex // guards clock while a Run's jobs read it
 	logs    []string
 	w       *watcher
 	sys     *sys
@@ -356,7 +357,7 @@ func newFixture(t *testing.T) *fixture {
 		return f.host, nil
 	}, Sys: task.OS()}
 	f.sys = realSys()
-	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
+	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { f.cmu.Lock(); defer f.cmu.Unlock(); return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
 	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	t.Cleanup(func() { f.w.jobs.Wait() })
@@ -379,6 +380,13 @@ func (f *fixture) key(kind, id string, parts ...any) string {
 		tk = k
 	}
 	return tk.NoticeKey(kind, parts...)
+}
+
+// advance moves the clock by d while a Run's jobs may read it.
+func (f *fixture) advance(d time.Duration) {
+	f.cmu.Lock()
+	defer f.cmu.Unlock()
+	f.clock = f.clock.Add(d)
 }
 
 // stopped moves task id's dir into tasks/.done in one rename, as munsu stop does.
@@ -1859,8 +1867,10 @@ func TestManageVerb(t *testing.T) {
 // what it did, and one whose action never began gets refused ("interrupted"); a review or
 // restart that began, or a start whose child is gone, is refused as perhaps run. A replay
 // checks the request as the consumer does. One a crash left beside its answer is answered, and
-// only leaves req/. A crash ends the job in the host's spawn or kill; between lands after
-// recovery queues the replay and before it runs.
+// only leaves req/. A crash ends the job in the host's spawn or kill. Crash "ctx" ends the
+// watcher's ctx after the pass queued the job and before it runs, so it runs nothing; "ctx first"
+// ends it before that pass, which leaves the request unconsumed for the next watcher to act on.
+// between lands after recovery queues the replay and before it runs.
 func TestRequestInterrupted(t *testing.T) {
 	t.Parallel()
 	name := "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"
@@ -1896,6 +1906,8 @@ func TestRequestInterrupted(t *testing.T) {
 			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
 		}, func(f *fixture) bool { return true }},
 		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"stop queued as the watcher stops", name, stop, "ctx", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
+		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
@@ -1911,16 +1923,33 @@ func TestRequestInterrupted(t *testing.T) {
 				os.WriteFile(f.path("boss", "seats", "captain-1", "req", tc.file), []byte(tc.req), 0o600)
 			} else {
 				os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", tc.file), []byte(tc.req), 0o600)
-				f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
-				f.w.files()
-				<-f.host.crashed
-				// A crashed process holds no flock; the crashed job frees boss's in its defers.
-				lk, err := store.LockTasks(f.e.Home, []string{"boss"})
-				if err != nil {
-					t.Fatal(err)
+				if strings.HasPrefix(tc.crash, "ctx") {
+					ctx, cancel := context.WithCancel(context.Background())
+					f.w.ctx = ctx
+					if tc.crash == "ctx first" {
+						cancel()
+					}
+					for range workers {
+						f.w.jobs.slots <- struct{}{}
+					}
+					f.w.files()
+					cancel()
+					for range workers {
+						<-f.w.jobs.slots
+					}
+					f.w.jobs.Wait()
+				} else {
+					f.host.crash, f.host.crashed = tc.crash, make(chan struct{})
+					f.w.files()
+					<-f.host.crashed
+					// A crashed process holds no flock; the crashed job frees boss's in its defers.
+					lk, err := store.LockTasks(f.e.Home, []string{"boss"})
+					if err != nil {
+						t.Fatal(err)
+					}
+					lk.Unlock()
+					f.host.crash = ""
 				}
-				lk.Unlock()
-				f.host.crash = ""
 				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
@@ -4331,7 +4360,7 @@ func TestPanes(t *testing.T) {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
 				if tc.young {
-					f.w.poll(f.load("t1"), "reviewer-1.r1", false)
+					f.w.poll(f.load("t1"), "reviewer-1.r1", false, inline)
 				} else {
 					f.panes()
 				}
@@ -4395,7 +4424,7 @@ func TestPanes(t *testing.T) {
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
 			// The other readers stay alive and would stall the round, so only this seat is polled.
-			f.w.poll(f.load("t1"), tc.seat, true)
+			f.w.poll(f.load("t1"), tc.seat, true, inline)
 			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
 				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
@@ -5248,7 +5277,7 @@ func TestRunStaysUp(t *testing.T) {
 				if tc.hung != nil {
 					switch {
 					case sleeps == 1:
-						f.clock = f.clock.Add(panePoll)
+						f.advance(panePoll)
 						f.host.mu.Lock()
 						f.host.onRead = map[string]func(){}
 						for _, tag := range tc.hung {
@@ -5329,8 +5358,10 @@ func TestRunSIGTERM(t *testing.T) {
 			sleeps++
 			switch sleeps {
 			case 1:
+				f.host.mu.Lock()
 				f.host.state["t1/soldier-1"] = pane.Dead
-				f.clock = f.clock.Add(panePoll)
+				f.host.mu.Unlock()
+				f.advance(panePoll)
 			case 2:
 				os.WriteFile(filepath.Join(dir, "pass"), nil, 0o600)
 			}
