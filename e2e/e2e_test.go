@@ -531,7 +531,7 @@ projects:
 }
 
 // watch runs the built munsu watch in the foreground, as the home's service manager does: again
-// 100ms after each exit, stopped by SIGTERM and killed 95s later. Its cleanup, registered after
+// 100ms after each exit, stopped by SIGTERM and killed 60s later. Its cleanup, registered after
 // hostRig's end, runs first, so end sweeps a home no watcher comes back to. It returns once the
 // watcher is ready.
 func (r *rig) watch() {
@@ -547,7 +547,7 @@ func (r *rig) watch() {
 			}
 			c := exec.CommandContext(ctx, r.path("bin", "munsu"), "watch")
 			c.Env, c.Dir, c.Stdout, c.Stderr = r.env, r.path("h", ".munsu"), log, log
-			c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(syscall.SIGTERM) }, 95*time.Second
+			c.Cancel, c.WaitDelay = func() error { return c.Process.Signal(syscall.SIGTERM) }, 60*time.Second
 			c.Run()
 			log.Close()
 			select {

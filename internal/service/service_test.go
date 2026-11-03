@@ -44,13 +44,14 @@ func home(t *testing.T) task.Env {
 		Host: func(string) (pane.Host, error) { return nil, os.ErrNotExist }}
 }
 
-// fake records each call and keeps the states a manager reports: whether the job is loaded and,
-// for systemd, enabled. up and down run where the manager would start or stop the watcher; a
-// call with a prefix in ignore leaves the watcher running, and otherwise systemd's stop kills it
-// as TimeoutStopSec does. An unloaded job still reports loaded for linger more polls, and a load
-// meanwhile fails, as launchd's does after a bootout.
+// fake records each call and its timeout, and keeps the states a manager reports: whether the job
+// is loaded and, for systemd, enabled. up and down run where the manager would start or stop the
+// watcher; a call with a prefix in ignore leaves the watcher running, and otherwise systemd's stop
+// kills it as TimeoutStopSec does. An unloaded job still reports loaded for linger more polls, and
+// a load meanwhile fails, as launchd's does after a bootout.
 type fake struct {
 	calls           []string
+	waits           []time.Duration
 	loaded, enabled bool
 	linger          int
 	ignore          []string
@@ -58,9 +59,9 @@ type fake struct {
 	up, down        func()
 }
 
-func (m *fake) run(_ time.Duration, argv ...string) error {
+func (m *fake) run(timeout time.Duration, argv ...string) error {
 	line := strings.Join(argv, " ")
-	m.calls = append(m.calls, line)
+	m.calls, m.waits = append(m.calls, line), append(m.waits, timeout)
 	if m.fail != "" && strings.HasPrefix(line, m.fail) {
 		return errors.New("exit status 1")
 	}
@@ -182,7 +183,7 @@ func TestIdentity(t *testing.T) {
 }
 
 // TestRender: each manager's file, read back, runs munsu's absolute path with only the allowlisted
-// env, never stops the seats' pane server with the watcher, bounds its stop at 90s and sets no
+// env, never stops the seats' pane server with the watcher, bounds its stop at 60s and sets no
 // working dir; a path with a space, %, $, ", \ and a newline reads back unchanged, and parse reads
 // each file back to the unit it came from, an env value with XML specials, quote's escapes, % and $
 // included.
@@ -223,10 +224,10 @@ func TestRender(t *testing.T) {
 				t.Errorf("%s: env %s=%q, want %q", goos, k, f.env[k], v)
 			}
 		}
-		want := map[string]string{"AbandonProcessGroup": "true", "ExitTimeOut": "90", "KeepAlive": "true", "RunAtLoad": "true",
+		want := map[string]string{"AbandonProcessGroup": "true", "ExitTimeOut": "60", "KeepAlive": "true", "RunAtLoad": "true",
 			"StandardOutPath": filepath.Join(odd, "watch.log"), "StandardErrorPath": filepath.Join(odd, "watch.log"), "Label": u.Label}
 		if goos == "linux" {
-			want = map[string]string{"KillMode": "process", "TimeoutStopSec": "90", "Restart": "always", "Type": "simple", "WantedBy": "default.target"}
+			want = map[string]string{"KillMode": "process", "TimeoutStopSec": "60", "Restart": "always", "Type": "simple", "WantedBy": "default.target"}
 		}
 		for k, v := range want {
 			if f.keys[k] != v {
@@ -352,7 +353,9 @@ const unregistered = "munsu service install, or munsu watch in the foreground wh
 // TestLifecycle: what each command asks of each manager, step by step: status needs a restart
 // once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
-// through systemd, and fails on one its stop leaves; uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
+// through systemd and fails on one its stop leaves; every call that waits for the watcher to
+// start is bounded past the rendered ThrottleInterval or RestartSec, which a start can wait out;
+// uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's; status
 // reports the watcher's readiness apart from the registration, a foreground watcher's too, its
 // beat in UTC, and for a watcher not ready the step every command names: restart only for a
@@ -411,6 +414,11 @@ func TestLifecycle(t *testing.T) {
 			fresh := pick([]string{"launchctl print gui/501/" + L, "launchctl enable gui/501/" + L, "launchctl bootstrap gui/501 " + P},
 				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
 			loaded := pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-active --quiet " + N})
+			starts := pick([]string{"launchctl kickstart gui/501/" + L}, []string{"systemctl --user start " + N, "systemctl --user enable --now " + N})
+			throttle, err := strconv.Atoi(parse(t, goos, s.m.render(u)).keys[pick([]string{"ThrottleInterval"}, []string{"RestartSec"})[0]])
+			if err != nil {
+				t.Fatal(err)
+			}
 			w := &watcher{t: t, e: e, label: L, exe: bin, now: s.now}
 			// restarted records bin as a watcher that started from it now does.
 			restarted := func() {
@@ -518,10 +526,15 @@ func TestLifecycle(t *testing.T) {
 				if step.before != nil {
 					step.before()
 				}
-				m.calls, m.up = nil, w.up(step.up)
+				m.calls, m.waits, m.up = nil, nil, w.up(step.up)
 				got, err := step.do()
 				if err != nil || !slices.Equal(m.calls, step.want) {
 					t.Fatalf("%s: %v\ncalls %q\nwant  %q", step.name, err, m.calls, step.want)
+				}
+				for i, c := range m.calls {
+					if slices.Contains(starts, c) && m.waits[i] <= time.Duration(throttle)*time.Second {
+						t.Errorf("%s: %s within %s, not past the %ds throttle", step.name, c, m.waits[i], throttle)
+					}
 				}
 				switch r := got.(type) {
 				case Installed:
@@ -688,7 +701,7 @@ func TestLifecycle(t *testing.T) {
 }
 
 // TestRefusals: install and restart fail on a manager call that fails, on a
-// changed registration's job the manager still has loaded 95s after its unload and on a watcher
+// changed registration's job the manager still has loaded 65s after its unload and on a watcher
 // not ready within 30s, each naming munsu service status, and the nearest valid case, a manager
 // that runs a real watcher, installs.
 func TestRefusals(t *testing.T) {
@@ -707,7 +720,7 @@ func TestRefusals(t *testing.T) {
 			{"install: the manager call fails", map[string]string{"darwin": "launchctl bootstrap", "linux": "systemctl --user enable"}[goos], false, false, false, 0, "failed: exit status 1; see munsu service status"},
 			{"restart: the manager call fails", map[string]string{"darwin": "launchctl kickstart", "linux": "systemctl --user start"}[goos], true, false, false, 0, "failed: exit status 1; see munsu service status"},
 			{"restart: the stop fails while its watcher runs", map[string]string{"darwin": "launchctl kill", "linux": "systemctl --user stop"}[goos], true, false, true, 0, "failed: exit status 1; see munsu service status"},
-			{"install: the old job stays loaded after its unload", "", false, false, true, 1000, "loaded 1m35s after its unload; see munsu service status"},
+			{"install: the old job stays loaded after its unload", "", false, false, true, 1000, "loaded 1m5s after its unload; see munsu service status"},
 			{"install: no ready watcher within 30s", "", false, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},
 			{"restart: no ready watcher within 30s", "", true, false, false, 0, "was not ready within 30s (it is stopped); see munsu service status"},
 			{"install: a changed registration's old watcher still runs", "", false, false, true, 0, "the one before, still runs; see munsu service status"},
