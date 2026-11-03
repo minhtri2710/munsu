@@ -459,10 +459,12 @@ func (w *watcher) pluginNotices(t *task.Task, ns []plugin.Notice) {
 type bell struct {
 	mail        []string // the unacked mail it rings for
 	rings, gen  int
+	rung        int  // the rings since since, which a ring does not reset
 	ended       bool // the lead was told which mail the ended seat never read
 	told        bool // the lead was told the seat kept its mail waiting past silent_after since first
 	steer       bool // its first ring passes the busy hold
 	first, next time.Time
+	since       time.Time // munsu began waiting to ring its mail; a ring does not reset it
 }
 
 type ringState int
@@ -499,19 +501,20 @@ func (w *watcher) doorbells(t *task.Task) {
 		// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
 		// nor escalated, while that mail is unacked. While mail of the ladder it replaces waits
 		// unacked and that ladder still rings, the held clock, from when munsu began waiting to
-		// ring that mail or from the seat's last ring, and its one notice carry over; the rings
-		// start over, as the new mail has not been rung. A ring ends the busy spell, so it starts
-		// the clock over.
+		// ring that mail or from the seat's last ring, its one notice, since and rung carry over;
+		// the rings start over, as the new mail has not been rung. A ring ends the busy spell, so
+		// it starts the clock over, but not since and rung; the clock is next read when the
+		// re-ring is due.
 		if bl == nil || st.Gen != bl.gen {
-			bl = &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
+			bl = &bell{first: w.sys.now(), since: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, mail)}
 			w.bells[b.addr()] = bl
 		} else if fresh := slices.DeleteFunc(slices.Clone(mail), func(m string) bool { return slices.Contains(bl.mail, m) }); len(fresh) > 0 {
 			if bl.steer && bl.rings == 0 {
 				fresh = mail
 			}
-			nb := &bell{first: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
+			nb := &bell{first: w.sys.now(), since: w.sys.now(), gen: st.Gen, steer: b.t.Steered(b.seat, fresh)}
 			if bl.rings <= rings && slices.ContainsFunc(bl.mail, func(m string) bool { return slices.Contains(mail, m) }) {
-				nb.first, nb.told = bl.first, bl.told
+				nb.first, nb.told, nb.since, nb.rung = bl.first, bl.told, bl.since, bl.rung
 			}
 			bl = nb
 			w.bells[b.addr()] = bl
@@ -533,13 +536,14 @@ func (w *watcher) doorbells(t *task.Task) {
 			if revives {
 				step = w.e.RestartStep(b.t, b.seat, "if it is stuck, restart it with munsu restart "+b.addr()) + ": a new generation, resuming its session unless --fresh, that keeps its unread mail and is rung for it once it runs"
 			}
-			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts; "+step, s == pane.Alive, "")
+			w.undelivered(b, "rung four times without an ack; munsu keeps them queued and rings the seat again only once new mail comes, a hold on it ends or the watcher restarts, so do not send them again; "+step, s == pane.Alive, "")
 			bl.rings++
 			continue
 		}
 		switch rs := w.ring(b, bl.rings == 0 && bl.steer); rs {
 		case rang:
 			bl.rings++
+			bl.rung++
 			bl.next = w.sys.now().Add(reRing)
 			bl.first, bl.told = w.sys.now(), false
 		case dead:
@@ -553,11 +557,17 @@ func (w *watcher) doorbells(t *task.Task) {
 			bl.rings = rings + 1
 		case busy, typed:
 			if !bl.told && w.sys.now().Sub(bl.first) >= silentAfter(t) {
-				why := "it stayed busy for "
+				why := "it stayed busy"
 				if rs == typed {
-					why = "someone is typing in its pane, and munsu has waited to ring it for "
+					why = "someone is typing in its pane"
 				}
-				w.undelivered(b, why+silentAfter(t).String()+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
+				why += ", and munsu has waited to ring it for " + w.sys.now().Sub(bl.since).Round(time.Second).String()
+				if bl.rung == 1 {
+					why += "; it was rung once without an ack"
+				} else if bl.rung > 1 {
+					why += fmt.Sprintf("; it was rung %d times without an ack", bl.rung)
+				}
+				w.undelivered(b, why+"; munsu keeps them queued and rings the seat once it is free, so do not send them again", true, "held")
 				bl.told = true
 			}
 			fallthrough
