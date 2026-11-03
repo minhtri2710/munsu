@@ -315,15 +315,22 @@ func Probe(pid int) (Ident, error) {
 	if runtime.GOOS == "linux" {
 		return probeProc("/proc", pid)
 	}
-	return probePS(pid)
+	return probePS(pid, callWait)
 }
 
 // probePS reads pid from ps, which reports the start time to the second. On macOS that is the
-// start xnu records once, at fork, which a step of the wall clock never moves.
-func probePS(pid int) (Ident, error) {
-	c := exec.Command("ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
+// start xnu records once, at fork, which a step of the wall clock never moves. A ps that does not
+// answer within wait is an error, as a host call's is.
+func probePS(pid int, wait time.Duration) (Ident, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	c := exec.CommandContext(ctx, "ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
 	c.Env = append(os.Environ(), "LC_ALL=C")
+	c.WaitDelay = time.Second
 	out, err := c.Output()
+	if ctx.Err() != nil {
+		return Ident{}, fmt.Errorf("read process table: ps did not answer within %s", wait)
+	}
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		stderr := bytes.TrimSpace(ee.Stderr)

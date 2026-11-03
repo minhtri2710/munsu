@@ -1244,7 +1244,8 @@ func TestProbe(t *testing.T) {
 	}
 }
 
-// Only a silent exit 1 from ps means no such process; any other failure reads as unknown.
+// Only a silent exit 1 from ps means no such process; any other failure, a ps that does not
+// answer within its bound included, reads as unknown.
 func TestProbePSFailures(t *testing.T) {
 	rows := []struct {
 		name, script string
@@ -1255,6 +1256,7 @@ func TestProbePSFailures(t *testing.T) {
 		{"exit 2 is a table error", "exit 2", false},
 		{"killed by a signal is a table error", "kill -9 $$", false},
 		{"ps not installed is a table error", "", false},
+		{"a ps that does not answer is a table error", "exec /bin/sleep 30", false},
 	}
 	for _, r := range rows {
 		t.Run(r.name, func(t *testing.T) {
@@ -1265,11 +1267,13 @@ func TestProbePSFailures(t *testing.T) {
 				}
 			}
 			t.Setenv("PATH", dir)
-			_, err := probePS(4242)
+			start := time.Now()
+			_, err := probePS(4242, time.Second)
 			if errors.Is(err, ErrNoProcess) != r.gone || err == nil {
 				t.Fatalf("probePS = %v, want no-such-process %v", err, r.gone)
 			}
-			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) {
+			hung := strings.Contains(r.name, "does not answer")
+			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || time.Since(start) > 5*time.Second {
 				t.Fatalf("probePS = %v, want a process-table error", err)
 			}
 		})

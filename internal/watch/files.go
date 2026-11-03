@@ -27,9 +27,9 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// files is the 1s pass over every live task. It routes every task's mail before any host call.
-// A task whose flock another holds is routed and rung, and the rest of it waits for a pass that
-// finds the flock free.
+// files is the 1s pass over every live task, which makes no host call: it routes every task's
+// mail, and queues each host call as a job of its host. A task whose flock another holds is
+// routed and rung, and the rest of it waits for a pass that finds the flock free.
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -58,12 +58,12 @@ func (w *watcher) files() {
 }
 
 // sidebar shows each seat's status beside its pane, and per host how many seats need the
-// Human, down to none once a host's last task ends. Only a changed value is sent; a failed
-// call logs one line and is not tried again until the value changes. watch.needs names the hosts
-// that may show a count, kept until a clear succeeds, so a restarted watcher clears the count on
-// one that has no task left.
+// Human, down to none once a host's last task ends. Only a changed value is sent, by a job of its
+// host; a failed call logs one line and is not tried again until the value changes. watch.needs
+// names the hosts that may show a count, kept until a clear succeeds, so a restarted watcher
+// clears the count on one that has no task left.
 func (w *watcher) sidebar(ts []*task.Task) {
-	hosts, needs := map[string]pane.Host{}, map[string]int{}
+	hosts, needs, sends := map[string]pane.Host{}, map[string]int{}, map[string][]sideValue{}
 	var names []string
 	if len(w.shown) == 0 {
 		data, _ := store.ReadNoFollow(w.e.Home.Path("watch.needs"), 4<<10)
@@ -99,7 +99,7 @@ func (w *watcher) sidebar(ts []*task.Task) {
 				needs[t.Host]++
 				status.Text = "needs you: " + st.Attention
 			}
-			w.show(fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) })
+			w.show(sends, t.Host, fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) })
 		}
 	}
 	var showing []string
@@ -109,32 +109,62 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
 		}
-		sent := w.show("needs "+name, text, func() error { return host.ReportNeeds(text) })
-		if text != "" || !sent && slices.Contains(listed, name) {
-			showing = append(showing, name+"\n")
+		w.show(sends, name, "needs "+name, text, func() error { return host.ReportNeeds(text) })
+		if text != "" || slices.Contains(listed, name) {
+			showing = append(showing, name)
 		}
 	}
-	slices.Sort(showing)
-	if s := strings.Join(showing, ""); s != w.noted {
+	w.note(showing)
+	for name, ss := range sends {
+		w.job("host "+name, "sidebar "+name, func() {
+			errs := make([]error, len(ss))
+			w.off(func() {
+				for i, s := range ss {
+					errs[i] = s.send()
+				}
+			})
+			for i, s := range ss {
+				switch {
+				case errs[i] != nil:
+					w.log(fmt.Sprintf("sidebar %s: %v", s.k, errs[i]))
+				case s.k == "needs "+name && s.v == "":
+					w.note(slices.DeleteFunc(strings.Fields(w.noted), func(n string) bool { return n == name }))
+				}
+			}
+		})
+	}
+}
+
+// sideValue is a sidebar value v to send under key k.
+type sideValue struct {
+	k, v string
+	send func() error
+}
+
+// show adds v to host's sends unless k shows it already or a sidebar job of host is queued or
+// runs, which leaves v to a later pass.
+func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send func() error) {
+	if old, ok := w.shown[k]; ok && old == v || w.busy["sidebar "+host] {
+		return
+	}
+	w.shown[k] = v
+	sends[host] = append(sends[host], sideValue{k, v, send})
+}
+
+// note writes names, the hosts that may show a count, to watch.needs when they changed.
+func (w *watcher) note(names []string) {
+	slices.Sort(names)
+	var b strings.Builder
+	for _, n := range names {
+		b.WriteString(n + "\n")
+	}
+	if s := b.String(); s != w.noted {
 		if err := store.WriteFile(w.e.Home.Path("watch.needs"), []byte(s), 0o600); err != nil {
 			w.once("", "watch.needs", err.Error())
 			return
 		}
 		w.noted = s
 	}
-}
-
-// show reports whether it sent v now and the send succeeded.
-func (w *watcher) show(k, v string, send func() error) bool {
-	if old, ok := w.shown[k]; ok && old == v {
-		return false
-	}
-	w.shown[k] = v
-	if err := send(); err != nil {
-		w.log(fmt.Sprintf("sidebar %s: %v", k, err))
-		return false
-	}
-	return true
 }
 
 // route links each outbox message into its recipient's inbox once its route checks.
@@ -1274,7 +1304,8 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 // each seat the stop ended never read, as an ended seat's undelivered notice does, and posts the
 // stop's notices into that lead's inbox: its stop apply hooks', and the release notices the stop
 // held, one whose to names a seat of t framed as sent to it. A root task's lead inbox moved with
-// it into its record, so all go there, and one ring names it: munsu inbox reads live tasks only.
+// it into its record, so all go there, and one ring, a job of its host, names it: munsu inbox
+// reads live tasks only.
 func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 	// A --seat stop moves no record, and the ladder names its retired seat's unread mail.
 	if r.Moved == nil || len(r.Unread) == 0 && len(r.Notices) == 0 {
@@ -1304,7 +1335,8 @@ func (w *watcher) afterStop(t *task.Task, r task.StopResult) {
 		}
 	}
 	if host, err := w.e.Host(t.Host); err == nil && posted && t.Parent == "" && t.Lead != "" {
-		host.Notify(t.Lead, "munsu: unread messages for stopped task "+t.ID+"; read them in "+r.Moved.Inbox("lead")+"/")
+		text := "munsu: unread messages for stopped task " + t.ID + "; read them in " + r.Moved.Inbox("lead") + "/"
+		w.job("host "+t.Host, "", func() { w.off(func() { host.Notify(t.Lead, text) }) })
 	}
 }
 

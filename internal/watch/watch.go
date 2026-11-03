@@ -76,6 +76,7 @@ type watcher struct {
 	viewed bool
 	jobs   *pool
 	busy   map[string]bool // what each queued or running job acts on
+	paned  time.Time       // when the running pane pass started
 	// recovered is each task id's uuid whose crash-recovery step ran; blocked, when the pass first
 	// found each task's flock held in its current streak.
 	recovered map[string]string
@@ -155,9 +156,11 @@ func (p *pool) Wait() { p.all.Wait() }
 
 // job queues f, which runs holding mu, on key's queue, unless a job that acts on what is queued
 // or running. A job that starts after Run's ctx ended runs nothing, as the next watcher redoes it
-// from disk: panes, gc and tick run on its passes, retire once it finds the notice acked, a
-// hand-in's worker or done once it finds the hand-in unanswered in handin/, and replay once it
-// finds the Acting record. A consumed request's act or refusal is queued by must instead.
+// from disk: panes, gc, tick and a host's polls, rings and sidebar values run on its passes,
+// retire once it finds the notice acked, a hand-in's worker or done once it finds the hand-in
+// unanswered in handin/, and replay once it finds the Acting record; only a stopped task's ring
+// of its record's lead inbox is not redone, and the notices wait there. A consumed request's act
+// or refusal is queued by must instead.
 func (w *watcher) job(key, what string, f func()) {
 	if what != "" {
 		if w.busy[what] {
@@ -518,6 +521,12 @@ func (w *watcher) under(lk *store.Lock, k *task.Task, fn func(t *task.Task)) {
 	if t, err := task.Load(w.e, k.ID); err == nil && t.UUID == k.UUID {
 		fn(t)
 	}
+}
+
+// same reports that tasks/<id> still holds k, which a stop or a later task at the id ends.
+func (w *watcher) same(k *task.Task) bool {
+	t, err := task.Load(w.e, k.ID)
+	return err == nil && t.UUID == k.UUID
 }
 
 func (w *watcher) path(t *task.Task, elem ...string) string {

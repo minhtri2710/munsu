@@ -64,8 +64,18 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
-	// onRead runs once per tag, at the start of that tag's next Read, outside mu.
-	onRead map[string]func()
+	// onRead and onAlive run once per tag, at the start of that tag's next Read or Alive, outside mu.
+	onRead, onAlive map[string]func()
+}
+
+// once runs and drops on[tag]; the caller holds mu, which it frees while the hook runs.
+func (h *fakeHost) once(on map[string]func(), tag string) {
+	if fn := on[tag]; fn != nil {
+		delete(on, tag)
+		h.mu.Unlock()
+		fn()
+		h.mu.Lock()
+	}
 }
 
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
@@ -97,17 +107,13 @@ func (h *fakeHost) proven(tag string, id pane.Ident) bool {
 func (h *fakeHost) Alive(tag string, _ pane.Ident) pane.State {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.once(h.onAlive, tag)
 	return h.state[tag]
 }
 func (h *fakeHost) Read(tag string, id pane.Ident, _ int) (pane.Screen, error) {
 	h.mu.Lock()
-	if fn := h.onRead[tag]; fn != nil {
-		delete(h.onRead, tag)
-		h.mu.Unlock()
-		fn()
-		h.mu.Lock()
-	}
 	defer h.mu.Unlock()
+	h.once(h.onRead, tag)
 	if !h.proven(tag, id) {
 		if husk, ok := h.husk[tag]; ok {
 			return pane.Screen{Lines: husk, Visible: len(husk)}, nil
@@ -196,11 +202,18 @@ type leadHost struct {
 	lead             pane.Lead
 	readErr, ringErr error
 	reads            int
+	onRead           func() // runs once, at the start of the next LeadRead, outside mu
 }
 
 func (h *leadHost) LeadRead(string) (pane.Lead, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if fn := h.onRead; fn != nil {
+		h.onRead = nil
+		h.mu.Unlock()
+		fn()
+		h.mu.Lock()
+	}
 	h.reads++
 	return h.lead, h.readErr
 }
@@ -957,7 +970,7 @@ func TestDoneHooks(t *testing.T) {
 				t.Fatalf("t2 inbox %v while boss's start hook ran; a hook had run: %v", f.inbox("t2", "soldier-1"), err == nil)
 			}
 			if slow {
-				f.clock = f.clock.Add(panePoll)
+				f.advance(panePoll)
 				f.w.files()
 				f.w.files()
 				if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "task boss: its flock has been held") })); n != 1 {
@@ -1279,6 +1292,7 @@ func TestRecoverStopApply(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
 	f.w.recover()
+	f.w.jobs.Wait()
 	if recs, _ := filepath.Glob(f.path(".done", "t1.*", "pending-apply.yaml")); len(recs) != 0 {
 		t.Fatalf("pending apply left %v", recs)
 	}
@@ -2939,7 +2953,7 @@ func TestSidebar(t *testing.T) {
 		}
 		for _, want := range [][]string{tc.want, nil} {
 			g.host.reports = nil
-			g.w.files()
+			g.files()
 			if data, _ := os.ReadFile(g.e.Home.Path("watch.needs")); !slices.Equal(g.host.reports, want) || len(data) != 0 {
 				t.Fatalf("%s: reports %q, want %q; watch.needs %q", tc.name, g.host.reports, want, data)
 			}
@@ -3325,6 +3339,9 @@ func TestRingGuards(t *testing.T) {
 		{"a failed turn seen at an earlier poll", "soldier-1", "gen=1 state=failed", []string{"hi"}, 1, 1, []string{"hi"}, false, nil},
 		{"a code set at an earlier poll, its marker gone", "soldier-1", "gen=1 state=idle", []string{"hi"}, 0, 1, []string{"TRUST?"}, false, nil},
 		{"a code cleared at a later poll, its marker scrolled off", "soldier-1", "gen=1 state=idle", []string{"hi"}, 1, 1, []string{"TRUST?"}, false, []string{"hi"}},
+		{"ready marker, held while its pane is read", "soldier-1", "", []string{"READY"}, 0, 0, nil, false, nil},
+		{"ready marker, flagged while its pane is read", "soldier-1", "", []string{"READY"}, 0, 0, nil, false, nil},
+		{"ready marker, a pass while its pane is read", "soldier-1", "", []string{"READY"}, 1, 0, nil, false, nil},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3353,6 +3370,32 @@ func TestRingGuards(t *testing.T) {
 				head += "steer: yes\n"
 			}
 			os.WriteFile(f.path("t1", "seats", tc.seat, "inbox", "m"), []byte(head+"\nx"), 0o600)
+			// The ring's read runs off mu: a hold or a flag it races keeps the ring, and a pass
+			// meanwhile queues no host job, as each it would queue is queued or runs.
+			if during, ok := strings.CutPrefix(tc.row, "ready marker, "); ok {
+				f.host.onRead = map[string]func(){"t1/" + tc.seat: func() {
+					switch during {
+					case "held while its pane is read":
+						if err := task.Hold(f.e, "t1/"+tc.seat, true); err != nil {
+							t.Error(err)
+						}
+					case "flagged while its pane is read":
+						st := f.seat("t1", tc.seat)
+						st.Attention, st.AttentionAt = "trust_gate", f.clock
+						store.WriteYAML(f.path("t1", "seats", tc.seat, "seat.yaml"), st)
+					default:
+						queued := func() int {
+							f.w.jobs.mu.Lock()
+							defer f.w.jobs.mu.Unlock()
+							return len(f.w.jobs.queue["host fake"])
+						}
+						n := queued()
+						if f.w.files(); queued() != n {
+							t.Errorf("a pass queued %d host jobs", queued()-n)
+						}
+					}
+				}}
+			}
 			f.files()
 			if len(f.host.rings) != tc.ring || len(f.host.notifies) != tc.notify || slices.ContainsFunc(f.host.rings, func(r string) bool { return strings.HasPrefix(r, "husk ") }) {
 				t.Fatalf("rings %v notifies %v", f.host.rings, f.host.notifies)
@@ -3364,7 +3407,7 @@ func TestRingGuards(t *testing.T) {
 		row, agent, held, logged   string
 		lines, change              []string // the screen, nil is idle; the screen 5s in, before lines again at 10s
 		readErr, ringErr           error
-		bare, noClaim, gone        bool // the host is no LeadRinger; rung/ is a file; the task leads no pane 5s in, then this one again at 10s
+		bare, noClaim, gone, stop  bool // the host is no LeadRinger; rung/ is a file; the task leads no pane 5s in, then this one again at 10s; the task stops during the last read
 		tasks, ring, claims, reads int
 	}{
 		{row: "an empty composer read 10s apart", tasks: 1, ring: 1, claims: 1, reads: 2},
@@ -3381,6 +3424,7 @@ func TestRingGuards(t *testing.T) {
 		{row: "a ring error, never retried", ringErr: errors.New("herdr agent prompt did not answer"), tasks: 1, claims: 1, reads: 2, logged: "ring the lead's pane of task t1"},
 		{row: "no claim, no ring", noClaim: true, tasks: 1, reads: 2, logged: "claim the lead's mail of task t1"},
 		{row: "a host that is no LeadRinger", bare: true, tasks: 1},
+		{row: "the task stopped while its lead pane is read", stop: true, tasks: 1, reads: 2},
 	} {
 		t.Run("lead: "+tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -3426,6 +3470,9 @@ func TestRingGuards(t *testing.T) {
 				}
 			}
 			f.clock = f.clock.Add(10 * time.Second)
+			if tc.stop {
+				lh.onRead = func() { f.stopped("t1") }
+			}
 			f.files()
 			claims := 0
 			for _, id := range ids {
@@ -3598,6 +3645,7 @@ func TestRetiredSeat(t *testing.T) {
 		{"retired", true, false, false, 0, 1},
 		{"retired host error", true, true, false, 0, 1},
 		{"retired while its doorbell reads its dead pane", false, false, true, 0, 1},
+		{"its task stopped while its doorbell reads its dead pane", false, false, true, 0, 0},
 		{"live", false, false, false, 1, 0},
 		{"live host error", false, true, false, 0, 0},
 	} {
@@ -3624,7 +3672,9 @@ func TestRetiredSeat(t *testing.T) {
 			if tc.during {
 				f.host.state["boss/captain-2"] = pane.Dead
 				f.host.onRead = map[string]func(){"boss/captain-2": func() {
-					if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+					if strings.HasPrefix(tc.row, "its task stopped") {
+						f.stopped("boss")
+					} else if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 						t.Error(err)
 					}
 				}}
@@ -3635,6 +3685,12 @@ func TestRetiredSeat(t *testing.T) {
 			}
 			if n := f.inbox("boss", "lead"); len(n) != tc.lead || len(f.host.rings) != tc.rings {
 				t.Fatalf("lead %v rings %v", n, f.host.rings)
+			}
+			if strings.HasPrefix(tc.row, "its task stopped") {
+				if exists(f.path("boss")) {
+					t.Fatal("the doorbell wrote tasks/boss again after its task stopped")
+				}
+				return
 			}
 			f.w.e.Host = f.e.Host
 			if !tc.retire && !tc.during {
@@ -4246,6 +4302,71 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("restart %v", err)
 		}
 	})
+	// A poll's host calls run off mu and without the flock: what a command or a pass does to the
+	// seat or its task meanwhile wins, and the poll acts only on the generation it read.
+	t.Run("a seat that changes while its pane is read", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			row    string
+			during func(f *fixture)
+			gen    int    // the seat's generation after the poll, 0 for a stopped task
+			code   string // its attention after the poll
+			told   bool   // the lead got an attention notice
+		}{
+			{"unchanged", func(*fixture) {}, 1, "trust_gate", true},
+			{"retired", func(f *fixture) {
+				st := f.seat("boss", "captain-2")
+				st.Retired = true
+				store.WriteYAML(f.path("boss", "seats", "captain-2", "seat.yaml"), st)
+			}, 1, "", false},
+			{"restarted", func(f *fixture) {
+				if err := task.Restart(f.e, "boss", "captain-2", false, "", ""); err != nil {
+					f.t.Error(err)
+				}
+			}, 2, "", false},
+			{"flagged", func(f *fixture) {
+				st := f.seat("boss", "captain-2")
+				st.Attention, st.AttentionAt = "trust_gate", f.clock
+				store.WriteYAML(f.path("boss", "seats", "captain-2", "seat.yaml"), st)
+			}, 1, "trust_gate", false},
+			{"its task stopped", func(f *fixture) { f.stopped("boss") }, 0, "", false},
+			{"a pass polls it", func(f *fixture) {
+				f.host.mu.Lock()
+				f.host.onAlive["boss/captain-2"] = func() { f.t.Error("a second poll read the pane") }
+				f.host.mu.Unlock()
+				f.w.files()
+			}, 1, "trust_gate", true},
+			{"two pane passes come due", func(f *fixture) {
+				f.advance(panePoll)
+				f.w.panes()
+				f.w.panes()
+			}, 1, "trust_gate", true},
+		} {
+			f := newFixture(t)
+			f.host.start = f.clock
+			f.start("boss", "stand")
+			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+				t.Fatal(err)
+			}
+			f.host.screen["boss/captain-2"] = []string{"TRUST?"}
+			f.host.onRead, f.host.onAlive = map[string]func(){"boss/captain-2": func() { tc.during(f) }}, map[string]func(){}
+			f.panes()
+			told := slices.ContainsFunc(f.inbox("boss", "lead"), func(k string) bool { return strings.HasPrefix(k, "attention_boss_") })
+			stuck := slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "pane pass that started at") })
+			if len(stuck) != map[bool]int{true: 1}[tc.row == "two pane passes come due"] {
+				t.Fatalf("%s: stuck pane pass lines %q", tc.row, stuck)
+			}
+			if tc.gen == 0 {
+				if exists(f.path("boss")) || told {
+					t.Fatalf("%s: tasks/boss is back, or the lead was told", tc.row)
+				}
+				continue
+			}
+			if st := f.seat("boss", "captain-2"); st.Gen != tc.gen || st.Attention != tc.code || told != tc.told {
+				t.Fatalf("%s: seat generation %d attention %q, lead told %v", tc.row, st.Gen, st.Attention, told)
+			}
+		}
+	})
 	t.Run("council reader", func(t *testing.T) {
 		t.Parallel()
 		f := newFixture(t)
@@ -4376,7 +4497,9 @@ func TestPanes(t *testing.T) {
 				os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 				f.clock = f.clock.Add(46 * time.Minute)
 				if tc.young {
-					f.w.poll(f.load("t1"), "reviewer-1.r1", false, inline)
+					f.w.mu.Lock()
+					f.w.poll(f.load("t1"), "reviewer-1.r1", false)
+					f.w.mu.Unlock()
 				} else {
 					f.panes()
 				}
@@ -4440,7 +4563,9 @@ func TestPanes(t *testing.T) {
 			os.Chtimes(f.path("t1", "round"), f.clock, f.clock)
 			f.clock = f.clock.Add(2 * time.Hour)
 			// The other readers stay alive and would stall the round, so only this seat is polled.
-			f.w.poll(f.load("t1"), tc.seat, true, inline)
+			f.w.mu.Lock()
+			f.w.poll(f.load("t1"), tc.seat, true)
+			f.w.mu.Unlock()
 			if v, r := f.read("t1", "seats", tc.seat, "verdict"), f.read("t1", "round"); v != tc.verdict || !strings.HasSuffix(r, " open\n") {
 				t.Fatalf("%s: verdict %q, want %q; round %q", tc.name, v, tc.verdict, r)
 			}
@@ -5229,19 +5354,21 @@ func TestRunLockHeld(t *testing.T) {
 func TestRunStaysUp(t *testing.T) {
 	t.Parallel()
 	// hostWait is pane's callWait, the bound of one host call; routeBound is what a pass that waits
-	// on no hung host call meets.
+	// on no hung host call meets, and what a command that takes the hung seat's task flock meets.
 	const hostWait, routeBound = 10 * time.Second, 3 * time.Second
 	for _, tc := range []struct {
 		row  string
 		step func(f *fixture, sleeps int)
-		hung string // the seat whose pane read in the second pane pass hangs
+		hung string // the seat whose host call hangs: a pane pass's, or with bell its doorbell's
+		call string // the host call that hangs: Read or Alive
+		bell bool   // the lead's mail to hung is rung in the second file pass, and no second pane pass runs
 	}{
-		{"an empty home", nil, ""},
+		{"an empty home", nil, "", "", false},
 		{"the last task stopped", func(f *fixture, sleeps int) {
 			if sleeps == 1 {
 				f.stopped("t0")
 			}
-		}, ""},
+		}, "", "", false},
 		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
 			if sleeps == 2 {
 				f.start("t1", "")
@@ -5249,8 +5376,10 @@ func TestRunStaysUp(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			}
-		}, ""},
-		{"mail while a seat's pane read hangs", nil, "t1/soldier-1"},
+		}, "", "", false},
+		{"mail while a seat's pane read hangs", nil, "t1/soldier-1", "Read", false},
+		{"mail while a seat's pane state hangs", nil, "t1/soldier-1", "Alive", false},
+		{"mail while another task's doorbell hangs", nil, "t1/soldier-1", "Alive", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -5259,11 +5388,13 @@ func TestRunStaysUp(t *testing.T) {
 			if tc.row == "the last task stopped" || tc.hung != "" {
 				f.start("t0", "")
 			}
-			if id, _, ok := strings.Cut(tc.hung, "/"); ok {
+			id, _, _ := strings.Cut(tc.hung, "/")
+			if id != "" {
 				f.start(id, "")
 			}
-			// The hung read sends the mail to t0/soldier-1, whose pane reads answer.
-			release, sent := make(chan struct{}), make(chan time.Time, 1)
+			// The hung call sends the mail to t0/soldier-1, whose pane calls answer, and a command
+			// takes the hung seat's task flock.
+			release, sent, flocked := make(chan struct{}), make(chan time.Time, 1), make(chan time.Time, 1)
 			free := sync.OnceFunc(func() { close(release) })
 			t.Cleanup(free)
 			hang := func() {
@@ -5271,15 +5402,29 @@ func TestRunStaysUp(t *testing.T) {
 					t.Error(err)
 				}
 				sent <- time.Now()
+				go func() {
+					lk, err := store.LockTasks(h, []string{id})
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					flocked <- time.Now()
+					lk.Unlock()
+				}()
 				select {
 				case <-release:
 				case <-time.After(hostWait):
 				}
 			}
+			// The first pane pass has read hung's pane before the hook is set, so only a later call hangs.
+			polled := make(chan struct{})
+			if tc.hung != "" {
+				f.host.onRead = map[string]func(){tc.hung: func() { close(polled) }}
+			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			sleeps, stopAt, began := 0, 0, time.Now()
-			var routed time.Time
+			var routed, locked time.Time
 			f.sys.sleep = func(time.Duration) {
 				sleeps++
 				if tc.step != nil {
@@ -5288,18 +5433,34 @@ func TestRunStaysUp(t *testing.T) {
 				if tc.hung != "" {
 					switch {
 					case sleeps == 1:
-						f.advance(panePoll)
+						<-polled
+						if tc.bell {
+							if _, err := task.Send(f.e, tc.hung, []byte("hello"), false, false); err != nil {
+								t.Error(err)
+							}
+						} else {
+							f.advance(panePoll)
+						}
 						f.host.mu.Lock()
-						f.host.onRead = map[string]func(){tc.hung: hang}
+						f.host.onRead, f.host.onAlive = map[string]func(){}, map[string]func(){}
+						map[string]map[string]func(){"Read": f.host.onRead, "Alive": f.host.onAlive}[tc.call][tc.hung] = hang
 						f.host.mu.Unlock()
-					case routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0:
-						routed = time.Now()
-						free()
+					default:
+						if routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0 {
+							routed = time.Now()
+						}
+						select {
+						case locked = <-flocked:
+						default:
+						}
+						if !routed.IsZero() && !locked.IsZero() {
+							free()
+						}
 					}
 					time.Sleep(10 * time.Millisecond)
 				}
 				late := time.Since(began) > 2*hostWait
-				if sleeps >= 4 && stopAt == 0 && (tc.hung == "" || !routed.IsZero() || late) {
+				if sleeps >= 4 && stopAt == 0 && (tc.hung == "" || !routed.IsZero() && !locked.IsZero() || late) {
 					stopAt = sleeps
 					cancel()
 				}
@@ -5315,14 +5476,22 @@ func TestRunStaysUp(t *testing.T) {
 				select {
 				case at = <-sent:
 				default:
-					t.Fatal("no hung pane read ran")
+					t.Fatalf("no hung %s of %s ran", tc.call, tc.hung)
 				}
-				took := "never"
-				if !routed.IsZero() {
-					took = routed.Sub(at).Round(time.Millisecond).String()
+				if locked.IsZero() {
+					select {
+					case locked = <-flocked:
+					case <-time.After(hostWait):
+					}
 				}
-				if routed.IsZero() || routed.Sub(at) > routeBound {
-					t.Fatalf("mail sent while %s's pane read hung was routed after %s, over %s", tc.hung, took, routeBound)
+				took := func(when time.Time) string {
+					if when.IsZero() {
+						return "never"
+					}
+					return when.Sub(at).Round(time.Millisecond).String()
+				}
+				if routed.IsZero() || routed.Sub(at) > routeBound || locked.IsZero() || locked.Sub(at) > routeBound {
+					t.Fatalf("while %s's %s hung, mail was routed after %s and its task flock taken after %s, over %s", tc.hung, tc.call, took(routed), took(locked), routeBound)
 				}
 			}
 			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
@@ -5453,8 +5622,8 @@ func TestRunSIGTERM(t *testing.T) {
 	}
 }
 
-// TestRunIdleClears: a task that ends during a pass that saw it gets its sidebar clear on the
-// next pass, and the watcher stays up.
+// TestRunIdleClears: a task that ends while its count is sent gets its sidebar clear on a later
+// pass, and the watcher stays up.
 func TestRunIdleClears(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
@@ -5468,12 +5637,17 @@ func TestRunIdleClears(t *testing.T) {
 	passes := 0
 	f.sys.sleep = func(time.Duration) {
 		passes++
-		cancel()
+		f.host.mu.Lock()
+		defer f.host.mu.Unlock()
+		if slices.Contains(f.host.reports, "needs ") || passes == 1000 {
+			cancel()
+		}
+		time.Sleep(time.Millisecond)
 	}
 	if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
 		t.Fatal(end, err)
 	}
-	if got := f.host.reports[len(f.host.reports)-2:]; passes != 1 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
+	if got := f.host.reports[len(f.host.reports)-2:]; passes < 2 || !slices.Equal(got, []string{"needs 1 need you", "needs "}) {
 		t.Fatalf("sleeps %d reports %q", passes, f.host.reports)
 	}
 	if data, _ := os.ReadFile(f.e.Home.Path("watch.needs")); len(data) != 0 {
