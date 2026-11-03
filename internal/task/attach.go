@@ -110,7 +110,8 @@ func (t *Task) NotSpawned(seat string) error {
 }
 
 // restartable returns nil when the state of seat lets Restart respawn it, a *refusal when it
-// does not, and any other error when the state cannot be read.
+// does not, wrapped in a lostReader for a reader that cannot come back, and any other error
+// when the state cannot be read.
 func (t *Task) restartable(seat string) error {
 	_, r, err := t.role(seat)
 	if err != nil {
