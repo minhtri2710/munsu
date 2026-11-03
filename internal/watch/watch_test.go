@@ -1997,7 +1997,7 @@ const (
 // the outbox's owner. A reader route, a non-regular file and a non-UUID name (which could take a
 // notice's key) are refused and logged once, and the loop goes on; each refused message gives its
 // sender, or the lead for a retired one, one refused notice with the reason, and a delivered
-// message gives none; a notice cuts a long name, to and reason. A name already in the inbox is a
+// message gives none, nor does one gone before its open; a notice cuts a long name, to and reason. A name already in the inbox is a
 // pass that linked it and died, so the outbox copy goes and the inbox keeps the first.
 // A header longer than the watcher's read keeps one from: line, the stamp.
 func TestRoute(t *testing.T) {
@@ -2025,6 +2025,9 @@ func TestRoute(t *testing.T) {
 	for range 3 {
 		f.files()
 	}
+	// A message gone between SendOrder and its open, as when munsu stop moves the task dir, is not refused.
+	tk := f.load("t1")
+	f.w.deliver(tk, tk.Outboxes()[slices.IndexFunc(tk.Outboxes(), func(o task.Outbox) bool { return o.From == "soldier-1" && o.Capped })], filepath.Join(out, m7))
 	mail := func(s string) []string {
 		return slices.DeleteFunc(f.inbox("t1", s), func(n string) bool { return strings.HasPrefix(n, "refused_") })
 	}

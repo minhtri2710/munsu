@@ -148,7 +148,8 @@ func (w *watcher) route(t *task.Task) {
 }
 
 // A message stays inside its sender's seat dir: one in an outbox that is a link is refused
-// and never touched. Any other refused message is deleted, and its sender told why.
+// and never touched. Any other refused message is deleted, and its sender told why. One gone
+// before its open, as when munsu stop moved its task, is not refused: route runs without the flock.
 func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 	own, name, to := o.Own, filepath.Base(p), ""
 	if err := o.Contained(); err != nil {
@@ -167,6 +168,9 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		return
 	}
 	f, err := os.OpenFile(p, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if errors.Is(err, fs.ErrNotExist) {
+		return
+	}
 	if err != nil {
 		refuse(err.Error())
 		return
