@@ -14,8 +14,10 @@ import (
 
 const (
 	callWait = 10 * time.Second
-	// stopWait outlasts the 90s stop bound, for the calls that wait for the watcher to exit.
-	stopWait = 100 * time.Second
+	// startWait outlasts ThrottleInterval and RestartSec, 10s: a start waits out a throttled spawn.
+	startWait = 30 * time.Second
+	// stopWait outlasts the 60s stop bound, for the calls that wait for the watcher to exit.
+	stopWait = 70 * time.Second
 )
 
 // launchd runs the service as a LaunchAgent in the user's gui domain.
@@ -66,7 +68,7 @@ func (l launchd) kill(label string) error {
 }
 
 func (l launchd) start(label string) error {
-	return l.call(callWait, "launchctl", "kickstart", l.target(label))
+	return l.call(startWait, "launchctl", "kickstart", l.target(label))
 }
 
 func (l launchd) loaded(label string) bool {
@@ -74,7 +76,8 @@ func (l launchd) loaded(label string) bool {
 }
 
 // render is the plist. AbandonProcessGroup keeps launchd from killing what the watcher started
-// when it stops, the seats' pane server included; ExitTimeOut is the 90s stop bound.
+// when it stops, the seats' pane server included; ExitTimeOut is the 60s stop bound, as launchd
+// caps the key at 60.
 func (l launchd) render(u unit) []byte {
 	var b strings.Builder
 	esc := func(s string) string {
@@ -103,7 +106,7 @@ func (l launchd) render(u unit) []byte {
 	key("RunAtLoad", "<true/>")
 	key("KeepAlive", "<true/>")
 	key("ThrottleInterval", "<integer>10</integer>")
-	key("ExitTimeOut", "<integer>90</integer>")
+	key("ExitTimeOut", "<integer>60</integer>")
 	key("AbandonProcessGroup", "<true/>")
 	key("ProcessType", str("Interactive"))
 	key("StandardOutPath", str(filepath.Join(u.Root, "watch.log")))
@@ -197,18 +200,19 @@ func (d systemd) bound(label string) bool {
 	return d.run(callWait, "systemctl", "--user", "is-enabled", "--quiet", d.unitName(label)) == nil || d.loaded(label)
 }
 
-// stop returns once the watcher exited, SIGKILLed by systemd after TimeoutStopSec. systemd is no
-// killer: systemctl kill signals the whole cgroup by default, the seats' pane server included.
+// stop returns once the watcher exited, SIGKILLed by systemd after TimeoutStopSec's 60s. systemd
+// is no killer: systemctl kill signals the whole cgroup by default, the seats' pane server
+// included.
 func (d systemd) stop(label string) error { return d.call(stopWait, "stop", d.unitName(label)) }
 
-func (d systemd) start(label string) error { return d.call(callWait, "start", d.unitName(label)) }
+func (d systemd) start(label string) error { return d.call(startWait, "start", d.unitName(label)) }
 
 func (d systemd) loaded(label string) bool {
 	return d.run(callWait, "systemctl", "--user", "is-active", "--quiet", d.unitName(label)) == nil
 }
 
 // render is the unit. KillMode=process stops only the watcher, so the seats' pane server,
-// started from it and so in its cgroup, outlives a stop; TimeoutStopSec is the 90s stop bound.
+// started from it and so in its cgroup, outlives a stop; TimeoutStopSec is the 60s stop bound.
 // Each value is double-quoted with C escapes, % doubled against specifiers and, in ExecStart,
 // $ doubled against expansion.
 func (d systemd) render(u unit) []byte {
@@ -224,7 +228,7 @@ func (d systemd) render(u unit) []byte {
 	for _, kv := range u.Env {
 		b.WriteString("Environment=" + quote(kv[0]+"="+kv[1]) + "\n")
 	}
-	b.WriteString("Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=90\n\n[Install]\nWantedBy=default.target\n")
+	b.WriteString("Restart=always\nRestartSec=10\nKillMode=process\nTimeoutStopSec=60\n\n[Install]\nWantedBy=default.target\n")
 	return []byte(b.String())
 }
 

@@ -28,8 +28,8 @@ import (
 const (
 	// readyWait bounds install's and restart's wait for a ready watcher.
 	readyWait = 30 * time.Second
-	// exitWait bounds the wait for a stopped watcher to exit: the manager's 90s stop and a beat.
-	exitWait = 95 * time.Second
+	// exitWait bounds the wait for a stopped watcher to exit: the manager's 60s stop and a beat.
+	exitWait = 65 * time.Second
 	// killWait bounds the wait for a watcher to exit after a killer's SIGKILL.
 	killWait = 10 * time.Second
 	poll     = 200 * time.Millisecond
@@ -299,7 +299,7 @@ type Restarted struct {
 }
 
 // Restart stops the service's watcher, kills it through a killer when it has not exited within
-// 95s, and starts the next; a registration the manager has not loaded is loaded as it is. The
+// 65s, and starts the next; a registration the manager has not loaded is loaded as it is. The
 // next watcher must be ready within 30s.
 func (s *Service) Restart(e task.Env) (Restarted, error) {
 	u, err := s.unit(e)
@@ -324,7 +324,7 @@ func (s *Service) Restart(e task.Env) (Restarted, error) {
 }
 
 // stopStart stops the loaded service's watcher pid old, through a killer when it has not exited
-// within 95s, and starts the next. A stop that fails with no watcher running, as launchd's kill
+// within 65s, and starts the next. A stop that fails with no watcher running, as launchd's kill
 // of a crash-looping job with no process does, still starts the next.
 func (s *Service) stopStart(e task.Env, label string, old int) error {
 	gone := func() bool { return s.gone(e, label, old) }
