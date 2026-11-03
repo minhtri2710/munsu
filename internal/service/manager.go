@@ -14,7 +14,8 @@ import (
 
 const (
 	callWait = 10 * time.Second
-	// startWait outlasts ThrottleInterval and RestartSec, 10s: a start waits out a throttled spawn.
+	// startWait bounds every call that starts the watcher. It outlasts ThrottleInterval and
+	// RestartSec, 10s: a start waits out a throttled spawn.
 	startWait = 30 * time.Second
 	// stopWait outlasts the 60s stop bound, for the calls that wait for the watcher to exit.
 	stopWait = 70 * time.Second
@@ -185,7 +186,7 @@ func (d systemd) load(label, _ string) error {
 	if err := d.reload(); err != nil {
 		return err
 	}
-	return d.call(callWait, "enable", "--now", d.unitName(label))
+	return d.call(startWait, "enable", "--now", d.unitName(label))
 }
 
 func (d systemd) unload(label string) error {
