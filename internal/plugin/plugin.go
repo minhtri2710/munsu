@@ -78,6 +78,9 @@ type Host struct {
 	self  func() (string, error)
 	mu    sync.Mutex
 	cache map[[5]int64]string
+	// CallerSignals is set by a caller that takes the signals itself and ends the ctx it passes,
+	// as the watcher does; see exec.
+	CallerSignals bool
 }
 
 func Open(h store.Home, c *store.Config, environ []string) *Host {
@@ -625,8 +628,9 @@ func (p *Host) invoke(ctx context.Context, name string, m *Manifest, cause strin
 // Signals to munsu while it runs, or End, kills the group as a timeout does; then a hook's
 // run never returns, so nothing after the hook runs: munsu dies of the signal as it would have,
 // or ends by itself. The one exception is a SIGINT that munsu inherited ignored, which fails the
-// call. An interrupt, a timeout or a non-zero exit is an error; a contract violation is returned
-// as a quarantine cause.
+// call. With CallerSignals it listens for no signal and a hook's run always returns: only ctx's
+// end interrupts it. An interrupt, a timeout or a non-zero exit is an error; a contract violation
+// is returned as a quarantine cause.
 func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, command bool) (Output, string, error) {
 	kind, args, limit := c.Hook, []string{"hook", c.Hook}, timeout(m, c.Hook, command)
 	if command {
@@ -643,7 +647,9 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	run, interrupt := context.WithCancel(run)
 	defer interrupt()
 	sigs, ran, joined := make(chan os.Signal, 1), make(chan struct{}), make(chan struct{})
-	signal.Notify(sigs, Signals()...)
+	if !p.CallerSignals {
+		signal.Notify(sigs, Signals()...)
+	}
 	var got os.Signal
 	ended := false
 	go func() {
@@ -673,7 +679,7 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 		default:
 		}
 	}
-	if !command && (got != nil || ended) && (got != os.Interrupt || !sigintIgnored) {
+	if !command && !p.CallerSignals && (got != nil || ended) && (got != os.Interrupt || !sigintIgnored) {
 		if got != nil {
 			syscall.Kill(os.Getpid(), got.(syscall.Signal))
 		}

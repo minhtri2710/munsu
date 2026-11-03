@@ -422,10 +422,10 @@ func (w *watcher) tick(t *task.Task) {
 	if len(t.Plugins) == 0 {
 		return
 	}
-	plugins, c := w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, w.sys.now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
+	ctx, plugins, c := w.ctx, w.e.Plugins, plugin.Call{Hook: "tick", Event: fmt.Sprintf("%s/tick/%d", t.UUID, w.sys.now().Unix()), Project: t.Project, Context: t.PluginContext(w.e)}
 	w.job(t.UUID, "tick "+t.UUID, func() {
 		var rs []plugin.Result
-		w.off(func() { rs = plugins.Run(context.Background(), t.Plugins, c) })
+		w.off(func() { rs = plugins.Run(ctx, t.Plugins, c) })
 		w.locked(t, func(t *task.Task) { w.ticked(t, rs) })
 	})
 }

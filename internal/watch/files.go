@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
-	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -611,7 +610,7 @@ func (w *watcher) remembers(t *task.Task, readers []string) string {
 // backoff, then the next round. Git and hooks run off mu and outside the flock, and the result is
 // recorded under it.
 func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
-	e, id := w.e, k.ID
+	ctx, e, id := w.ctx, w.e, k.ID
 	t, err := task.Load(e, id)
 	if err != nil || t.UUID != k.UUID {
 		return
@@ -640,7 +639,7 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 			refusal = err.Error()
 		} else {
 			proj := e.Config.Projects[t.Project]
-			for _, r := range e.Plugins.Run(context.Background(), t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
+			for _, r := range e.Plugins.Run(ctx, t.Plugins, plugin.Call{Hook: "done", Event: t.UUID + "/done/" + req, Project: t.Project,
 				Context: map[string]any{"task": id, "seat": s, "branch": t.Branch(s), "sha": h.Sha, "base_branch": t.BaseBranch,
 					"primary": proj.Path, "seat_text": map[string]string{"summary": summary}}}) {
 				notices = append(notices, r.Notices...)

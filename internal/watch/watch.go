@@ -55,6 +55,7 @@ func realSys() *sys {
 // while it holds mu.
 type watcher struct {
 	mu     sync.Mutex
+	ctx    context.Context // Run's, which its hooks run under
 	e      task.Env
 	sys    *sys
 	log    func(string)
@@ -84,8 +85,8 @@ type watcher struct {
 	refused map[string]string
 }
 
-func newWatcher(e task.Env, s *sys) *watcher {
-	w := &watcher{e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
+func newWatcher(ctx context.Context, e task.Env, s *sys) *watcher {
+	w := &watcher{ctx: ctx, e: e, sys: s, log: func(line string) { s.log.Print(line) }, logged: map[string]string{}, bells: map[string]*bell{},
 		undel: map[string]time.Time{}, backs: map[string]*backoff{}, seen: map[string]*seen{}, leads: map[[2]string]leadQuiet{}, sent: map[string][]time.Time{}, shown: map[string]string{},
 		jobs: &pool{slots: make(chan struct{}, workers), queue: map[string][]func(){}}, busy: map[string]bool{}, recovered: map[string]string{}, blocked: map[string]time.Time{},
 		refused: map[string]string{}}
@@ -191,8 +192,8 @@ const (
 // Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
 // holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass and its
-// jobs and returns. Every return after it writes watch.pid removes it before it frees
-// watch.lock, so a successor's pid is never removed.
+// jobs, whose hooks ctx's end interrupts, and returns. Every return after it writes watch.pid
+// removes it before it frees watch.lock, so a successor's pid is never removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
 	return run(ctx, e, realSys(), once)
 }
@@ -232,7 +233,7 @@ func run(ctx context.Context, e task.Env, s *sys, once bool) (End, error) {
 	if err := store.WriteFile(h.Path("watch.pid"), []byte(strconv.Itoa(id.PID)+"\n"), 0o600); err != nil {
 		return Ran, err
 	}
-	w := newWatcher(e, s)
+	w := newWatcher(ctx, e, s)
 	w.e.Warn = func(s string) { w.log("warning: " + s) }
 	defer func() {
 		if err := os.Remove(h.Path("watch.pid")); err != nil {
@@ -336,7 +337,9 @@ func (w *watcher) reload() bool {
 	if err != nil {
 		return w.unloaded(err)
 	}
-	w.e.Config, w.e.Plugins, w.view, w.viewed = c, plugin.Open(h, c, w.e.Environ), data, true
+	ph := plugin.Open(h, c, w.e.Environ)
+	ph.CallerSignals = true
+	w.e.Config, w.e.Plugins, w.view, w.viewed = c, ph, data, true
 	return w.loaded()
 }
 
@@ -575,7 +578,7 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // are never replayed.
 func (w *watcher) remote(t *task.Task, k, text string) {
 	kind, rest, _ := strings.Cut(k, "_")
-	plugins := w.e.Plugins
+	ctx, plugins := w.ctx, w.e.Plugins
 	active := plugins.Active(t.Project)
 	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "answered", "silent", "failed", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
 		return
@@ -598,7 +601,7 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
 		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
 	w.jobs.Go("notice "+t.UUID, func() {
-		for _, r := range plugins.Run(context.Background(), active, c) {
+		for _, r := range plugins.Run(ctx, active, c) {
 			if r.Failed != nil {
 				w.sys.log.Print(r.Failed)
 			} else if r.Refuse != "" {

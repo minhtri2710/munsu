@@ -12,6 +12,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -356,7 +357,7 @@ func newFixture(t *testing.T) *fixture {
 	}, Sys: task.OS()}
 	f.sys = realSys()
 	f.sys.now, f.sys.sleep, f.sys.log = func() time.Time { return f.clock }, func(time.Duration) {}, log.New(os.Stderr, "", log.LstdFlags)
-	f.w = newWatcher(f.e, f.sys)
+	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	t.Cleanup(func() { f.w.jobs.Wait() })
 	return f
@@ -1039,7 +1040,7 @@ func TestDoneHooks(t *testing.T) {
 			t.Fatalf("events %v calls %d", events, strings.Count(string(all), `"event":`))
 		}
 		os.Remove(filepath.Join(dir, "done.out"))
-		f.w = newWatcher(f.e, f.sys)
+		f.w = newWatcher(context.Background(), f.e, f.sys)
 		f.files()
 		all2, _ := os.ReadFile(filepath.Join(dir, "done.all"))
 		var event string
@@ -1920,7 +1921,7 @@ func TestRequestInterrupted(t *testing.T) {
 				}
 				lk.Unlock()
 				f.host.crash = ""
-				f.w = newWatcher(f.e, f.sys)
+				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			}
 			os.MkdirAll(f.path("boss", "seats", "captain-1", "answered", "req"), 0o700)
@@ -2962,7 +2963,7 @@ func TestRoundEnds(t *testing.T) {
 			f.files()
 			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "files", "req2.md"), []byte("reasons of reviewer-2.r1"), 0o600)
 			os.WriteFile(f.path("t1", "seats", "reviewer-2.r1", "verdict"), []byte(tc.v2+" req2\n"), 0o600)
-			f.w = newWatcher(f.e, f.sys)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.files()
 		} else {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
@@ -3982,7 +3983,7 @@ func TestExitReason(t *testing.T) {
 			}
 			waits := "; it waits in " + f.path("t1", "seats", "soldier-1", "inbox") + "/ and is rung once the seat runs again: " + step + "."
 			f.notice("t1", n[undel], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
-			f.w = newWatcher(f.e, f.sys)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.w.log = func(s string) { f.logs = append(f.logs, s) }
 			os.WriteFile(f.path("t1", "seats", "soldier-1", "inbox", "m2"), []byte("from: lead\n\nx"), 0o600)
 			f.files()
@@ -4437,7 +4438,7 @@ func TestPanes(t *testing.T) {
 			store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st)
 		}
 	}
-	restart := func(f *fixture) { f.w = newWatcher(f.e, f.sys) }
+	restart := func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }
 	flagged := func(want string) func(f *fixture) {
 		return func(f *fixture) {
 			if s := f.seat("t1", "soldier-1"); s.Attention != want {
@@ -4539,7 +4540,7 @@ func TestPanes(t *testing.T) {
 		{"a trust gate that turns into a login gate in the window, seat.yaml unwritable", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn, func(f *fixture) { unwritable(f, "soldier-1") }), []string{"LOGIN?"}}, {writable("login_required"), []string{"LOGIN?"}}}, "login_required", 3, 0},
 		{"a trust gate that turns into a login gate past the window", hook, []string{"TRUST?"}, nil, []step{{later(turn), []string{"LOGIN?"}}}, "trust_gate", 1, 0},
 		{"usage_limit whose line is gone, after only the turn that hit it", state("gen=1 state=done"), []string{"working"}, []string{"QUOTA"}, []step{{later(), []string{"working"}}}, "usage_limit", 1, 0},
-		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
+		{"a restarted watcher does not take the state before the code for progress", hook, []string{"TRUST?"}, nil, []step{{later(func(f *fixture) { f.w = newWatcher(context.Background(), f.e, f.sys) }), []string{"working"}}}, "trust_gate", 1, 0},
 		{"a second code in one generation", func(*fixture) {}, []string{"TRUST?"}, nil, []step{{later(turn), []string{"working"}}, {later(state("gen=1 state=done")), []string{"QUOTA"}}}, "usage_limit", 2, 1},
 		{"needs_input between turns clears once the state is written again", state("gen=1 state=done"), []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(state("gen=1 state=done")), []string{"working"}}}, "", 1, 1},
 		{"needs_input after an ack since, the dialog still showing", hook, []string{"working"}, nil, []step{{later(), []string{"DIALOG?"}}, {later(acked), []string{"DIALOG?"}}}, "needs_input", 1, 0},
@@ -4785,7 +4786,7 @@ func TestNoticeHook(t *testing.T) {
 	}{
 		{"exit to the pane lead runs", func() { f.w.notice(lead, k, "seat exited\n\x1b[31mred\x1b[0m") }, 1},
 		{"the same key again runs none", func() { f.w.notice(lead, k, "seat exited") }, 1},
-		{"a restarted watcher runs none", func() { newWatcher(f.e, f.sys).notice(lead, k, "seat exited") }, 1},
+		{"a restarted watcher runs none", func() { newWatcher(context.Background(), f.e, f.sys).notice(lead, k, "seat exited") }, 1},
 		{"handin to the pane lead runs none", func() { f.w.notice(lead, f.key("handin", "t1", "w", "r"), "x") }, 1},
 		{"exit to a seat runs none", func() { f.w.notice(seat, f.key("exit", "t1", "x", 1), "x") }, 1},
 		{"decide through toLead runs", func() { f.w.toLead(tk, f.key("decide", "t1", 1), "PASS") }, 2},
@@ -5139,131 +5140,101 @@ func TestRunStaysUp(t *testing.T) {
 	}
 }
 
-// TestRunStopsAfterHooks: a watcher whose ctx ended waits for its notice hooks before it
-// returns; with none it returns after that pass. The hook holds on two FIFOs the test keeps open
-// for reading and writing, so the test's open, close or write cannot block, die of SIGPIPE or see
-// EOF; the test releases the hook once Run is parked in WaitGroup.Wait. The hook opens both
-// read-write first, so its opens never block, and it reads release on a read-only end alone, so
-// once the test's ends close, on any path or a killed test binary, it sees EOF and exits. The
-// only deadline is generous, for a failing run.
-func TestRunStopsAfterHooks(t *testing.T) {
+// TestRunSIGTERM: a SIGTERM, which munsu watch takes as the end of Run's ctx, kills a notice hook
+// in flight and Run returns Stopped; with none in flight it returns after that pass. A real
+// signal must not reach the test binary, so each case runs the watcher in a subprocess, this test
+// binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid once the hook runs, pass
+// once a pass after the dead pane's has run.
+func TestRunSIGTERM(t *testing.T) {
+	if dir := os.Getenv("MUNSU_TEST_SIGTERM"); dir != "" {
+		f := newFixture(t)
+		f.host.start = f.clock
+		f.start("t1", "")
+		f.host.screen["t1/soldier-1"] = []string{"bye"}
+		if os.Getenv("MUNSU_TEST_HOOK") == "true" {
+			pdir := f.plugin("pager", "notice", nil)
+			os.WriteFile(filepath.Join(pdir, "notice.sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		sleeps := 0
+		f.sys.sleep = func(time.Duration) {
+			sleeps++
+			switch sleeps {
+			case 1:
+				f.host.state["t1/soldier-1"] = pane.Dead
+				f.clock = f.clock.Add(panePoll)
+			case 2:
+				os.WriteFile(filepath.Join(dir, "pass"), nil, 0o600)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if end, err := run(ctx, f.e, f.sys, false); end != Stopped || err != nil {
+			t.Fatalf("Run returned %v, end %v", err, end)
+		}
+		return
+	}
 	t.Parallel()
-	const generous = time.Minute
 	for _, hook := range []bool{true, false} {
 		t.Run(fmt.Sprint(hook), func(t *testing.T) {
 			t.Parallel()
-			f := newFixture(t)
-			f.host.start = f.clock
-			f.start("t1", "")
-			f.host.screen["t1/soldier-1"] = []string{"bye"}
 			dir := t.TempDir()
-			var started, release *os.File
-			if hook {
-				fifo := func(name string) *os.File {
-					p := filepath.Join(dir, name)
-					if err := syscall.Mkfifo(p, 0o600); err != nil {
-						t.Fatal(err)
-					}
-					file, err := os.OpenFile(p, os.O_RDWR, 0)
-					if err != nil {
-						t.Fatal(err)
-					}
-					t.Cleanup(func() { file.Close() })
-					return file
-				}
-				started, release = fifo("start"), fifo("release")
-				pdir := f.plugin("pager", "notice", nil)
-				script := "#!/bin/sh\ncat >/dev/null\necho 1<> " + started.Name() + "\nexec 3<> " + release.Name() + " 4< " + release.Name() + " 3>&-\nread line <&4\ntouch " + filepath.Join(dir, "ended") + "\necho '{\"ok\":true}'\n"
-				os.WriteFile(filepath.Join(pdir, "run"), []byte(script), 0o700)
-				if err := f.e.Plugins.Enable("pager", ""); err != nil {
-					t.Fatal(err)
-				}
+			var out bytes.Buffer
+			cmd := exec.Command(os.Args[0], "-test.run=^TestRunSIGTERM$", "-test.count=1")
+			cmd.Env = append(os.Environ(), "MUNSU_TEST_SIGTERM="+dir, "MUNSU_TEST_HOOK="+fmt.Sprint(hook))
+			cmd.Stdout, cmd.Stderr = &out, &out
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
 			}
-			ctx, cancel := context.WithCancel(context.Background())
-			defer cancel()
-			sleeps := 0
-			f.sys.sleep = func(time.Duration) {
-				sleeps++
-				switch sleeps {
-				case 1:
-					f.host.state["t1/soldier-1"] = pane.Dead
-					f.clock = f.clock.Add(panePoll)
-					cancel()
+			var werr error
+			exited := make(chan struct{})
+			go func() { werr = cmd.Wait(); close(exited) }()
+			fail := func(why string) {
+				cmd.Process.Kill()
+				<-exited
+				t.Fatalf("%s\n%s", why, out.String())
+			}
+			t.Cleanup(func() { cmd.Process.Kill(); <-exited })
+			ready := filepath.Join(dir, map[bool]string{true: "pid", false: "pass"}[hook])
+			for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
+				if _, err := os.Stat(ready); err == nil {
+					break
+				}
+				select {
+				case <-exited:
+					t.Fatalf("the watcher exited before the signal: %v\n%s", werr, out.String())
 				default:
-					t.Error("the watcher slept after its ctx ended")
-					runtime.Goexit()
+				}
+				if time.Now().After(deadline) {
+					fail("the watcher never reached " + ready)
 				}
 			}
-			var end End
-			var err error
-			finished := make(chan struct{})
-			go func() {
-				defer close(finished)
-				end, err = run(ctx, f.e, f.sys, false)
-			}()
-			t.Cleanup(func() {
-				if release != nil {
-					release.WriteString("\n")
-				}
-				select {
-				case <-finished:
-				case <-time.After(generous):
-					t.Errorf("Run still running %s after the hook was released\n%s", generous, strings.Join(runStacks(), "\n\n"))
-				}
-			})
-			deadline := time.After(generous)
-			if hook {
-				hooked := make(chan struct{})
-				go func() {
-					started.Read(make([]byte, 1))
-					close(hooked)
-				}()
-				select {
-				case <-hooked:
-				case <-finished:
-					t.Fatalf("Run returned %v with a notice hook in flight", err)
-				case <-deadline:
-					t.Fatal("no notice hook started")
-				}
-				for !parkedInWait() {
-					select {
-					case <-finished:
-						t.Fatalf("Run returned %v with a notice hook in flight", err)
-					case <-deadline:
-						t.Fatal("Run never waited for the notice hook")
-					case <-time.After(time.Millisecond):
-					}
-				}
-				if _, err := release.WriteString("\n"); err != nil {
-					t.Fatal(err)
-				}
+			if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+				t.Fatal(err)
 			}
 			select {
-			case <-finished:
-				if end != Stopped || err != nil {
-					t.Fatalf("Run returned %v, end %v", err, end)
-				}
-			case <-deadline:
-				t.Fatal("Run did not return")
+			case <-exited:
+			case <-time.After(5 * time.Second):
+				fail("the watcher still runs 5s after its SIGTERM")
 			}
-			if _, err := os.Stat(filepath.Join(dir, "ended")); (err == nil) != hook {
-				t.Fatalf("hook ended: %v", err)
+			if werr != nil {
+				t.Fatalf("the watcher exited %v\n%s", werr, out.String())
+			}
+			if !hook {
+				return
+			}
+			if _, err := os.Stat(filepath.Join(dir, "ended")); err == nil || !strings.Contains(out.String(), "notice was interrupted") {
+				t.Fatalf("the hook ran to its end or was not interrupted\n%s", out.String())
+			}
+			data, _ := os.ReadFile(filepath.Join(dir, "pid"))
+			pid, _ := strconv.Atoi(strings.TrimSpace(string(data)))
+			for deadline := time.Now().Add(2 * time.Second); syscall.Kill(pid, 0) == nil; time.Sleep(10 * time.Millisecond) {
+				if pid == 0 || time.Now().After(deadline) {
+					t.Fatalf("hook %d outlived the watcher", pid)
+				}
 			}
 		})
 	}
-}
-
-// runStacks is the stack of each goroutine inside Run.
-func runStacks() []string {
-	buf := make([]byte, 1<<20)
-	return slices.DeleteFunc(strings.Split(string(buf[:runtime.Stack(buf, true)]), "\n\n"), func(g string) bool {
-		return !strings.Contains(g, "internal/watch.run(")
-	})
-}
-
-// parkedInWait reports a goroutine inside Run blocked on a WaitGroup.
-func parkedInWait() bool {
-	return slices.ContainsFunc(runStacks(), func(g string) bool { return strings.Contains(g, "sync.(*WaitGroup).Wait") })
 }
 
 // TestRunIdleClears: a task that ends during a pass that saw it gets its sidebar clear on the
@@ -5317,7 +5288,7 @@ func TestCouncilVote(t *testing.T) {
 			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "files", "req3.md"), []byte("reasons of advisor-3.r1"), 0o600)
 			os.WriteFile(f.path("t1", "seats", "advisor-3.r1", "verdict"), []byte("FAIL req3\n"), 0o600)
 			for range 2 {
-				f.w = newWatcher(f.e, f.sys)
+				f.w = newWatcher(context.Background(), f.e, f.sys)
 				f.files()
 			}
 		}, []string{"tally: PASS 2, FAIL 1, BLOCKED 0, ABSENT 0 of N=3", "advisor-3.r1: FAIL\n[t1/advisor-3.r1's text", "reasons of advisor-3.r1\n[whole text: "}},
@@ -6092,7 +6063,7 @@ func TestUndeliveredKey(t *testing.T) {
 	if len(lead) != 1 || !strings.HasPrefix(lead[0], f.key("undelivered", "t1", "soldier-1", "1")+"_") || len(lead[0]) != len(f.key("undelivered", "t1", "soldier-1", "1")+"_")+12 || hooks() != 1 {
 		t.Fatalf("lead inbox %v, hook runs %d", lead, hooks())
 	}
-	f.w = newWatcher(f.e, f.sys)
+	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	f.files()
 	if n := f.inbox("t1", "lead"); !slices.Equal(n, lead) || hooks() != 1 {
@@ -6109,7 +6080,7 @@ func TestUndeliveredKey(t *testing.T) {
 	if err := store.WriteYAML(f.path("t1", "seats", "soldier-1", "seat.yaml"), st); err != nil {
 		t.Fatal(err)
 	}
-	f.w = newWatcher(f.e, f.sys)
+	f.w = newWatcher(context.Background(), f.e, f.sys)
 	f.w.log = func(s string) { f.logs = append(f.logs, s) }
 	f.files()
 	if n := f.inbox("t1", "lead"); len(n) != 3 || !slices.ContainsFunc(n, func(k string) bool { return strings.HasPrefix(k, f.key("undelivered", "t1", "soldier-1", "2")+"_") }) || hooks() != 3 {
