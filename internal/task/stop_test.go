@@ -341,24 +341,24 @@ func TestStopRefusals(t *testing.T) {
 		{"uncommitted changes made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateEdit(w.Tree.Path); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; commit them there, or drop them with munsu stop t1 --discard"},
 		{"uncommitted changes made after the plan, committed, then the stop run again", func(f *fixture, w *Seat) StopOpts {
-			f.lateStop(w)
+			f.lateStop(w, false)
 			f.commit(w.Tree.Path, "late.txt")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
 			return StopOpts{}
 		}, ""},
 		{"uncommitted changes made after the plan, then the stop run again with --discard", func(f *fixture, w *Seat) StopOpts {
-			f.lateStop(w)
+			f.lateStop(w, false)
 			return StopOpts{Discard: true}
 		}, ""},
 		{"a commit and an edit made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateCommit(w.Tree.Path, true); return StopOpts{} },
 			"the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree <trees>/soldier-1; …munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (…\"late.txt\"): drop it with munsu stop t1 --discard"},
+		{"a commit made after the plan, then the stop run again with --discard", func(f *fixture, w *Seat) StopOpts {
+			f.lateStop(w, true)
+			return StopOpts{Discard: true}
+		}, ""},
 		{"a commit made after the plan, then the stop run again, then merged", func(f *fixture, w *Seat) StopOpts {
-			f.lateCommit(w.Tree.Path, false)
+			f.lateStop(w, true)
 			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
-			want(f.t, err, "every tree is kept: munsu/t1-soldier-1 not merged into main")
-			os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"))
-			f.host.killed = nil
-			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(f.t, err, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (…\"late.txt\"): drop it with munsu stop t1 --discard")
 			if strings.Contains(err.Error(), "stopped") || len(f.host.killed) != 0 {
 				f.t.Fatalf("the rerun refused after its kills: %v, killed %v", err, f.host.killed)
@@ -1106,12 +1106,19 @@ func (f *fixture) lateCommit(dir string, edit bool) {
 	}
 }
 
-// lateStop runs a stop of t1 that refuses on w's edit made after its plan, then drops lateEdit.
-func (f *fixture) lateStop(w *Seat) {
+// lateStop runs a stop of t1 that refuses on w's edit, or with commit w's commit, made after its
+// plan, then drops the lsof seam.
+func (f *fixture) lateStop(w *Seat, commit bool) {
 	f.t.Helper()
-	f.lateEdit(w.Tree.Path)
+	late := "uncommitted changes in t1/soldier-1's tree " + w.Tree.Path
+	if commit {
+		f.lateCommit(w.Tree.Path, false)
+		late = "munsu/t1-soldier-1 not merged into main"
+	} else {
+		f.lateEdit(w.Tree.Path)
+	}
 	_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
-	want(f.t, err, "the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree "+w.Tree.Path)
+	want(f.t, err, "the seats of t1 are stopped and every tree is kept: "+late)
 	if err := os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof")); err != nil {
 		f.t.Fatal(err)
 	}
