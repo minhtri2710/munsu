@@ -64,7 +64,9 @@ func (w *watcher) files() {
 
 // sidebar shows each seat's status beside its pane, and per host how many seats need the
 // Human, down to none once a host's last task ends. Only a changed value is sent, by a job of its
-// host; a failed call logs one line and is not tried again until the value changes. watch.needs
+// host; a failed call logs one line and is not tried again until the value changes. A call that
+// fails once its seat was stopped, retired or regenerated, or its host left the config, logs
+// nothing and its value counts as unsent. watch.needs
 // names the hosts that may show a count, kept until a clear succeeds, so a restarted watcher
 // clears the count on one that has no task left.
 func (w *watcher) sidebar(ts []*task.Task) {
@@ -104,7 +106,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 				needs[t.Host]++
 				status.Text = "needs you: " + st.Attention
 			}
-			w.show(sends, t.Host, fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) })
+			w.show(sends, t.Host, fmt.Sprintf("%s.%d", tag, st.Gen), status.Text+"\x00"+progress, func() error { return host.Report(tag, id, status.Text, progress) }, func() bool {
+				now, _, err := w.seat(t, s)
+				return w.same(t) && err == nil && !now.Retired && now.Gen == st.Gen
+			})
 		}
 	}
 	var showing []string
@@ -114,7 +119,10 @@ func (w *watcher) sidebar(ts []*task.Task) {
 		if n := needs[name]; n > 0 {
 			text = fmt.Sprintf("%d need you", n)
 		}
-		w.show(sends, name, "needs "+name, text, func() error { return host.ReportNeeds(text) })
+		w.show(sends, name, "needs "+name, text, func() error { return host.ReportNeeds(text) }, func() bool {
+			_, err := w.e.Host(name)
+			return err == nil
+		})
 		if text != "" || slices.Contains(listed, name) {
 			showing = append(showing, name)
 		}
@@ -130,6 +138,8 @@ func (w *watcher) sidebar(ts []*task.Task) {
 			})
 			for i, s := range ss {
 				switch {
+				case errs[i] != nil && !s.live():
+					delete(w.shown, s.k)
 				case errs[i] != nil:
 					w.log(fmt.Sprintf("sidebar %s: %v", s.k, errs[i]))
 				case s.k == "needs "+name && s.v == "":
@@ -140,20 +150,21 @@ func (w *watcher) sidebar(ts []*task.Task) {
 	}
 }
 
-// sideValue is a sidebar value v to send under key k.
+// sideValue is a sidebar value v to send under key k; live reports its seat or host still current.
 type sideValue struct {
 	k, v string
 	send func() error
+	live func() bool
 }
 
 // show adds v to host's sends unless k shows it already or a sidebar job of host is queued or
 // runs, which leaves v to a later pass.
-func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send func() error) {
+func (w *watcher) show(sends map[string][]sideValue, host, k, v string, send func() error, live func() bool) {
 	if old, ok := w.shown[k]; ok && old == v || w.busy["sidebar "+host] {
 		return
 	}
 	w.shown[k] = v
-	sends[host] = append(sends[host], sideValue{k, v, send})
+	sends[host] = append(sends[host], sideValue{k, v, send, live})
 }
 
 // note writes names, the hosts that may show a count, to watch.needs when they changed.
