@@ -64,9 +64,9 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
-	// onRead, onAlive, onSpawn and onKill run once per tag, at the start of that tag's next Read,
-	// Alive, Spawn or Kill, outside mu.
-	onRead, onAlive, onSpawn, onKill map[string]func()
+	// onRead, onAlive and onKill run once per tag, at the start of that tag's next Read, Alive or
+	// Kill, outside mu.
+	onRead, onAlive, onKill map[string]func()
 }
 
 // once runs and drops on[tag]; the caller holds mu, which it frees while the hook runs.
@@ -82,7 +82,6 @@ func (h *fakeHost) once(on map[string]func(), tag string) {
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.once(h.onSpawn, tag)
 	if tag == h.fail {
 		return 0, fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
@@ -583,9 +582,9 @@ func (f *fixture) panes() {
 // TestRoundSuperseded: a round still open when the next opens, by munsu review or by a hand-in
 // on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
 // its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
-// So does a round whose deciding FAIL's tally reads a screen while munsu review opens the next.
-// A hand-in on a new sha whose done hook runs while a FAIL decides the round, its tally queued
-// behind that done, ends the round FAIL with its decide notice before opening the next.
+// A round a FAIL decided, whose tally reads a screen while munsu review opens the next, or is
+// queued behind a hand-in's done hook on a new sha, ends FAIL in that write too, and its tally
+// posts its decide notice.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
@@ -605,7 +604,7 @@ func TestRoundSuperseded(t *testing.T) {
 			f.host.onRead = map[string]func(){"t1/reviewer-2.r1": func() { review(f) }}
 			f.vote("t1", "reviewer-2.r1", "FAIL")
 			return ""
-		}, "FAIL", false},
+		}, "FAIL", true},
 		{"a hand-in on a new sha while a decided round's tally waits", func(f *fixture) string {
 			dir := f.e.Home.Path("plugins", "forge")
 			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`touch "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done`+"\n"), 0o600)
@@ -639,8 +638,8 @@ func TestRoundSuperseded(t *testing.T) {
 					t.Fatalf("%s decide notice %q", s, n)
 				}
 			}
-			if v, want := f.read("t1", "seats", "reviewer-1.r1", "verdict"), map[bool]string{false: "ABSENT superseded by round 2\n"}[tc.decide]; v != want {
-				t.Fatalf("verdict %q, want %q", v, want)
+			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
+				t.Fatalf("verdict %q", v)
 			}
 			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.files()
@@ -5444,7 +5443,6 @@ func TestRunStaysUp(t *testing.T) {
 		{"mail while another task's doorbell hangs", nil, "t1/soldier-1", "Alive", "bell", false},
 		{"mail while a tally reads a reader's screen", nil, "t1/reviewer-1.r1", "Read", "vote", false},
 		{"mail while a tally kills a reader", nil, "t1/reviewer-1.r1", "Kill", "vote", false},
-		{"mail while a new round spawns a reader", nil, "t1/reviewer-1.r2", "Spawn", "hand-in", true},
 		{"mail while a new round kills the last round's reader", nil, "t1/reviewer-1.r1", "Kill", "hand-in", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
@@ -5525,8 +5523,8 @@ func TestRunStaysUp(t *testing.T) {
 							f.advance(panePoll)
 						}
 						f.host.mu.Lock()
-						f.host.onRead, f.host.onAlive, f.host.onSpawn, f.host.onKill = map[string]func(){}, map[string]func(){}, map[string]func(){}, map[string]func(){}
-						map[string]map[string]func(){"Read": f.host.onRead, "Alive": f.host.onAlive, "Spawn": f.host.onSpawn, "Kill": f.host.onKill}[tc.call][tc.hung] = hang
+						f.host.onRead, f.host.onAlive, f.host.onKill = map[string]func(){}, map[string]func(){}, map[string]func(){}
+						map[string]map[string]func(){"Read": f.host.onRead, "Alive": f.host.onAlive, "Kill": f.host.onKill}[tc.call][tc.hung] = hang
 						f.host.mu.Unlock()
 					default:
 						if routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0 {

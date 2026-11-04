@@ -777,14 +777,6 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 			w.record(t, p, handin{h, "duplicate"})
 			return
 		}
-		// A round its verdicts decided while the hooks ran, its tally job queued behind this one,
-		// ends here with its notices before the next supersedes it. The tip check found the branch
-		// at h.Sha; the readers' screens would need host calls under the flock, so it has none.
-		if cur, open := t.CurrentRound(); open {
-			if out := outcome(t, cur); out != task.RoundOpen && !w.ended(t, cur, out, make([]*paneRead, len(t.Readers(cur.N))), h.Sha) {
-				return
-			}
-		}
 		// OpenRound's kills, tree releases and spawns wait on the host and git, so it runs off mu;
 		// the flock stays, so passes only route and ring t meanwhile.
 		e := w.e

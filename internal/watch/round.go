@@ -75,8 +75,9 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 // mu and without the flock: a reader's name holds its round, which no later round reuses, and a
 // poll leaves a reader of an ended round alone; a reader is killed only while tasks/<id> still
 // holds k. A job the signal skips, or that ends without the outcome line, has written nothing,
-// and a later pass, the next watcher's included, tallies the round again; a hand-in's done that
-// opens the next round first ends rd itself.
+// and a later pass, the next watcher's included, tallies the round again. A round that a hand-in
+// or munsu review superseded meanwhile on that same outcome, which OpenRound wrote, only gets its
+// notices, as OpenRound killed its readers.
 func (w *watcher) end(k *task.Task, rd task.Round) {
 	ctx := w.ctx
 	t, err := task.Load(w.e, k.ID)
@@ -121,6 +122,8 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	w.locked(t, func(t *task.Task) {
 		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
 			written = w.ended(t, rd, out, reads, tip)
+		} else if rs, _ := t.Rounds(); len(rs) > rd.N && rs[rd.N-1].Outcome == string(out) {
+			w.tell(t, rd, out, reads, tip)
 		}
 	})
 	host, err := w.e.Host(t.Host)
@@ -139,15 +142,9 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	}
 }
 
-// ended writes outcome out of the open round rd, then the lead gets decide or stalled, the
-// hand-in seat too on FAIL, and on a child's PASS the root task's lead too; a council's lead gets
-// council instead. reads are the readers' screens, and tip the hand-in branch as a PASS found it
-// in the primary, "" when unread. It reports whether the outcome line was written. The caller
-// holds the flock.
+// ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
+// line was written. The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) bool {
-	readers := t.Readers(rd.N)
-	_, _, _, verdicts := t.Votes(readers)
-	reasons, screens := w.reasons(t, readers, verdicts, reads)
 	data, err := os.ReadFile(w.path(t, "round"))
 	if err == nil {
 		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
@@ -156,6 +153,19 @@ func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*
 		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
 	}
+	w.tell(t, rd, out, reads, tip)
+	return true
+}
+
+// tell posts the notices of round rd's outcome out: the lead gets decide or stalled, the hand-in
+// seat too on FAIL, and on a child's PASS the root task's lead too; a council's lead gets council
+// instead. Their keys hold the round, so a second tell posts nothing. reads are the readers'
+// screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread. The
+// caller holds the flock.
+func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) {
+	readers := t.Readers(rd.N)
+	_, _, _, verdicts := t.Votes(readers)
+	reasons, screens := w.reasons(t, readers, verdicts, reads)
 	hs := t.HandinSeat()
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
@@ -241,7 +251,6 @@ func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*
 	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg+screens)
 	}
-	return true
 }
 
 // seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
