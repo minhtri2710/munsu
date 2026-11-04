@@ -779,14 +779,15 @@ func TestRoundLifecycle(t *testing.T) {
 
 // TestHandinRefusals: one blocking and one nearest valid row per hand-in check. A refusal is
 // recorded once, tells the seat, and logs nothing on later passes. A "*" in a result splits
-// the wanted prefix from text the result must contain. A tip read whose git hangs is cut at
-// tipWait, logged once, and leaves the hand-in pending, unrefused, for a later pass.
+// the wanted prefix from text the result must contain. A tip or committer read whose git hangs is
+// cut at tipWait, logged once, and leaves the hand-in pending, unrefused, for a later pass.
 func TestHandinRefusals(t *testing.T) {
 	t.Parallel()
 	done := func(f *fixture, seat string, h task.Handin) {
 		store.WriteYAML(f.path("t1", "seats", seat, "rw", "done"), h)
 	}
-	hang := func(f *fixture, id, seat string) string {
+	tip, strangers := `*' fetch '*|*'rev-parse --verify refs/heads/'*`, `*' log --first-parent '*`
+	hang := func(f *fixture, id, seat, cmd string) string {
 		real, err := exec.LookPath("git")
 		if err != nil {
 			f.t.Fatal(err)
@@ -794,7 +795,7 @@ func TestHandinRefusals(t *testing.T) {
 		bin := f.t.TempDir()
 		flag := filepath.Join(bin, "hang")
 		os.WriteFile(flag, nil, 0o600)
-		os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *' fetch '*|*'rev-parse --verify refs/heads/'*) [ -e '%s' ] && exec sleep 120;; esac\nexec '%s' \"$@\"\n", flag, real)), 0o700)
+		os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in %s) [ -e '%s' ] && exec sleep 120;; esac\nexec '%s' \"$@\"\n", cmd, flag, real)), 0o700)
 		f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		start := time.Now()
 		f.files()
@@ -852,7 +853,7 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "refused: the hand-in sha is not a commit sha; the tip of munsu/t1-soldier-1 is *; commit, then run munsu done again"},
 		{"sha is the tip", func(f *fixture) string { f.handIn("t1"); return "soldier-1" }, "ok"},
-		{"sha is the tip, read once git answers", func(f *fixture) string { f.handIn("t1"); return hang(f, "t1", "soldier-1") }, "ok"},
+		{"sha is the tip, read once git answers", func(f *fixture) string { f.handIn("t1"); return hang(f, "t1", "soldier-1", tip) }, "ok"},
 		{"sha is the task's base sha", func(f *fixture) string {
 			tk, err := task.Load(f.e, "t1")
 			if err != nil {
@@ -870,7 +871,7 @@ func TestHandinRefusals(t *testing.T) {
 		{"worker sha is the tip, fetched once git answers", func(f *fixture) string {
 			f.start("tr", "trio")
 			f.handInAs("tr", "helper-1")
-			return hang(f, "tr", "helper-1")
+			return hang(f, "tr", "helper-1", tip)
 		}, "ok"},
 		{"worker clone unreadable", func(f *fixture) string {
 			f.start("tr", "trio")
@@ -925,12 +926,12 @@ func TestHandinRefusals(t *testing.T) {
 		}, "refused: hand-in aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa is not the tip of main"},
 		{"direct commit by another committer", func(f *fixture) string { f.handIn("t1"); return "soldier-1" },
 			"refused: hand-in *were not committed by t1/soldier-1, and in a direct task only the hand-in seat commits; redo that work as the lead decides, then run munsu done again"},
-		{"direct commit by the hand-in seat", func(f *fixture) string {
+		{"direct commit by the hand-in seat, checked once git answers", func(f *fixture) string {
 			os.WriteFile(filepath.Join(f.primary, "b.txt"), nil, 0o644)
 			f.asSeat("t1", "soldier-1", "add", "b.txt")
 			f.asSeat("t1", "soldier-1", "commit", "-q", "-m", "b")
 			headIn(f)
-			return "soldier-1"
+			return hang(f, "t1", "soldier-1", strangers)
 		}, "ok"},
 		{"direct fast-forward of another committer's branch", func(f *fixture) string {
 			f.side()
@@ -1424,6 +1425,10 @@ func TestRecoverStopApply(t *testing.T) {
 	go func() { f.w.recover(); close(recovered) }()
 	for i := 0; i < 200 && !exists(filepath.Join(dir, "waiting")); i++ {
 		time.Sleep(50 * time.Millisecond)
+	}
+	if !exists(filepath.Join(dir, "waiting")) {
+		os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
+		t.Fatal("recover's stop hook did not start")
 	}
 	queued := make(chan struct{})
 	go func() {
