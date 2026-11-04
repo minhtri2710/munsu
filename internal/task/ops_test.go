@@ -498,32 +498,51 @@ func TestRolePrompt(t *testing.T) {
 // keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
-// livePass is check's warning for a harness with no live pass, which a role's model or effort,
-// or the keyed adapter, moves off the fixture's passes; TestCheckVerifyStep pins it.
-func livePass(w string) bool { return strings.HasPrefix(w, "harness fake has no live pass") }
+// pass appends live passes of fake for adapter's fingerprint of each model and effort pair,
+// under git-worktree and direct: duo's reader and, with no worktree in config.yaml, its writer.
+func (f *fixture) pass(adapter string, keys ...[2]string) {
+	v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
+	for _, k := range keys {
+		for _, p := range []string{"git-worktree", "direct"} {
+			v = append(v, "- {harness: fake, version: \"1.0\", provider: "+p+", args: "+argsKey(adapter, k[0], k[1])+"}\n"...)
+		}
+	}
+	os.WriteFile(f.e.Home.Path("verified.yaml"), v, 0o600)
+}
 
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
 // harness the role resolves to, the layout's or the config's, has no key for it: start refuses
-// it, but a write that adds it must not fail.
+// it, but a write that adds it must not fail. A role whose model comes from config.yaml with no
+// live pass for it warns, naming the fingerprint that model gives.
 func TestCheckConfigRoleKeys(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, config, err string
 		keys              string
+		passed            [2]string // the model and effort fake has a live pass for, beside none
+		noPass            string    // the fingerprint check's no-pass warning names
 	}{
 		{"project role model on a layout harness without the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n",
-			`projects.p.roles.reviewer: role reviewer: harness fake has no model key, and model "m2" comes from projects.p.roles.reviewer in config.yaml; drop it there or pick a harness that has one`, ""},
-		{"project role model on a layout harness with the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed},
+			`projects.p.roles.reviewer: role reviewer: harness fake has no model key, and model "m2" comes from projects.p.roles.reviewer in config.yaml; drop it there or pick a harness that has one`, "", [2]string{"m2"}, ""},
+		{"project role model on a layout harness with the key", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed, [2]string{"m2"}, ""},
+		{"project role model on a layout harness with the key and no live pass for it", "projects: {p: {path: /r, roles: {reviewer: {model: m2}}}}\n", "", keyed, [2]string{},
+			argsKey(fakeHarness+keyed, "m2", "")},
 		{"defaults role effort on its own harness without the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n",
-			`defaults.roles.captain: role captain: harness fake has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml; drop it there or pick a harness that has one`, ""},
-		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed},
+			`defaults.roles.captain: role captain: harness fake has no effort key, and effort "high" comes from defaults.roles.captain in config.yaml; drop it there or pick a harness that has one`, "", [2]string{}, ""},
+		{"defaults role effort on its own harness with the key", "defaults: {roles: {captain: {harness: fake, effort: high}}}\n", "", keyed, [2]string{}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
+			f.pass(fakeHarness+tc.keys, [2]string{}, tc.passed)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
-			warns = slices.DeleteFunc(warns, livePass)
+			if i := slices.IndexFunc(warns, func(w string) bool { return strings.HasPrefix(w, "harness fake has no live pass") }); (i >= 0) != (tc.noPass != "") ||
+				i >= 0 && !strings.Contains(warns[i], " "+tc.noPass+";") {
+				t.Fatalf("warnings %q, want a no-pass warning naming %q", warns, tc.noPass)
+			} else if i >= 0 {
+				warns = slices.Delete(warns, i, i+1)
+			}
 			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
 			if len(errs) != 0 || tc.err == "" && len(warns) != 0 || tc.err != "" && !slices.Equal(warns, want) {
 				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
@@ -538,22 +557,23 @@ func TestCheckConfigRoles(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, config, err, warn string
+		passed                  [2]string // the model and effort fake has a live pass for, beside none
 	}{
-		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, ""},
-		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", ""},
-		{"project role model not a token", "projects: {p: {path: /r, roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), ""},
-		{"project role model a token", "projects: {p: {path: /r, roles: {reviewer: {model: anthropic/opus}}}}\n", "", ""},
-		{"project role effort not a token", "projects: {p: {path: /r, roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), ""},
-		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", ""},
-		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter"},
-		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", ""},
+		{"defaults role harness unknown", "defaults: {roles: {soldier: {harness: nope}}}\n", `defaults.roles.soldier: unknown harness "nope"; list adapters with munsu harness list`, "", [2]string{}},
+		{"defaults role harness an adapter", "defaults: {roles: {soldier: {harness: [fake, claude]}}}\n", "", "", [2]string{}},
+		{"project role model not a token", "projects: {p: {path: /r, roles: {reviewer: {model: -m}}}}\n", `projects.p.roles.reviewer: model "-m" must match ` + layout.TokenRE.String(), "", [2]string{"-m"}},
+		{"project role model a token", "projects: {p: {path: /r, roles: {reviewer: {model: anthropic/opus}}}}\n", "", "", [2]string{"anthropic/opus"}},
+		{"project role effort not a token", "projects: {p: {path: /r, roles: {reviewer: {effort: \"hi gh\"}}}}\n", `projects.p.roles.reviewer: effort "hi gh" must match ` + layout.TokenRE.String(), "", [2]string{"", "hi gh"}},
+		{"project role effort a token", "projects: {p: {path: /r, roles: {reviewer: {effort: high}}}}\n", "", "", [2]string{"", "high"}},
+		{"role in no layout", "defaults: {roles: {painter: {model: m1}}}\n", "", "defaults.roles.painter: no layout has role painter", [2]string{}},
+		{"role in a layout", "defaults: {roles: {captain: {model: m1}}}\n", "", "", [2]string{}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+keyed), 0o600)
+			f.pass(fakeHarness+keyed, [2]string{}, tc.passed)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
-			warns = slices.DeleteFunc(warns, livePass)
 			at := f.e.Home.Path("config.yaml") + ": "
 			for _, c := range []struct {
 				got  []string

@@ -577,6 +577,7 @@ func TestStartRefusals(t *testing.T) {
 		{"harness env_pass added since its live pass", edited("env: {", "env_pass: [FAKE_PASS]\nenv: {"), "t1", noPass},
 		{"harness ready added since its live pass", edited("prompt_arg:", "ready: [READY]\nprompt_arg:"), "t1", noPass},
 		{"harness attention added since its live pass", edited("prompt_arg:", "attention: {trust_gate: [TRUST]}\nprompt_arg:"), "t1", noPass},
+		{"harness keys outside the fingerprint added since its live pass", edited("prompt_arg:", "session_dir: \"{cfg}/sessions\"\nmodels_cmd: [echo, m1]\nefforts: [low, high]\ncomposer: {border: \"─\", herdr_empty: [\"─\"], busy: [BUSY]}\nquiet_ignore: [\"^tick\"]\nprompt_arg:"), "t1", ""},
 		{"adapter with a placeholder outside the set", edited(`"{session}"]`, `"{sesion}"]`), "t1",
 			".munsu/harnesses/fake.yaml:…{sesion}: unknown placeholder…munsu check"},
 		{"adapter with {model} outside the model key", edited(`FAKE_ENV: "1"`, `FAKE_ENV: "{model}"`), "t1",
