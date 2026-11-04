@@ -1342,7 +1342,7 @@ func TestDoctorNoticeReader(t *testing.T) {
 }
 
 // TestJSONErrorsOnTTY: --json before -- makes the output JSON, text after -- does not; a
-// failed write of the JSON exits non-zero.
+// failed write of the JSON or the text exits non-zero.
 func TestJSONErrorsOnTTY(t *testing.T) {
 	r := newRig(t, true)
 	if code := r.run("send", "x", "--", "--json"); code != 1 || strings.HasPrefix(r.err.String(), `{`) || !strings.Contains(r.err.String(), "ERROR") {
@@ -1351,11 +1351,13 @@ func TestJSONErrorsOnTTY(t *testing.T) {
 	if code := r.run("send", "x", "--json"); code != 1 || !strings.HasPrefix(r.err.String(), `{`) {
 		t.Errorf("exit %d, error not JSON: %q", code, r.err.String())
 	}
-	r = newRig(t, false)
-	r.fixture(t)
-	r.a.out = failWriter{}
-	if code := r.run("ls", "--json"); code != 1 || !strings.Contains(r.err.String(), "disk full") {
-		t.Errorf("a failed write: exit %d, %q", code, r.err.String())
+	for _, args := range [][]string{{"ls", "--json"}, {"ls"}} {
+		r = newRig(t, len(args) == 1)
+		r.fixture(t)
+		r.a.out = failWriter{}
+		if code := r.run(args...); code != 1 || !strings.Contains(r.err.String(), "disk full") {
+			t.Errorf("a failed write of %v: exit %d, %q", args, code, r.err.String())
+		}
 	}
 }
 

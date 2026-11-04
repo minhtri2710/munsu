@@ -723,15 +723,14 @@ func (t *Task) Dir() string { return t.dir }
 
 // toDone moves t's dir to tasks/.done/<id>.<UTC seconds>, taking the first second from now that
 // no record of the id holds, so each stop of a reused id keeps its own record, then fsyncs both
-// dirs; the move is done when that fails, so it is only warned.
+// dirs.
 func (t *Task) toDone(e Env) (string, error) {
 	for sec := time.Now().UTC().Unix(); ; sec++ {
 		done := e.Home.Path("tasks", ".done", fmt.Sprintf("%s.%d", t.ID, sec))
 		err := os.Rename(t.dir, done)
 		if err == nil {
-			if err := cmp.Or(store.SyncDir(filepath.Dir(done)), store.SyncDir(filepath.Dir(t.dir))); err != nil {
-				e.warn(fmt.Sprintf("the move of task %s to %s may not survive a crash: %v", t.ID, done, err))
-			}
+			store.SyncDir(filepath.Dir(done))
+			store.SyncDir(filepath.Dir(t.dir))
 		}
 		if !errors.Is(err, fs.ErrExist) {
 			return done, err

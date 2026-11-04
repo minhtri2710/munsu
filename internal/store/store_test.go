@@ -60,7 +60,8 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	}
 
 	// Each write and move into place then fsyncs the dir that holds the new entry, and a move the
-	// dir it left; each dir here is one call's own, so a call that drops its fsync is named.
+	// dir it left; each dir here is one call's own, so a call that drops its fsync is named. A
+	// failed fsync comes after the entry is in place, so the call still succeeds.
 	wd, ed, from, to := filepath.Join(dir, "w"), filepath.Join(dir, "e"), filepath.Join(dir, "from"), filepath.Join(dir, "to")
 	for _, d := range []string{wd, ed, from, to} {
 		os.Mkdir(d, 0o700)
@@ -79,17 +80,17 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 		for _, e := range ents {
 			synced[abs] = append(synced[abs], e.Name())
 		}
-		return sync(rt, d)
+		return errors.New("fsync failed")
 	}
 	t.Cleanup(func() { syncDir = sync })
 	if err := WriteFile(filepath.Join(wd, "f"), []byte("x\n"), 0o600); err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	if err := WriteFileExcl(filepath.Join(ed, "excl"), nil, 0o600); err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
-		t.Fatal(err)
+		t.Error(err)
 	}
 	rdir, _ := filepath.EvalSymlinks(dir)
 	for d, want := range map[string]string{"w": "f", "e": "excl", "to": "moved", "from": ""} {

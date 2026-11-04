@@ -59,14 +59,16 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 		os.Remove(name)
 		return err
 	}
-	return syncDir(nil, filepath.Dir(path))
+	syncDir(nil, filepath.Dir(path))
+	return nil
 }
 
 // SyncDir fsyncs dir, so the entry a rename or link just put in it, or took out of it, survives
 // a crash.
-func SyncDir(dir string) error { return syncDir(nil, dir) }
+func SyncDir(dir string) { syncDir(nil, dir) }
 
-// syncDir is SyncDir, opening dir through rt when rt is not nil.
+// syncDir is SyncDir, opening dir through rt when rt is not nil. Its error is dropped: the entry
+// is in place once the rename or link succeeded, and the fsync only makes that durable sooner.
 var syncDir = func(rt *os.Root, dir string) error {
 	open := os.Open
 	if rt != nil {
@@ -95,7 +97,8 @@ func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
 		}
 		return err
 	}
-	return syncDir(nil, filepath.Dir(path))
+	syncDir(nil, filepath.Dir(path))
+	return nil
 }
 
 // writeTemp writes data to a fsynced temp file beside path and returns its name.
@@ -717,11 +720,11 @@ func Rename(root, oldpath, newpath string) error {
 	if err := rt.Rename(from, to); err != nil {
 		return err
 	}
-	err = syncDir(rt, filepath.Dir(to))
+	syncDir(rt, filepath.Dir(to))
 	if filepath.Dir(from) != filepath.Dir(to) {
-		err = cmp.Or(err, syncDir(rt, filepath.Dir(from)))
+		syncDir(rt, filepath.Dir(from))
 	}
-	return err
+	return nil
 }
 
 // inside returns the resolved root and path relative to it. The error wraps fs.ErrNotExist
