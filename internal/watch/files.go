@@ -50,6 +50,9 @@ func (w *watcher) files() {
 				w.handins(t, s)
 				w.young(t, s)
 			}
+			if rd, open := t.CurrentRound(); open {
+				w.tally(t, rd)
+			}
 		})
 		w.doorbells(t)
 		w.retire(t)
@@ -774,6 +777,14 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 			w.record(t, p, handin{h, "duplicate"})
 			return
 		}
+		// A round its verdicts decided while the hooks ran, its tally job queued behind this one,
+		// ends here with its notices before the next supersedes it. The tip check found the branch
+		// at h.Sha; the readers' screens would need host calls under the flock, so it has none.
+		if cur, open := t.CurrentRound(); open {
+			if out := outcome(t, cur); out != task.RoundOpen && !w.ended(t, cur, out, make([]*paneRead, len(t.Readers(cur.N))), h.Sha) {
+				return
+			}
+		}
 		// OpenRound's kills, tree releases and spawns wait on the host and git, so it runs off mu;
 		// the flock stays, so passes only route and ring t meanwhile.
 		e := w.e
@@ -1418,8 +1429,8 @@ func (w *watcher) answer(t *task.Task, s, name, result, why, own string) {
 
 // leftovers is the crash recovery for task t, which the first pass to take t's flock runs before
 // the rest of t: a consumed request not answered is replayed once its action began, and refused
-// ("interrupted") before that, and an open round is tallied again, as a crash between a verdict
-// and its tally leaves it. Consumed hand-ins not answered are re-delivered by the pass itself.
+// ("interrupted") before that. Consumed hand-ins not answered are re-delivered, and an open round
+// its verdicts decide is tallied, by the pass itself.
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
 	for _, s := range w.seatNames(t) {
@@ -1436,9 +1447,6 @@ func (w *watcher) leftovers(t *task.Task) {
 				w.answer(t, s, d.Name(), "refused", "interrupted", "")
 			}
 		}
-	}
-	if rd, open := t.CurrentRound(); open {
-		w.tally(t, rd)
 	}
 }
 

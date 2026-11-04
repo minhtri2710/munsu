@@ -32,7 +32,7 @@ func roundOf(seat string) int {
 // tally's job has yet to write, or after the reader's first line, is late and ignored.
 func (w *watcher) mark(t *task.Task, s, line string) string {
 	rd, open := t.CurrentRound()
-	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) || decided(t, rd) {
+	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) || outcome(t, rd) != task.RoundOpen {
 		return "late"
 	}
 	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
@@ -48,18 +48,22 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, "ABSENT "+why)
 }
 
-// decided reports whether the verdicts of open round rd give its outcome; a council's waits for
-// every advisor.
-func decided(t *task.Task, rd task.Round) bool {
+// outcome is the outcome the verdicts of open round rd decide, task.RoundOpen while they do not;
+// a council's waits for every advisor.
+func outcome(t *task.Task, rd task.Round) task.Outcome {
 	readers := t.Readers(rd.N)
 	pass, fail, in, _ := t.Votes(readers)
-	return task.Tally(len(readers), pass, fail, in == len(readers)) != task.RoundOpen && !(t.Layout.Council && in < len(readers))
+	if t.Layout.Council && in < len(readers) {
+		return task.RoundOpen
+	}
+	return task.Tally(len(readers), pass, fail, in == len(readers))
 }
 
-// tally queues end, the job of task t that ends the open round rd, once its verdicts decide it.
-// The caller holds the flock.
+// tally queues end, the job of task t that ends the open round rd, once its verdicts decide it;
+// each pass calls it, so a job that ended without the outcome line is queued again. The caller
+// holds the flock.
 func (w *watcher) tally(t *task.Task, rd task.Round) {
-	if decided(t, rd) {
+	if outcome(t, rd) != task.RoundOpen {
 		w.job(t.UUID, fmt.Sprintf("tally %s %d", t.UUID, rd.N), func() { w.end(t, rd) })
 	}
 }
@@ -69,8 +73,10 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 // PASS, the passed branch. Then, under the flock and while rd is still the open round, it writes
 // the outcome line, the commit point, once, and posts the notices. Last it kills the readers off
 // mu and without the flock: a reader's name holds its round, which no later round reuses, and a
-// poll leaves a reader of an ended round alone. A job the signal skips has written nothing, and
-// the next watcher's leftovers tally the round again.
+// poll leaves a reader of an ended round alone; a reader is killed only while tasks/<id> still
+// holds k. A job the signal skips, or that ends without the outcome line, has written nothing,
+// and a later pass, the next watcher's included, tallies the round again; a hand-in's done that
+// opens the next round first ends rd itself.
 func (w *watcher) end(k *task.Task, rd task.Round) {
 	ctx := w.ctx
 	t, err := task.Load(w.e, k.ID)
@@ -78,8 +84,8 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 		return
 	}
 	readers := t.Readers(rd.N)
-	pass, fail, in, verdicts := t.Votes(readers)
-	out := task.Tally(len(readers), pass, fail, in == len(readers))
+	_, _, _, verdicts := t.Votes(readers)
+	out := outcome(t, rd)
 	looks, reads := make([]func() *paneRead, len(readers)), make([]*paneRead, len(readers))
 	for i, f := range verdicts {
 		if len(f) > 1 && f[0] != "ABSENT" {
@@ -121,13 +127,12 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 	if !written || err != nil {
 		return
 	}
-	e, errs := w.e, make([]error, len(readers))
-	w.off(func() {
-		for i, s := range readers {
-			errs[i] = t.Kill(e, host, s)
+	e := w.e
+	for _, s := range readers {
+		if !w.same(t) {
+			return
 		}
-	})
-	for _, err := range errs {
+		w.off(func() { err = t.Kill(e, host, s) })
 		if err != nil {
 			w.log(err.Error())
 		}
@@ -148,7 +153,7 @@ func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*
 		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
 	}
 	if err != nil {
-		w.log(fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
+		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
 		return false
 	}
 	hs := t.HandinSeat()

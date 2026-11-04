@@ -584,6 +584,8 @@ func (f *fixture) panes() {
 // on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
 // its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
 // So does a round whose deciding FAIL's tally reads a screen while munsu review opens the next.
+// A hand-in on a new sha whose done hook runs while a FAIL decides the round, its tally queued
+// behind that done, ends the round FAIL with its decide notice before opening the next.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
@@ -592,21 +594,38 @@ func TestRoundSuperseded(t *testing.T) {
 		}
 	}
 	for _, tc := range []struct {
-		name  string
-		again func(f *fixture) string
-		out   string
+		name   string
+		again  func(f *fixture) string
+		out    string
+		decide bool
 	}{
-		{"munsu review", func(f *fixture) string { review(f); return "" }, "STALLED"},
-		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }, "STALLED"},
+		{"munsu review", func(f *fixture) string { review(f); return "" }, "STALLED", false},
+		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }, "STALLED", false},
 		{"munsu review while a tally reads a screen", func(f *fixture) string {
 			f.host.onRead = map[string]func(){"t1/reviewer-2.r1": func() { review(f) }}
 			f.vote("t1", "reviewer-2.r1", "FAIL")
 			return ""
-		}, "FAIL"},
+		}, "FAIL", false},
+		{"a hand-in on a new sha while a decided round's tally waits", func(f *fixture) string {
+			dir := f.e.Home.Path("plugins", "forge")
+			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(`touch "$d/started"; i=0; while [ ! -e "$d/go" ] && [ $i -lt 500 ]; do sleep 0.01; i=$((i+1)); done`+"\n"), 0o600)
+			f.clock = f.clock.Add(time.Second)
+			next := f.handIn("t1")
+			f.w.files()
+			for i := 0; i < 500 && !exists(filepath.Join(dir, "started")); i++ {
+				time.Sleep(10 * time.Millisecond)
+			}
+			f.vote("t1", "reviewer-2.r1", "FAIL")
+			f.w.files()
+			os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
+			f.w.jobs.Wait()
+			return next
+		}, "FAIL", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			f.plugin("forge", "done", nil)
 			f.start("t1", "")
 			sha := f.handIn("t1")
 			f.files()
@@ -615,8 +634,13 @@ func TestRoundSuperseded(t *testing.T) {
 			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" "+tc.out+"\n2 "+next+" open\n"; r != want {
 				t.Fatalf("round %q, want %q", r, want)
 			}
-			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
-				t.Fatalf("verdict %q", v)
+			for _, s := range []string{"lead", "soldier-1"} {
+				if n := f.read("t1", "seats", s, "inbox", f.key("decide", "t1", 1)); tc.decide != (strings.Contains(n, ": FAIL.") && strings.Contains(n, "reasons of reviewer-2.r1")) {
+					t.Fatalf("%s decide notice %q", s, n)
+				}
+			}
+			if v, want := f.read("t1", "seats", "reviewer-1.r1", "verdict"), map[bool]string{false: "ABSENT superseded by round 2\n"}[tc.decide]; v != want {
+				t.Fatalf("verdict %q, want %q", v, want)
 			}
 			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.files()
@@ -624,7 +648,7 @@ func TestRoundSuperseded(t *testing.T) {
 				t.Fatalf("vote after the supersede %v", rs)
 			}
 			for _, n := range f.inbox("t1", "lead") {
-				if strings.HasPrefix(n, "decide_") || strings.HasPrefix(n, "stalled_") {
+				if !tc.decide && (strings.HasPrefix(n, "decide_") || strings.HasPrefix(n, "stalled_")) {
 					t.Fatalf("lead notice %s for a superseded round", n)
 				}
 			}
@@ -651,6 +675,14 @@ func TestRoundLifecycle(t *testing.T) {
 		t.Fatalf("hand-in results %v", rs)
 	}
 	f.vote("t1", "reviewer-1.r1", "FAIL")
+	// A tally whose outcome line fails to write ends nothing, logs once, and a later pass tallies again.
+	os.Chmod(f.path("t1"), 0o500)
+	f.files()
+	f.files()
+	os.Chmod(f.path("t1"), 0o700)
+	if r, n := f.read("t1", "round"), len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "task t1 round 1: ") })); r != "1 "+sha+" open\n" || n != 1 || len(f.inbox("t1", "lead")) != 0 {
+		t.Fatalf("a failed outcome write: round %q, logs %q, lead %v", r, f.logs, f.inbox("t1", "lead"))
+	}
 	f.files()
 	r := f.read("t1", "round")
 	if !strings.HasSuffix(r, "1 "+sha+" FAIL\n") || strings.Count(r, "FAIL") != 1 {
@@ -3104,7 +3136,7 @@ func TestRoundEnds(t *testing.T) {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
 			start := time.Now()
 			if tc.move == "shutdown" {
-				// A tally job after the signal writes nothing; the next watcher's leftovers tally the
+				// A tally job after the signal writes nothing; the next watcher's pass tallies the
 				// round, and its job, signalled while it reads a screen, still reads the branch.
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()

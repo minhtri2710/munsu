@@ -158,9 +158,9 @@ func (p *pool) Wait() { p.all.Wait() }
 // or running. A job that starts after Run's ctx ended runs nothing, as the next watcher redoes it
 // from disk: panes, gc, tick and a host's polls, rings and sidebar values run on its passes,
 // retire once it finds the notice acked, a hand-in's worker or done once it finds the hand-in
-// unanswered in handin/, a round's tally once its leftovers find the round open, and replay once
-// it finds the Acting record. A consumed request's act or refusal, and a stopped task's ring of
-// its record's lead inbox, which no watcher redoes, are queued by must instead.
+// unanswered in handin/, a round's tally once it finds the round open and decided, and replay
+// once it finds the Acting record. A consumed request's act or refusal, and a stopped task's ring
+// of its record's lead inbox, which no watcher redoes, are queued by must instead.
 func (w *watcher) job(key, what string, f func()) {
 	if what != "" {
 		if w.busy[what] {
