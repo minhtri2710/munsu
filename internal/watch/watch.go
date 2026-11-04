@@ -13,6 +13,7 @@ import (
 	"maps"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"strconv"
@@ -613,13 +614,17 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 // remote runs the notice hooks for a notice the Human must act on, once, when it is first
 // linked into the pane lead's inbox. The key names the task the notice is about, which a
 // held or undelivered notice climbs from, and the seat when the kind is a seat's. They run as a
-// job that takes no mu, one at a time per task, so they log through sys.log; they fail open and
-// are never replayed.
+// job that takes no mu, one at a time per task, so they log through sys.log; they fail open. Its
+// marker, hooks/<key> in t's dir holding the text, is written as the job is queued, never making
+// that dir, and removed once the hooks end any way but cut by ctx's end, before or while they
+// run; the next watcher's recover runs a marked notice's hooks again.
 func (w *watcher) remote(t *task.Task, k, text string) {
+	mark := filepath.Join(t.Dir(), "hooks", k)
 	kind, rest, _ := strings.Cut(k, "_")
 	ctx, plugins := w.ctx, w.e.Plugins
 	active := plugins.Active(t.Project)
 	if len(active) == 0 || !slices.Contains([]string{"exit", "attention", "answered", "silent", "failed", "decide", "stalled", "council", "undelivered", "held", "spawn", "close"}, kind) {
+		os.Remove(mark)
 		return
 	}
 	id, rest, _ := strings.Cut(rest, "_")
@@ -635,17 +640,29 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 	}
 	if err != nil {
 		w.log(fmt.Sprintf("notice %s: no hook runs: %v", k, err))
+		os.Remove(mark)
 		return
 	}
 	c := plugin.Call{Hook: "notice", Event: t.UUID + "/notice/" + k, Project: t.Project,
 		Context: map[string]string{"task": id, "project": about.Project, "seat": seat, "kind": kind, "key": k, "seat_text": plugin.Strip(text)}}
+	if err = os.Mkdir(filepath.Dir(mark), 0o700); err == nil || errors.Is(err, fs.ErrExist) {
+		err = store.WriteFile(mark, []byte(text), 0o600)
+	}
+	if err != nil {
+		w.log(fmt.Sprintf("notice %s: a restart does not run its hooks again: %v", k, err))
+	}
 	w.jobs.Go("notice "+t.UUID, func() {
+		cut := false
 		for _, r := range plugins.Run(ctx, active, c) {
+			cut = cut || ctx.Err() != nil && errors.Is(r.Failed, context.Canceled)
 			if r.Failed != nil {
 				w.sys.log.Print(r.Failed)
 			} else if r.Refuse != "" {
 				w.sys.log.Printf("plugin %s notice %s: %s", r.Plugin, k, plugin.Strip(r.Refuse))
 			}
+		}
+		if !cut {
+			os.Remove(mark)
 		}
 	})
 }

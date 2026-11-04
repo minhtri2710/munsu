@@ -584,7 +584,8 @@ func (f *fixture) panes() {
 // its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
 // A round a FAIL decided, whose tally reads a screen while munsu review opens the next, or is
 // queued behind a hand-in's done hook on a new sha, ends FAIL in that write too, and its tally
-// posts its decide notice.
+// posts its decide notice; one whose tally the signal skipped before munsu review gets it from
+// the next watcher. A restarted watcher posts nothing for a round superseded undecided.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
@@ -620,6 +621,16 @@ func TestRoundSuperseded(t *testing.T) {
 			f.w.jobs.Wait()
 			return next
 		}, "FAIL", true},
+		{"munsu review after the signal skipped a decided round's tally", func(f *fixture) string {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			f.w.ctx = ctx
+			f.vote("t1", "reviewer-2.r1", "FAIL")
+			f.files()
+			review(f)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			return ""
+		}, "FAIL", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -641,6 +652,7 @@ func TestRoundSuperseded(t *testing.T) {
 			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
 				t.Fatalf("verdict %q", v)
 			}
+			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.files()
 			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"late"}) {
@@ -5103,8 +5115,10 @@ func TestTick(t *testing.T) {
 }
 
 // TestNoticeHook: a notice the Human must act on runs the notice hooks once, when it is first
-// linked into the pane lead's inbox, and off the watcher goroutine. Other kinds, other boxes,
-// a repeat and a restarted watcher run none; a failing hook is logged and changes nothing.
+// linked into the pane lead's inbox, and off the watcher goroutine. Other kinds, other boxes
+// and a repeat run none. A hook the watcher's ctx ended before it ran, cut while it ran, or left
+// queued keeps its marker, and the next watcher's recover runs it once; a failing hook is logged,
+// keeps no marker and changes nothing.
 func TestNoticeHook(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("pager", "notice", nil)
@@ -5117,7 +5131,12 @@ func TestNoticeHook(t *testing.T) {
 		return slices.DeleteFunc(strings.Split(string(data), "\n"), func(l string) bool { return l == "" })
 	}
 	lead, seat := box{tk, "lead"}, box{tk, "soldier-1"}
-	k := f.key("exit", "t1", "soldier-1", 1)
+	k, cut := f.key("exit", "t1", "soldier-1", 1), f.key("exit", "t1", "soldier-1", 2)
+	restart := func() {
+		w := newWatcher(context.Background(), f.e, f.sys)
+		w.recover()
+		w.jobs.Wait()
+	}
 	for _, tc := range []struct {
 		name  string
 		send  func()
@@ -5125,7 +5144,6 @@ func TestNoticeHook(t *testing.T) {
 	}{
 		{"exit to the pane lead runs", func() { f.w.notice(lead, k, "seat exited\n\x1b[31mred\x1b[0m") }, 1},
 		{"the same key again runs none", func() { f.w.notice(lead, k, "seat exited") }, 1},
-		{"a restarted watcher runs none", func() { newWatcher(context.Background(), f.e, f.sys).notice(lead, k, "seat exited") }, 1},
 		{"handin to the pane lead runs none", func() { f.w.notice(lead, f.key("handin", "t1", "w", "r"), "x") }, 1},
 		{"exit to a seat runs none", func() { f.w.notice(seat, f.key("exit", "t1", "x", 1), "x") }, 1},
 		{"decide through toLead runs", func() { f.w.toLead(tk, f.key("decide", "t1", 1), "PASS") }, 2},
@@ -5143,6 +5161,18 @@ func TestNoticeHook(t *testing.T) {
 		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
 		{"answered to the pane lead runs", func() { f.w.notice(lead, f.key("answered", "t1", "soldier-1", 1, 5), "x") }, 9},
 		{"failed to the pane lead runs", func() { f.w.notice(lead, f.key("failed", "t1", "soldier-1", 1), "x") }, 10},
+		{"a notice on an ended watcher runs no hook and keeps its marker", func() {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			ended := newWatcher(ctx, f.e, f.sys)
+			ended.notice(lead, cut, "seat exited")
+			ended.jobs.Wait()
+			if !exists(f.path("t1", "hooks", cut)) {
+				t.Fatal("no marker")
+			}
+		}, 10},
+		{"a restarted watcher runs it once", restart, 11},
+		{"another restart runs none", restart, 11},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
@@ -5153,12 +5183,13 @@ func TestNoticeHook(t *testing.T) {
 		t.Fatalf("logs %q", f.logs)
 	}
 	for i, want := range map[int]map[string]string{
-		0: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
-		1: {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "seat_text": "PASS"},
-		4: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "seat_text": "x"},
-		5: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
-		6: {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
-		7: {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
+		0:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": k, "seat_text": "seat exited\nred"},
+		1:  {"task": "t1", "project": "p", "seat": "", "kind": "decide", "key": f.key("decide", "t1", 1), "seat_text": "PASS"},
+		4:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "held", "key": f.key("held", "t2", "captain-1", "m"), "seat_text": "x"},
+		5:  {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "spawn", "key": f.key("spawn", "t1", "soldier-1", 1), "seat_text": "x"},
+		6:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
+		7:  {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
+		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut, "seat_text": "seat exited"},
 	} {
 		var in struct {
 			Event   string
@@ -5171,6 +5202,26 @@ func TestNoticeHook(t *testing.T) {
 			t.Fatalf("event %q context %q", in.Event, in.Context)
 		}
 	}
+	// A hook running when the signal comes, and one queued behind it, run again on the next watcher.
+	os.WriteFile(filepath.Join(dir, "notice.sh"), []byte(`while [ ! -e "$d/go" ]; do sleep 0.01; done`+"\n"), 0o600)
+	ctx, cancel := context.WithCancel(context.Background())
+	running, queued := f.key("failed", "t1", "soldier-1", 2), f.key("failed", "t1", "soldier-1", 3)
+	w := newWatcher(ctx, f.e, f.sys)
+	w.notice(lead, running, "x")
+	w.notice(lead, queued, "x")
+	for i := 0; i < 500 && len(calls()) < 12; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	w.jobs.Wait()
+	os.Remove(filepath.Join(dir, "notice.sh"))
+	if n := len(calls()); n != 12 || !exists(f.path("t1", "hooks", running)) || !exists(f.path("t1", "hooks", queued)) {
+		t.Fatalf("at the signal: %d calls", n)
+	}
+	restart()
+	if n := len(calls()); n != 14 || exists(f.path("t1", "hooks", running)) || exists(f.path("t1", "hooks", queued)) {
+		t.Fatalf("after a restart: %d calls", n)
+	}
 
 	os.WriteFile(filepath.Join(dir, "run"), []byte("#!/bin/sh\nsleep 1\nexit 3\n"), 0o700)
 	if err := f.e.Plugins.Enable("pager", ""); err != nil {
@@ -5182,7 +5233,8 @@ func TestNoticeHook(t *testing.T) {
 		t.Fatalf("the notice took %s, inbox %v", d, f.inbox("t1", "lead"))
 	}
 	f.w.jobs.Wait()
-	if !strings.Contains(logs.String(), "plugin pager notice: exit status 3") || f.e.Plugins.List()[0].State != "enabled" {
+	restart()
+	if strings.Count(logs.String(), "plugin pager notice: exit status 3") != 1 || exists(f.path("t1", "hooks", f.key("attention", "t1", "soldier-1", 2))) || f.e.Plugins.List()[0].State != "enabled" {
 		t.Fatalf("log %q list %+v", logs.String(), f.e.Plugins.List())
 	}
 }

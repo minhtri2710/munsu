@@ -1436,7 +1436,8 @@ func (w *watcher) answer(t *task.Task, s, name, result, why, own string) {
 // leftovers is the crash recovery for task t, which the first pass to take t's flock runs before
 // the rest of t: a consumed request not answered is replayed once its action began, and refused
 // ("interrupted") before that. Consumed hand-ins not answered are re-delivered, and an open round
-// its verdicts decide is tallied, by the pass itself.
+// its verdicts decide is tallied, by the pass itself. The notices of a decided round that a
+// restart silenced are posted (silenced).
 // The caller holds the flock.
 func (w *watcher) leftovers(t *task.Task) {
 	for _, s := range w.seatNames(t) {
@@ -1454,13 +1455,29 @@ func (w *watcher) leftovers(t *task.Task) {
 			}
 		}
 	}
+	w.silenced(t)
 }
 
-// recover is the rest of that crash recovery, before the first file pass: stop apply events with no
-// terminal result are re-delivered, on Run's ctx, until it ends; the next watcher re-delivers the rest.
+// recover is the rest of that crash recovery, before the first file pass: the notice hooks a
+// marker holds are queued again, as the notice first queued them; then stop apply events with no
+// terminal result are re-delivered, on Run's ctx, until it ends; the next watcher re-delivers the
+// rest. A marker moves with its task to tasks/.done, where nothing runs it.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	for _, t := range w.tasks() {
+		dir := filepath.Join(t.Dir(), "hooks")
+		ents, _ := os.ReadDir(dir)
+		for _, d := range ents {
+			text, err := store.ReadNoFollow(filepath.Join(dir, d.Name()), 1<<20)
+			if err != nil {
+				w.log(fmt.Sprintf("notice %s: no hook runs: %v", d.Name(), err))
+				os.Remove(filepath.Join(dir, d.Name()))
+				continue
+			}
+			w.remote(t, d.Name(), string(text))
+		}
+	}
 	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
 	done := map[string]bool{}
 	for _, d := range ents {

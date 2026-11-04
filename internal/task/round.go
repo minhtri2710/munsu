@@ -61,6 +61,13 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 	return pass, fail, in, verdicts
 }
 
+// absentBy is the verdict OpenRound gives each reader with none of the round that round n
+// supersedes.
+func absentBy(n int) string { return fmt.Sprintf("ABSENT superseded by round %d", n) }
+
+// Superseded reports whether verdict fields f are the one OpenRound gave a reader of round n.
+func Superseded(f []string, n int) bool { return strings.Join(f, " ") == absentBy(n+1) }
+
 // Review is munsu review: a new round on the tip of the hand-in branch in the primary, fetched
 // there first from a clone tree, refused while that tip is the base sha. A
 // managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL. A
@@ -248,7 +255,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 		if _, err := t.seat(name); errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
-		if err := store.WriteFile(t.seatDir(name, "verdict"), fmt.Appendf(nil, "ABSENT superseded by round %d\n", n), 0o600); err != nil {
+		if err := store.WriteFile(t.seatDir(name, "verdict"), []byte(absentBy(n)+"\n"), 0o600); err != nil {
 			return n, superseded, err
 		}
 	}

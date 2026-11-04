@@ -48,11 +48,17 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, "ABSENT "+why)
 }
 
-// outcome is the outcome the verdicts of open round rd decide, task.RoundOpen while they do not;
-// a council's waits for every advisor.
+// outcome is the outcome the verdicts of round rd decide, task.RoundOpen while they do not; a
+// council's waits for every advisor. The ABSENT that OpenRound gave a reader when it superseded rd
+// is no verdict, so for an ended round it is the outcome its verdicts decided before that.
 func outcome(t *task.Task, rd task.Round) task.Outcome {
 	readers := t.Readers(rd.N)
-	pass, fail, in, _ := t.Votes(readers)
+	pass, fail, in, verdicts := t.Votes(readers)
+	for _, f := range verdicts {
+		if task.Superseded(f, rd.N) {
+			in--
+		}
+	}
 	if t.Layout.Council && in < len(readers) {
 		return task.RoundOpen
 	}
@@ -77,7 +83,8 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 // holds k. A job the signal skips, or that ends without the outcome line, has written nothing,
 // and a later pass, the next watcher's included, tallies the round again. A round that a hand-in
 // or munsu review superseded meanwhile on that same outcome, which OpenRound wrote, only gets its
-// notices, as OpenRound killed its readers.
+// notices, as OpenRound killed its readers; one superseded before the next watcher ran gets them
+// from that watcher (silenced).
 func (w *watcher) end(k *task.Task, rd task.Round) {
 	ctx := w.ctx
 	t, err := task.Load(w.e, k.ID)
@@ -138,6 +145,33 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 		w.off(func() { err = t.Kill(e, host, s) })
 		if err != nil {
 			w.log(err.Error())
+		}
+	}
+}
+
+// silenced posts the notices of a decided round of t that a restart silenced: its tally job, which
+// the signal skipped, never ran before munsu review superseded it, on the outcome its verdicts
+// decided. From the newest ended round back, it stops at the first whose notice is in its lead's
+// inbox, or whose verdicts decided its outcome, which it tells; one superseded undecided has no
+// notice, and the walk goes on past it. So a start reads one round per task, and more only after
+// rounds superseded undecided. The caller holds the flock.
+func (w *watcher) silenced(t *task.Task) {
+	rs, _ := t.Rounds()
+	for _, rd := range slices.Backward(rs) {
+		if rd.Outcome == string(task.RoundOpen) {
+			continue
+		}
+		k := t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == string(task.RoundStalled)], rd.N)
+		if t.Layout.Council {
+			k, _, _, _ = t.CouncilNotice(w.e)
+		}
+		lb, err := w.leadBox(t)
+		switch {
+		case err != nil || exists(filepath.Join(w.inbox(lb), k)):
+			return
+		case string(outcome(t, rd)) == rd.Outcome:
+			w.tell(t, rd, task.Outcome(rd.Outcome), make([]*paneRead, len(t.Readers(rd.N))), "")
+			return
 		}
 	}
 }
