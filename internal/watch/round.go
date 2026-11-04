@@ -17,8 +17,8 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 )
 
-// gitWait bounds tally's read of the passed branch, as callWait bounds a host call: tally runs
-// under mu, so a git that hangs would stall every pass.
+// gitWait bounds a tally's read of the passed branch, as callWait bounds a host call: a git that
+// hangs would hold up its task's jobs.
 const gitWait = 10 * time.Second
 
 // roundOf is n of a reader seat <role>-<i>.r<n>.
@@ -28,10 +28,11 @@ func roundOf(seat string) int {
 }
 
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
-// open round. A line for an ended round, or after the reader's first line, is late and ignored.
+// open round. A line for an ended round, for one its verdicts already decide, whose outcome line
+// tally's job has yet to write, or after the reader's first line, is late and ignored.
 func (w *watcher) mark(t *task.Task, s, line string) string {
 	rd, open := t.CurrentRound()
-	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) {
+	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) || decided(t, rd) {
 		return "late"
 	}
 	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
@@ -47,43 +48,114 @@ func (w *watcher) absent(t *task.Task, s, why string) {
 	w.mark(t, s, "ABSENT "+why)
 }
 
-// tally ends the round on its first outcome: the line is written once, the readers are
-// killed, and the lead gets decide or stalled, the hand-in seat too on FAIL, and on a child's
-// PASS the root task's lead too. A council waits for every advisor, and its lead gets council
-// instead. The caller holds the flock.
+// decided reports whether the verdicts of open round rd give its outcome; a council's waits for
+// every advisor.
+func decided(t *task.Task, rd task.Round) bool {
+	readers := t.Readers(rd.N)
+	pass, fail, in, _ := t.Votes(readers)
+	return task.Tally(len(readers), pass, fail, in == len(readers)) != task.RoundOpen && !(t.Layout.Council && in < len(readers))
+}
+
+// tally queues end, the job of task t that ends the open round rd, once its verdicts decide it.
+// The caller holds the flock.
 func (w *watcher) tally(t *task.Task, rd task.Round) {
+	if decided(t, rd) {
+		w.job(t.UUID, fmt.Sprintf("tally %s %d", t.UUID, rd.N), func() { w.end(t, rd) })
+	}
+}
+
+// end ends round rd of task k on the outcome its verdicts decide, which mark then keeps. Off mu
+// and without the flock it reads the screens of the readers whose verdict has a text and, for a
+// PASS, the passed branch. Then, under the flock and while rd is still the open round, it writes
+// the outcome line, the commit point, once, and posts the notices. Last it kills the readers off
+// mu and without the flock: a reader's name holds its round, which no later round reuses, and a
+// poll leaves a reader of an ended round alone. A job the signal skips has written nothing, and
+// the next watcher's leftovers tally the round again.
+func (w *watcher) end(k *task.Task, rd task.Round) {
+	ctx := w.ctx
+	t, err := task.Load(w.e, k.ID)
+	if err != nil || t.UUID != k.UUID {
+		return
+	}
 	readers := t.Readers(rd.N)
 	pass, fail, in, verdicts := t.Votes(readers)
 	out := task.Tally(len(readers), pass, fail, in == len(readers))
-	if out == task.RoundOpen || t.Layout.Council && in < len(readers) {
+	looks, reads := make([]func() *paneRead, len(readers)), make([]*paneRead, len(readers))
+	for i, f := range verdicts {
+		if len(f) > 1 && f[0] != "ABSENT" {
+			looks[i] = w.glance(t, readers[i])
+		}
+	}
+	hs, proj := t.HandinSeat(), w.e.Config.Projects[t.Project]
+	b, g, ref := t.Branch(hs), w.e.Git(proj.Path, proj.CacheEnv), out == task.RoundPass && hs != ""
+	var tip string
+	var cut error
+	w.off(func() {
+		for i, look := range looks {
+			if look != nil {
+				reads[i] = look()
+			}
+		}
+		if ref {
+			// The branch as the primary holds it, which a push from there pushes; no fetch runs on
+			// the pass, and a ref that cannot be read, in gitWait too, keeps the integrate step of a
+			// branch still at the sha. A job running at the signal still reads it.
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), gitWait)
+			defer cancel()
+			var err error
+			if tip, err = g.Run(rctx, "rev-parse", "--verify", "refs/heads/"+b); err != nil {
+				tip, cut = "", rctx.Err()
+			}
+		}
+	})
+	if cut != nil {
+		w.once(t.ID, fmt.Sprintf("rev-parse %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, proj.Path, cut, rd.Sha))
+	}
+	written := false
+	w.locked(t, func(t *task.Task) {
+		if cur, open := t.CurrentRound(); open && cur.N == rd.N {
+			written = w.ended(t, rd, out, reads, tip)
+		}
+	})
+	host, err := w.e.Host(t.Host)
+	if !written || err != nil {
 		return
 	}
-	reasons, screens := w.reasons(t, readers, verdicts)
+	e, errs := w.e, make([]error, len(readers))
+	w.off(func() {
+		for i, s := range readers {
+			errs[i] = t.Kill(e, host, s)
+		}
+	})
+	for _, err := range errs {
+		if err != nil {
+			w.log(err.Error())
+		}
+	}
+}
+
+// ended writes outcome out of the open round rd, then the lead gets decide or stalled, the
+// hand-in seat too on FAIL, and on a child's PASS the root task's lead too; a council's lead gets
+// council instead. reads are the readers' screens, and tip the hand-in branch as a PASS found it
+// in the primary, "" when unread. It reports whether the outcome line was written. The caller
+// holds the flock.
+func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) bool {
+	readers := t.Readers(rd.N)
+	_, _, _, verdicts := t.Votes(readers)
+	reasons, screens := w.reasons(t, readers, verdicts, reads)
 	data, err := os.ReadFile(w.path(t, "round"))
 	if err == nil {
 		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
 	}
 	if err != nil {
 		w.log(fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
-		return
+		return false
 	}
-	w.kill(t, readers...)
 	hs := t.HandinSeat()
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
 	if out == task.RoundPass && hs != "" {
-		proj := w.e.Config.Projects[t.Project]
-		b, primary := t.Branch(hs), proj.Path
-		// The branch as the primary holds it, which a push from there pushes; no fetch runs on the
-		// pass, and a ref that cannot be read, in gitWait too, keeps the integrate step of a branch
-		// still at the sha. A shutdown mid-pass still reads it: run finishes its pass.
-		ctx, cancel := context.WithTimeout(context.WithoutCancel(w.ctx), gitWait)
-		tip, err := w.e.Git(primary, proj.CacheEnv).Run(ctx, "rev-parse", "--verify", "refs/heads/"+b)
-		if err != nil && ctx.Err() != nil {
-			w.once(t.ID, fmt.Sprintf("rev-parse %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: git rev-parse refs/heads/%s in %s: %v, so the notice keeps the integrate step of %s", t.ID, rd.N, b, primary, ctx.Err(), rd.Sha))
-		}
-		cancel()
-		moved := err == nil && tip != rd.Sha
+		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
 		if moved {
 			passed = fmt.Sprintf("Branch %s passed at %s but is now at %s, not the passed sha.", b, rd.Sha, tip)
@@ -164,6 +236,7 @@ func (w *watcher) tally(t *task.Task, rd task.Round) {
 	if out == task.RoundFail && hs != "" {
 		w.notice(box{t, hs}, t.NoticeKey(kind, rd.N), msg+screens)
 	}
+	return true
 }
 
 // seatOutcome is a round's outcome as the seat that leads a child task gets it: no integrate
@@ -225,19 +298,9 @@ func (w *watcher) retire(t *task.Task) {
 	})
 }
 
-func (w *watcher) kill(t *task.Task, seats ...string) {
-	if host, err := w.e.Host(t.Host); err == nil {
-		for _, s := range seats {
-			if err := t.Kill(w.e, host, s); err != nil {
-				w.log(err.Error())
-			}
-		}
-	}
-}
-
 // reasons is each reader's verdict with a preview of its text, and screens the tail of each
-// reader whose verdict has a text, read before the readers are killed.
-func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string) (reasons []string, screens string) {
+// reader whose verdict has a text, from its read in reads, made before the readers are killed.
+func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string, reads []*paneRead) (reasons []string, screens string) {
 	for i, f := range verdicts {
 		if len(f) == 0 {
 			continue
@@ -246,7 +309,7 @@ func (w *watcher) reasons(t *task.Task, readers []string, verdicts [][]string) (
 			reasons = append(reasons, readers[i]+": "+strings.Join(f, " "))
 		} else {
 			reasons = append(reasons, readers[i]+": "+f[0]+"\n"+w.preview(t, readers[i], f[1]))
-			if s := w.tail(t, readers[i]); s != "" {
+			if s := w.tail(t, readers[i], reads[i]); s != "" {
 				screens += "\n\n" + readers[i] + ":" + s
 			}
 		}

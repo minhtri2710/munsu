@@ -64,8 +64,9 @@ type fakeHost struct {
 	crash   string        // a tag whose spawn or kill ends its goroutine once done, as a watcher crash would stop it
 	crashed chan struct{} // closed before Goexit runs its goroutine's defers
 	onNeeds func()        // runs once, inside the next ReportNeeds
-	// onRead and onAlive run once per tag, at the start of that tag's next Read or Alive, outside mu.
-	onRead, onAlive map[string]func()
+	// onRead, onAlive, onSpawn and onKill run once per tag, at the start of that tag's next Read,
+	// Alive, Spawn or Kill, outside mu.
+	onRead, onAlive, onSpawn, onKill map[string]func()
 }
 
 // once runs and drops on[tag]; the caller holds mu, which it frees while the hook runs.
@@ -81,6 +82,7 @@ func (h *fakeHost) once(on map[string]func(), tag string) {
 func (h *fakeHost) Spawn(tag, cwd, _ string, argv []string) (int, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.once(h.onSpawn, tag)
 	if tag == h.fail {
 		return 0, fmt.Errorf("spawn of %s failed%s", tag, h.failMsg)
 	}
@@ -182,6 +184,7 @@ func (h *fakeHost) Kill(tag string, id pane.Ident) error {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.once(h.onKill, tag)
 	if h.killFail != "" && strings.HasPrefix(tag, h.killFail) {
 		return errors.New("pane server \x1b[31mdown\x1b[0m\r")
 	}
@@ -580,19 +583,26 @@ func (f *fixture) panes() {
 // TestRoundSuperseded: a round still open when the next opens, by munsu review or by a hand-in
 // on a new sha, ends in the same write as the next round's open line, STALLED with no vote in;
 // its readers get an ABSENT verdict, a vote after that is late, and the lead gets no notice for it.
+// So does a round whose deciding FAIL's tally reads a screen while munsu review opens the next.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
+	review := func(f *fixture) {
+		if _, _, err := task.Review(f.e, "t1", ""); err != nil {
+			t.Error(err)
+		}
+	}
 	for _, tc := range []struct {
 		name  string
 		again func(f *fixture) string
+		out   string
 	}{
-		{"munsu review", func(f *fixture) string {
-			if _, _, err := task.Review(f.e, "t1", ""); err != nil {
-				t.Fatal(err)
-			}
+		{"munsu review", func(f *fixture) string { review(f); return "" }, "STALLED"},
+		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }, "STALLED"},
+		{"munsu review while a tally reads a screen", func(f *fixture) string {
+			f.host.onRead = map[string]func(){"t1/reviewer-2.r1": func() { review(f) }}
+			f.vote("t1", "reviewer-2.r1", "FAIL")
 			return ""
-		}},
-		{"a hand-in on a new sha", func(f *fixture) string { f.clock = f.clock.Add(time.Second); return f.handIn("t1") }},
+		}, "FAIL"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -602,7 +612,7 @@ func TestRoundSuperseded(t *testing.T) {
 			f.files()
 			next := cmp.Or(tc.again(f), sha)
 			f.files()
-			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" STALLED\n2 "+next+" open\n"; r != want {
+			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" "+tc.out+"\n2 "+next+" open\n"; r != want {
 				t.Fatalf("round %q, want %q", r, want)
 			}
 			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
@@ -1746,7 +1756,7 @@ func TestReasons(t *testing.T) {
 				t.Fatal(err)
 			}
 			pass, fail, in, verdicts := tk.Votes(tk.Readers(1))
-			reasons, _ := f.w.reasons(tk, tk.Readers(1), verdicts)
+			reasons, _ := f.w.reasons(tk, tk.Readers(1), verdicts, make([]*paneRead, len(verdicts)))
 			if pass != tc.pass || fail != 0 || in != tc.in || len(reasons) != tc.want || !strings.HasPrefix(reasons[0], tc.prefix) {
 				t.Fatalf("pass %d fail %d in %d reasons %q", pass, fail, in, reasons)
 			}
@@ -3094,9 +3104,18 @@ func TestRoundEnds(t *testing.T) {
 			f.vote("t1", "reviewer-2.r1", tc.v2)
 			start := time.Now()
 			if tc.move == "shutdown" {
+				// A tally job after the signal writes nothing; the next watcher's leftovers tally the
+				// round, and its job, signalled while it reads a screen, still reads the branch.
 				ctx, cancel := context.WithCancel(context.Background())
 				cancel()
 				f.w.ctx = ctx
+				f.files()
+				if r := f.read("t1", "round"); r != "1 "+sha+" open\n" || len(f.inbox("t1", "lead")) != 0 {
+					t.Fatalf("a tally job after the signal: round %q lead %v", r, f.inbox("t1", "lead"))
+				}
+				ctx, cancel = context.WithCancel(context.Background())
+				f.w = newWatcher(ctx, f.e, f.sys)
+				f.host.onRead = map[string]func(){"t1/reviewer-1.r1": cancel}
 			}
 			if tc.move == "hang" {
 				real, err := exec.LookPath("git")
@@ -5364,16 +5383,22 @@ func TestRunStaysUp(t *testing.T) {
 	for _, tc := range []struct {
 		row  string
 		step func(f *fixture, sleeps int)
-		hung string // the seat whose host call hangs: a pane pass's, or with bell its doorbell's
-		call string // the host call that hangs: Read or Alive
-		bell bool   // the lead's mail to hung is rung in the second file pass, and no second pane pass runs
+		hung string // the seat whose host call hangs
+		call string // the host call that hangs: Read, Alive, Kill or Spawn
+		// by is what reaches it after the first pane pass: a second pane pass, with bell the lead's
+		// mail to hung rung by the second file pass, with vote a FAIL that ends round 1, open before
+		// Run, with hand-in a hand-in that opens round 2.
+		by string
+		// held: the command that takes hung's task flock waits for the hung call, which OpenRound
+		// makes under that flock.
+		held bool
 	}{
-		{"an empty home", nil, "", "", false},
+		{"an empty home", nil, "", "", "", false},
 		{"the last task stopped", func(f *fixture, sleeps int) {
 			if sleeps == 1 {
 				f.stopped("t0")
 			}
-		}, "", "", false},
+		}, "", "", "", false},
 		{"a task appears after an idle stretch", func(f *fixture, sleeps int) {
 			if sleeps == 2 {
 				f.start("t1", "")
@@ -5381,10 +5406,14 @@ func TestRunStaysUp(t *testing.T) {
 					f.t.Fatal(err)
 				}
 			}
-		}, "", "", false},
-		{"mail while a seat's pane read hangs", nil, "t1/soldier-1", "Read", false},
-		{"mail while a seat's pane state hangs", nil, "t1/soldier-1", "Alive", false},
-		{"mail while another task's doorbell hangs", nil, "t1/soldier-1", "Alive", true},
+		}, "", "", "", false},
+		{"mail while a seat's pane read hangs", nil, "t1/soldier-1", "Read", "", false},
+		{"mail while a seat's pane state hangs", nil, "t1/soldier-1", "Alive", "", false},
+		{"mail while another task's doorbell hangs", nil, "t1/soldier-1", "Alive", "bell", false},
+		{"mail while a tally reads a reader's screen", nil, "t1/reviewer-1.r1", "Read", "vote", false},
+		{"mail while a tally kills a reader", nil, "t1/reviewer-1.r1", "Kill", "vote", false},
+		{"mail while a new round spawns a reader", nil, "t1/reviewer-1.r2", "Spawn", "hand-in", true},
+		{"mail while a new round kills the last round's reader", nil, "t1/reviewer-1.r1", "Kill", "hand-in", true},
 	} {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
@@ -5397,10 +5426,15 @@ func TestRunStaysUp(t *testing.T) {
 			if id != "" {
 				f.start(id, "")
 			}
+			if tc.by == "vote" || tc.by == "hand-in" {
+				f.handIn(id)
+				f.files()
+			}
 			// The hung call sends the mail to t0/soldier-1, whose pane calls answer, and a command
 			// takes the hung seat's task flock.
 			release, sent, flocked := make(chan struct{}), make(chan time.Time, 1), make(chan time.Time, 1)
-			free := sync.OnceFunc(func() { close(release) })
+			var freed time.Time
+			free := sync.OnceFunc(func() { freed = time.Now(); close(release) })
 			t.Cleanup(free)
 			hang := func() {
 				if _, err := task.Send(f.e, "t0/soldier-1", []byte("hello"), false, false); err != nil {
@@ -5422,8 +5456,8 @@ func TestRunStaysUp(t *testing.T) {
 				}
 			}
 			// The first pane pass has read hung's pane before the hook is set, so only a later call hangs.
-			polled := make(chan struct{})
-			if tc.hung != "" {
+			polled, paned := make(chan struct{}), tc.call == "Read" || tc.call == "Alive"
+			if paned {
 				f.host.onRead = map[string]func(){tc.hung: func() { close(polled) }}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
@@ -5438,21 +5472,29 @@ func TestRunStaysUp(t *testing.T) {
 				if tc.hung != "" {
 					switch {
 					case sleeps == 1:
-						select {
-						case <-polled:
-						case <-time.After(hostWait):
-							t.Fatalf("the first pane pass did not read %s within %s", tc.hung, hostWait)
+						if paned {
+							select {
+							case <-polled:
+							case <-time.After(hostWait):
+								t.Fatalf("the first pane pass did not read %s within %s", tc.hung, hostWait)
+							}
 						}
-						if tc.bell {
+						switch tc.by {
+						case "bell":
 							if _, err := task.Send(f.e, tc.hung, []byte("hello"), false, false); err != nil {
 								t.Error(err)
 							}
-						} else {
+						case "vote":
+							f.vote(id, "reviewer-1.r1", "FAIL")
+						case "hand-in":
+							f.advance(time.Second)
+							f.handIn(id)
+						default:
 							f.advance(panePoll)
 						}
 						f.host.mu.Lock()
-						f.host.onRead, f.host.onAlive = map[string]func(){}, map[string]func(){}
-						map[string]map[string]func(){"Read": f.host.onRead, "Alive": f.host.onAlive}[tc.call][tc.hung] = hang
+						f.host.onRead, f.host.onAlive, f.host.onSpawn, f.host.onKill = map[string]func(){}, map[string]func(){}, map[string]func(){}, map[string]func(){}
+						map[string]map[string]func(){"Read": f.host.onRead, "Alive": f.host.onAlive, "Spawn": f.host.onSpawn, "Kill": f.host.onKill}[tc.call][tc.hung] = hang
 						f.host.mu.Unlock()
 					default:
 						if routed.IsZero() && len(f.inbox("t0", "soldier-1")) > 0 {
@@ -5462,7 +5504,7 @@ func TestRunStaysUp(t *testing.T) {
 						case locked = <-flocked:
 						default:
 						}
-						if !routed.IsZero() && !locked.IsZero() {
+						if !routed.IsZero() && (tc.held || !locked.IsZero()) {
 							free()
 						}
 					}
@@ -5499,8 +5541,8 @@ func TestRunStaysUp(t *testing.T) {
 					}
 					return when.Sub(at).Round(time.Millisecond).String()
 				}
-				if routed.IsZero() || routed.Sub(at) > routeBound || locked.IsZero() || locked.Sub(at) > routeBound {
-					t.Fatalf("while %s's %s hung, mail was routed after %s and its task flock taken after %s, over %s", tc.hung, tc.call, took(routed), took(locked), routeBound)
+				if routed.IsZero() || routed.Sub(at) > routeBound || locked.IsZero() || !tc.held && locked.Sub(at) > routeBound || tc.held && locked.Before(freed) {
+					t.Fatalf("while %s's %s hung, mail was routed after %s and its task flock taken after %s (the call returned after %s), over %s", tc.hung, tc.call, took(routed), took(locked), took(freed), routeBound)
 				}
 			}
 			if st, _ := task.Readiness(f.e, f.clock); st != task.WatcherStopped {
@@ -5902,8 +5944,11 @@ func TestStopUnread(t *testing.T) {
 				for _, s := range []string{"advisor-1.r1", "advisor-2.r1", "advisor-3.r1"} {
 					f.vote("t1", s, "PASS")
 				}
-				f.files()
-				f.files()
+				// The tally's job posts the council notice after its pass's doorbells, so the ended
+				// reader's mail is named to the lead, and rung, a pass later.
+				for range 3 {
+					f.files()
+				}
 				if !slices.ContainsFunc(f.host.notes, func(n string) bool { return strings.HasSuffix(n, "; run munsu inbox") }) {
 					t.Fatalf("a live task's ring does not name munsu inbox: %q", f.host.notes)
 				}

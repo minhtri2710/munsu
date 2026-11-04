@@ -27,10 +27,10 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// files is the 1s pass over every live task. It routes every task's mail, and queues each host
-// call as a job of its host but tally's, which reads its readers' screens and kills their panes
-// under mu and the flock. A task whose flock another holds is routed and rung, and the rest of it
-// waits for a pass that finds the flock free.
+// files is the 1s pass over every live task. It routes every task's mail and makes no host call:
+// it queues each as a job, of its host, or of the task for a round's tally and a hand-in's
+// worker or done. A task whose flock another holds is routed and rung, and the rest of it waits
+// for a pass that finds the flock free.
 func (w *watcher) files() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -516,7 +516,13 @@ func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
 		return
 	}
 	var tip string
-	w.off(func() { tip, err = t.Tip(e, s) })
+	var r *paneRead
+	look := w.glance(t, s)
+	w.off(func() {
+		if tip, err = t.Tip(e, s); err == nil && tip == h.Sha && look != nil {
+			r = look()
+		}
+	})
 	if err == nil && tip != h.Sha {
 		err = fmt.Errorf("the tip is %s", tip)
 	}
@@ -530,7 +536,7 @@ func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
 			return
 		}
 		w.record(t, p, handin{h, "ok"})
-		w.reportUp(t, s, req, h.Sha)
+		w.reportUp(t, s, req, h.Sha, r)
 	})
 }
 
@@ -547,14 +553,15 @@ func notTip(sha, branch, tip, detail string) string {
 // nothing to merge. Otherwise the hand-in seat merges the worker's branch from the primary,
 // so only it gets the git step, run in its own tree; the lead gets the step to name the
 // branch to it, and any other reader the branch alone. A direct worker has no branch to merge.
-func (w *watcher) reportUp(t *task.Task, s, req, sha string) {
+// r is the worker's screen, read off mu.
+func (w *watcher) reportUp(t *task.Task, s, req, sha string, r *paneRead) {
 	role, _ := t.Layout.SeatRole(s)
 	up := t.Layout.Roles[role].ReportsTo
 	hs := t.HandinSeat()
 	var st task.Seat
 	store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, &st)
 	merge, toHandin := t.HandinMerge(st.Branch)
-	pv, screen := w.preview(t, s, req), w.tail(t, s)
+	pv, screen := w.preview(t, s, req), w.tail(t, s, r)
 	text := func(reader string) string {
 		head := fmt.Sprintf("%s/%s handed in %s", t.ID, s, sha)
 		switch {
@@ -599,25 +606,35 @@ func (w *watcher) preview(t *task.Task, s, req string) string {
 		t.ID, s, plugin.Strip(body[:min(len(body), task.Preview)]), task.Whole(cut, w.path(t, rel), t.ID, rel))
 }
 
-// tail is one live read of seat s's screen as evidence, its last task.Preview cut after redaction
+// glance is the live read of seat s's screen that tail frames, its host calls left to run off mu;
+// nil for a seat that does not load or is retired, or a host that does not load.
+func (w *watcher) glance(t *task.Task, s string) func() *paneRead {
+	st, id, err := w.seat(t, s)
+	host, herr := w.e.Host(t.Host)
+	if err != nil || herr != nil || st.Retired {
+		return nil
+	}
+	tag := t.ID + "/" + s
+	return func() *paneRead {
+		r := &paneRead{gen: st.Gen, id: id, state: host.Alive(tag, id)}
+		if r.read = r.state == pane.Alive; r.read {
+			r.rd, r.err = host.Read(tag, id, 200)
+		}
+		return r
+	}
+}
+
+// tail is r, a glance at seat s's screen, as evidence, its last task.Preview cut after redaction
 // at the first line start past the cut, or at a rune start when the cut lands in its last line. The
 // read is kept as the poll keeps its own, so a cut tail's note, the munsu ls that shows the rest,
-// shows this read to a seat too, which reads last.txt. A retired seat, a pane that is not alive
-// and a failed read give "".
-func (w *watcher) tail(t *task.Task, s string) string {
+// shows this read to a seat too, which reads last.txt. No read, a pane that was not alive, a failed
+// read, and a read of a generation or process the seat no longer runs, or retired since, give "".
+func (w *watcher) tail(t *task.Task, s string, r *paneRead) string {
 	st, id, err := w.seat(t, s)
-	if err != nil || st.Retired {
+	if r == nil || !r.read || r.err != nil || err != nil || st.Retired || r.gen != st.Gen || r.id.PID != id.PID || !r.id.SameStart(id) {
 		return ""
 	}
-	host, err := w.e.Host(t.Host)
-	tag := t.ID + "/" + s
-	if err != nil || host.Alive(tag, id) != pane.Alive {
-		return ""
-	}
-	rd, err := host.Read(tag, id, 200)
-	if err != nil {
-		return ""
-	}
+	rd, tag := r.rd, t.ID+"/"+s
 	if a, err := harness.Load(st.Harness, w.e.Home.Path("harnesses")); err == nil {
 		w.kept(t, s, a, w.seenOf(t, s, st.Gen), rd)
 	}
@@ -757,7 +774,12 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 			w.record(t, p, handin{h, "duplicate"})
 			return
 		}
-		n, _, err := t.OpenRound(w.e, h.Sha)
+		// OpenRound's kills, tree releases and spawns wait on the host and git, so it runs off mu;
+		// the flock stays, so passes only route and ring t meanwhile.
+		e := w.e
+		var n int
+		var err error
+		w.off(func() { n, _, err = t.OpenRound(e, h.Sha) })
 		if n == 0 && err != nil {
 			w.unopened(t, len(rs)+1, h.Sha, err)
 			return
