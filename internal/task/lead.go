@@ -4,7 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path/filepath"
 	"slices"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -24,7 +23,7 @@ func (t *Task) UnclaimedLead() []string {
 func (t *Task) ClaimLead(names []string) (bool, error) {
 	claimed := false
 	for _, n := range names {
-		c, err := claim(t.seatDir("lead", "rung"), n)
+		c, err := t.claim(n)
 		if err != nil {
 			return claimed, err
 		}
@@ -33,12 +32,12 @@ func (t *Task) ClaimLead(names []string) (bool, error) {
 	return claimed, nil
 }
 
-// claim creates rung/name exclusively, false when another ring holds it.
-func claim(rung, name string) (bool, error) {
-	if err := os.MkdirAll(rung, 0o700); err != nil {
+// claim creates the lead's rung/name exclusively, false when another ring holds it.
+func (t *Task) claim(name string) (bool, error) {
+	if err := MkdirIn(t.dir, "seats", "lead", "rung"); err != nil {
 		return false, err
 	}
-	err := store.WriteFileExcl(filepath.Join(rung, name), nil, 0o600)
+	err := store.WriteFileExcl(t.seatDir("lead", "rung", name), nil, 0o600)
 	if errors.Is(err, fs.ErrExist) {
 		return false, nil
 	}

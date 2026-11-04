@@ -258,7 +258,7 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 		}
 	}
 	dst := filepath.Join(w.inbox(b), name)
-	if err := os.MkdirAll(w.inbox(b), 0o700); err != nil {
+	if err := task.MkdirIn(w.path(b.t), "seats", b.seat, "inbox"); err != nil {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
@@ -355,7 +355,7 @@ func stampFrom(own, p string, f *os.File, at time.Time, sender string) error {
 // for munsu release; heldNotice tells the root lead.
 func (w *watcher) hold(t *task.Task, s, own, p string) {
 	dir := w.seatPath(t, s, "held")
-	if err := cmp.Or(os.MkdirAll(dir, 0o700), store.Rename(own, p, filepath.Join(dir, filepath.Base(p)))); err != nil {
+	if err := cmp.Or(task.MkdirIn(w.path(t), "seats", s, "held"), store.Rename(own, p, filepath.Join(dir, filepath.Base(p)))); err != nil {
 		w.once(t.ID, "hold "+p, err.Error())
 	}
 }

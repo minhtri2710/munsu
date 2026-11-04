@@ -2234,6 +2234,47 @@ func TestRoute(t *testing.T) {
 		f.key("refused", "t1", "lead", "mail", m6):      "t1/soldier-9 is not a spawned seat",
 		f.key("refused", "t1", "soldier-1", "mail", m2): "t1/soldier-1's message " + m2 + " to t1/" + strings.Repeat("r", 57) + " ... " + strings.Repeat("r", 20) + ":",
 	}})
+	// A pass's *Task outlives a stop that moves its dir into tasks/.done, and what it then writes
+	// makes no dir at tasks/t1; a live task still gets it. A message outside the task dir stands
+	// in for one opened before the stop.
+	mailed := func(from, to string) func(*fixture, *task.Task) {
+		return func(f *fixture, tk *task.Task) {
+			own, sender := filepath.Join(filepath.Dir(f.e.Home.Root), "opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
+			os.MkdirAll(filepath.Join(own, "out"), 0o700)
+			os.WriteFile(filepath.Join(own, "out", m1), []byte("to: "+to+"\n\nx"), 0o600)
+			f.w.deliver(tk, task.Outbox{Dir: filepath.Join(own, "out"), From: from, Sender: sender, Own: own}, filepath.Join(own, "out", m1))
+		}
+	}
+	for _, tc := range []struct {
+		row  string
+		call func(*fixture, *task.Task)
+		made []string // under tasks/t1, for a live task
+	}{
+		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}},
+		{"hold", func(f *fixture, tk *task.Task) {
+			f.w.hold(tk, "soldier-1", f.w.seatPath(tk, "soldier-1"), f.w.seatPath(tk, "soldier-1", "rw", "outbox", m1))
+		}, []string{"seats", "soldier-1", "held", m1}},
+		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), []string{"seats", "soldier-1", "inbox", m1}},
+		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}},
+		{"lead ring claim", func(f *fixture, tk *task.Task) { tk.ClaimLead([]string{m1}) }, []string{"seats", "lead", "rung", m1}},
+	} {
+		for _, stop := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s, stopped %t", tc.row, stop), func(t *testing.T) {
+				f := newFixture(t)
+				f.start("t1", "")
+				tk := f.w.tasks()[0]
+				os.WriteFile(f.path("t1", "seats", "soldier-1", "rw", "outbox", m1), []byte("to: t1/lead\n\nx"), 0o600)
+				if stop {
+					f.stopped("t1")
+				}
+				tc.call(f, tk)
+				_, err := os.Lstat(f.path(append([]string{"t1"}, tc.made...)...))
+				if _, gone := os.Lstat(f.path("t1")); stop && !errors.Is(gone, fs.ErrNotExist) || !stop && err != nil {
+					t.Fatalf("tasks/t1: %v, %s: %v, logs %q", gone, filepath.Join(tc.made...), err, f.logs)
+				}
+			})
+		}
+	}
 }
 
 // TestSeatDirContainment holds one blocking row and its nearest valid row per seat-dir

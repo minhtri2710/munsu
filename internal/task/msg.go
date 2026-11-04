@@ -250,9 +250,10 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 // once-only. It reports whether this call linked it. The message's mtime is now,
 // kept past *last, which it advances, so an inbox, read in mtime order, keeps the order notices
 // were posted in where the kernel stamps files coarser than the posts, as Linux does by the tick.
+// A t whose dir a stop moved away gets nothing: Post fails with fs.ErrNotExist.
 func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
 	in := t.Inbox(seat)
-	err = os.MkdirAll(in, 0o700)
+	err = MkdirIn(t.dir, "seats", seat, "inbox")
 	var f *os.File
 	if err == nil {
 		f, err = os.CreateTemp(filepath.Dir(in), ".tmp-*")
@@ -274,6 +275,18 @@ func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linke
 		os.Remove(f.Name())
 	}
 	return linked, err
+}
+
+// MkdirIn makes root/elem..., one dir under root at a time, but never root, a task dir, so a call
+// on a task a stop moved away fails with fs.ErrNotExist and makes no ghost dir at its old place.
+func MkdirIn(root string, elem ...string) error {
+	for _, e := range elem {
+		root = filepath.Join(root, e)
+		if err := os.Mkdir(root, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	return nil
 }
 
 // Inbox is seat's inbox dir of t, where Post writes.
