@@ -22,8 +22,8 @@ import (
 )
 
 // The fake plugin logs its name to plugins/calls, records its stdin, cwd, env and args next
-// to itself, prints run.out and exits with run.exit. With run.hang it starts a background
-// sleep and waits.
+// to itself, prints run.out, and run.err to stderr, and exits with run.exit. With run.hang it
+// starts a background sleep and waits.
 const fakeScript = `#!/bin/sh
 basename "$(dirname "$0")" >> "$(dirname "$(dirname "$0")")/calls"
 cat > "$0.in"
@@ -32,6 +32,7 @@ env > "$0.env"
 echo "$@" > "$0.args"
 if [ -f "$0.hang" ]; then sleep 30 & echo $! > "$0.pid"; wait; fi
 cat "$0.out" 2>/dev/null
+cat "$0.err" >&2 2>/dev/null
 exit $(cat "$0.exit" 2>/dev/null || echo 0)
 `
 
@@ -244,6 +245,8 @@ func TestPinQuarantine(t *testing.T) {
 		}},
 		{name: "missing exec quarantines", cause: "/plugins/a/run does not exist", act: func(e *env) { os.Remove(e.file("a", "run")) }},
 		{name: "platform mismatch quarantines", manifest: "platforms: [plan9]", cause: "is not in the manifest"},
+		{name: "output over 1 MiB quarantines", cause: "output is over 1 MiB", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 1<<20-10)) }},
+		{name: "output of 1 MiB runs", act: func(e *env) { e.out("a", `{"ok":true}`+strings.Repeat(" ", 1<<20-11)) }},
 		{name: "matching pin runs"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -485,6 +488,14 @@ func TestDecodeContract(t *testing.T) {
 			t.Errorf("%s %s: cause %q, want %q", tc.kind, tc.out, cause, tc.cause)
 		}
 	}
+	// A stdout of 4 MiB keeps maxOutput+1 bytes, enough for decode to refuse it.
+	c := &capped{max: maxOutput}
+	for range 64 {
+		c.Write(make([]byte, 64<<10))
+	}
+	if len(c.b) != maxOutput+1 {
+		t.Errorf("a 4 MiB stdout kept %d bytes, want %d", len(c.b), maxOutput+1)
+	}
 }
 
 // A built-in runs as the munsu binary with plugin-run <name> before the protocol args, in the
@@ -647,6 +658,8 @@ func TestErrorRules(t *testing.T) {
 			e.enable("a", "")
 			e.out("a", tc.out)
 			os.WriteFile(e.file("a", "run.exit"), []byte(tc.exit), 0o600)
+			// A stderr over 64 KiB keeps its first and last 32 KiB, as exec.Cmd.Output's does.
+			os.WriteFile(e.file("a", "run.err"), []byte("ERR-HEAD"+strings.Repeat("x", 70<<10)+"ERR-TAIL"), 0o600)
 			if tc.exit == "hang" {
 				os.WriteFile(e.file("a", "run.hang"), nil, 0o600)
 			}
@@ -656,6 +669,9 @@ func TestErrorRules(t *testing.T) {
 			if (r.Failed != nil) != failed || r.OK == failed || (r.Refuse != "") != tc.refuse || r.Retry != tc.retry ||
 				strings.Contains(fmt.Sprint(r.Failed), "timed out") != (tc.exit == "hang") {
 				t.Fatalf("result %+v", r)
+			}
+			if f := fmt.Sprint(r.Failed); tc.exit == "1" && !(strings.Contains(f, "ERR-HEAD") && strings.Contains(f, "\n... omitting ") && strings.Contains(f, "ERR-TAIL")) {
+				t.Fatalf("stderr kept in %d bytes, want its head, an omitting line and its tail", len(f))
 			}
 			if q := e.c.Plugins.Pins["a"].Quarantine; (q != "") != (failed && tc.exit == "0") {
 				t.Fatalf("quarantine %q", q)

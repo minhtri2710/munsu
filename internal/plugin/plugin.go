@@ -668,7 +668,9 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = time.Second
-	out, err := cmd.Output()
+	out, stderr := &capped{max: maxOutput}, &ends{n: 32 << 10}
+	cmd.Stdout, cmd.Stderr = out, stderr
+	err = cmd.Run()
 	signal.Stop(sigs)
 	close(ran)
 	<-joined
@@ -692,12 +694,12 @@ func (p *Host) exec(ctx context.Context, name string, m *Manifest, c Call, comma
 		return Output{}, "", fmt.Errorf("plugin %s %s timed out after %s", name, c.Hook, limit)
 	}
 	if ee := (*exec.ExitError)(nil); errors.As(err, &ee) {
-		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(Strip(string(ee.Stderr))))
+		err = fmt.Errorf("%w: %s", err, strings.TrimSpace(Strip(string(stderr.Bytes()))))
 	}
 	if err != nil {
 		return Output{}, "", fmt.Errorf("plugin %s %s: %w", name, c.Hook, err)
 	}
-	o, cause := decode(name, kind, out)
+	o, cause := decode(name, kind, out.b)
 	for i := range o.Notices {
 		o.Notices[i].Hook, o.Notices[i].Event = c.Hook, c.Event
 	}
@@ -756,9 +758,50 @@ func (p *Host) env() []string {
 	return env
 }
 
+// maxOutput caps a plugin's stdout; a longer one is a contract violation.
+const maxOutput = 1 << 20
+
+// capped keeps the first max+1 bytes written to it, enough to tell an output over max.
+type capped struct {
+	b   []byte
+	max int
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	c.b = append(c.b, p[:min(len(p), c.max+1-len(c.b))]...)
+	return len(p), nil
+}
+
+// ends keeps the first and the last n bytes written to it, as exec.Cmd.Output keeps a failed
+// command's stderr.
+type ends struct {
+	n          int
+	head, tail []byte
+	skipped    int64
+}
+
+func (e *ends) Write(p []byte) (int, error) {
+	k := min(len(p), e.n-len(e.head))
+	e.head, e.tail = append(e.head, p[:k]...), append(e.tail, p[k:]...)
+	if over := len(e.tail) - e.n; over > 0 {
+		e.tail, e.skipped = append(e.tail[:0], e.tail[over:]...), e.skipped+int64(over)
+	}
+	return len(p), nil
+}
+
+func (e *ends) Bytes() []byte {
+	if e.skipped == 0 {
+		return append(e.head, e.tail...)
+	}
+	return fmt.Appendf(nil, "%s\n... omitting %d bytes ...\n%s", e.head, e.skipped, e.tail)
+}
+
 func decode(name, kind string, data []byte) (Output, string) {
 	var raw map[string]json.RawMessage
 	var o Output
+	if len(data) > maxOutput {
+		return o, "output is over 1 MiB"
+	}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return o, "malformed output: " + err.Error()
 	}
