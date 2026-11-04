@@ -62,8 +62,11 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	return syncDir(nil, filepath.Dir(path))
 }
 
-// syncDir fsyncs dir, opened through rt when rt is not nil, so the entry a rename or link just put
-// in it survives a crash.
+// SyncDir fsyncs dir, so the entry a rename or link just put in it, or took out of it, survives
+// a crash.
+func SyncDir(dir string) error { return syncDir(nil, dir) }
+
+// syncDir is SyncDir, opening dir through rt when rt is not nil.
 var syncDir = func(rt *os.Root, dir string) error {
 	open := os.Open
 	if rt != nil {
@@ -696,7 +699,7 @@ func RemoveAll(root, path string) error {
 }
 
 // Rename moves oldpath to newpath, both inside root, through os.Root as RemoveAll does, then
-// fsyncs newpath's dir.
+// fsyncs newpath's dir and, on a move between dirs, oldpath's.
 func Rename(root, oldpath, newpath string) error {
 	r, from, err := inside(oldpath, root)
 	if err != nil {
@@ -714,7 +717,11 @@ func Rename(root, oldpath, newpath string) error {
 	if err := rt.Rename(from, to); err != nil {
 		return err
 	}
-	return syncDir(rt, filepath.Dir(to))
+	err = syncDir(rt, filepath.Dir(to))
+	if filepath.Dir(from) != filepath.Dir(to) {
+		err = cmp.Or(err, syncDir(rt, filepath.Dir(from)))
+	}
+	return err
 }
 
 // inside returns the resolved root and path relative to it. The error wraps fs.ErrNotExist

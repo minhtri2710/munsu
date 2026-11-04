@@ -269,8 +269,13 @@ func (w *watcher) deliver(t *task.Task, o task.Outbox, p string) {
 			return
 		}
 	}
-	// EEXIST is a pass that linked p and died before it removed p.
+	// EEXIST is a pass that linked p and died before it removed p. p goes only once its link is
+	// on disk.
 	if err := os.Link(p, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+		w.once(t.ID, "deliver "+p, err.Error())
+		return
+	}
+	if err := store.SyncDir(filepath.Dir(dst)); err != nil {
 		w.once(t.ID, "deliver "+p, err.Error())
 		return
 	}
@@ -430,11 +435,12 @@ type handin struct {
 	Result      string `yaml:"result,omitempty"`
 }
 
-// backoff is when a hand-in's done hooks first asked to retry, and whether the lead was told;
-// its next try and delay are in its retry file.
+// backoff is a hand-in's next try of its done hooks, the delay that set it, when this watcher
+// first backed it off, and whether the lead was told.
 type backoff struct {
-	since time.Time
-	told  bool
+	next, since time.Time
+	delay       time.Duration
+	told        bool
 }
 
 // handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
@@ -494,7 +500,7 @@ func (w *watcher) handins(t *task.Task, s string) {
 			h.Result = "duplicate"
 			w.unhold(t, s, req)
 		} else {
-			if hw, err := w.wait(t, s, req); err != nil || !w.sys.now().Before(hw.Next) {
+			if !w.sys.now().Before(w.back(t, s, req).next) {
 				w.job(t.UUID, p, func() { w.done(t, s, req, h.Handin) })
 			}
 			continue
@@ -794,11 +800,10 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	if refusal == "" && retry {
 		w.locked(t, func(t *task.Task) {
 			w.pluginNotices(t, notices)
-			wait := w.retry(t, s, req)
-			next := wait.Next.UTC().Truncate(time.Second)
+			b := w.retry(t, s, req)
+			next := b.next.UTC().Truncate(time.Second)
 			for _, r := range held {
-				hw := wait
-				hw.Plugin = r.Plugin
+				hw := task.HandinWait{Plugin: r.Plugin, Next: b.next, Delay: b.delay}
 				if r.Failed != nil {
 					hw.Error = plugin.Ends(plugin.Strip(r.Failed.Error()), 150, 250)
 					w.log(fmt.Sprintf("%s/%s hand-in: %s; next try at %s", id, s, hw.Error, next.Format(time.RFC3339)))
@@ -905,28 +910,28 @@ func (w *watcher) unhold(t *task.Task, s, req string) {
 	os.Remove(w.seatPath(t, s, "retry", req))
 }
 
-// wait reads the retry file of seat s's hand-in req.
-func (w *watcher) wait(t *task.Task, s, req string) (task.HandinWait, error) {
+// back is the backoff of seat s's hand-in req, kept in w.backs while the watcher runs; one it
+// has none of, after a restart, starts from the next try and delay of its retry file.
+func (w *watcher) back(t *task.Task, s, req string) *backoff {
+	if b := w.backs[req]; b != nil {
+		return b
+	}
 	var hw task.HandinWait
-	err := store.ReadYAML(w.seatPath(t, s, "retry", req), 1<<20, &hw)
-	return hw, err
+	store.ReadYAML(w.seatPath(t, s, "retry", req), 1<<20, &hw)
+	return &backoff{next: hw.Next, delay: hw.Delay, since: w.sys.now()}
 }
 
-// retry backs a done call off from 30s, doubling the delay of its retry file to 10m, returns the
-// next try and delay for that file, and tells the lead after an hour.
-func (w *watcher) retry(t *task.Task, s, req string) task.HandinWait {
-	b := w.backs[req]
-	if b == nil {
-		b = &backoff{since: w.sys.now()}
-		w.backs[req] = b
-	}
-	last, _ := w.wait(t, s, req)
-	delay := min(max(2*last.Delay, 30*time.Second), 10*time.Minute)
+// retry backs a done call off from 30s, doubling to 10m, and tells the lead after an hour.
+func (w *watcher) retry(t *task.Task, s, req string) *backoff {
+	b := w.back(t, s, req)
+	w.backs[req] = b
+	b.delay = min(max(2*b.delay, 30*time.Second), 10*time.Minute)
+	b.next = w.sys.now().Add(b.delay)
 	if !b.told && w.sys.now().Sub(b.since) >= time.Hour {
 		b.told = true
-		w.toLead(t, t.NoticeKey("retrying", s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, delay))
+		w.toLead(t, t.NoticeKey("retrying", s, req), fmt.Sprintf("the done hooks for %s/%s's hand-in have asked to retry for over an hour; munsu keeps retrying every %s", t.ID, s, b.delay))
 	}
-	return task.HandinWait{Next: w.sys.now().Add(delay), Delay: delay}
+	return b
 }
 
 // consumed is a consumed request in seats/<s>/req/: the moved file until its action begins,

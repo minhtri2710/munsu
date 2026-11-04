@@ -59,10 +59,14 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 		t.Fatalf("want task.yaml plus the crashed write's temp file only: %v", ents)
 	}
 
-	// Each write and move into place then fsyncs the dir that holds the new entry.
-	sub := filepath.Join(dir, "sub")
-	os.Mkdir(sub, 0o700)
-	var synced []string
+	// Each write and move into place then fsyncs the dir that holds the new entry, and a move the
+	// dir it left; each dir here is one call's own, so a call that drops its fsync is named.
+	wd, ed, from, to := filepath.Join(dir, "w"), filepath.Join(dir, "e"), filepath.Join(dir, "from"), filepath.Join(dir, "to")
+	for _, d := range []string{wd, ed, from, to} {
+		os.Mkdir(d, 0o700)
+	}
+	os.WriteFile(filepath.Join(from, "m"), nil, 0o600)
+	synced := map[string][]string{}
 	sync := syncDir
 	syncDir = func(rt *os.Root, d string) error {
 		abs := d
@@ -71,25 +75,27 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 		}
 		abs, _ = filepath.EvalSymlinks(abs)
 		ents, _ := os.ReadDir(abs)
+		synced[abs] = []string{}
 		for _, e := range ents {
-			synced = append(synced, filepath.Join(abs, e.Name()))
+			synced[abs] = append(synced[abs], e.Name())
 		}
 		return sync(rt, d)
 	}
 	t.Cleanup(func() { syncDir = sync })
-	if err := WriteFile(path, []byte("x\n"), 0o600); err != nil {
+	if err := WriteFile(filepath.Join(wd, "f"), []byte("x\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteFileExcl(filepath.Join(dir, "excl"), nil, 0o600); err != nil {
+	if err := WriteFileExcl(filepath.Join(ed, "excl"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := Rename(dir, filepath.Join(dir, "excl"), filepath.Join(sub, "moved")); err != nil {
+	if err := Rename(dir, filepath.Join(from, "m"), filepath.Join(to, "moved")); err != nil {
 		t.Fatal(err)
 	}
 	rdir, _ := filepath.EvalSymlinks(dir)
-	for _, want := range []string{"task.yaml", "excl", "sub/moved"} {
-		if !slices.Contains(synced, filepath.Join(rdir, want)) {
-			t.Errorf("no fsync of the dir of %s once it was in place: %v", want, synced)
+	for d, want := range map[string]string{"w": "f", "e": "excl", "to": "moved", "from": ""} {
+		names, ok := synced[filepath.Join(rdir, d)]
+		if !ok || want != "" && !slices.Contains(names, want) || want == "" && len(names) != 0 {
+			t.Errorf("dir %s: fsynced %v holding %v, want it fsynced holding %q", d, ok, names, want)
 		}
 	}
 }

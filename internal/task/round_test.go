@@ -101,8 +101,11 @@ func TestReviewSupersedes(t *testing.T) {
 				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
 			}
 			var trees []string
+			var kept string
 			if tc.killFails != "" {
 				f.host.killErr, f.host.killAt = errors.New("close failed"), "t1/"+tc.killFails
+				s, _ := tk.seat(tc.killFails)
+				kept = s.Tree.Path
 				for _, r := range tk.Readers(1)[1:] {
 					s, _ := tk.seat(r)
 					trees = append(trees, s.Tree.Path)
@@ -112,8 +115,12 @@ func TestReviewSupersedes(t *testing.T) {
 			if (err != nil) != (tc.killFails != "") || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
 			}
-			if tc.killFails != "" && (!strings.Contains(err.Error(), "close failed") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1") || !slices.Contains(f.host.killed, "t1/reviewer-3.r1")) {
-				t.Fatalf("%v, killed %v", err, f.host.killed)
+			if tc.killFails != "" && (!strings.Contains(err.Error(), "close failed") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1") || !slices.Contains(f.host.killed, "t1/reviewer-3.r1") ||
+				slices.ContainsFunc(f.host.spawned, func(s string) bool { return strings.HasSuffix(s, ".r2") })) {
+				t.Fatalf("%v, killed %v, spawned %v", err, f.host.killed, f.host.spawned)
+			}
+			if _, err := os.Stat(kept); tc.killFails != "" && (kept == "" || err != nil) {
+				t.Fatalf("tree %q of the reader whose kill failed is gone: %v", kept, err)
 			}
 			for _, p := range trees {
 				if _, err := os.Stat(p); p == "" || !errors.Is(err, fs.ErrNotExist) {

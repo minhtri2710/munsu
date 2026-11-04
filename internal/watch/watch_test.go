@@ -1338,10 +1338,14 @@ func TestDoneHookFailureLog(t *testing.T) {
 	for _, tc := range []struct {
 		name, script string
 		want, not    []string
+		// unwritable is a retry/ the watcher cannot write: the backoff holds all the same, one
+		// call per next try, the delay doubling, and the failed write is logged once.
+		unwritable bool
 	}{
-		{"exit status and stderr", "echo boom >&2\nexit 9\n", []string{"plugin forge done: exit status 9: boom", "t1/soldier-1"}, nil},
-		{"stderr is bounded", "head -c 5000 /dev/zero | tr '\\0' 'x' >&2\nprintf '\\033[31mred' >&2\nexit 9\n", []string{"exit status 9", "xxxxred"}, []string{"\x1b", strings.Repeat("x", 600)}},
-		{"a hook that asks to retry fails nothing", "echo '{\"retry\":true}' > \"$d/done.out\"\n", nil, nil},
+		{"exit status and stderr", "echo boom >&2\nexit 9\n", []string{"plugin forge done: exit status 9: boom", "t1/soldier-1"}, nil, false},
+		{"stderr is bounded", "head -c 5000 /dev/zero | tr '\\0' 'x' >&2\nprintf '\\033[31mred' >&2\nexit 9\n", []string{"exit status 9", "xxxxred"}, []string{"\x1b", strings.Repeat("x", 600)}, false},
+		{"a hook that asks to retry fails nothing", "echo '{\"retry\":true}' > \"$d/done.out\"\n", nil, nil, false},
+		{"a retry file that cannot be written", "echo '{\"retry\":true}' > \"$d/done.out\"\n", nil, nil, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -1350,6 +1354,24 @@ func TestDoneHookFailureLog(t *testing.T) {
 			os.WriteFile(filepath.Join(dir, "done.sh"), []byte(tc.script), 0o600)
 			f.start("t1", "")
 			f.handIn("t1")
+			if tc.unwritable {
+				retry := f.path("t1", "seats", "soldier-1", "retry")
+				os.Mkdir(retry, 0o500)
+				t.Cleanup(func() { os.Chmod(retry, 0o700) })
+				start := f.clock
+				for i, at := range []time.Duration{0, 0, 29 * time.Second, 30 * time.Second, 89 * time.Second, 90 * time.Second} {
+					f.clock = start.Add(at)
+					f.files()
+					all, _ := os.ReadFile(filepath.Join(dir, "done.all"))
+					if n, want := strings.Count(string(all), `"event":`), []int{1, 1, 1, 2, 2, 3}[i]; n != want {
+						t.Fatalf("%s after the first call: %d calls, want %d", at, n, want)
+					}
+				}
+				if l := strings.Join(f.logs, "\n"); strings.Count(l, "keep its wait") != 1 {
+					t.Fatalf("logs %q", f.logs)
+				}
+				return
+			}
 			var delays []time.Duration
 			for range 2 {
 				f.files()
@@ -5278,10 +5300,13 @@ func TestNoticeHook(t *testing.T) {
 	tk := f.start("t1", "")
 	var logs strings.Builder
 	f.sys.log.SetOutput(&logs)
+	// calls are the records ended by their newline: a hook the signal kills between the fake's
+	// two appends leaves a partial one, which the next call's record would join.
 	calls := func() []string {
 		f.w.jobs.Wait()
 		data, _ := os.ReadFile(filepath.Join(dir, "notice.all"))
-		return slices.DeleteFunc(strings.Split(string(data), "\n"), func(l string) bool { return l == "" })
+		lines := strings.Split(string(data), "\n")
+		return slices.DeleteFunc(lines[:len(lines)-1], func(l string) bool { return l == "" })
 	}
 	lead, seat := box{tk, "lead"}, box{tk, "soldier-1"}
 	k, cut := f.key("exit", "t1", "soldier-1", 1), f.key("exit", "t1", "soldier-1", 2)

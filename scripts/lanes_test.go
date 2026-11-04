@@ -149,7 +149,7 @@ func TestChain(t *testing.T) {
 		{"all lanes pass", "@ t", "STUB_BEFORE=0", 0, all, ""},
 		{"production unhealthy before e2e", "@ t", "STUB_BEFORE=1", 8, []string{"LINUX EXIT=0", "PROD UNHEALTHY before e2e"}, "TMUX EXIT"},
 		{"sha the checkout lacks", "0123456789abcdef0123456789abcdef01234567 t", "", 9, []string{"NO SUCH COMMIT"}, "LINUX EXIT"},
-		{"tag leaves the log dir", "@ ../x", "", 2, []string{"usage"}, "LINUX EXIT"},
+		{"tag with / or .. is refused", "@ ../x", "", 2, []string{"usage"}, "LINUX EXIT"},
 		{"tag of letters and digits", "@ d22", "", 0, all, ""},
 		{"two args", "@", "", 2, []string{"usage"}, "LINUX EXIT"},
 		{"five args", "@ t e2e x", "", 2, []string{"usage"}, "LINUX EXIT"},

@@ -258,10 +258,11 @@ func (t *Task) NoticeKey(kind string, parts ...any) string {
 }
 
 // Post delivers a message from munsu into seat's inbox of t; linking it under its key makes it
-// once-only. It reports whether this call linked it. The message's mtime is now,
-// kept past *last, which it advances, so an inbox, read in mtime order, keeps the order notices
-// were posted in where the kernel stamps files coarser than the posts, as Linux does by the tick.
-// A t whose dir a stop moved away gets nothing: Post fails with fs.ErrNotExist.
+// once-only, and the inbox is fsynced after. It reports whether this call linked it, also when
+// that fsync fails. The message's mtime is now, kept past *last, which it advances, so an inbox,
+// read in mtime order, keeps the order notices were posted in where the kernel stamps files
+// coarser than the posts, as Linux does by the tick. A t whose dir a stop moved away gets
+// nothing: Post fails with fs.ErrNotExist.
 func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linked bool, err error) {
 	in := t.Inbox(seat)
 	err = MkdirIn(t.dir, "seats", seat, "inbox")
@@ -278,7 +279,7 @@ func (t *Task) Post(seat, k, text string, now time.Time, last *time.Time) (linke
 		*last = at
 		if err = cmp.Or(err, f.Sync(), f.Close(), os.Chtimes(f.Name(), at, at)); err == nil {
 			if err = os.Link(f.Name(), filepath.Join(in, k)); err == nil {
-				linked = true
+				linked, err = true, store.SyncDir(in)
 			} else if errors.Is(err, fs.ErrExist) {
 				err = nil
 			}
