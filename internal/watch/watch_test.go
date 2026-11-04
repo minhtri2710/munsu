@@ -1908,7 +1908,7 @@ func TestManageVerb(t *testing.T) {
 			f.child()
 			boss, _ := task.Load(f.e, "boss")
 			f.w.mu.Lock()
-			_, err := f.w.manage(boss, "captain-1", "gk", "", manage{Verb: tc.verb})
+			_, err := f.w.manage(context.Background(), boss, "captain-1", "gk", "", manage{Verb: tc.verb})
 			f.w.mu.Unlock()
 			_, gone := os.Stat(f.path("gk"))
 			if (err == nil) != (tc.err == "") || err != nil && err.Error() != tc.err || (gone == nil) != (tc.err != "") {
@@ -1937,6 +1937,11 @@ func TestRequestInterrupted(t *testing.T) {
 		return "acting: true\nrequest: |\n  " + strings.ReplaceAll(strings.TrimSuffix(req, "\n"), "\n", "\n  ") + "\n"
 	}
 	padded := func(n int) string { return stop + "#" + strings.Repeat("x", n-len(stop)-2) + "\n" }
+	// applied: gk is stopped and its stop hook ran to its end, the watcher's ctx ended or not.
+	applied := func(f *fixture) bool {
+		pending, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml"))
+		return !exists(f.path("gk")) && len(pending) == 0 && exists(f.e.Home.Path("plugins", "pager", "stop.all"))
+	}
 	for _, tc := range []struct {
 		row, file, req, crash, want string
 		between                     func(f *fixture)
@@ -1963,8 +1968,8 @@ func TestRequestInterrupted(t *testing.T) {
 			store.WriteYAML(f.path("boss", "seats", "captain-1", "seat.yaml"), st)
 		}, func(f *fixture) bool { return true }},
 		{"stop never began", name, stop, "", "refused|interrupted;", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
-		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
-		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
+		{"stop queued as the watcher stops", name, stop, "ctx", "managed|stop of gk|its record is", nil, applied},
+		{"stop sent once the watcher stops", name, stop, "ctx first", "managed|stop of gk|its record is", nil, applied},
 		{"acting in a non-UUID file", "forged.yaml", acting(stop), "", "refused|the file name is not <uuid>.yaml", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting over 64 KiB", name, acting(padded(64<<10 + 1)), "", "refused|over 65536 bytes", nil, func(f *fixture) bool { return exists(f.path("gk")) }},
 		{"acting at 64 KiB", name, acting(padded(64 << 10)), "", "managed|stop of gk|its record is", nil, func(f *fixture) bool { return !exists(f.path("gk")) }},
@@ -1974,6 +1979,9 @@ func TestRequestInterrupted(t *testing.T) {
 		t.Run(tc.row, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
+			if strings.HasPrefix(tc.crash, "ctx") {
+				f.plugin("pager", "stop", nil)
+			}
 			f.child()
 			if tc.crash == "" {
 				os.MkdirAll(f.path("boss", "seats", "captain-1", "req"), 0o700)
@@ -5596,8 +5604,8 @@ func TestRunStaysUp(t *testing.T) {
 }
 
 // TestRunSIGTERM: a SIGTERM or SIGHUP, which the watcher takes as the end of Run's ctx, kills a
-// notice hook, or a managed stop's apply hook, in flight and Run returns Stopped once the hook's
-// result is logged, or the stop's pending-apply.yaml kept; with none in flight it returns after
+// notice hook, or the stop apply hook recover re-delivers, in flight and Run returns Stopped once
+// the hook's result is logged, or the stop's pending-apply.yaml kept; with none in flight it returns after
 // that pass. A real signal must not reach the test binary, so each case runs the watcher in a
 // subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid
 // once the hook runs, pass once a pass after the dead pane's has run.
@@ -5614,7 +5622,11 @@ func TestRunSIGTERM(t *testing.T) {
 		}
 		if hook == "stop" {
 			f.child()
-			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
+			ended, cancel := context.WithCancel(context.Background())
+			cancel()
+			if _, err := task.Stop(ended, f.e, "gk", task.StopOpts{}); err == nil {
+				t.Fatal("a stop on an ended ctx ran its apply")
+			}
 		}
 		var logged bytes.Buffer
 		f.sys.log = log.New(io.MultiWriter(os.Stderr, &logged), "", 0)

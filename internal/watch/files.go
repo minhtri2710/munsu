@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"cmp"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -971,10 +972,12 @@ func (w *watcher) requests(t *task.Task, s string) {
 }
 
 // act, a job, writes consumed request name of seat s acting in place in req/, under the flock,
-// then runs its action and answers it. A request belongs to the task that queued it: once a
-// later task holds the id, an earlier request's hook having stopped t, it is not acted on, and
-// an action that ran is not answered; the watcher log names either.
-func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func() (result, detail string, err error)) {
+// then runs its action and answers it. The action's plugin calls run on Run's ctx without its
+// cancel, bounded only by each hook's timeout, so a signal never turns a consumed request into a
+// refusal: an act that starts or runs after it is served. A request belongs to the task that
+// queued it: once a later task holds the id, an earlier request's hook having stopped t, it is not
+// acted on, and an action that ran is not answered; the watcher log names either.
+func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func(ctx context.Context) (result, detail string, err error)) {
 	acting := false
 	w.locked(t, func(t *task.Task) {
 		p := w.seatPath(t, s, "req", name)
@@ -987,7 +990,7 @@ func (w *watcher) act(t *task.Task, s, name, cmd string, data []byte, act func()
 		w.log(fmt.Sprintf("request %s of %s/%s dropped: task %s is no longer the task %s that queued it", name, t.ID, s, t.ID, t.UUID))
 		return
 	}
-	result, detail, err := act()
+	result, detail, err := act(context.WithoutCancel(w.ctx))
 	answered := false
 	w.locked(t, func(t *task.Task) {
 		answered = true
@@ -1116,7 +1119,7 @@ func leadCommand(data []byte, project string) string {
 }
 
 // validate reads request file p, then checks it as action does.
-func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result, detail string, err error), data []byte, why string) {
+func (w *watcher) validate(t *task.Task, s, name, p string) (act func(ctx context.Context) (result, detail string, err error), data []byte, why string) {
 	data, err := store.ReadNoFollow(p, 64<<10)
 	if _, ok := reqUUID(name); ok && err != nil {
 		return nil, nil, err.Error()
@@ -1128,7 +1131,7 @@ func (w *watcher) validate(t *task.Task, s, name, p string) (act func() (result,
 // action checks request name's name, size, fields and grant, and returns the action a valid one
 // runs as a job, holding mu but not the flock. A replay checks the request its consumed file
 // holds here too, and its start only resumes.
-func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func() (result, detail string, err error), why string) {
+func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool) (act func(ctx context.Context) (result, detail string, err error), why string) {
 	if _, ok := reqUUID(name); !ok {
 		return nil, "the file name is not <uuid>.yaml"
 	}
@@ -1149,8 +1152,8 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		if q.ID != t.ID || !slices.Contains(r.CanSpawn, q.Role) {
 			return nil, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
 		}
-		return func() (string, string, error) {
-			ctx, e, seat, err := w.ctx, w.e, "", error(nil)
+		return func(ctx context.Context) (string, string, error) {
+			e, seat, err := w.e, "", error(nil)
 			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
@@ -1167,8 +1170,8 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 		if !r.CanStart {
 			return nil, fmt.Sprintf("role %s may not start tasks", role)
 		}
-		return func() (string, string, error) {
-			ctx, e, by := w.ctx, w.e, t.ID+"/"+s
+		return func(ctx context.Context) (string, string, error) {
+			e, by := w.e, t.ID+"/"+s
 			var c *task.Task
 			var err error
 			if replay {
@@ -1228,8 +1231,8 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 	case exists(w.e.Home.Path("tasks", id)) && !task.Descends(w.e, id, t.ID+"/"+s):
 		why = fmt.Sprintf("task %s does not descend from %s/%s%s", id, t.ID, s, own)
 	}
-	return func() (string, string, error) {
-		detail, err := w.manage(t, s, id, seat, m)
+	return func(ctx context.Context) (string, string, error) {
+		detail, err := w.manage(ctx, t, s, id, seat, m)
 		return "managed", detail, err
 	}, why
 }
@@ -1253,8 +1256,8 @@ func (w *watcher) rounds(id string) (n int) {
 // by. Its detail names what it acted on; a review's names the round it opened, and the one it
 // ended. A review that opened a round and then failed answers managed, since the round is
 // recorded and its readers respawn on resume. A retire is logged, as the watcher acted.
-func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, error) {
-	ctx, e, req := w.ctx, w.e, by.ID+"/"+s
+func (w *watcher) manage(ctx context.Context, by *task.Task, s, id, seat string, m manage) (string, error) {
+	e, req := w.e, by.ID+"/"+s
 	switch m.Verb {
 	case "review":
 		var n int
@@ -1382,8 +1385,8 @@ func (w *watcher) replay(t *task.Task, s, name string, data []byte) {
 		w.answer(t, s, name, "refused", "interrupted, perhaps after it ran", "")
 	default:
 		w.job(t.UUID, "", func() {
-			w.act(t, s, name, leadCommand(data, t.Project), data, func() (result, detail string, err error) {
-				result, detail, err = act()
+			w.act(t, s, name, leadCommand(data, t.Project), data, func(ctx context.Context) (result, detail string, err error) {
+				result, detail, err = act(ctx)
 				if k.Kind == "start" && errors.Is(err, task.ErrNotDescendant) {
 					err = errors.New("interrupted, perhaps after it ran")
 				}
@@ -1443,7 +1446,7 @@ func (w *watcher) leftovers(t *task.Task) {
 }
 
 // recover is the rest of that crash recovery, before the first file pass: stop apply events with no
-// terminal result are re-delivered.
+// terminal result are re-delivered, on Run's ctx, until it ends; the next watcher re-delivers the rest.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1455,6 +1458,9 @@ func (w *watcher) recover() {
 			continue
 		}
 		done[id] = true
+		if w.ctx.Err() != nil {
+			return
+		}
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
 			r, err := task.Stop(w.ctx, w.e, id, task.StopOpts{})
 			if r.Moved != nil {

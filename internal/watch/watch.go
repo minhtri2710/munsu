@@ -179,8 +179,9 @@ func (w *watcher) job(key, what string, f func()) {
 }
 
 // must queues f, which runs holding mu, on key's queue, and runs it even after Run's ctx ended:
-// a consumed request's act or refusal, which the next watcher would answer "interrupted", and
-// afterStop's ring of a stopped root task's lead, bounded by callWait.
+// a consumed request's act, whose plugin calls ctx's end does not cut, or its refusal, which the
+// next watcher would answer "interrupted", and afterStop's ring of a stopped root task's lead,
+// bounded by callWait.
 func (w *watcher) must(key string, f func()) {
 	w.jobs.Go(key, func() {
 		w.mu.Lock()
@@ -212,9 +213,10 @@ const (
 // Run is munsu watch, which never exits on its own: it holds watch.lock and polls
 // files every 1s and panes and tick hooks every 30s. once runs one pass, or none while another
 // holds watch.lock; otherwise it waits for that lock. Once ctx ends it finishes its pass, its
-// running jobs and the acts and refusals of requests it consumed, whose hooks ctx's end
-// interrupts or fails at once, and returns; its other queued jobs run nothing, leaving their work
-// on disk for the next watcher. It takes plugin.Signals itself, each ending ctx. Every return
+// running jobs and the acts and refusals of requests it consumed, and returns; its other queued
+// jobs run nothing, leaving their work on disk for the next watcher. ctx's end cuts the plugin
+// calls of its other jobs and of recover's stops; a consumed request's act runs its own to their
+// end or their hook's timeout. It takes plugin.Signals itself, each ending ctx. Every return
 // after it writes watch.pid removes it before it frees watch.lock, so a successor's pid is never
 // removed.
 func Run(ctx context.Context, e task.Env, once bool) (End, error) {
