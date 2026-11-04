@@ -705,6 +705,18 @@ func TestRoundLifecycle(t *testing.T) {
 		t.Fatalf("hand-in results %v", rs)
 	}
 	f.vote("t1", "reviewer-1.r1", "FAIL")
+	// A verdict that fails to write leaves its hand-in pending, logs once, and a later pass records
+	// it; answered/ is there, as an earlier answered hand-in leaves it.
+	r1 := f.path("t1", "seats", "reviewer-1.r1")
+	os.MkdirAll(filepath.Join(r1, "answered", "handin"), 0o700)
+	os.Chmod(r1, 0o500)
+	f.files()
+	f.files()
+	os.Chmod(r1, 0o700)
+	pending, _ := os.ReadDir(filepath.Join(r1, "handin"))
+	if n := len(slices.DeleteFunc(slices.Clone(f.logs), func(l string) bool { return !strings.Contains(l, "verdict: permission denied") })); len(pending) != 1 || n != 1 || exists(filepath.Join(r1, "verdict")) {
+		t.Fatalf("a failed verdict write: %d pending, logs %q", len(pending), f.logs)
+	}
 	// A tally whose outcome line fails to write ends nothing, logs once, and a later pass tallies again.
 	os.Chmod(f.path("t1"), 0o500)
 	f.files()
@@ -715,8 +727,8 @@ func TestRoundLifecycle(t *testing.T) {
 	}
 	f.files()
 	r := f.read("t1", "round")
-	if !strings.HasSuffix(r, "1 "+sha+" FAIL\n") || strings.Count(r, "FAIL") != 1 {
-		t.Fatalf("round %q", r)
+	if !strings.HasSuffix(r, "1 "+sha+" FAIL\n") || strings.Count(r, "FAIL") != 1 || !slices.Equal(f.handins("t1", "reviewer-1.r1"), []string{"ok"}) {
+		t.Fatalf("round %q, hand-ins %q", r, f.handins("t1", "reviewer-1.r1"))
 	}
 	if !slices.Contains(f.host.killed, "t1/reviewer-1.r1") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1") {
 		t.Fatalf("killed %v", f.host.killed)

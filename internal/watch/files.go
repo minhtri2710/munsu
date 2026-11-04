@@ -475,7 +475,9 @@ func (w *watcher) handins(t *task.Task, s string) {
 			h = handin{Result: "refused: " + err.Error()}
 			w.notice(box{t, s}, t.NoticeKey("refused", s, req), "munsu refused your hand-in: "+oneLine(err))
 		} else if r.Access == "read" {
-			h.Result = w.mark(t, s, h.Verdict+" "+req)
+			if h.Result = w.mark(t, s, h.Verdict+" "+req); h.Result == "" {
+				continue
+			}
 		} else if !r.HandIn {
 			w.job(t.UUID, p, func() { w.worker(t, s, req, h.Handin) })
 			continue

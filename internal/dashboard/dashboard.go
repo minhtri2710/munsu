@@ -463,7 +463,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			text, to := m.ta.Value(), m.to
 			m.ta.Blur()
 			m.ta.Reset()
-			return m.do("sent to "+to, "send", to, text)
+			return m.do("sent to "+to, "send", to, "--", text)
 		case key.Matches(k, keys.Cancel):
 			m.ta.Blur()
 			m.ta.Reset()

@@ -350,6 +350,22 @@ func TestStopRefusals(t *testing.T) {
 			f.lateStop(w)
 			return StopOpts{Discard: true}
 		}, ""},
+		{"a commit made after the plan", func(f *fixture, w *Seat) StopOpts { f.lateCommit(w.Tree.Path); return StopOpts{} },
+			"the seats of t1 are stopped and every tree is kept: munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (…\"late.txt\"): drop it with munsu stop t1 --discard"},
+		{"a commit made after the plan, then the stop run again, then merged", func(f *fixture, w *Seat) StopOpts {
+			f.lateCommit(w.Tree.Path)
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
+			want(f.t, err, "every tree is kept: munsu/t1-soldier-1 not merged into main")
+			os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"))
+			f.host.killed = nil
+			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
+			want(f.t, err, "munsu/t1-soldier-1 not merged into main; no round passed munsu/t1-soldier-1 (…\"late.txt\"): drop it with munsu stop t1 --discard")
+			if strings.Contains(err.Error(), "stopped") || len(f.host.killed) != 0 {
+				f.t.Fatalf("the rerun refused after its kills: %v, killed %v", err, f.host.killed)
+			}
+			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
+			return StopOpts{}
+		}, ""},
 		{"an edit made after the plan outside the trees", func(f *fixture, w *Seat) StopOpts { f.lateEdit(filepath.Dir(f.primary)); return StopOpts{} }, ""},
 		{"uncommitted changes discarded", func(f *fixture, w *Seat) StopOpts {
 			os.WriteFile(filepath.Join(w.Tree.Path, "edit.txt"), []byte("edit\n"), 0o644)
@@ -1072,6 +1088,16 @@ func (f *fixture) sleepIn(dir string) {
 func (f *fixture) lateEdit(dir string) {
 	f.t.Helper()
 	sh := fmt.Sprintf("#!/bin/sh\nprintf 'late\\n' > '%s'\n", filepath.Join(dir, "late.txt"))
+	if err := os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte(sh), 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// lateCommit makes the stop's cwd check, which runs after the kills, commit late.txt in dir
+// first, as a writer's commit after the stop's plan.
+func (f *fixture) lateCommit(dir string) {
+	f.t.Helper()
+	sh := fmt.Sprintf("#!/bin/sh\nprintf 'late\\n' > '%[1]s/late.txt'\ngit -C '%[1]s' add late.txt\ngit -C '%[1]s' -c user.name=late -c user.email=late@munsu.invalid commit -q -m late.txt >&2\n", dir)
 	if err := os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte(sh), 0o700); err != nil {
 		f.t.Fatal(err)
 	}

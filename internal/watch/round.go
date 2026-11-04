@@ -29,14 +29,15 @@ func roundOf(seat string) int {
 
 // mark records a reader's verdict line, "<verdict> <request id>" or "ABSENT <why>", in the
 // open round. A line for an ended round, for one its verdicts already decide, whose outcome line
-// tally's job has yet to write, or after the reader's first line, is late and ignored.
+// tally's job has yet to write, or after the reader's first line, is late and ignored. A line
+// whose write fails is logged once and returns "", so the caller leaves it to a later pass.
 func (w *watcher) mark(t *task.Task, s, line string) string {
 	rd, open := t.CurrentRound()
 	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) || outcome(t, rd) != task.RoundOpen {
 		return "late"
 	}
 	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
-		w.log(err.Error())
+		w.once(t.ID, "verdict "+t.ID+"/"+s+" "+line, err.Error())
 		return ""
 	}
 	w.tally(t, rd)

@@ -1376,8 +1376,17 @@ func TestDashboardPaths(t *testing.T) {
 	}
 	golden(t, "ls.json.golden", strings.ReplaceAll(r.out.String(), r.home, "$HOME"))
 	r.out.Reset()
-	if err := r.a.quiet("send", "fix.login/soldier-1", "hi", "--dry-run"); err != nil || r.out.Len() != 0 {
+	// The dashboard's send puts -- before the text, so text that starts with - is not a flag.
+	if err := r.a.quiet("send", "fix.login/soldier-1", "--", "-x hello"); err != nil || r.out.Len() != 0 {
 		t.Errorf("quiet send: %v, out %q", err, r.out.String())
+	}
+	sent, _ := filepath.Glob(filepath.Join(r.home, ".munsu", "tasks", "fix.login", "seats", "lead", "outbox", "*"))
+	var body []byte
+	if len(sent) == 1 {
+		body, _ = os.ReadFile(sent[0])
+	}
+	if !strings.Contains(string(body), "-x hello") {
+		t.Errorf("outbox %q holds %q", sent, body)
 	}
 	if err := r.a.quiet("restart", "fix.login/soldier-9"); err == nil || !strings.Contains(err.Error(), "soldier-9") {
 		t.Errorf("quiet restart of a missing seat: %v", err)

@@ -1164,8 +1164,9 @@ func plural(xs []string, one, many string) string {
 // command, which a refusal tells the Human to run again. Every path it deletes or runs git on is
 // proven first, so a refusal stops and deletes nothing. A dry run stops after the proofs and
 // returns the branches the stop would delete and keep. Every pane is closed before any seat's
-// group gets its hangup wait, which they share. Without o.Discard, clean runs again after the
-// kills: a writer's edit since the plan keeps every tree, with the seats already stopped.
+// group gets its hangup wait, which they share. Without o.Discard, clean and merged run again
+// after the kills: a writer's edit or commit since the plan keeps every tree and branch, with the
+// seats already stopped.
 func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.Notice)) ([]Deleted, []Kept, error) {
 	t, ss, o, again := p.t, p.ss, p.o, p.again
 	primary, err := t.primary(e)
@@ -1221,7 +1222,11 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return nil, nil, t.after(o, ss, 0, false, err)
 	}
 	if !o.Discard {
-		if err := p.clean(e); err != nil {
+		err := p.clean(e)
+		if err == nil {
+			err = p.merged(e)
+		}
+		if err != nil {
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
 	}

@@ -154,15 +154,15 @@ func TestUpdate(t *testing.T) {
 		{name: "r y reviews the seat's task", keys: []string{"j", "r", "y"}, sel: "fix.login/reviewer-1.r1", runs: [][]string{{"review", "fix.login"}}, note: "fix.login review opened"},
 		{name: "R y restarts and shows the refusal", keys: []string{"R", "y"}, sel: "fix.login/soldier-1", runs: [][]string{{"restart", "fix.login/soldier-1"}}, note: "restart refused"},
 		{name: "s sends the typed lines on ctrl+s", keys: []string{"s", "h", "i", "x", "backspace", "enter", "q", "j", "e", "n", "ctrl+s"}, sel: "fix.login/soldier-1",
-			runs: [][]string{{"send", "fix.login/soldier-1", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
+			runs: [][]string{{"send", "fix.login/soldier-1", "--", "hi\nqjen"}}, note: "sent to fix.login/soldier-1"},
 		{name: "esc drops the typed text", keys: []string{"s", "h", "esc"}, sel: "fix.login/soldier-1"},
 		{name: "a digit fills the text with that Next line and sends nothing", keys: []string{"j", "1"}, sel: "fix.login/reviewer-1.r1",
 			foot: "send to fix.login/reviewer-1.r1  ctrl+s sends  ⏎ new line  esc cancels\n┃ Add the missing tests"},
 		{name: "ctrl+s sends the filled Next line", keys: []string{"j", "2", "ctrl+s"}, sel: "fix.login/reviewer-1.r1",
-			runs: [][]string{{"send", "fix.login/reviewer-1.r1", "Fix lint"}}, note: "sent to fix.login/reviewer-1.r1"},
+			runs: [][]string{{"send", "fix.login/reviewer-1.r1", "--", "Fix lint"}}, note: "sent to fix.login/reviewer-1.r1"},
 		{name: "a digit past the Next lines fills nothing", keys: []string{"j", "3"}, sel: "fix.login/reviewer-1.r1", note: "fix.login/reviewer-1.r1 has no Next line 3"},
-		{name: "a paste goes into the text", keys: []string{"s", "paste:a\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
-			runs: [][]string{{"send", "fix.login/soldier-1", "a\nb"}}, note: "sent to fix.login/soldier-1"},
+		{name: "a paste goes into the text, a leading - too", keys: []string{"s", "paste:-x hello\nb", "ctrl+s"}, sel: "fix.login/soldier-1",
+			runs: [][]string{{"send", "fix.login/soldier-1", "--", "-x hello\nb"}}, note: "sent to fix.login/soldier-1"},
 		{name: "typing shows in the footer", keys: []string{"s", "h"}, sel: "fix.login/soldier-1", foot: "send to fix.login/soldier-1  ctrl+s sends  ⏎ new line  esc cancels\n┃ h"},
 		{name: "x asks in the footer", keys: []string{"x"}, sel: "fix.login/soldier-1", foot: "┃ stop fix.login/soldier-1?"},
 		{name: "? shows every key", keys: []string{"?"}, sel: "fix.login/soldier-1", foot: "j/k       move"},
@@ -376,7 +376,7 @@ func TestDeadSeat(t *testing.T) {
 			in: []string{dead + " belongs to an ended round and will not run again; open a new round with munsu review fix.child"}, out: []string{"waits in its inbox"}},
 		{name: "s on a live seat", sel: alive, keys: []string{"s"}, in: []string{"ctrl+s sends", "esc cancels"}, out: []string{"is dead"}},
 		{name: "1 on a dead seat", sel: dead, keys: []string{"1"}, in: []string{"ctrl+s sends", deadMail}},
-		{name: "a dead seat still sends", sel: dead, keys: []string{"s", "h", "i", "ctrl+s"}, runs: [][]string{{"send", dead, "hi"}}, note: "sent to " + dead},
+		{name: "a dead seat still sends", sel: dead, keys: []string{"s", "h", "i", "ctrl+s"}, runs: [][]string{{"send", dead, "--", "hi"}}, note: "sent to " + dead},
 		{name: "R on a dead seat", sel: dead, keys: []string{"R", "y"}, runs: [][]string{{"restart", dead}}, note: "restart refused"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -532,9 +532,9 @@ func TestSelectionFollows(t *testing.T) {
 		{"a seat folds into its done row", []string{"j", "j"}, fold, child, nil},
 		{"a done row unfolds into its first seat", []string{"j", "j"}, func(s *Snapshot) { fold(s); s.Tasks[1].Done = false }, seat, nil},
 		{"a seat goes with its task", []string{"j", "j"}, gone, "fix.login/soldier-1", nil},
-		{"a form sends to the seat it opened on after the fold", []string{"j", "j", "s", "h", "i"}, fold, child, [][]string{{"send", seat, "hi"}}},
-		{"a form sends to the seat it opened on after its task goes", []string{"j", "j", "s", "h", "i"}, gone, "fix.login/soldier-1", [][]string{{"send", seat, "hi"}}},
-		{"a form with no change", []string{"j", "j", "s", "h", "i"}, func(*Snapshot) {}, seat, [][]string{{"send", seat, "hi"}}},
+		{"a form sends to the seat it opened on after the fold", []string{"j", "j", "s", "h", "i"}, fold, child, [][]string{{"send", seat, "--", "hi"}}},
+		{"a form sends to the seat it opened on after its task goes", []string{"j", "j", "s", "h", "i"}, gone, "fix.login/soldier-1", [][]string{{"send", seat, "--", "hi"}}},
+		{"a form with no change", []string{"j", "j", "s", "h", "i"}, func(*Snapshot) {}, seat, [][]string{{"send", seat, "--", "hi"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newRig(t, fixture())
