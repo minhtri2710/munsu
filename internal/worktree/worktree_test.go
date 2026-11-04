@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 func tempDir(t *testing.T) string {
@@ -111,6 +112,24 @@ func TestRunPrefixFilteredPATHAndStrip(t *testing.T) {
 	}
 	if !slices.Contains(lines, "GOCACHE=/human/gocache") || !slices.Contains(lines, "PATH="+good) {
 		t.Fatalf("env lost an unlisted variable or the filtered PATH:\n%s", env)
+	}
+
+	// A git cut at ctx's end gets TERM first, so it removes its lock file, as git's own handler does.
+	lock := "#!/bin/sh\ntrap '/bin/mv \"$FAKE_OUT/lock\" \"$FAKE_OUT/termed\"; kill $!; exit 143' TERM\n: > \"$FAKE_OUT/lock\"\n/bin/sleep 30 & wait $!\n"
+	if err := os.WriteFile(filepath.Join(good, "git"), []byte(lock), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err := g.Run(ctx, "fetch"); err == nil || time.Since(start) > 2*time.Second {
+		t.Fatalf("Run = %v after %s, want an error within 2s", err, time.Since(start))
+	}
+	if _, err := os.Stat(filepath.Join(out, "lock")); err == nil {
+		t.Fatal("the lock file outlived the cancelled git")
+	}
+	if _, err := os.Stat(filepath.Join(out, "termed")); err != nil {
+		t.Fatalf("git's TERM trap did not run: %v", err)
 	}
 }
 

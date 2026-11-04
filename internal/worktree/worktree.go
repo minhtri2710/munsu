@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/store"
@@ -93,8 +94,10 @@ func (g Git) Run(ctx context.Context, args ...string) (string, error) {
 		return "", noDir(g.Dir)
 	}
 	cmd := exec.CommandContext(ctx, bin, append(GitArgv(), args...)...)
-	// A child of git that holds its pipes, as a foreground gc's repack does, would hold Output
-	// past ctx's end.
+	// At ctx's end git gets TERM, on which it removes its lock files and exits; one that has not
+	// exited a second later is killed. A child of git that holds its pipes, as a foreground gc's
+	// repack does, would hold Output past ctx's end.
+	cmd.Cancel = func() error { return cmd.Process.Signal(syscall.SIGTERM) }
 	cmd.WaitDelay = time.Second
 	cmd.Dir = g.Dir
 	cmd.Env = append(g.env(), "PATH="+path)
