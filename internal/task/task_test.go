@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -362,7 +363,7 @@ func (f *fixture) leadless() {
 }
 
 func (f *fixture) start(id string) (*Task, error) {
-	return Start(f.e, StartOpts{ID: id, Brief: "do it", Project: f.project})
+	return Start(context.Background(), f.e, StartOpts{ID: id, Brief: "do it", Project: f.project})
 }
 
 func (f *fixture) mustStart(id string) *Task {
@@ -665,7 +666,7 @@ func TestStartRefusals(t *testing.T) {
 			// The start runs on the home its dry run left.
 			for _, dry := range []bool{true, false} {
 				t.Run(fmt.Sprintf("dry=%v", dry), func(t *testing.T) {
-					_, err := Start(f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Again: f.again, Pick: f.pick})
+					_, err := Start(context.Background(), f.e, StartOpts{ID: tc.id, Brief: "do it", Project: f.project, DryRun: dry, Harness: f.harness, Layout: f.layout, Again: f.again, Pick: f.pick})
 					// start hooks run on creation only, so a dry run never meets their refusal.
 					wantErr := tc.err
 					if dry && tc.name == "start hook refuses" {
@@ -723,7 +724,7 @@ func TestStartWaitsForCreate(t *testing.T) {
 				}
 				lk.Unlock()
 			}()
-			_, err = Start(f.e, StartOpts{ID: "t1"})
+			_, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
 			<-done
 			want(t, err, tc.err)
 		})
@@ -743,11 +744,11 @@ func TestSpawningOnlyWhileStartSpawns(t *testing.T) {
 	f.mustStart("t1")
 	after := []bool{Spawning(f.e.Home, "t1")}
 	f.host.state["t1/soldier-1"] = pane.Dead
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	after = append(after, Spawning(f.e.Home, "t1"))
-	if err := Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+	if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"adopt false", "t1/soldier-1 true", "adopt true", "t1/soldier-1 true", "t1/soldier-1 false"}; !slices.Equal(got, want) || slices.Contains(after, true) {
@@ -798,7 +799,7 @@ func TestStartBriefProtocol(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: tc.brief, Project: f.project})
+			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: tc.brief, Project: f.project})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -947,7 +948,7 @@ func TestReviewRounds(t *testing.T) {
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
 	sha := git(t, s.Tree.Path, "rev-parse", "HEAD")
 	for n := 1; n <= 2; n++ {
-		if got, _, err := Review(f.e, "t1", ""); err != nil || got != n {
+		if got, _, err := Review(context.Background(), f.e, "t1", ""); err != nil || got != n {
 			t.Fatalf("round %d: %d, %v", n, got, err)
 		}
 	}
@@ -1001,7 +1002,7 @@ func TestReviewRefusals(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(tc.layout), 0o600)
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1014,7 +1015,7 @@ func TestReviewRefusals(t *testing.T) {
 			}
 			before, _ := tk.Rounds()
 			spawned := len(f.host.spawned)
-			_, _, err = Review(f.e, "t1", "")
+			_, _, err = Review(context.Background(), f.e, "t1", "")
 			want(t, err, strings.NewReplacer("%s", tk.BaseSha, "%t", at).Replace(tc.err))
 			if rs, _ := tk.Rounds(); len(rs) != len(before)+map[bool]int{true: 1}[tc.err == ""] || tc.err != "" && len(f.host.spawned) != spawned {
 				t.Fatalf("rounds %v, spawned %v", rs, f.host.spawned[spawned:])
@@ -1028,7 +1029,7 @@ func TestResume(t *testing.T) {
 	f := newFixture(t)
 	tk := f.mustStart("t1")
 	f.work(tk)
-	if _, _, err := Review(f.e, "t1", ""); err != nil {
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("soldier-1")
@@ -1044,7 +1045,7 @@ func TestResume(t *testing.T) {
 
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Dead, "t1/reviewer-1.r1": pane.Dead, "t1/reviewer-2.r1": pane.Dead}
 	f.host.spawned, f.host.lead = nil, "lead:%9"
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	if !slices.Equal(f.host.spawned, []string{"t1/soldier-1", "t1/reviewer-1.r1"}) {
@@ -1072,7 +1073,7 @@ func TestResume(t *testing.T) {
 	f.host.state["t1/soldier-1"] = pane.Dead
 	w2.Attention = "trust_gate"
 	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
-	_, err := Start(f.e, StartOpts{ID: "t1"})
+	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
 	want(t, err, "seat t1/reviewer-1.r1: state unknown; not respawned")
 	if len(f.host.spawned) != 0 {
 		t.Fatalf("respawned %v; attention and unknown seats wait", f.host.spawned)
@@ -1081,7 +1082,7 @@ func TestResume(t *testing.T) {
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/reviewer-1.r1": pane.Alive}
 	w2.Attention = ""
 	store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w2)
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("alive seats respawned %v: %v", f.host.spawned, err)
 	}
 }
@@ -1148,7 +1149,7 @@ func TestResumeRefusals(t *testing.T) {
 			tc.setup(f, tk)
 			f.host.state["t1/soldier-1"] = pane.Dead
 			f.host.spawned = nil
-			_, err := Start(f.e, StartOpts{ID: tk.ID})
+			_, err := Start(context.Background(), f.e, StartOpts{ID: tk.ID})
 			want(t, err, tc.err)
 			if (len(f.host.spawned) == 0) != (tc.err != "") {
 				t.Fatalf("spawned %v after %v", f.host.spawned, err)
@@ -1242,7 +1243,7 @@ func TestDone(t *testing.T) {
 		{"hand-in seat past the base sha", "soldier-1", "", 10, commit, ""},
 		{"hand-in seat at the latest round's sha", "soldier-1", "", 10, func(t *testing.T, f *fixture, tree string) {
 			commit(t, f, tree)
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}, ""},
@@ -1275,9 +1276,9 @@ func TestDone(t *testing.T) {
 			var err error
 			os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
 			layout := map[string]string{"captain-1": "stand", "helper-1": "trio"}[tc.seat]
-			if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
+			if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: layout}); err == nil && strings.Contains(tc.seat, ".r") {
 				f.work(tk)
-				_, _, err = Review(f.e, "t1", "")
+				_, _, err = Review(context.Background(), f.e, "t1", "")
 			}
 			if err != nil {
 				t.Fatal(err)
@@ -1362,7 +1363,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 				os.Remove(agent)
 			}
 			f.host.closes, f.host.blank = tc.closes, strings.Contains(tc.cause, "screen is empty")
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: tc.layout})
+			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: tc.layout})
 			head, step := "task t1 is live, but t1/"+tc.seat+" did not start: ", "\nfix it, then run munsu start t1, which respawns it"
 			if tc.restart {
 				if err != nil {
@@ -1370,13 +1371,13 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				if strings.Contains(tc.seat, ".r") {
 					f.work(tk)
-					if _, _, err := Review(f.e, "t1", ""); err != nil {
+					if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 						t.Fatal(err)
 					}
 					os.WriteFile(tk.seatDir(tc.seat, "verdict"), []byte("PASS\n"), 0o600)
 				}
 				os.Remove(agent)
-				err, head, step = Restart(f.e, "t1", tc.seat, false, "", ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
+				err, head, step = Restart(context.Background(), f.e, "t1", tc.seat, false, "", ""), "", "\nfix it, then run munsu restart t1/"+tc.seat
 			}
 			if tk == nil || err == nil {
 				t.Fatalf("task %v, err %v", tk, err)
@@ -1404,7 +1405,7 @@ func TestSpawnFailureResumes(t *testing.T) {
 			if tc.restart {
 				fix()
 				f.host.spawned = nil
-				if err := Restart(f.e, "t1", tc.seat, false, "", ""); err != nil {
+				if err := Restart(context.Background(), f.e, "t1", tc.seat, false, "", ""); err != nil {
 					t.Fatal(err)
 				}
 				if _, ierr := os.Lstat(tk.seatDir(tc.seat, "ident")); !slices.Contains(f.host.spawned, "t1/"+tc.seat) || ierr != nil {
@@ -1412,11 +1413,11 @@ func TestSpawnFailureResumes(t *testing.T) {
 				}
 				return
 			}
-			tk, err = Start(f.e, StartOpts{ID: "t1"})
+			tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1"})
 			check(head, step, tk, err)
 			fix()
 			f.host.spawned = nil
-			if tk, err = Start(f.e, StartOpts{ID: "t1"}); err != nil {
+			if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 				t.Fatal(err)
 			}
 			s, _ := tk.seat(tc.seat)
@@ -1444,7 +1445,7 @@ func TestResumeIdent(t *testing.T) {
 			tk := f.mustStart("t1")
 			tc.ident(tk.seatDir("soldier-1", "ident"))
 			f.host.spawned = nil
-			_, err := Start(f.e, StartOpts{ID: "t1"})
+			_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
 			want(t, err, tc.err)
 			if (len(f.host.spawned) == 0) != (tc.err != "") {
 				t.Fatalf("spawned %v after %v", f.host.spawned, err)
@@ -1464,7 +1465,7 @@ func TestReviewCloneWriter(t *testing.T) {
 	os.WriteFile(filepath.Join(s.Tree.Path, "b.txt"), []byte("b\n"), 0o644)
 	git(t, s.Tree.Path, "add", "b.txt")
 	git(t, s.Tree.Path, "commit", "-q", "-m", "b")
-	if _, _, err := Review(f.e, "t1", ""); err != nil {
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	rs, _ := tk.Rounds()
@@ -1488,17 +1489,17 @@ func TestVerifyWarnsOnOtherVersion(t *testing.T) {
 func TestStartWithoutBrief(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
-	_, err := Start(f.e, StartOpts{ID: "t1", Project: "p"})
+	_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Project: "p"})
 	want(t, err, "task t1 does not exist; give it a brief with munsu start t1 -m TEXT")
 	f.mustStart("t1")
 	f.host.spawned, f.host.state["t1/soldier-1"] = nil, pane.Dead
-	if tk, err := Start(f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {
+	if tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", DryRun: true}); err != nil || tk.ID != "t1" || len(f.host.spawned) != 0 {
 		t.Fatalf("dry run on an existing task spawned %v: %v", f.host.spawned, err)
 	}
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 1 || strings.Contains(strings.Join(f.warns, "\n"), "--harness") {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 1 || strings.Contains(strings.Join(f.warns, "\n"), "--harness") {
 		t.Fatalf("resume spawned %v, warned %q: %v", f.host.spawned, f.warns, err)
 	}
-	if _, err := Start(f.e, StartOpts{ID: "t1", Harness: "fake"}); err != nil || !strings.Contains(strings.Join(f.warns, "\n"), "task t1 exists, so --harness and --layout change nothing") {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Harness: "fake"}); err != nil || !strings.Contains(strings.Join(f.warns, "\n"), "task t1 exists, so --harness and --layout change nothing") {
 		t.Fatalf("resume with --harness warned %q: %v", f.warns, err)
 	}
 	for _, tc := range []struct{ name, project, warn string }{
@@ -1507,7 +1508,7 @@ func TestStartWithoutBrief(t *testing.T) {
 		{"another project", "q", "task t1 is in project p, so --project q changes nothing"},
 	} {
 		f.warns = nil
-		if _, err := Start(f.e, StartOpts{ID: "t1", Project: tc.project}); err != nil || tc.warn != "" && !strings.Contains(strings.Join(f.warns, "\n"), tc.warn) || tc.warn == "" && len(f.warns) != 0 {
+		if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Project: tc.project}); err != nil || tc.warn != "" && !strings.Contains(strings.Join(f.warns, "\n"), tc.warn) || tc.warn == "" && len(f.warns) != 0 {
 			t.Fatalf("%s: resume warned %q: %v", tc.name, f.warns, err)
 		}
 	}
@@ -1520,7 +1521,7 @@ func TestResumeKeepsParent(t *testing.T) {
 	tk.Parent, tk.Lead = "t0/captain-1", ""
 	tk.save()
 	f.host.lead, f.host.state["t1/soldier-1"] = "lead:%9", pane.Dead
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := Load(f.e, "t1"); got.Parent != "t0/captain-1" || got.Lead != "" {
@@ -1536,7 +1537,7 @@ func TestHarnessCycles(t *testing.T) {
 	os.WriteFile(f.e.Home.Path("layouts", "duo.yaml"), []byte(strings.Replace(duo, "reviewer: {harness: fake,", "reviewer: {harness: [fake, fake2],", 1)), 0o600)
 	tk := f.mustStart("t1")
 	f.work(tk)
-	if _, _, err := Review(f.e, "t1", ""); err != nil {
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	for seat, h := range map[string]string{"reviewer-1.r1": "fake", "reviewer-2.r1": "fake2"} {
@@ -1598,7 +1599,7 @@ func TestLeadResolution(t *testing.T) {
 			for n := i; n < len(sources); n++ {
 				sources[n].set(f, &o, fmt.Sprintf("h%d", n))
 			}
-			if _, err := Start(f.e, o); err != nil {
+			if _, err := Start(context.Background(), f.e, o); err != nil {
 				t.Fatal(err)
 			}
 			tk, _ := Load(f.e, "t1")
@@ -1658,7 +1659,7 @@ func TestMissingHarnessNamesRole(t *testing.T) {
 			os.WriteFile(f.e.Home.Path("layouts", "one.yaml"), []byte(tc.layout), 0o600)
 			o := StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "one"}
 			tc.set(f, &o)
-			_, err := Start(f.e, o)
+			_, err := Start(context.Background(), f.e, o)
 			want(t, err, tc.err)
 			if tc.not != "" && strings.Contains(err.Error(), tc.not) {
 				t.Fatalf("err %v holds %q", err, tc.not)
@@ -1672,11 +1673,11 @@ func TestCaptainRestartLine(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "stand.yaml"), []byte(strings.Replace(stand, "prompt: soldier.md", "prompt: soldier.md, can_start: true", 1)), 0o600)
-	if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "lead", Project: "p", Layout: "stand"}); err != nil {
 		t.Fatal(err)
 	}
 	f.host.state["t1/captain-1"] = pane.Dead
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	if argv := f.execs["captain-1"].argv; argv[len(argv)-1] != restartLine+startLine {
@@ -1718,10 +1719,10 @@ func TestCouncilStart(t *testing.T) {
 	f := newFixture(t)
 	os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 	var dry []string
-	if d, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
+	if d, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board", DryRun: true}); err == nil {
 		dry = d.Spawns()
 	}
-	tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+	tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1767,13 +1768,13 @@ func TestCouncilResume(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			tc.setup(f, tk)
 			n := len(f.host.spawned)
-			if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+			if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 				t.Fatal(err)
 			}
 			base := git(t, f.primary, "rev-parse", "main")
@@ -1825,7 +1826,7 @@ func TestDirectTask(t *testing.T) {
 		env["GIT_AUTHOR_EMAIL"] != "soldier-1@t1.munsu.invalid" || env["GIT_COMMITTER_EMAIL"] != "soldier-1@t1.munsu.invalid" {
 		t.Fatalf("writer identity env %v", env)
 	}
-	if _, _, err := tk.OpenRound(f.e, sha); err != nil {
+	if _, _, err := tk.OpenRound(context.Background(), f.e, sha); err != nil {
 		t.Fatal(err)
 	}
 	r, _ := tk.seat("reviewer-1.r1")
@@ -1834,10 +1835,10 @@ func TestDirectTask(t *testing.T) {
 	}
 	os.WriteFile(filepath.Join(f.primary, "wip.txt"), []byte("wip\n"), 0o644)
 	f.host.state["t1/soldier-1"] = pane.Dead
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Restart(f.e, "t1", "soldier-1", true, "", ""); err != nil {
+	if err := Restart(context.Background(), f.e, "t1", "soldier-1", true, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if st := git(t, f.primary, "status", "--porcelain"); st != "?? wip.txt" || git(t, f.primary, "rev-parse", "HEAD") != sha {
@@ -1898,12 +1899,12 @@ func TestStartDirRace(t *testing.T) {
 				f.boss("children: {layouts: [duo]}\n")
 				hook := filepath.Join(f.fakePlugin("gate", "hooks: [start]", nil), "start.in")
 				o.Project, o.Layout = "", "duo"
-				_, err = Child(f.e, "boss/captain-1", o)
+				_, err = Child(context.Background(), f.e, "boss/captain-1", o)
 				if _, serr := os.Stat(hook); serr == nil {
 					t.Fatal("the start hook ran")
 				}
 			} else {
-				_, err = Start(f.e, o)
+				_, err = Start(context.Background(), f.e, o)
 			}
 			want(t, err, "task t1 exists (task ids are global); resume it with munsu start t1, or pick another id")
 		})
@@ -1939,7 +1940,7 @@ func TestStartInterrupted(t *testing.T) {
 		}
 		f.e.Config, f.e.Plugins = c, plugin.Open(f.e.Home, c, f.e.Environ)
 		if by := os.Getenv("MUNSU_TEST_START_BY"); by != "" {
-			_, err = Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
+			_, err = Child(context.Background(), f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"})
 		} else {
 			_, err = f.start("c1")
 		}
@@ -2087,11 +2088,11 @@ func TestStartInterrupted(t *testing.T) {
 			// the rerun and the parent's stop past this bound.
 			rerun := make(chan error, 1)
 			go func() {
-				if _, err := Child(f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"}); err != nil {
+				if _, err := Child(context.Background(), f.e, by, StartOpts{ID: "c1", Brief: "child work", Layout: "duo"}); err != nil {
 					rerun <- fmt.Errorf("the rerun refused: %w", err)
 					return
 				}
-				if _, err := Stop(f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
+				if _, err := Stop(context.Background(), f.e, "boss", StopOpts{Children: "stop", Discard: true}); err != nil {
 					rerun <- fmt.Errorf("the parent's stop refused: %w", err)
 					return
 				}
@@ -2160,7 +2161,7 @@ func TestStartGate(t *testing.T) {
 			if tc.council {
 				os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 				var err error
-				if old, err = Start(f.e, StartOpts{ID: "t1", Brief: "advise", Project: f.project, Layout: "board"}); err != nil {
+				if old, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "advise", Project: f.project, Layout: "board"}); err != nil {
 					t.Fatal(err)
 				}
 				f.round(old, old.BaseSha, "PASS")
@@ -2182,7 +2183,7 @@ func TestStartGate(t *testing.T) {
 					syscall.Close(fd)
 				}
 				if tc.watcher {
-					old.Retire(f.e)
+					old.Retire(context.Background(), f.e)
 				}
 				if saw, parent = gt.Layout.Name, gt.Parent; tc.refuse {
 					return errors.New("gate says no")
@@ -2192,7 +2193,7 @@ func TestStartGate(t *testing.T) {
 			if !tc.resume {
 				o.Brief = "do it"
 			}
-			_, err := Start(f.e, o)
+			_, err := Start(context.Background(), f.e, o)
 			_, terr := os.Lstat(f.e.Home.Path("tasks", "t1"))
 			switch {
 			case tc.refuse || tc.err != "":

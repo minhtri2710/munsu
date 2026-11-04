@@ -779,10 +779,10 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 		}
 		// OpenRound's kills, tree releases and spawns wait on the host and git, so it runs off mu;
 		// the flock stays, so passes only route and ring t meanwhile.
-		e := w.e
+		ctx, e := w.ctx, w.e
 		var n int
 		var err error
-		w.off(func() { n, _, err = t.OpenRound(e, h.Sha) })
+		w.off(func() { n, _, err = t.OpenRound(ctx, e, h.Sha) })
 		if n == 0 && err != nil {
 			w.unopened(t, len(rs)+1, h.Sha, err)
 			return
@@ -1150,8 +1150,8 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			return nil, fmt.Sprintf("role %s may not spawn %s in task %s", role, q.Role, q.ID)
 		}
 		return func() (string, string, error) {
-			e, seat, err := w.e, "", error(nil)
-			w.off(func() { seat, err = task.Spawn(e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
+			ctx, e, seat, err := w.ctx, w.e, "", error(nil)
+			w.off(func() { seat, err = task.Spawn(ctx, e, q.ID, q.Role, q.Text, s, strings.TrimSuffix(name, ".yaml")) })
 			if seat != "" && err != nil {
 				// The seat is recorded and respawns on resume, so it is spawned, not refused.
 				w.locked(t, func(t *task.Task) { w.spawnFailed(t, t, seat, err) })
@@ -1168,24 +1168,24 @@ func (w *watcher) action(t *task.Task, s, name string, data []byte, replay bool)
 			return nil, fmt.Sprintf("role %s may not start tasks", role)
 		}
 		return func() (string, string, error) {
-			e, by := w.e, t.ID+"/"+s
+			ctx, e, by := w.ctx, w.e, t.ID+"/"+s
 			var c *task.Task
 			var err error
 			if replay {
-				w.off(func() { c, err = task.ResumeChild(e, by, q.ID) })
+				w.off(func() { c, err = task.ResumeChild(ctx, e, by, q.ID) })
 			} else {
 				// A read council at the id is stopped first, and its lead told what went unread; a
 				// refused stop refuses the start.
 				if k, err := task.Load(e, q.ID); err == nil {
 					var r task.StopResult
-					w.off(func() { r, err = k.Retire(e) })
+					w.off(func() { r, err = k.Retire(ctx, e) })
 					w.afterStop(k, r)
 					if err != nil {
 						return "started", "", err
 					}
 				}
 				w.off(func() {
-					c, err = task.Child(e, by, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
+					c, err = task.Child(ctx, e, by, task.StartOpts{ID: q.ID, Brief: q.Text, BriefGiven: q.BriefGiven, Layout: q.Layout, Project: q.Project, Harness: q.Harness})
 				})
 			}
 			if c != nil && err != nil {
@@ -1254,13 +1254,13 @@ func (w *watcher) rounds(id string) (n int) {
 // ended. A review that opened a round and then failed answers managed, since the round is
 // recorded and its readers respawn on resume. A retire is logged, as the watcher acted.
 func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, error) {
-	e, req := w.e, by.ID+"/"+s
+	ctx, e, req := w.ctx, w.e, by.ID+"/"+s
 	switch m.Verb {
 	case "review":
 		var n int
 		var sup task.Round
 		var err error
-		w.off(func() { n, sup, err = task.Review(e, id, req) })
+		w.off(func() { n, sup, err = task.Review(ctx, e, id, req) })
 		if n == 0 {
 			return "", err
 		}
@@ -1274,7 +1274,7 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		return detail, nil
 	case "restart":
 		var err error
-		w.off(func() { err = task.Restart(e, id, seat, m.Fresh, m.Harness, req) })
+		w.off(func() { err = task.Restart(ctx, e, id, seat, m.Fresh, m.Harness, req) })
 		if len(task.SpawnFailures(err)) > 0 {
 			return "", errors.New(w.seatsFailed(by, id, w.rounds(id), err))
 		}
@@ -1283,7 +1283,7 @@ func (w *watcher) manage(by *task.Task, s, id, seat string, m manage) (string, e
 		k, kerr := task.Load(e, id)
 		var r task.StopResult
 		var err error
-		w.off(func() { r, err = task.Stop(e, id, task.StopOpts{Seat: m.Seat, Requester: req}) })
+		w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{Seat: m.Seat, Requester: req}) })
 		if kerr != nil {
 			k = r.Moved
 		}
@@ -1456,7 +1456,7 @@ func (w *watcher) recover() {
 		}
 		done[id] = true
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			r, err := task.Stop(w.e, id, task.StopOpts{})
+			r, err := task.Stop(w.ctx, w.e, id, task.StopOpts{})
 			if r.Moved != nil {
 				w.afterStop(r.Moved, r)
 			}

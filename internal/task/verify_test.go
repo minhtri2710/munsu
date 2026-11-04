@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -243,7 +244,7 @@ func TestVerify(t *testing.T) {
 			h := &simHost{fakeHost: f.host, answer: tc.answer, reads: map[string]int{}}
 			f.e.Host = func(string) (pane.Host, error) { return h, nil }
 			sawTasks, end := tc.sim.start(f.e, h)
-			ps, err := Verify(f.e, "p", tc.flag, "fake")
+			ps, err := Verify(context.Background(), f.e, "p", tc.flag, "fake")
 			end()
 			want(t, err, tc.errWords)
 			if _, err := os.Lstat(ran); (tc.want == "") != os.IsNotExist(err) {
@@ -349,7 +350,7 @@ func verifyHost(t *testing.T, f *fixture, worktree string) *simHost {
 func verifyRun(t *testing.T, f *fixture, worktree string) ([]Pass, []string, error) {
 	h := verifyHost(t, f, worktree)
 	_, end := allSteps.start(f.e, h)
-	ps, err := Verify(f.e, "p", "", "fake")
+	ps, err := Verify(context.Background(), f.e, "p", "", "fake")
 	end()
 	for _, p := range ps {
 		if !p.OK() {
@@ -385,7 +386,7 @@ func crashRun(t *testing.T, f *fixture) {
 			t.Fatalf("interrupted verify left panes %v", f.host.state)
 		}
 	}()
-	Verify(f.e, "p", "", "fake")
+	Verify(context.Background(), f.e, "p", "", "fake")
 	t.Fatal("verify was not interrupted")
 }
 

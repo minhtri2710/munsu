@@ -301,10 +301,10 @@ func (w *watcher) retire(t *task.Task) {
 		return
 	}
 	w.job(t.UUID, "retire "+t.UUID, func() {
-		e := w.e
+		ctx, e := w.ctx, w.e
 		var r task.StopResult
 		var err error
-		w.off(func() { r, err = t.Retire(e) })
+		w.off(func() { r, err = t.Retire(ctx, e) })
 		if err != nil {
 			w.once(t.ID, "retire "+t.ID, fmt.Sprintf("council %s: %v", t.ID, err))
 		}

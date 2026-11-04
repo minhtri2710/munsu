@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -1164,7 +1165,7 @@ func TestStartWarnsOnce(t *testing.T) {
 	}
 	r.err.Reset()
 	for range 2 {
-		if _, err := task.Start(r.a.e, task.StartOpts{ID: "new1", Project: "app", Brief: "x", BriefGiven: true, DryRun: true}); err != nil {
+		if _, err := task.Start(context.Background(), r.a.e, task.StartOpts{ID: "new1", Project: "app", Brief: "x", BriefGiven: true, DryRun: true}); err != nil {
 			t.Fatal(err)
 		}
 	}

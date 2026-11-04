@@ -37,7 +37,7 @@ const panePoll = 500 * time.Millisecond
 // requesting seat, whose can_spawn grant the watcher has checked, and req the uuid of that
 // seat's request: a request a seat of role was already spawned for gets that seat again. The
 // seat is recorded before it spawns, so a failed spawn is retried by resuming.
-func Spawn(e Env, id, role, text, by, req string) (string, error) {
+func Spawn(ctx context.Context, e Env, id, role, text, by, req string) (string, error) {
 	if err := checkID(id); err != nil {
 		return "", err
 	}
@@ -125,7 +125,7 @@ func Spawn(e Env, id, role, text, by, req string) (string, error) {
 	if err := cmp.Or(store.WriteYAML(t.seatDir(seat, "seat.yaml"), &Seat{Role: role, Request: req}), t.save()); err != nil {
 		return "", err
 	}
-	if err := t.spawn(e, host, seat, false); err != nil {
+	if err := t.spawn(ctx, e, host, seat, false); err != nil {
 		return seat, fmt.Errorf("%w\nfix it, then resume with munsu start %s", err, id)
 	}
 	return seat, nil
@@ -188,7 +188,7 @@ func (t *Task) layoutEdit() string {
 
 // spawn starts one seat through exec-seat, unless it is alive. An unknown seat is
 // never respawned.
-func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
+func (t *Task) spawn(ctx context.Context, e Env, host pane.Host, name string, resume bool) error {
 	roleName, r, err := t.role(name)
 	if err != nil {
 		return err
@@ -241,7 +241,7 @@ func (t *Task) spawn(e Env, host pane.Host, name string, resume bool) error {
 			return err
 		}
 	}
-	if err := t.tree(e, name, s); err != nil {
+	if err := t.tree(ctx, e, name, s); err != nil {
 		return err
 	}
 	// Made after the tree, so a seat whose tree failed, and has no seat.yaml naming it, leaves none.
@@ -315,9 +315,9 @@ func lockFile(path string) (*os.File, error) {
 
 // tree acquires a writer's tree once and adopts it after, and gives a reader a fresh
 // tree at its round's sha every spawn.
-func (t *Task) tree(e Env, name string, s *Seat) error {
+func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 	_, r, _ := t.role(name)
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	proj := e.Config.Projects[t.Project]
 	dest := filepath.Join(t.treesDir(e), name)
 	if r.Access == "none" {
 		return os.MkdirAll(t.seatDir(name, "work"), 0o700)
@@ -364,7 +364,7 @@ func (t *Task) tree(e Env, name string, s *Seat) error {
 		if s.Tree.Path != "" {
 			tree, err := t.owned(e, name, s)
 			if err == nil {
-				err = t.release(e, name, s, tree, t.deliver(e))
+				err = t.release(ctx, e, name, s, tree, t.deliver(e))
 			}
 			if err != nil {
 				return err

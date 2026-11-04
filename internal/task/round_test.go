@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"os"
 	"slices"
 	"strings"
@@ -71,12 +72,12 @@ func TestReviewSupersedes(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("layouts", "tri.yaml"), []byte(tri), 0o600)
-			tk, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
+			tk, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: "p", Layout: "tri"})
 			if err != nil {
 				t.Fatal(err)
 			}
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			tk, _ = Load(f.e, "t1")
@@ -93,7 +94,7 @@ func TestReviewSupersedes(t *testing.T) {
 				data, _ := os.ReadFile(tk.dir + "/round")
 				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
 			}
-			n, sup, err := Review(f.e, "t1", "")
+			n, sup, err := Review(context.Background(), f.e, "t1", "")
 			if err != nil || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
 			}

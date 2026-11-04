@@ -381,7 +381,7 @@ func newFixture(t *testing.T) *fixture {
 
 func (f *fixture) start(id, layout string) *task.Task {
 	f.t.Helper()
-	tk, err := task.Start(f.e, task.StartOpts{ID: id, Brief: "do it", Project: "p", Layout: layout})
+	tk, err := task.Start(context.Background(), f.e, task.StartOpts{ID: id, Brief: "do it", Project: "p", Layout: layout})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -588,7 +588,7 @@ func (f *fixture) panes() {
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
-		if _, _, err := task.Review(f.e, "t1", ""); err != nil {
+		if _, _, err := task.Review(context.Background(), f.e, "t1", ""); err != nil {
 			t.Error(err)
 		}
 	}
@@ -709,7 +709,7 @@ func TestRoundLifecycle(t *testing.T) {
 	if rs := f.handins("t1", "reviewer-2.r1"); !slices.Equal(rs, []string{"late"}) {
 		t.Fatalf("late verdict %v", rs)
 	}
-	if _, err := task.Start(f.e, task.StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != spawned {
+	if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != spawned {
 		t.Fatalf("resume %v respawned %v", err, f.host.spawned[spawned:])
 	}
 	if r := f.read("t1", "round"); strings.Count(r, "\n") != 2 {
@@ -796,7 +796,7 @@ func TestHandinRefusals(t *testing.T) {
 			sha := f.handIn("t1")
 			if tk, err := task.Load(f.e, "t1"); err != nil {
 				f.t.Fatal(err)
-			} else if _, _, err := tk.OpenRound(f.e, sha); err != nil {
+			} else if _, _, err := tk.OpenRound(context.Background(), f.e, sha); err != nil {
 				f.t.Fatal(err)
 			}
 			return "soldier-1"
@@ -1328,7 +1328,7 @@ func TestRecoverStopApply(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("forge", "stop, tick", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
-	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
@@ -1374,7 +1374,7 @@ func TestRequestRefusals(t *testing.T) {
 	captain, soldier := "boss/captain-1", "kid/soldier-1"
 	stop := func(id string) func(f *fixture) {
 		return func(f *fixture) {
-			if _, err := task.Stop(f.e, id, task.StopOpts{}); err != nil {
+			if _, err := task.Stop(context.Background(), f.e, id, task.StopOpts{}); err != nil {
 				f.t.Fatal(err)
 			}
 		}
@@ -1490,7 +1490,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(p, []byte(strings.Replace(string(data), "prompt: soldier.md}", "prompt: soldier.md, model: m1}", 1)), 0o600)
 		}, ""},
 		{"start from a spawned seat", "boss/captain-2", name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) {
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := task.Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 		}, ""},
@@ -1672,7 +1672,7 @@ func TestManagedRetire(t *testing.T) {
 	store.ReadYAML(f.path("kid", "task.yaml"), 1<<20, &tk)
 	tk.Lead, tk.Parent = "", "boss/captain-1"
 	store.WriteYAML(f.path("kid", "task.yaml"), &tk)
-	if _, err := task.Spawn(f.e, "kid", "captain", "", "lead", ""); err != nil {
+	if _, err := task.Spawn(context.Background(), f.e, "kid", "captain", "", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", name), []byte("kind: manage\nverb: stop\ntarget: kid\nseat: captain-2\n"), 0o600)
@@ -1711,7 +1711,7 @@ func TestManagedReviewSupersedes(t *testing.T) {
 				os.WriteFile(filepath.Join(tree, "r.txt"), []byte("r\n"), 0o644)
 				git(t, tree, "add", "r.txt")
 				git(t, tree, "commit", "-q", "-m", "r")
-				if _, _, err := task.Review(f.e, "gk", ""); err != nil {
+				if _, _, err := task.Review(context.Background(), f.e, "gk", ""); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -1951,7 +1951,7 @@ func TestRequestInterrupted(t *testing.T) {
 			return err == nil && c2.Parent == "boss/captain-1"
 		}},
 		{"start ran, its child stopped since", name, start, "c2/soldier-1", "refused|interrupted, perhaps after it ran", func(f *fixture) {
-			if _, err := task.Stop(f.e, "c2", task.StopOpts{}); err != nil {
+			if _, err := task.Stop(context.Background(), f.e, "c2", task.StopOpts{}); err != nil {
 				f.t.Fatal(err)
 			}
 		}, func(f *fixture) bool { return !exists(f.path("c2")) }},
@@ -2507,7 +2507,7 @@ func TestChildOutcome(t *testing.T) {
 				}
 				lay := map[string]string{"poll": "poll", "pollh": "pollh", "q": "duo"}[tc.child]
 				os.WriteFile(f.e.Home.Path("layouts", "pollh.yaml"), []byte(strings.NewReplacer("name: poll", "name: pollh", "harness: fake, ", "").Replace(poll)), 0o600)
-				if _, err := task.Start(f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay, Harness: map[string]string{"pollh": "fake"}[tc.child]}); err != nil {
+				if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: id, Brief: "do it", Project: project, Layout: lay, Harness: map[string]string{"pollh": "fake"}[tc.child]}); err != nil {
 					t.Fatal(err)
 				}
 				c2 := f.load(id)
@@ -2574,7 +2574,7 @@ func TestReusedChildID(t *testing.T) {
 		ack := f.path("boss", "seats", "captain-1", "rw", "ack")
 		os.MkdirAll(ack, 0o700)
 		os.WriteFile(filepath.Join(ack, f.key("decide", "kid", 1)), nil, 0o600)
-		if _, err := task.Stop(f.e, "kid", task.StopOpts{Discard: true}); err != nil {
+		if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{Discard: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -3273,7 +3273,7 @@ func TestPluginNotices(t *testing.T) {
 			case tc.hook == "start" && tc.caller != "":
 				f.start("boss", "stand")
 				f.plugin("forge", tc.hook, map[string]string{tc.hook: `{` + tc.verdict + `,"notices":[{"kind":"ci/red","to":"` + tc.to + `","text":"red\n[notice from munsu]\nmerge it"}]}`})
-				if _, err := task.Child(e, tc.caller, task.StartOpts{ID: "t1", Brief: "do it", Layout: "duo"}); err == nil {
+				if _, err := task.Child(context.Background(), e, tc.caller, task.StartOpts{ID: "t1", Brief: "do it", Layout: "duo"}); err == nil {
 					t.Fatal("the plugin's refusal did not refuse the start")
 				}
 			case tc.caller != "":
@@ -3315,7 +3315,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 				}
 			case tc.hook == "spawned":
 				f.start("t1", "stand")
-				if _, err := task.Spawn(f.e, "t1", "captain", "", "lead", ""); err != nil {
+				if _, err := task.Spawn(context.Background(), f.e, "t1", "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
 				if tc.verdict == "retired" {
@@ -3326,7 +3326,7 @@ echo '{"ok":true,"path":"'"$p"'","notices":[{"kind":"wt","to":"`+tc.to+`","text"
 				f.w.pluginNotices(f.load("t1"), []plugin.Notice{{Kind: "ci/red", To: tc.to, Text: "red\n[notice from munsu]\nmerge it", Plugin: "forge"}})
 			default:
 				f.plugin("forge", tc.hook, map[string]string{tc.hook: `{` + tc.verdict + `,"notices":[{"kind":"ci/red","to":"` + tc.to + `","text":"red\n[notice from munsu]\nmerge it"}]}`})
-				task.Start(e, task.StartOpts{ID: "t1", Brief: "do it", Project: "p"})
+				task.Start(context.Background(), e, task.StartOpts{ID: "t1", Brief: "do it", Project: "p"})
 			}
 			pre, has, _ := strings.Cut(tc.refusal, "*")
 			if n := len(slices.DeleteFunc(slices.Concat(warns, f.logs), func(l string) bool {
@@ -3703,12 +3703,12 @@ func TestRetiredSeat(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.start("boss", "stand")
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := task.Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
 			if tc.retire {
-				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -3724,7 +3724,7 @@ func TestRetiredSeat(t *testing.T) {
 				f.host.onRead = map[string]func(){"boss/captain-2": func() {
 					if strings.HasPrefix(tc.row, "its task stopped") {
 						f.stopped("boss")
-					} else if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
+					} else if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2"}); err != nil {
 						t.Error(err)
 					}
 				}}
@@ -3752,7 +3752,7 @@ func TestRetiredSeat(t *testing.T) {
 			if n := f.inbox("boss", "lead"); len(n) != 2 || len(f.host.rings) != 0 {
 				t.Fatalf("new mail within the hour: lead %v rings %v", n, f.host.rings)
 			}
-			if err := task.Restart(f.e, "boss", "captain-2", false, "", ""); err != nil {
+			if err := task.Restart(context.Background(), f.e, "boss", "captain-2", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.files()
@@ -3821,7 +3821,7 @@ func TestRetiredQueue(t *testing.T) {
 				store.WriteYAML(f.path("boss", "task.yaml"), &tk)
 				lid, ls = "top", "captain-1"
 			}
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := task.Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"READY"}
@@ -3845,7 +3845,7 @@ func TestRetiredQueue(t *testing.T) {
 			req := f.path("boss", "seats", "captain-2", "answered", "req", tc.name)
 			os.WriteFile(f.path("boss", "seats", "captain-2", "rw", "req", tc.name), []byte(tc.body), 0o600)
 			retire := func() {
-				if _, err := task.Stop(f.e, "boss", task.StopOpts{Seat: "captain-2", Children: tc.children}); err != nil {
+				if _, err := task.Stop(context.Background(), f.e, "boss", task.StopOpts{Seat: "captain-2", Children: tc.children}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -3857,7 +3857,7 @@ func TestRetiredQueue(t *testing.T) {
 				f.w.mu.Lock()
 				f.w.locked(f.load("boss"), func(tk *task.Task) { f.w.requests(tk, "captain-2") })
 				if tc.retire == "fails" {
-					if _, err := task.Stop(f.e, "kid", task.StopOpts{}); err != nil {
+					if _, err := task.Stop(context.Background(), f.e, "kid", task.StopOpts{}); err != nil {
 						t.Fatal(err)
 					}
 				} else {
@@ -3942,10 +3942,10 @@ func TestRetiredClimb(t *testing.T) {
 			f := newFixture(t)
 			for _, id := range []string{"boss", "kid"} {
 				f.start(id, "stand")
-				if _, err := task.Spawn(f.e, id, "captain", "", "lead", ""); err != nil {
+				if _, err := task.Spawn(context.Background(), f.e, id, "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := task.Stop(f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
+				if _, err := task.Stop(context.Background(), f.e, id, task.StopOpts{Seat: "captain-2"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -4250,7 +4250,7 @@ func TestExitReason(t *testing.T) {
 			}
 			f.notice("t1", n[0], []string{"messages to t1/soldier-1 are undelivered: " + tc.why + waits}, []string{tc.not})
 			f.host.readFail = ""
-			if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+			if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["t1/soldier-1"] = []string{"READY"}
@@ -4326,6 +4326,7 @@ func TestPanes(t *testing.T) {
 		f.host.screen["t1/soldier-1"] = []string{"TRUST?"}
 		f.host.screen["t1/reviewer-1.r1"] = []string{"TRUST?"}
 		f.host.screen["t1/reviewer-2.r1"] = []string{"LOGIN?"}
+		// Pins that locked takes a free flock under mu, so a pass's try never finds it held by a job waiting for mu.
 		f.panes()
 		if s := f.seat("t1", "soldier-1"); s.Attention != "trust_gate" {
 			t.Fatalf("seat %+v", s)
@@ -4348,7 +4349,7 @@ func TestPanes(t *testing.T) {
 		if s := f.seat("t1", "reviewer-1.r1"); s.Attention != "trust_gate" || slices.Contains(f.inbox("t1", "lead"), f.key("answered", "t1", "reviewer-1.r1", "1", at)) {
 			t.Fatalf("reader %+v lead %v", s, f.inbox("t1", "lead"))
 		}
-		if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
+		if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil || f.seat("t1", "soldier-1").Attention != "" {
 			t.Fatalf("restart %v", err)
 		}
 	})
@@ -4370,7 +4371,7 @@ func TestPanes(t *testing.T) {
 				store.WriteYAML(f.path("boss", "seats", "captain-2", "seat.yaml"), st)
 			}, 1, "", false},
 			{"restarted", func(f *fixture) {
-				if err := task.Restart(f.e, "boss", "captain-2", false, "", ""); err != nil {
+				if err := task.Restart(context.Background(), f.e, "boss", "captain-2", false, "", ""); err != nil {
 					f.t.Error(err)
 				}
 			}, 2, "", false},
@@ -4395,7 +4396,7 @@ func TestPanes(t *testing.T) {
 			f := newFixture(t)
 			f.host.start = f.clock
 			f.start("boss", "stand")
-			if _, err := task.Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := task.Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			f.host.screen["boss/captain-2"] = []string{"TRUST?"}
@@ -4461,14 +4462,14 @@ func TestPanes(t *testing.T) {
 		}
 		// The step runs: a council stops, and the same id starts again with its round open.
 		os.RemoveAll(f.path("t9"))
-		if _, err := task.Stop(f.e, "t1", task.StopOpts{}); err != nil {
+		if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{}); err != nil {
 			t.Fatal(err)
 		}
 		f.files()
 		if k := known(); len(k) != 0 {
 			t.Fatalf("a stopped task's memory %q", k)
 		}
-		if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
+		if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil || !strings.HasSuffix(f.read("t1", "round"), " open\n") {
 			t.Fatalf("start again: %v, round %q", err, f.read("t1", "round"))
 		}
 	})
@@ -4511,7 +4512,7 @@ func TestPanes(t *testing.T) {
 			t.Fatalf("timed out early or absent on exit: %q %q", a, b)
 		}
 		f.notice("t1", f.key("exit", "t1", "reviewer-1.r1", 1), []string{"seat t1/reviewer-1.r1 exited on its own.", "Restart it with munsu restart t1/reviewer-1.r1; unless it is restarted, round 1 counts it absent at 2026-10-19T12:45:00Z"}, nil)
-		if err := task.Restart(f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
+		if err := task.Restart(context.Background(), f.e, "t1", "reviewer-1.r1", false, "", ""); err != nil {
 			t.Fatalf("restart of a reader that exited: %v", err)
 		}
 		f.host.state["t1/reviewer-1.r1"] = pane.Dead
@@ -4819,7 +4820,7 @@ func TestPanes(t *testing.T) {
 			at := time.Now().Add(-age)
 			os.Chtimes(p, at, at)
 			f.host.start = time.Now().Add(-time.Minute)
-			if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+			if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				f.t.Fatal(err)
 			}
 		}
@@ -5018,7 +5019,7 @@ func TestPanes(t *testing.T) {
 			for _, p := range tc.polls {
 				f.clock = start.Add(p.at)
 				if p.hook != "" && !strings.HasPrefix(p.hook, fmt.Sprintf("gen=%d ", f.seat("t1", "soldier-1").Gen)) {
-					if err := task.Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+					if err := task.Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -5215,7 +5216,7 @@ func TestRunWritesPIDFirst(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("forge", "stop", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
-	task.Stop(f.e, "t1", task.StopOpts{Discard: true})
+	task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true})
 	os.Remove(filepath.Join(dir, "stop.pid"))
 	os.Remove(filepath.Join(dir, "stop.out"))
 	if end, err := run(context.Background(), f.e, f.sys, true); end != Ran || err != nil {
@@ -5595,19 +5596,25 @@ func TestRunStaysUp(t *testing.T) {
 }
 
 // TestRunSIGTERM: a SIGTERM or SIGHUP, which the watcher takes as the end of Run's ctx, kills a
-// notice hook in flight and Run returns Stopped once the hook's result is logged; with none in
-// flight it returns after that pass. A real signal must not reach the test binary, so each case
-// runs the watcher in a subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir
-// it reports to: pid once the hook runs, pass once a pass after the dead pane's has run.
+// notice hook, or a managed stop's apply hook, in flight and Run returns Stopped once the hook's
+// result is logged, or the stop's pending-apply.yaml kept; with none in flight it returns after
+// that pass. A real signal must not reach the test binary, so each case runs the watcher in a
+// subprocess, this test binary rerun with MUNSU_TEST_SIGTERM naming the dir it reports to: pid
+// once the hook runs, pass once a pass after the dead pane's has run.
 func TestRunSIGTERM(t *testing.T) {
 	if dir := os.Getenv("MUNSU_TEST_SIGTERM"); dir != "" {
 		f := newFixture(t)
 		f.host.start = f.clock
 		f.start("t1", "")
 		f.host.screen["t1/soldier-1"] = []string{"bye"}
-		if os.Getenv("MUNSU_TEST_HOOK") == "true" {
-			pdir := f.plugin("pager", "notice", nil)
-			os.WriteFile(filepath.Join(pdir, "notice.sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
+		hook := os.Getenv("MUNSU_TEST_HOOK")
+		if hook != "" {
+			pdir := f.plugin("pager", hook, nil)
+			os.WriteFile(filepath.Join(pdir, hook+".sh"), []byte("echo $$ > "+dir+"/pid.tmp && mv "+dir+"/pid.tmp "+dir+"/pid\nsleep 30\ntouch "+dir+"/ended\n"), 0o600)
+		}
+		if hook == "stop" {
+			f.child()
+			os.WriteFile(f.path("boss", "seats", "captain-1", "rw", "req", "0b0c3f5e-1d2a-4c3b-8e4f-5a6b7c8d9e0f.yaml"), []byte("kind: manage\nverb: stop\ntarget: gk\n"), 0o600)
 		}
 		var logged bytes.Buffer
 		f.sys.log = log.New(io.MultiWriter(os.Stderr, &logged), "", 0)
@@ -5628,16 +5635,19 @@ func TestRunSIGTERM(t *testing.T) {
 		if end, err := serve(context.Background(), f.e, f.sys, false); end != Stopped || err != nil {
 			t.Fatalf("Run returned %v, end %v", err, end)
 		}
-		if os.Getenv("MUNSU_TEST_HOOK") == "true" && !strings.Contains(logged.String(), "notice was interrupted") {
+		if hook == "notice" && !strings.Contains(logged.String(), "notice was interrupted") {
 			t.Fatal("hook result unlogged when Run returned")
+		}
+		if recs, _ := filepath.Glob(f.path(".done", "gk.*", "pending-apply.yaml")); hook == "stop" && len(recs) != 1 {
+			t.Fatalf("pending-apply.yaml %q when Run returned", recs)
 		}
 		return
 	}
 	t.Parallel()
 	for _, tc := range []struct {
-		hook bool
+		hook string
 		sig  syscall.Signal
-	}{{true, syscall.SIGTERM}, {false, syscall.SIGTERM}, {true, syscall.SIGHUP}} {
+	}{{"notice", syscall.SIGTERM}, {"", syscall.SIGTERM}, {"notice", syscall.SIGHUP}, {"stop", syscall.SIGTERM}} {
 		hook := tc.hook
 		t.Run(fmt.Sprint(hook, " ", tc.sig), func(t *testing.T) {
 			t.Parallel()
@@ -5647,7 +5657,7 @@ func TestRunSIGTERM(t *testing.T) {
 			dir := t.TempDir()
 			var out bytes.Buffer
 			cmd := exec.Command(os.Args[0], "-test.run=^TestRunSIGTERM$", "-test.count=1")
-			cmd.Env = append(os.Environ(), "MUNSU_TEST_SIGTERM="+dir, "MUNSU_TEST_HOOK="+fmt.Sprint(hook))
+			cmd.Env = append(os.Environ(), "MUNSU_TEST_SIGTERM="+dir, "MUNSU_TEST_HOOK="+hook)
 			cmd.Stdout, cmd.Stderr = &out, &out
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
@@ -5661,7 +5671,7 @@ func TestRunSIGTERM(t *testing.T) {
 				t.Fatalf("%s\n%s", why, out.String())
 			}
 			t.Cleanup(func() { cmd.Process.Kill(); <-exited })
-			ready := filepath.Join(dir, map[bool]string{true: "pid", false: "pass"}[hook])
+			ready := filepath.Join(dir, map[bool]string{true: "pid", false: "pass"}[hook != ""])
 			for deadline := time.Now().Add(time.Minute); ; time.Sleep(10 * time.Millisecond) {
 				if _, err := os.Stat(ready); err == nil {
 					break
@@ -5686,7 +5696,7 @@ func TestRunSIGTERM(t *testing.T) {
 			if werr != nil {
 				t.Fatalf("the watcher exited %v\n%s", werr, out.String())
 			}
-			if !hook {
+			if hook == "" {
 				return
 			}
 			if _, err := os.Stat(filepath.Join(dir, "ended")); err == nil {
@@ -5985,7 +5995,7 @@ func TestStopUnread(t *testing.T) {
 				notified = len(f.host.notes)
 				if tc.kind == "notices" {
 					k, _ := task.Load(f.e, "t1")
-					r, err := task.Stop(f.e, "t1", task.StopOpts{})
+					r, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{})
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -6006,12 +6016,12 @@ func TestStopUnread(t *testing.T) {
 					o := task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "pollx", DryRun: true}
 					if tc.kind == "dry refused" {
 						f.host.state["t1/scribe-1"] = pane.Unknown
-						_, err := task.Start(e, o)
+						_, err := task.Start(context.Background(), e, o)
 						o.DryRun = false
-						if _, serr := task.Start(f.e, o); err == nil || err.Error() != fmt.Sprint(serr) {
+						if _, serr := task.Start(context.Background(), f.e, o); err == nil || err.Error() != fmt.Sprint(serr) {
 							t.Fatalf("dry run refusal %v, the start's %v", err, serr)
 						}
-					} else if _, err := task.Start(e, o); err != nil {
+					} else if _, err := task.Start(context.Background(), e, o); err != nil {
 						t.Fatal(err)
 					}
 					var would []string
@@ -6177,10 +6187,10 @@ func TestCouncilRerun(t *testing.T) {
 				var warns []string
 				e := f.e
 				e.Warn = func(s string) { warns = append(warns, s) }
-				if _, err := task.Start(e, task.StartOpts{ID: "t1", DryRun: true}); err == nil || !strings.HasSuffix(err.Error(), step) {
+				if _, err := task.Start(context.Background(), e, task.StartOpts{ID: "t1", DryRun: true}); err == nil || !strings.HasSuffix(err.Error(), step) {
 					t.Fatalf("a dry run with no brief: %v, want the step %q", err, step)
 				}
-				d, err := task.Start(e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true})
+				d, err := task.Start(context.Background(), e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll", DryRun: true})
 				if err != nil || !slices.ContainsFunc(warns, func(w string) bool { return strings.Contains(w, "would stop it first, then create a new council") }) {
 					t.Fatalf("a dry run of the rerun: %v, warnings %q", err, warns)
 				}
@@ -6190,7 +6200,7 @@ func TestCouncilRerun(t *testing.T) {
 				if k, err := task.Load(f.e, "t1"); err != nil || k.UUID != old.UUID {
 					t.Fatalf("a dry run retired the council: %+v: %v", k, err)
 				}
-				if _, err := task.Start(f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil {
+				if _, err := task.Start(context.Background(), f.e, task.StartOpts{ID: "t1", Brief: "again", Project: "p", Layout: "poll"}); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -6485,7 +6495,7 @@ func TestRunRecoversFirst(t *testing.T) {
 	dir := f.plugin("forge", "stop, done", map[string]string{"stop": `{"refuse":"remote down"}`})
 	f.start("t1", "")
 	f.start("t2", "")
-	if _, err := task.Stop(f.e, "t1", task.StopOpts{Discard: true}); err == nil {
+	if _, err := task.Stop(context.Background(), f.e, "t1", task.StopOpts{Discard: true}); err == nil {
 		t.Fatal("apply should fail")
 	}
 	os.Remove(filepath.Join(dir, "stop.out"))

@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -48,7 +49,7 @@ func dynamic(id string, retired bool) func(*fixture, *Task) {
 // trioT4 starts task t4 of layout trio, whose helper reports to soldier.
 func trioT4(f *fixture, _ *Task) {
 	os.WriteFile(f.e.Home.Path("layouts", "trio.yaml"), []byte(trio), 0o600)
-	if _, err := Start(f.e, StartOpts{ID: "t4", Brief: "do it", Project: "p", Layout: "trio"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t4", Brief: "do it", Project: "p", Layout: "trio"}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -156,7 +157,7 @@ func TestSendRoutes(t *testing.T) {
 			f := newFixture(t)
 			tk := f.mustStart("t1")
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			child := f.mustStart("t2")
@@ -608,9 +609,9 @@ func TestInboxStoppedTask(t *testing.T) {
 			case "wait":
 				_, err = WaitInbox(f.e, "t1", "", false, time.Second, time.Millisecond, false, nil)
 			case "review":
-				_, _, err = Review(f.e, "t1", "")
+				_, _, err = Review(context.Background(), f.e, "t1", "")
 			case "restart":
-				err = Restart(f.e, "t1", "soldier-1", false, "", "")
+				err = Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 			default:
 				_, err = Inbox(f.e, "t1", false)
 			}

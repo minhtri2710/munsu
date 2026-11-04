@@ -52,12 +52,13 @@ func Core(name string, g Git) (Provider, bool) {
 	return nil, false
 }
 
-// Adopt is the provider's Inspect plus the core's rev-parse and fsck.
+// Adopt is the provider's Inspect plus the core's rev-parse and fsck, which run to completion.
 func Adopt(ctx context.Context, g Git, p Provider, path string) (Tree, error) {
 	t, err := p.Inspect(ctx, path)
 	if err != nil {
 		return Tree{}, err
 	}
+	ctx = context.WithoutCancel(ctx)
 	g.Dir = t.Path
 	if _, err := g.Run(ctx, "rev-parse", "--verify", "HEAD"); err != nil {
 		return Tree{}, err
@@ -131,6 +132,8 @@ func (g Git) env() []string {
 	return env
 }
 
+// core is a provider made of git calls, which run to completion past ctx's end, so a signal never
+// cuts one mid-write.
 type core struct{ g Git }
 
 func (c core) in(dir string) Git {
@@ -140,6 +143,7 @@ func (c core) in(dir string) Git {
 }
 
 func (c core) Inspect(ctx context.Context, path string) (Tree, error) {
+	ctx = context.WithoutCancel(ctx)
 	out, err := c.in(path).Run(ctx, "rev-parse", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return Tree{}, err
@@ -162,6 +166,7 @@ func (direct) Release(context.Context, Tree) error { return nil }
 type gitWorktree struct{ core }
 
 func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
+	ctx = context.WithoutCancel(ctx)
 	g := w.in(s.Primary)
 	args := []string{"worktree", "add", "-b", s.Branch, "--", s.Dest, s.Base}
 	if s.Reader {
@@ -194,6 +199,7 @@ func (w gitWorktree) Acquire(ctx context.Context, s Spec) (Tree, error) {
 }
 
 func (w gitWorktree) Release(ctx context.Context, t Tree) error {
+	ctx = context.WithoutCancel(ctx)
 	_, err := w.in(t.CommonDir).Run(ctx, "worktree", "remove", "--force", "--", t.Path)
 	return err
 }
@@ -203,6 +209,7 @@ type clone struct{ core }
 // Acquire clones through alternates, so the clone never hardlinks the primary's objects
 // and writes only its own store, then checks out before the tree reaches a seat.
 func (c clone) Acquire(ctx context.Context, s Spec) (Tree, error) {
+	ctx = context.WithoutCancel(ctx)
 	if _, err := c.in(s.Primary).Run(ctx, "clone", "--shared", "--no-checkout", "--", s.Primary, s.Dest); err != nil {
 		return Tree{}, err
 	}

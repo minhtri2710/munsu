@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -25,7 +26,7 @@ roles:
 func (f *fixture) crew(limits string) {
 	f.t.Helper()
 	os.WriteFile(f.e.Home.Path("layouts", "crew.yaml"), []byte(crew+limits), 0o600)
-	if _, err := Start(f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Layout: "crew"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "do it", Project: f.project, Layout: "crew"}); err != nil {
 		f.t.Fatal(err)
 	}
 }
@@ -38,14 +39,14 @@ func TestSpawnRefusals(t *testing.T) {
 	t.Parallel()
 	const fit = "limits: {max_seats: 4, max_depth: 1}\n"
 	spawnAs := func(f *fixture, by string) {
-		if _, err := Spawn(f.e, "t1", "worker", "", by, ""); err != nil {
+		if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", by, ""); err != nil {
 			f.t.Fatal(err)
 		}
 	}
 	spawnWorker := func(f *fixture) { spawnAs(f, "lead") }
 	retire := func(f *fixture) {
 		spawnWorker(f)
-		if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
+		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true}); err != nil {
 			f.t.Fatal(err)
 		}
 	}
@@ -92,9 +93,9 @@ func TestSpawnRefusals(t *testing.T) {
 			spawned := len(f.host.spawned)
 			seat, err := tc.role, error(nil)
 			if tc.by == "restart" {
-				err = Restart(f.e, "t1", tc.role, false, "", "")
+				err = Restart(context.Background(), f.e, "t1", tc.role, false, "", "")
 			} else {
-				seat, err = Spawn(f.e, "t1", tc.role, texts[tc.by], tc.by, "")
+				seat, err = Spawn(context.Background(), f.e, "t1", tc.role, texts[tc.by], tc.by, "")
 			}
 			want(t, err, tc.err)
 			after, _ := Load(f.e, "t1")
@@ -128,7 +129,7 @@ func TestSpawnedSeat(t *testing.T) {
 	git(t, hand.Tree.Path, "add", "h.txt")
 	git(t, hand.Tree.Path, "commit", "-q", "-m", "h")
 	tip := git(t, hand.Tree.Path, "rev-parse", "HEAD")
-	if _, err := Spawn(f.e, "t1", "worker", "take the parser", "lead", ""); err != nil {
+	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "take the parser", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
@@ -145,13 +146,13 @@ func TestSpawnedSeat(t *testing.T) {
 		t.Fatalf("worker-2 brief %q", brief)
 	}
 	os.MkdirAll(tk.seatDir("worker-3", "seat.yaml"), 0o700)
-	if _, err := Spawn(f.e, "t1", "worker", "take the lexer", "lead", ""); err == nil {
+	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "take the lexer", "lead", ""); err == nil {
 		t.Fatal("worker-3 spawned over a seat.yaml directory")
 	}
 	os.Remove(tk.seatDir("worker-3", "seat.yaml"))
 	f.host.state["t1/worker-2"] = pane.Dead
 	f.host.spawned = nil
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2", "t1/worker-3"}) {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || !slices.Equal(f.host.spawned, []string{"t1/worker-2", "t1/worker-3"}) {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
 	if b := f.execs["worker-3"].env["MUNSU_BRIEF"]; b != tk.seatDir("worker-3", "brief.md") {
@@ -159,7 +160,7 @@ func TestSpawnedSeat(t *testing.T) {
 	}
 	os.MkdirAll(tk.seatDir("worker-4"), 0o700)
 	os.WriteFile(tk.seatDir("worker-4", "brief.md"), []byte("stale\n"), 0o600)
-	if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
+	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil || f.execs["worker-4"].env["MUNSU_BRIEF"] != filepath.Join(tk.dir, "brief.md") {
 		t.Fatalf("worker-4 runs with brief %s: %v", f.execs["worker-4"].env["MUNSU_BRIEF"], err)
 	}
 }
@@ -172,11 +173,11 @@ func TestHostBusySparesResumeAndRounds(t *testing.T) {
 	tk := f.mustStart("t1")
 	f.work(tk)
 	f.load(1, 2, nil)
-	if _, _, err := Review(f.e, "t1", ""); err != nil {
+	if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 		t.Fatal(err)
 	}
 	f.host.state["t1/soldier-1"] = pane.Dead
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"t1/soldier-1", "t1/reviewer-1.r1", "t1/reviewer-2.r1", "t1/soldier-1"}; !slices.Equal(f.host.spawned, want) {
@@ -232,7 +233,7 @@ func TestTreeReaderRound(t *testing.T) {
 		tk := f.mustStart("t1")
 		f.work(tk)
 		for range 2 {
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -240,6 +241,6 @@ func TestTreeReaderRound(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		want(t, tk.tree(f.e, tc.seat, s), tc.err)
+		want(t, tk.tree(context.Background(), f.e, tc.seat, s), tc.err)
 	}
 }

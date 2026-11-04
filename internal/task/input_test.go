@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -61,7 +62,7 @@ func TestStartBrief(t *testing.T) {
 			if tc.existing {
 				f.mustStart("t1")
 			}
-			_, err := Start(f.e, StartOpts{ID: "t1", Brief: tc.brief, BriefGiven: true, Project: "p"})
+			_, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: tc.brief, BriefGiven: true, Project: "p"})
 			want(t, err, tc.err)
 			if _, serr := os.Lstat(f.e.Home.Path("tasks", "t1")); (serr == nil) != (tc.err == "") {
 				t.Fatalf("task dir after %v: %v", err, serr)

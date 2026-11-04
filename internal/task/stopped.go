@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -212,12 +213,12 @@ func (t *Task) noticeRead(e Env) bool {
 // must reach the lead before the task moves to tasks/.done. The watcher calls it as
 // t's job, and a start of t's id first, so a rerun right after the read never meets the old council.
 // The stop is for t alone: once a rerun holds the id, it stops nothing and says nothing.
-func (t *Task) Retire(e Env) (StopResult, error) {
+func (t *Task) Retire(ctx context.Context, e Env) (StopResult, error) {
 	k, err := Load(e, t.ID)
 	if err != nil || k.UUID != t.UUID || !k.noticeRead(e) {
 		return StopResult{}, nil
 	}
-	return Stop(e, t.ID, StopOpts{By: "council", UUID: t.UUID})
+	return Stop(ctx, e, t.ID, StopOpts{By: "council", UUID: t.UUID})
 }
 
 // CouncilRerun is how council t runs again with the brief its record keeps and the start flags

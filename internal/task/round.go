@@ -65,7 +65,7 @@ func (t *Task) Votes(readers []string) (pass, fail, in int, verdicts [][]string)
 // there first from a clone tree, refused while that tip is the base sha. A
 // managed review, by the seat by of a manage request (lockFor), never re-rolls a FAIL. A
 // round still open ends first, and is returned as the superseded round (OpenRound).
-func Review(e Env, id, by string) (n int, superseded Round, err error) {
+func Review(ctx context.Context, e Env, id, by string) (n int, superseded Round, err error) {
 	if err := checkID(id); err != nil {
 		return 0, Round{}, err
 	}
@@ -96,7 +96,7 @@ func Review(e Env, id, by string) (n int, superseded Round, err error) {
 	if n := len(rs); by != "" && n > 0 && rs[n-1].Outcome != string(RoundStalled) && rs[n-1].Sha == sha {
 		return 0, Round{}, fmt.Errorf("the head of task %s is still %s (%s); a managed review runs only after STALLED or a new hand-in commit", id, sha, cmp.Or(rs[n-1].Outcome, "open"))
 	}
-	return t.OpenRound(e, sha)
+	return t.OpenRound(ctx, e, sha)
 }
 
 // dead maps each reader of t's open round that reads dead, and has no verdict, to its step. A
@@ -196,11 +196,11 @@ func (t *Task) Strangers(e Env, seat, sha string) error {
 }
 
 // convene opens a council's one round on the base sha, once.
-func (t *Task) convene(e Env) error {
+func (t *Task) convene(ctx context.Context, e Env) error {
 	if rs, err := t.Rounds(); err != nil || !t.Layout.Council || len(rs) > 0 {
 		return err
 	}
-	_, _, err := t.OpenRound(e, t.BaseSha)
+	_, _, err := t.OpenRound(ctx, e, t.BaseSha)
 	return err
 }
 
@@ -210,7 +210,7 @@ func (t *Task) convene(e Env) error {
 // readers absent; its outcome line and the new round's open line are one write, then each of
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
 // superseded. The caller holds the task flock.
-func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error) {
+func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superseded Round, err error) {
 	host, err := e.Host(t.Host)
 	if err != nil {
 		return 0, Round{}, err
@@ -263,7 +263,7 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 		if err == nil && s.Tree.Path != "" {
 			var tree worktree.Tree
 			if tree, err = t.owned(e, name, s); err == nil {
-				err = t.release(e, name, s, tree, t.deliver(e))
+				err = t.release(ctx, e, name, s, tree, t.deliver(e))
 			}
 		}
 		if err != nil {
@@ -272,7 +272,7 @@ func (t *Task) OpenRound(e Env, sha string) (n int, superseded Round, err error)
 	}
 	var errs []error
 	for _, name := range t.Readers(n) {
-		errs = append(errs, spawnErr(name, t.spawn(e, host, name, false)))
+		errs = append(errs, spawnErr(name, t.spawn(ctx, e, host, name, false)))
 	}
 	return n, superseded, errors.Join(errs...)
 }

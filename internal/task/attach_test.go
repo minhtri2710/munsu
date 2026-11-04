@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strconv"
@@ -19,7 +20,7 @@ func TestDeadStep(t *testing.T) {
 		if rs, _ := tk.Rounds(); len(rs) == 0 {
 			f.work(tk)
 		}
-		Review(f.e, "t1", "")
+		Review(context.Background(), f.e, "t1", "")
 	}
 	verdict := func(seat, text string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
@@ -54,19 +55,19 @@ func TestDeadStep(t *testing.T) {
 		}, "council t1's round 1 is open and waits for advisor-2.r1; wait for its notice with munsu inbox t1 --wait, or end it now with munsu stop t1, which ends it with no conclusion", false},
 		{"a seat the layout lacks", "", "soldier-99", nil, "list the seats with munsu ls t1", false},
 		{"a retired dynamic seat when max_seats is full", fitted, "worker-2", func(f *fixture, tk *Task) {
-			Spawn(f.e, "t1", "worker", "", "lead", "")
-			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
-			Spawn(f.e, "t1", "worker", "", "lead", "")
+			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
+			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 		}, "4 seats fill max_seats 4; retire one with munsu stop t1 --seat worker-3, then revive it with munsu restart t1/worker-2", false},
 		{"a retired dynamic seat when an unreadable seat fills max_seats", fitted, "worker-2", func(f *fixture, tk *Task) {
-			Spawn(f.e, "t1", "worker", "", "lead", "")
-			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
-			Spawn(f.e, "t1", "worker", "", "lead", "")
+			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
+			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
 			os.WriteFile(tk.seatDir("worker-3", "seat.yaml"), []byte("{"), 0o600)
 		}, "4 seats fill max_seats 4; munsu counts worker-3 of task t1 as live, since it cannot read their seat.yaml; raise limits.max_seats with munsu layout edit board --file PATH, PATH holding the whole new layout, or with --editor; a task started after the edit gets it", false},
 		{"a retired dynamic seat when a slot is free", fitted, "worker-2", func(f *fixture, tk *Task) {
-			Spawn(f.e, "t1", "worker", "", "lead", "")
-			Stop(f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
+			Spawn(context.Background(), f.e, "t1", "worker", "", "lead", "")
+			Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2", Discard: true})
 		}, "revive it with munsu restart t1/worker-2", true},
 		{"a seat.yaml that cannot be parsed", "", "soldier-1", func(f *fixture, tk *Task) {
 			os.WriteFile(tk.seatDir("soldier-1", "seat.yaml"), []byte("{"), 0o600)
@@ -83,7 +84,7 @@ func TestDeadStep(t *testing.T) {
 				tk = f.mustStart("t1")
 			} else {
 				var err error
-				if tk, err = Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
+				if tk, err = Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"}); err != nil {
 					t.Fatal(err)
 				}
 			}

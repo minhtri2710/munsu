@@ -88,7 +88,7 @@ func (a *app) pluginCommand(unknown error, name string, as []string) error {
 	var sr task.StopResult
 	if r.OK && r.Then == "stop" {
 		stopErr = a.spin("stopping "+id, func() (err error) {
-			sr, err = task.Stop(a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
+			sr, err = task.Stop(context.Background(), a.e, id, task.StopOpts{By: task.ByPlugin(r.Plugin, name)})
 			if a.tty {
 				a.e.PrintNotices(sr.Notices)
 			}

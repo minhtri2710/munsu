@@ -62,9 +62,9 @@ func taskExists(e Env, id string) error {
 }
 
 // retire stops council k, whose notice was read, or on a dry run says what that stop would do.
-func retire(e Env, k *Task, dryRun bool) error {
+func retire(ctx context.Context, e Env, k *Task, dryRun bool) error {
 	if !dryRun {
-		r, err := k.Retire(e)
+		r, err := k.Retire(ctx, e)
 		e.PrintNotices(r.Notices)
 		for _, u := range r.Unread {
 			e.warn(u.String())
@@ -72,7 +72,7 @@ func retire(e Env, k *Task, dryRun bool) error {
 		return err
 	}
 	e.warn(fmt.Sprintf("council %s has concluded and its notice was read, so this start would stop it first, then create a new council", k.ID))
-	r, err := Stop(e, k.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
+	r, err := Stop(ctx, e, k.ID, StopOpts{By: "council", UUID: k.UUID, DryRun: true})
 	for _, u := range r.Unread {
 		e.warn(u.Would())
 	}
@@ -117,7 +117,7 @@ func loadHarness(e Env, h string) (*harness.Adapter, error) {
 // the start hooks' refusals, a child's re-checks under its parent's flock and a direct task's
 // re-check, which removes what it wrote, follow; a seat that fails to spawn after that is
 // retried by resuming.
-func Start(e Env, o StartOpts) (*Task, error) {
+func Start(ctx context.Context, e Env, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
 	}
@@ -136,7 +136,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	var council *Task
 	if k, err := Load(e, o.ID); err == nil && k.noticeRead(e) {
 		if o.Brief == "" {
-			if err := retire(e, k, o.DryRun); err != nil {
+			if err := retire(ctx, e, k, o.DryRun); err != nil {
 				return nil, err
 			}
 			return nil, fmt.Errorf("council %s has concluded and its notice was read, so a start stops it and never resumes it; run it again with %s", o.ID, k.CouncilRerun())
@@ -157,7 +157,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			e.warn(fmt.Sprintf("task %s is in project %s, so --project %s changes nothing: a task keeps its project", o.ID, k.Project, o.Project))
 		}
 		if !o.DryRun {
-			return resume(e, o.ID, o.parent, o.Gate)
+			return resume(ctx, e, o.ID, o.parent, o.Gate)
 		}
 		t, err := Load(e, o.ID)
 		if err == nil && o.Gate != nil {
@@ -202,7 +202,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 			return nil, err
 		}
 	}
-	ctx, g := context.Background(), e.Git(proj.Path, proj.CacheEnv)
+	gctx, g := context.WithoutCancel(ctx), e.Git(proj.Path, proj.CacheEnv)
 	direct := t.direct(e)
 	if direct {
 		if err := t.primaryFree(e, again); err != nil {
@@ -210,17 +210,17 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	} else if t.BaseBranch = proj.Base; t.BaseBranch == "" {
 		// -q makes a detached HEAD alone exit with no message; any other failure prints one.
-		if t.BaseBranch, err = g.Run(ctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
+		if t.BaseBranch, err = g.Run(gctx, "symbolic-ref", "--short", "-q", "HEAD"); errors.As(err, new(*exec.ExitError)) {
 			return nil, &refusal{fmt.Sprintf("the primary %s is on a detached HEAD, so the task has no base branch", proj.Path),
 				fmt.Sprintf("check out the branch tasks should base on with git -C %s switch <branch>, or set projects.%s.base with %s, then run %s", proj.Path, o.Project, EditConfig, again)}
 		} else if err != nil {
 			return nil, t.gone(e, err)
 		}
 	}
-	if t.BaseSha, err = g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
+	if t.BaseSha, err = g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+t.BaseBranch+"^{commit}"); err != nil {
 		return nil, t.gone(e, err)
 	}
-	refs, err := g.Run(ctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*")
+	refs, err := g.Run(gctx, "for-each-ref", "--format=%(refname:short)", "refs/heads/munsu/"+o.ID+"-*")
 	if err != nil {
 		return nil, err
 	}
@@ -228,7 +228,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		if !layout.SeatRE.MatchString(strings.TrimPrefix(ref, "munsu/"+o.ID+"-")) {
 			continue
 		}
-		n, cerr := g.Run(ctx, "rev-list", "--count", "refs/heads/"+ref, "^"+t.BaseSha)
+		n, cerr := g.Run(gctx, "rev-list", "--count", "refs/heads/"+ref, "^"+t.BaseSha)
 		count := n + " commits"
 		switch {
 		case cerr == nil && n == "0":
@@ -282,7 +282,7 @@ func Start(e Env, o StartOpts) (*Task, error) {
 		}
 	}
 	if council != nil {
-		if err := retire(e, council, o.DryRun); err != nil {
+		if err := retire(ctx, e, council, o.DryRun); err != nil {
 			return nil, err
 		}
 		// The watcher may have stopped the council since the check above, its apply left pending.
@@ -366,9 +366,9 @@ func Start(e Env, o StartOpts) (*Task, error) {
 	t.notices(e, ns)
 	var errs []error
 	for _, s := range t.Layout.Seats() {
-		errs = append(errs, spawnErr(s, t.spawn(e, host, s, false)))
+		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, false)))
 	}
-	if err := errors.Join(append(errs, t.convene(e))...); err != nil {
+	if err := errors.Join(append(errs, t.convene(ctx, e))...); err != nil {
 		return t, t.unstarted(err)
 	}
 	return t, nil
@@ -434,7 +434,7 @@ func (t *Task) write(b string, ly []byte, prompts map[string][]byte) error {
 // any, accepts the loaded task, adopts a root task's lead, respawns each seat spawn does not skip,
 // and opens a council's first round; a standing task then resumes its children depth-first,
 // taking their flocks after its own.
-func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
+func resume(ctx context.Context, e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	lk, err := lockFor(e, id, by, "")
 	if err != nil {
 		return nil, err
@@ -466,9 +466,9 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 	}
 	var errs []error
 	for _, s := range t.seats() {
-		errs = append(errs, spawnErr(s, t.spawn(e, host, s, true)))
+		errs = append(errs, spawnErr(s, t.spawn(ctx, e, host, s, true)))
 	}
-	err = errors.Join(append(errs, t.convene(e))...)
+	err = errors.Join(append(errs, t.convene(ctx, e))...)
 	store.Unflock(sl)
 	if err != nil {
 		errs = []error{t.unstarted(err)}
@@ -479,7 +479,7 @@ func resume(e Env, id, by string, gate func(*Task) error) (*Task, error) {
 		kids, err := t.kids(e, "")
 		errs = append(errs, err)
 		for _, k := range kids {
-			_, err := resume(e, k.ID, "", nil)
+			_, err := resume(ctx, e, k.ID, "", nil)
 			errs = append(errs, err)
 		}
 	}
@@ -493,16 +493,16 @@ var ErrRetired = errors.New("the requesting seat is retired")
 // ResumeChild is a replayed start request's action from seat by: it resumes child id, and
 // starts nothing, only while id is a live task descending from by, checked under the flocks
 // the resume holds; otherwise it fails with ErrNotDescendant.
-func ResumeChild(e Env, by, id string) (*Task, error) {
+func ResumeChild(ctx context.Context, e Env, by, id string) (*Task, error) {
 	if err := checkID(id); err != nil {
 		return nil, err
 	}
-	return resume(e, id, by, nil)
+	return resume(ctx, e, id, by, nil)
 }
 
 // Child serves a kind: start request from seat by, "<task>/<seat>". The
 // caller has stopped a council at the id whose notice was read (Retire).
-func Child(e Env, by string, o StartOpts) (*Task, error) {
+func Child(ctx context.Context, e Env, by string, o StartOpts) (*Task, error) {
 	if err := checkID(o.ID); err != nil {
 		return nil, err
 	}
@@ -510,7 +510,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 		if !Descends(e, o.ID, by) {
 			return nil, fmt.Errorf("task %s exists and does not descend from %s; pick another id", o.ID, by)
 		}
-		return resume(e, o.ID, by, nil)
+		return resume(ctx, e, o.ID, by, nil)
 	}
 	pid, seat, _ := strings.Cut(by, "/")
 	p, err := Load(e, pid)
@@ -563,7 +563,7 @@ func Child(e Env, by string, o StartOpts) (*Task, error) {
 	}
 	o.parent, o.seatHarness = by, s.Harness
 	e.Sys.beforeStart()
-	return Start(e, o)
+	return Start(ctx, e, o)
 }
 
 // stopOne is the refusal why of a child start by seat of task p that a stop would lift, out of

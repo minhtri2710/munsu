@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -82,7 +83,7 @@ func TestStopCorruptParent(t *testing.T) {
 			if err := tk.save(); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Stop(f.e, id, tc.o)
+			_, err := Stop(context.Background(), f.e, id, tc.o)
 			if tc.err != "" {
 				if err == nil || err.Error() != tc.err {
 					t.Fatalf("err %v, want %q", err, tc.err)

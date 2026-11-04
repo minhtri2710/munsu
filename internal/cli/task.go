@@ -147,7 +147,7 @@ func (a *app) startCmd() *cobra.Command {
 			}
 			var t *task.Task
 			err := a.spin(map[bool]string{true: "validating ", false: "starting "}[o.DryRun]+o.ID, func() (err error) {
-				t, err = task.Start(a.e, o)
+				t, err = task.Start(c.Context(), a.e, o)
 				return err
 			})
 			if err != nil && (t == nil || o.DryRun) {
@@ -384,7 +384,7 @@ func stepClause(step string) string {
 func (a *app) spawnCmd() *cobra.Command {
 	var msg string
 	c := &cobra.Command{Use: "spawn <id> <role>", Short: "Add a seat", Args: args(2, 2),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
 			if a.e.Seat != "" {
 				return a.request(map[string]any{"kind": "spawn", "id": as[0], "role": as[1], "text": msg})
 			}
@@ -393,7 +393,7 @@ func (a *app) spawnCmd() *cobra.Command {
 			}
 			var seat string
 			err := a.spin("spawning "+as[1]+" in "+as[0], func() (err error) {
-				seat, err = task.Spawn(a.e, as[0], as[1], msg, "lead", "")
+				seat, err = task.Spawn(c.Context(), a.e, as[0], as[1], msg, "lead", "")
 				return err
 			})
 			if err != nil {
@@ -629,7 +629,7 @@ func (a *app) statusCmd() *cobra.Command {
 
 func (a *app) reviewCmd() *cobra.Command {
 	return &cobra.Command{Use: "review <id>", Short: "Open a new round on the hand-in head", Args: a.pickArgs(1, 1),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Open a round on which task?", false, "")
 			if err != nil {
 				return err
@@ -643,7 +643,7 @@ func (a *app) reviewCmd() *cobra.Command {
 			var n int
 			var sup task.Round
 			err = a.spin("opening a round on "+as[0], func() (err error) {
-				n, sup, err = task.Review(a.e, as[0], "")
+				n, sup, err = task.Review(c.Context(), a.e, as[0], "")
 				return err
 			})
 			if err != nil && n == 0 {
@@ -667,7 +667,7 @@ func (a *app) restartCmd() *cobra.Command {
 	var fresh bool
 	var harn string
 	c := &cobra.Command{Use: "restart <id>/<seat>", Short: "Kill and respawn one seat", Args: a.pickArgs(1, 1),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Restart which seat?", true, "")
 			if err != nil {
 				return err
@@ -682,7 +682,7 @@ func (a *app) restartCmd() *cobra.Command {
 			if err := a.ready(); err != nil {
 				return err
 			}
-			if err := a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(a.e, id, seat, fresh, harn, "") }); err != nil {
+			if err := a.spin("restarting "+id+"/"+seat, func() error { return task.Restart(c.Context(), a.e, id, seat, fresh, harn, "") }); err != nil {
 				return err
 			}
 			a.emit(map[string]string{"restarted": id + "/" + seat}, func(w io.Writer) { fmt.Fprintf(w, "%s %s\n", ui.Bold(id+"/"+seat), ui.Good("restarted")) })
@@ -696,7 +696,7 @@ func (a *app) restartCmd() *cobra.Command {
 func (a *app) stopCmd() *cobra.Command {
 	var o task.StopOpts
 	c := &cobra.Command{Use: "stop <id>", Short: "Retire a seat or a task", Args: a.pickArgs(1, 1),
-		RunE: func(_ *cobra.Command, as []string) error {
+		RunE: func(c *cobra.Command, as []string) error {
 			as, err := a.target(as, 1, "Stop which task?", false, "")
 			if err != nil {
 				return err
@@ -715,7 +715,7 @@ func (a *app) stopCmd() *cobra.Command {
 				}
 				return a.request(req)
 			}
-			r, err := task.Stop(a.e, as[0], o)
+			r, err := task.Stop(c.Context(), a.e, as[0], o)
 			if a.tty || err != nil {
 				a.e.PrintNotices(r.Notices)
 			}

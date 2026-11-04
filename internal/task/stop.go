@@ -180,7 +180,7 @@ func (r StopResult) Branches() []string {
 // check the whole tree with no flock before anything is touched; each
 // child is then stopped under its own flock, and its stop apply run, before the parent takes its
 // flock. The cwd refusal follows the kills, per task.
-func Stop(e Env, id string, o StopOpts) (StopResult, error) {
+func Stop(ctx context.Context, e Env, id string, o StopOpts) (StopResult, error) {
 	if err := checkID(id); err != nil {
 		return StopResult{}, err
 	}
@@ -189,7 +189,7 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 	}
 	if _, err := os.Lstat(e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
 		var r StopResult
-		ran, err := retryApply(e, id, o, &r)
+		ran, err := retryApply(ctx, e, id, o, &r)
 		r.Already, r.Applied = err == nil, ran
 		return r, err
 	}
@@ -202,15 +202,15 @@ func Stop(e Env, id string, o StopOpts) (StopResult, error) {
 			return StopResult{Already: p == nil && err == nil}, err
 		}
 		if o.DryRun {
-			if err := p.dry(e, &r); err != nil {
+			if err := p.dry(ctx, e, &r); err != nil {
 				// A refused dry run did nothing, and the stop would do nothing.
 				return StopResult{}, err
 			}
 			return r, nil
 		}
-		moved, err = p.stop(e, &r)
+		moved, err = p.stop(ctx, e, &r)
 	} else {
-		moved, err = stopLocked(e, id, o, o.Typed(id), o.UUID, &r)
+		moved, err = stopLocked(ctx, e, id, o, o.Typed(id), o.UUID, &r)
 	}
 	switch {
 	case moved:
@@ -275,7 +275,7 @@ func lockStop(e Env, id, requester, want string) (*store.Lock, *Task, error) {
 
 // stopLocked runs stop o of task id under lockStop's flocks, recording into r what it did. It
 // reports whether there was nothing to stop: the task is already stopped, or the --seat retired.
-func stopLocked(e Env, id string, o StopOpts, again, want string, r *StopResult) (bool, error) {
+func stopLocked(ctx context.Context, e Env, id string, o StopOpts, again, want string, r *StopResult) (bool, error) {
 	lk, t, err := lockStop(e, id, o.Requester, want)
 	if err != nil || t == nil {
 		return err == nil, err
@@ -285,7 +285,7 @@ func stopLocked(e Env, id string, o StopOpts, again, want string, r *StopResult)
 		lk.Unlock()
 		return err == nil, err
 	}
-	return false, p.act(e, lk, r)
+	return false, p.act(ctx, e, lk, r)
 }
 
 // childRefusal is a child task's refusal of its parent's --children stop.
@@ -540,9 +540,9 @@ func (e Env) rootLead(root *Task) string {
 // run, then p's task under its flock, recording into r what it stopped, deleted and reparented
 // as it goes. A child's failure leaves the parent live, so its step also names the parent's
 // rerun. It reports whether p's task was already stopped.
-func (p *stopping) stop(e Env, r *StopResult) (bool, error) {
+func (p *stopping) stop(ctx context.Context, e Env, r *StopResult) (bool, error) {
 	for _, k := range p.stops {
-		if moved, err := k.stop(e, r); moved {
+		if moved, err := k.stop(ctx, e, r); moved {
 			continue
 		} else if errors.As(err, new(stepped)) {
 			return false, err
@@ -551,13 +551,13 @@ func (p *stopping) stop(e Env, r *StopResult) (bool, error) {
 		}
 		r.Stopped = append(r.Stopped, k.t.ID)
 	}
-	return stopLocked(e, p.t.ID, p.o, p.again, p.t.UUID, r)
+	return stopLocked(ctx, e, p.t.ID, p.o, p.again, p.t.UUID, r)
 }
 
 // dry records into r what p would stop, delete, keep and reparent, after teardown's proofs.
-func (p *stopping) dry(e Env, r *StopResult) error {
+func (p *stopping) dry(ctx context.Context, e Env, r *StopResult) error {
 	for _, k := range p.stops {
-		if err := k.dry(e, r); errors.As(err, new(stepped)) {
+		if err := k.dry(ctx, e, r); errors.As(err, new(stepped)) {
 			return err
 		} else if err != nil {
 			return stepped{fmt.Errorf("%w; then run %s again", err, p.again)}
@@ -572,7 +572,7 @@ func (p *stopping) dry(e Env, r *StopResult) error {
 			r.Reparented[k.ID] = e.rootLead(p.root)
 		}
 	}
-	tg, kept, err := p.teardown(e, p.t.deliver(e))
+	tg, kept, err := p.teardown(ctx, e, p.t.deliver(e))
 	r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...)
 	if err == nil {
 		r.Unread = append(r.Unread, p.t.neverRead(e, p.ss)...)
@@ -595,7 +595,7 @@ func (p *stopping) warnUnpassed(e Env, r *StopResult) {
 // --children reparent, then tears the seats down and retires the --seat or moves the task to
 // tasks/.done, recording into r what it did as it goes; the stop apply hooks run once the flocks
 // are released.
-func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
+func (p *stopping) act(ctx context.Context, e Env, lk *store.Lock, r *StopResult) error {
 	defer lk.Unlock()
 	t, o, ss := p.t, p.o, p.ss
 	if o.Children == "reparent" {
@@ -623,7 +623,7 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 			}
 		}()
 	}
-	tg, kept, err := p.teardown(e, notices)
+	tg, kept, err := p.teardown(ctx, e, notices)
 	if r.Deleted, r.Kept = append(r.Deleted, tg...), append(r.Kept, kept...); err != nil {
 		return err
 	}
@@ -667,7 +667,7 @@ func (p *stopping) act(e Env, lk *store.Lock, r *StopResult) error {
 	r.Unread, r.Moved, r.Notices = append(r.Unread, rec.neverRead(e, ss)...), &rec, append(r.Notices, held...)
 	gone = true
 	lk.Unlock()
-	_, err = apply(e, t, done, pa, r)
+	_, err = apply(ctx, e, t, done, pa, r)
 	store.Unflock(al)
 	al = nil
 	if t.Parent != "" && t.Parent != o.Requester && o.By != "parent" && o.By != "council" {
@@ -1166,13 +1166,13 @@ func plural(xs []string, one, many string) string {
 // returns the branches the stop would delete and keep. Every pane is closed before any seat's
 // group gets its hangup wait, which they share. Without o.Discard, clean runs again after the
 // kills: a writer's edit since the plan keeps every tree, with the seats already stopped.
-func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []Kept, error) {
+func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.Notice)) ([]Deleted, []Kept, error) {
 	t, ss, o, again := p.t, p.ss, p.o, p.again
 	primary, err := t.primary(e)
 	if err != nil {
 		return nil, nil, err
 	}
-	ctx, proj := context.Background(), e.Config.Projects[t.Project]
+	gctx, proj := context.WithoutCancel(ctx), e.Config.Projects[t.Project]
 	g := e.Git(primary, proj.CacheEnv)
 	var gone []Deleted
 	// made are the branches seats' trees are on that munsu did not make, read before release
@@ -1192,7 +1192,7 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 	}
 	keep := func() (kept []Kept) {
 		for _, name := range slices.Sorted(maps.Keys(made)) {
-			tip, err := g.Run(ctx, "rev-parse", "--verify", "refs/heads/"+made[name])
+			tip, err := g.Run(gctx, "rev-parse", "--verify", "refs/heads/"+made[name])
 			if err == nil && !slices.ContainsFunc(gone, func(d Deleted) bool { return d.Branch == made[name] }) {
 				kept = append(kept, Kept{Deleted{Branch: made[name], Sha: tip, Repo: primary}, t.tag(name)})
 			}
@@ -1201,7 +1201,7 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 	}
 	if o.DryRun {
 		for _, name := range slices.Sorted(maps.Keys(ss)) {
-			if tip, ok := doomed(ctx, g, ss[name]); ok {
+			if tip, ok := doomed(gctx, g, ss[name]); ok {
 				gone = append(gone, deleted(ss[name].Branch, tip, primary))
 			}
 		}
@@ -1228,18 +1228,18 @@ func (p *stopping) teardown(e Env, notices func([]plugin.Notice)) ([]Deleted, []
 	for i, name := range names {
 		s := ss[name]
 		tree, _ := p.owned(e, name)
-		if err := t.release(e, name, s, tree, notices); err != nil {
+		if err := t.release(ctx, e, name, s, tree, notices); err != nil {
 			return gone, nil, t.after(o, ss, i, true, err)
 		}
-		if tip, ok := doomed(ctx, g, s); ok {
+		if tip, ok := doomed(gctx, g, s); ok {
 			// A worktree deleted by hand still holds the branch until its admin entry goes.
-			wt, _ := g.Run(ctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
+			wt, _ := g.Run(gctx, "for-each-ref", "--format=%(worktreepath)", "refs/heads/"+s.Branch)
 			if _, err := os.Lstat(wt); wt != "" && errors.Is(err, fs.ErrNotExist) {
-				if _, err := g.Run(ctx, "worktree", "remove", "--force", "--", wt); err != nil {
+				if _, err := g.Run(gctx, "worktree", "remove", "--force", "--", wt); err != nil {
 					return gone, nil, t.after(o, ss, i+1, false, err)
 				}
 			}
-			if _, err := g.Run(ctx, "branch", "-D", s.Branch); err != nil {
+			if _, err := g.Run(gctx, "branch", "-D", s.Branch); err != nil {
 				return gone, nil, t.after(o, ss, i+1, false, err)
 			}
 			gone = append(gone, deleted(s.Branch, tip, primary))
@@ -1502,7 +1502,7 @@ func (t *Task) gitDir(e Env, name string, tr worktree.Tree) (string, error) {
 // release hands seat s's tree, as owned proved it, back to its provider, whose notices go to
 // notices, then clears the tree from seat.yaml; s keeps it for the caller's report. A seat that
 // never got a tree has nothing to release, and one whose tree is gone only has it cleared.
-func (t *Task) release(e Env, name string, s *Seat, tree worktree.Tree, notices func([]plugin.Notice)) error {
+func (t *Task) release(ctx context.Context, e Env, name string, s *Seat, tree worktree.Tree, notices func([]plugin.Notice)) error {
 	if s.Tree.Path == "" {
 		return nil
 	}
@@ -1511,7 +1511,7 @@ func (t *Task) release(e Env, name string, s *Seat, tree worktree.Tree, notices 
 		return err
 	}
 	if _, err := os.Lstat(tree.Path); tree.Path != "" && err == nil {
-		if err := p.Release(context.Background(), tree); err != nil {
+		if err := p.Release(ctx, tree); err != nil {
 			return err
 		}
 	}
@@ -1563,9 +1563,9 @@ func cwdFree(e Env, trees []string, again string) error {
 // pending-apply record. Its failure leads with the stopped task and that record, which a seat's
 // request result, cut at its first "; ", keeps; each failed hook's error, as plugin text, follows
 // its step.
-func apply(e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
+func apply(ctx context.Context, e Env, t *Task, done string, p pendingApply, sr *StopResult) ([]string, error) {
 	var ran, failed, why []string
-	for _, r := range e.Plugins.Run(context.Background(), p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
+	for _, r := range e.Plugins.Run(ctx, p.Plugins, plugin.Call{Hook: "stop", Event: p.Event, Project: t.Project,
 		Context: map[string]any{"task": t.ID, "discard": p.Discard}}) {
 		sr.Notices = append(sr.Notices, r.Notices...)
 		switch {
@@ -1673,7 +1673,7 @@ func readPending(dir string) (pendingApply, error) {
 // DryRun recording those it would run in r.Pending, and refuses
 // --seat, --discard and --children, which have nothing left to change. A managed stop takes
 // lockFor's flocks, and holds them through the apply.
-func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
+func retryApply(ctx context.Context, e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
 	// A dry run takes no flock and never waits; a retry waits out a running apply first, holding
 	// no flock.
 	dir, pend, err := pending(e, id, !o.DryRun)
@@ -1730,7 +1730,7 @@ func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
 		if lk != nil {
 			lk.Unlock()
 		}
-		return retryApply(e, id, o, r)
+		return retryApply(ctx, e, id, o, r)
 	case err != nil || lf == nil:
 		return nil, err
 	}
@@ -1744,7 +1744,7 @@ func retryApply(e Env, id string, o StopOpts, r *StopResult) ([]string, error) {
 		return nil, err
 	}
 	r.Moved = t
-	return apply(e, t, dir, p, r)
+	return apply(ctx, e, t, dir, p, r)
 }
 
 // unspawned refuses a seat with no seat.yaml. A dynamic one was recorded by a spawn that
@@ -1767,7 +1767,7 @@ func (t *Task) unspawned(name string) error {
 // Restart kills and respawns one seat. --fresh starts a new harness session,
 // and --harness picks another harness from the role's list. by is the seat of a manage
 // request (lockFor), or "" for the lead's own restart.
-func Restart(e Env, id, name string, fresh bool, harn, by string) error {
+func Restart(ctx context.Context, e Env, id, name string, fresh bool, harn, by string) error {
 	if err := checkID(id); err != nil {
 		return err
 	}
@@ -1826,7 +1826,7 @@ func Restart(e Env, id, name string, fresh bool, harn, by string) error {
 	if err := store.WriteYAML(t.seatDir(name, "seat.yaml"), s); err != nil {
 		return err
 	}
-	if err := t.spawn(e, host, name, false); err != nil {
+	if err := t.spawn(ctx, e, host, name, false); err != nil {
 		return fmt.Errorf("%w\nfix it, then run munsu restart %s/%s", spawnErr(name, err), t.ID, name)
 	}
 	return nil

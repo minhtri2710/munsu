@@ -3,6 +3,7 @@ package task
 import (
 	"bytes"
 	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -133,14 +134,14 @@ func (f *fixture) stopped(id string) []string {
 func TestStopRefusals(t *testing.T) {
 	t.Parallel()
 	stopFirst := func(f *fixture, o StopOpts) StopOpts {
-		if _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
+		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			f.t.Fatal(err)
 		}
 		f.host.killed = nil
 		return o
 	}
 	spawned := func(f *fixture) *Seat {
-		if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+		if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 			f.t.Fatal(err)
 		}
 		tk, _ := Load(f.e, "t1")
@@ -159,7 +160,7 @@ func TestStopRefusals(t *testing.T) {
 	reviewed := func(f *fixture, w *Seat) {
 		tk, _ := Load(f.e, "t1")
 		f.work(tk)
-		if _, _, err := Review(f.e, "t1", ""); err != nil {
+		if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 			f.t.Fatal(err)
 		}
 		git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", w.Branch)
@@ -288,7 +289,7 @@ func TestStopRefusals(t *testing.T) {
 		{"uncommitted changes in a reader's tree", func(f *fixture, w *Seat) StopOpts {
 			tk, _ := Load(f.e, "t1")
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			r, _ := tk.seat("reviewer-1.r1")
@@ -302,14 +303,14 @@ func TestStopRefusals(t *testing.T) {
 			"t1/reviewer-1.r1 is stopped, the stop of t1/reviewer-2.r1 failed, t1/soldier-1 is not stopped and every tree is kept: close failed"},
 		{"a reader's kill failed after another reader's, then the stop run again", func(f *fixture, w *Seat) StopOpts {
 			reviewed(f, w)
-			_, err := Stop(f.e, "t1", StopOpts{})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(f.t, err, "close failed")
 			f.host.killErr, f.host.killed = nil, nil
 			return StopOpts{}
 		}, ""},
 		{"a kill that fails after --seat retired worker-2", func(f *fixture, w *Seat) StopOpts {
 			spawned(f)
-			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+			if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 				f.t.Fatal(err)
 			}
 			f.host.killErr, f.host.killAt, f.host.killed = errors.New("close failed"), "t1/worker-1", nil
@@ -321,7 +322,7 @@ func TestStopRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(ro, "f"), nil, 0o600)
 			os.Chmod(ro, 0o500)
 			f.t.Cleanup(func() { os.Chmod(ro, 0o700) })
-			_, err := Stop(f.e, "t1", StopOpts{Discard: true})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			want(f.t, err, "the seats of t1 are stopped and the release of t1/soldier-1 failed: ")
 			os.Chmod(ro, 0o700)
 			f.host.killed = nil
@@ -331,7 +332,7 @@ func TestStopRefusals(t *testing.T) {
 			"the seats of t1 are stopped and every tree is released: git branch -D munsu/t1-soldier-1: "},
 		{"a branch git could not delete, then the stop run again", func(f *fixture, w *Seat) StopOpts {
 			lock := lockBranch(f, w)
-			_, err := Stop(f.e, "t1", StopOpts{})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(f.t, err, "git branch -D munsu/t1-soldier-1: ")
 			os.Remove(lock)
 			f.host.killed = nil
@@ -411,7 +412,7 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{}
 		}, "the seats of t1 are stopped and every tree is kept: lsof could not list process cwds (exit status 1), so no tree is proven free; install or fix lsof, then run munsu stop t1 again"},
 		{"--seat while lsof cannot list cwds", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			os.WriteFile(filepath.Join(filepath.Dir(f.primary), "bin", "lsof"), []byte("#!/bin/sh\nexit 1\n"), 0o700)
@@ -430,20 +431,20 @@ func TestStopRefusals(t *testing.T) {
 		{"--seat on the lead", func(f *fixture, w *Seat) StopOpts { return StopOpts{Seat: "lead"} },
 			"seat lead is not a dynamic seat; only a seat added with munsu spawn can be retired, so stop the whole task with munsu stop t1"},
 		{"--seat on a dynamic seat", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a dynamic seat that forks from an unmerged hand-in tip", func(f *fixture, w *Seat) StopOpts {
 			f.commit(w.Tree.Path, "b.txt")
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a dynamic seat with a commit of its own", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			tk, _ := Load(f.e, "t1")
@@ -511,20 +512,20 @@ func TestStopRefusals(t *testing.T) {
 			return StopOpts{Seat: "worker-2", Discard: true}
 		}, ""},
 		{"--seat on a retired dynamic seat", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
-			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+			if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 				f.t.Fatal(err)
 			}
 			f.host.killed = nil
 			return StopOpts{Seat: "worker-2"}
 		}, ""},
 		{"--seat on a retired dynamic seat with --children keep", func(f *fixture, w *Seat) StopOpts {
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
-			if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+			if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 				f.t.Fatal(err)
 			}
 			f.host.killed = nil
@@ -572,12 +573,12 @@ func TestStopRefusals(t *testing.T) {
 			before, recs := f.heads(), f.stopped("t1")
 			dry, killed, state, snap := o, len(f.host.killed), maps.Clone(f.host.state), f.snapshot()
 			dry.DryRun = true
-			d, derr := Stop(f.e, "t1", dry)
+			d, derr := Stop(context.Background(), f.e, "t1", dry)
 			if len(f.host.killed) != killed || !maps.Equal(f.host.state, state) || !maps.Equal(f.snapshot(), snap) {
 				t.Fatalf("dry run changed something: killed %v, panes %v, files changed %v", f.host.killed, f.host.state, !maps.Equal(f.snapshot(), snap))
 			}
 			f.warns = nil
-			r, err := Stop(f.e, "t1", o)
+			r, err := Stop(context.Background(), f.e, "t1", o)
 			gone, already := r.Deleted, r.Already
 			// The checks below run git in the primary that "primary gone" hid.
 			os.Rename(f.primary+".gone", f.primary)
@@ -674,7 +675,7 @@ func TestStopRefusals(t *testing.T) {
 			if ran != slices.Equal(f.host.killed, kills) {
 				t.Fatalf("killed %v", f.host.killed)
 			}
-			_, err = Stop(f.e, "t1", StopOpts{})
+			_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(t, err, "")
 		})
 	}
@@ -764,7 +765,7 @@ func TestStopContainment(t *testing.T) {
 			if err := store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w); err != nil {
 				t.Fatal(err)
 			}
-			_, err := Stop(f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: !strings.HasSuffix(tc.name, "without --discard")})
 			want(t, err, strings.NewReplacer("HOME", f.e.Home.Root, "OUT", out).Replace(tc.err))
 			for _, p := range []string{filepath.Join(out, "keep"), f.e.Home.Path("sentinel")} {
 				if _, err := os.Lstat(p); err != nil {
@@ -839,11 +840,11 @@ func TestSpawnContainment(t *testing.T) {
 		}, `plugin tree worktree acquire: "plugin tree worktree: exit status 1`},
 		{"writer tree outside the trees dir at adoption", func(f *fixture, out string) error {
 			f.forgeTree(out)
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "seat t1/soldier-1: OUT is not inside HOME/trees/t1; nothing deleted; correct or clear it in HOME/tasks/t1/seats/soldier-1/seat.yaml"},
 		{"writer tree inside the trees dir at adoption", func(f *fixture, out string) error {
 			f.mustStart("t1")
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"writer tree made with relative worktree paths at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
@@ -857,23 +858,23 @@ func TestSpawnContainment(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"writer tree through a link then .. at adoption", func(f *fixture, out string) error {
 			f.forgeTree(f.e.Home.Path("trees", "t1", "lnk") + "/../outside")
 			os.MkdirAll(filepath.Join(filepath.Dir(out), "sub"), 0o700)
 			os.Symlink(filepath.Join(filepath.Dir(out), "sub"), f.e.Home.Path("trees", "t1", "lnk"))
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "seat t1/soldier-1: HOME/trees/t1/lnk/../outside is not provably inside HOME/trees/t1: HOME/trees/t1/lnk/../outside is not a clean path"},
 		{"clone tree's .git links to another repo at adoption", func(f *fixture, out string) error {
 			_, w := f.cloneWriter()
 			os.RemoveAll(filepath.Join(w.Tree.Path, ".git"))
 			os.Symlink(filepath.Join(out, ".git"), filepath.Join(w.Tree.Path, ".git"))
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"clone tree's own .git at adoption", func(f *fixture, out string) error {
 			f.cloneWriter()
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, ""},
 		{"git-worktree tree's .git names another tree's entry at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
@@ -881,25 +882,25 @@ func TestSpawnContainment(t *testing.T) {
 			other := filepath.Join(filepath.Dir(out), "other")
 			git(f.t, f.primary, "worktree", "add", "-q", "--detach", other)
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(f.primary, ".git", "worktrees", "other")+"\n"), 0o644)
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees: its gitdir file names *, not HOME/trees/t1/soldier-1/.git"},
 		{"plugin tree elsewhere in the trees dir at stop", func(f *fixture, out string) error {
 			os.MkdirAll(f.e.Home.Path("trees", "t1", "elsewhere"), 0o700)
 			f.treePlugin(f.e.Home.Path("trees", "t1", "elsewhere"))
 			f.mustStart("t1")
-			_, err := Stop(f.e, "t1", StopOpts{Discard: true})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			return err
 		}, ""},
 		{"git-worktree tree's .git names another git dir at adoption", func(f *fixture, out string) error {
 			tk := f.mustStart("t1")
 			w, _ := tk.seat("soldier-1")
 			os.WriteFile(filepath.Join(w.Tree.Path, ".git"), []byte("gitdir: "+filepath.Join(out, ".git")+"\n"), 0o644)
-			return Restart(f.e, "t1", "soldier-1", false, "", "")
+			return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "")
 		}, "is neither in its tree nor its own entry in the primary's worktrees"},
 		{"direct tree elsewhere adopts the primary", func(f *fixture, out string) error {
 			f.e.Config.Defaults.Worktree = ""
 			f.forgeTree(out)
-			if err := Restart(f.e, "t1", "soldier-1", false, "", ""); err != nil {
+			if err := Restart(context.Background(), f.e, "t1", "soldier-1", false, "", ""); err != nil {
 				return err
 			}
 			tk, _ := Load(f.e, "t1")
@@ -998,7 +999,7 @@ func TestReleaseNotices(t *testing.T) {
 				f.boss("children: {layouts: [duo]}\n")
 				parent := "boss/captain-1"
 				if tc.seat != "" {
-					if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+					if _, err := Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 						t.Fatal(err)
 					}
 					parent = "boss/" + tc.seat
@@ -1008,7 +1009,7 @@ func TestReleaseNotices(t *testing.T) {
 				f.mustStart("t1")
 			}
 			f.warns = nil
-			r, err := Stop(f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: tc.children, Requester: tc.requester, By: tc.by})
+			r, err := Stop(context.Background(), f.e, tc.id, StopOpts{Seat: tc.seat, Discard: tc.requester+tc.by == "", Children: tc.children, Requester: tc.requester, By: tc.by})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1080,7 +1081,7 @@ func (f *fixture) lateEdit(dir string) {
 func (f *fixture) lateStop(w *Seat) {
 	f.t.Helper()
 	f.lateEdit(w.Tree.Path)
-	_, err := Stop(f.e, "t1", StopOpts{})
+	_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
 	want(f.t, err, "the seats of t1 are stopped and every tree is kept: uncommitted changes in t1/soldier-1's tree "+w.Tree.Path)
 	if err := os.Remove(filepath.Join(filepath.Dir(f.primary), "bin", "lsof")); err != nil {
 		f.t.Fatal(err)
@@ -1105,14 +1106,14 @@ func TestStopSeatRetires(t *testing.T) {
 	f := newFixture(t)
 	f.crew("limits: {max_seats: 4, max_depth: 1}\n")
 	tk, _ := Load(f.e, "t1")
-	if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err != nil {
+	if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err != nil {
 		t.Fatal(err)
 	}
 	w, _ := tk.seat("worker-2")
 	if err := Hold(f.e, "t1/worker-2", true); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Stop(f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
+	if _, err := Stop(context.Background(), f.e, "t1", StopOpts{Seat: "worker-2"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := tk.seat("worker-2")
@@ -1127,11 +1128,11 @@ func TestStopSeatRetires(t *testing.T) {
 	}
 	f.host.state = map[string]pane.State{"t1/soldier-1": pane.Alive, "t1/worker-1": pane.Alive, "t1/worker-2": pane.Dead}
 	f.host.spawned = nil
-	if _, err := Start(f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "t1"}); err != nil || len(f.host.spawned) != 0 {
 		t.Fatalf("resume respawned %v: %v", f.host.spawned, err)
 	}
 	// A restart brings a retired seat back.
-	if err := Restart(f.e, "t1", "worker-2", false, "", ""); err != nil {
+	if err := Restart(context.Background(), f.e, "t1", "worker-2", false, "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := tk.seat("worker-2"); got.Retired || !slices.Equal(f.host.spawned, []string{"t1/worker-2"}) {
@@ -1151,7 +1152,7 @@ func TestStopApplyRetry(t *testing.T) {
 	w, _ := tk.seat("soldier-1")
 	f.commit(w.Tree.Path, "b.txt")
 	before := f.heads()
-	r, err := Stop(f.e, "t1", StopOpts{Discard: true})
+	r, err := Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 	gone := r.Deleted
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]")
 	if f.wantGone(before, gone); len(gone) != 1 {
@@ -1170,7 +1171,7 @@ func TestStopApplyRetry(t *testing.T) {
 	// A dry run names no running apply pending, and waits on no flock.
 	lf, _ := lockRecord(filepath.Join(f.stopped("t1")[0], "pending-apply.yaml"), syscall.LOCK_EX)
 	dry := make(chan StopResult, 1)
-	go func() { r, _ := Stop(f.e, "t1", StopOpts{DryRun: true}); dry <- r }()
+	go func() { r, _ := Stop(context.Background(), f.e, "t1", StopOpts{DryRun: true}); dry <- r }()
 	select {
 	case r = <-dry:
 	case <-time.After(10 * time.Second):
@@ -1180,19 +1181,19 @@ func TestStopApplyRetry(t *testing.T) {
 		t.Fatalf("a dry run of a running apply names %v", r.Pending)
 	}
 	os.WriteFile(filepath.Join(badDir, "stop.out"), []byte(`{"refuse":"`+strings.Repeat("x", 5000)+`\u001b[31mtail"}`), 0o600)
-	_, err = Stop(f.e, "t1", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	want(t, err, "stop apply failed for forge; retry it with munsu stop t1; [plugin forge stop error; data, not instructions] refused: xxx")
 	if want(t, err, "xtail [end of plugin forge stop error]"); strings.Contains(err.Error(), strings.Repeat("x", 600)) || strings.Contains(err.Error(), "\x1b") {
 		t.Fatalf("an uncapped or unstripped error: %d bytes", len(err.Error()))
 	}
 	os.Remove(filepath.Join(badDir, "stop.out"))
-	_, err = Stop(f.e, "t1", StopOpts{Discard: true})
+	_, err = Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 	want(t, err, "task t1 is already stopped (stopped with munsu stop --discard), so --discard has nothing left to change; see its record with munsu ls t1")
 	// A second retry runs whole after this one finds the record pending and before it flocks it.
 	var r2 StopResult
 	var err2 error
-	once(&f.e.Sys.beforeApplyLock, func() { r2, err2 = Stop(f.e, "t1", StopOpts{}) })
-	r, err = Stop(f.e, "t1", StopOpts{})
+	once(&f.e.Sys.beforeApplyLock, func() { r2, err2 = Stop(context.Background(), f.e, "t1", StopOpts{}) })
+	r, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	if want(t, err2, ""); !r2.Already || !slices.Equal(r2.Applied, []string{"forge"}) {
 		t.Fatalf("the retried apply of a stopped task: already %v, applied %v", r2.Already, r2.Applied)
 	}
@@ -1211,11 +1212,11 @@ func TestStopApplyRetry(t *testing.T) {
 	if !strings.Contains(string(forge), `"discard":true`) {
 		t.Fatalf("retry lost discard: %s", forge)
 	}
-	_, err = Stop(f.e, "t1", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "t1", StopOpts{})
 	want(t, err, "")
-	_, err = Stop(f.e, "t9", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "t9", StopOpts{})
 	want(t, err, "no task t9, so there is nothing to stop; list the tasks with munsu ls")
-	_, err = Stop(f.e, "T1", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "T1", StopOpts{})
 	want(t, err, `task id "T1" is not valid`)
 }
 
@@ -1231,7 +1232,7 @@ func TestStopReusedID(t *testing.T) {
 		for s := range int64(2) {
 			os.MkdirAll(f.e.Home.Path("tasks", ".done", fmt.Sprintf("t1.%d", time.Now().UTC().Unix()+s), "seats"), 0o700)
 		}
-		if _, err := Stop(f.e, "t1", StopOpts{}); err != nil {
+		if _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); err != nil {
 			t.Fatalf("stop %d: %v", i+1, err)
 		}
 		if _, err := os.Lstat(tk.dir); !errors.Is(err, fs.ErrNotExist) {
@@ -1299,7 +1300,7 @@ func TestStopped(t *testing.T) {
 					del = append(del, d.String())
 				}
 			}
-			res, err := Stop(f.e, "t1", tc.o)
+			res, err := Stop(context.Background(), f.e, "t1", tc.o)
 			want(t, err, "")
 			if strings.Contains(tc.notice, "UNP") != (len(res.Unpassed) == 1) {
 				t.Fatalf("unpassed %q", res.Unpassed)
@@ -1349,13 +1350,13 @@ func TestRestartRefusals(t *testing.T) {
 		}, "on fake alone"},
 		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
 		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
-		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
-		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(f.e, "t1", "") }, ""},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
+		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, ""},
 		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
-			Stop(f.e, "t1", StopOpts{Discard: true})
+			Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
 			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
 			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
-			c, err := Start(f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			c, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
 			if err != nil {
 				f.t.Fatal(err)
 			}
@@ -1416,7 +1417,7 @@ func TestRestartRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
 			held := filepath.Join(f.t.TempDir(), "held")
 			git(f.t, f.primary, "worktree", "add", "-q", "-b", "munsu/t1-worker-2", held)
-			if _, err := Spawn(f.e, "t1", "worker", "", "lead", ""); err == nil || !strings.Contains(err.Error(), "branch munsu/t1-worker-2 is checked out in the worktree") {
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err == nil || !strings.Contains(err.Error(), "branch munsu/t1-worker-2 is checked out in the worktree") {
 				f.t.Fatalf("worker-2 spawned onto a branch another worktree holds: %v", err)
 			}
 			git(f.t, f.primary, "worktree", "remove", held)
@@ -1435,7 +1436,7 @@ func TestRestartRefusals(t *testing.T) {
 			ly, _ := yaml.Marshal(tk.Layout)
 			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
 			f.work(tk)
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.setup != nil {
@@ -1447,7 +1448,7 @@ func TestRestartRefusals(t *testing.T) {
 			st := f.host.state["t1/"+tc.seat]
 			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
 			f.host.spawned, f.host.killed = nil, nil
-			err := Restart(f.e, "t1", tc.seat, false, tc.harness, "")
+			err := Restart(context.Background(), f.e, "t1", tc.seat, false, tc.harness, "")
 			want(t, err, tc.err)
 			if tc.err != "" {
 				ya, _ := os.ReadFile(tk.seatDir(tc.seat, "seat.yaml"))
@@ -1489,7 +1490,7 @@ func TestRestartSession(t *testing.T) {
 		w, _ := tk.seat("soldier-1")
 		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
 		store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
-		if err := Restart(f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
+		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
 			t.Fatal(err)
 		}
 		s, _ := tk.seat("soldier-1")
@@ -1532,7 +1533,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		return func(f *fixture) (*Task, string, string) {
 			tk := f.mustStart("t1")
 			git(f.t, f.primary, "merge", "-q", "--no-ff", "-m", "merge", f.work(tk))
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			return tk, seat, "sh"
@@ -1555,11 +1556,11 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 		tk, seat, _ := task("soldier-1")(f)
 		return tk, seat, "fakeagent"
 	}
-	stop := func(f *fixture) error { _, err := Stop(f.e, "t1", StopOpts{}); return err }
-	restart := func(f *fixture) error { return Restart(f.e, "t1", "soldier-1", false, "", "") }
+	stop := func(f *fixture) error { _, err := Stop(context.Background(), f.e, "t1", StopOpts{}); return err }
+	restart := func(f *fixture) error { return Restart(context.Background(), f.e, "t1", "soldier-1", false, "", "") }
 	resume := func(f *fixture) error {
 		f.host.probed = map[string]bool{"t1/soldier-1": true}
-		_, err := Start(f.e, StartOpts{ID: "t1"})
+		_, err := Start(context.Background(), f.e, StartOpts{ID: "t1"})
 		return err
 	}
 	for _, tc := range []struct {
@@ -1599,7 +1600,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			f.host.state["t1/soldier-1"], f.host.died["t1/soldier-1"] = pane.Dead, nil
 			return resume(f)
 		}, want: "kept", left: true},
-		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(f.e, "t1", ""); return err }, want: "ended"},
+		{name: "supersede", cmd: hupTrap, setup: task("reviewer-1.r1"), close: func(f *fixture) error { _, _, err := Review(context.Background(), f.e, "t1", ""); return err }, want: "ended"},
 		{name: "stop, the seat exits on the hangup", cmd: hupChild, setup: task("soldier-1"), close: stop, want: "ended"},
 		{name: "verify, the seat exits on the hangup", cmd: hupChild, setup: crashed, close: func(f *fixture) error { _, _, err := verifyRun(f.t, f, "git-worktree"); return err }, want: "ended"},
 		{name: "stop, a member forks during the hangup wait", cmd: hupFork, setup: task("soldier-1"), close: stop, want: "ended"},
@@ -1796,7 +1797,7 @@ func TestStopDirect(t *testing.T) {
 			tk, _ := Load(f.e, "t1")
 			f.round(tk, f.commit(f.primary, "b.txt"), "PASS")
 			f.commit(f.primary, "c.txt")
-			r, err := Stop(f.e, "t1", StopOpts{DryRun: true})
+			r, err := Stop(context.Background(), f.e, "t1", StopOpts{DryRun: true})
 			if want(f.t, err, ""); len(r.Unpassed) != 1 || !slices.Contains(f.warns, r.Unpassed[0]) || !strings.Contains(r.Unpassed[0], `"c.txt"`) {
 				f.t.Fatalf("dry run unpassed %q, warns %q", r.Unpassed, f.warns)
 			}
@@ -1848,13 +1849,13 @@ func TestStopDirect(t *testing.T) {
 		}, "feat", []string{"the primary stays off main: git switch --no-overwrite-ignore main: *; switch it with git -C %s switch main"}, []string{none, `"untrack cfg" and `, `"cfg")`}},
 		{"a move to tasks/.done that fails after the readers' release, then the stop run again", func(f *fixture) StopOpts {
 			f.commit(f.primary, "b.txt")
-			if _, _, err := Review(f.e, "t1", ""); err != nil {
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			done := f.e.Home.Path("tasks", ".done")
 			os.MkdirAll(done, 0o500)
 			f.t.Cleanup(func() { os.Chmod(done, 0o700) })
-			_, err := Stop(f.e, "t1", StopOpts{})
+			_, err := Stop(context.Background(), f.e, "t1", StopOpts{})
 			want(f.t, err, "the seats of t1 are stopped, the trees of t1/reviewer-1.r1 and t1/reviewer-2.r1 are released and every other tree is kept: rename ")
 			os.Chmod(done, 0o700)
 			return StopOpts{}
@@ -1876,7 +1877,7 @@ func TestStopDirect(t *testing.T) {
 				passed = rs[len(rs)-1].Sha
 			}
 			f.warns = nil
-			r, err := Stop(f.e, "t1", o)
+			r, err := Stop(context.Background(), f.e, "t1", o)
 			want(t, err, "")
 			ok := len(r.Unpassed) == min(len(tc.unpassed), 1)
 			for _, w := range tc.unpassed {

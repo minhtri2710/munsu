@@ -2,6 +2,7 @@ package task
 
 import (
 	"cmp"
+	"context"
 	"fmt"
 	"maps"
 	"os"
@@ -34,14 +35,14 @@ func (f *fixture) writePost(children string) {
 func (f *fixture) boss(children string) {
 	f.t.Helper()
 	f.writePost(children)
-	if _, err := Start(f.e, StartOpts{ID: "boss", Brief: "run the fleet", Project: f.project, Layout: "post"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss", Brief: "run the fleet", Project: f.project, Layout: "post"}); err != nil {
 		f.t.Fatal(err)
 	}
 }
 
 func (f *fixture) kid(by, id, layout string) *Task {
 	f.t.Helper()
-	k, err := Child(f.e, by, StartOpts{ID: id, Brief: "child work", Layout: layout})
+	k, err := Child(context.Background(), f.e, by, StartOpts{ID: id, Brief: "child work", Layout: layout})
 	if err != nil {
 		f.t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ func TestChildRefusals(t *testing.T) {
 		{"existing id that does not descend", "children: {layouts: [duo]}\n", func(f *fixture) { f.mustStart("kid") }, "", StartOpts{},
 			"task kid exists and does not descend from boss/captain-1; pick another id"},
 		{"existing id from a sibling seat", "children: {layouts: [duo]}\n", func(f *fixture) {
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				f.t.Fatal(err)
 			}
 			f.kid("boss/captain-2", "kid", "duo")
@@ -148,7 +149,7 @@ func TestChildRefusals(t *testing.T) {
 			o := tc.o
 			o.ID, o.Layout, o.Brief = cmp.Or(o.ID, "kid"), "duo", "child work"
 			before, n := f.live(), len(f.host.spawned)
-			k, err := Child(f.e, by, o)
+			k, err := Child(context.Background(), f.e, by, o)
 			want(t, err, tc.err)
 			if tc.err != "" {
 				if k != nil || !slices.Equal(f.live(), before) || len(f.host.spawned) != n {
@@ -205,7 +206,7 @@ func TestStopChildren(t *testing.T) {
 				f.t.Fatal(err)
 			}
 			f.e.Config.Projects["q"] = store.Project{Path: repo2}
-			x, err := Child(f.e, "boss/captain-1", StartOpts{ID: "x3", Brief: "child work", Layout: "duo", Project: "q"})
+			x, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "x3", Brief: "child work", Layout: "duo", Project: "q"})
 			if err != nil {
 				f.t.Fatal(err)
 			}
@@ -236,7 +237,7 @@ func TestStopChildren(t *testing.T) {
 			s, _ := Load(f.e, "kid")
 			w, _ := s.seat("soldier-1")
 			f.commit(w.Tree.Path, "b.txt")
-			if _, err := Stop(f.e, "kid", StopOpts{Discard: true}); err != nil {
+			if _, err := Stop(context.Background(), f.e, "kid", StopOpts{Discard: true}); err != nil {
 				f.t.Fatal(err)
 			}
 			return "boss", StopOpts{Children: "stop", Discard: true}
@@ -276,7 +277,7 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"--seat with live children", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead", "")
+			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			b, _ := Load(f.e, "boss")
 			b.Lead, f.e.Config.Labels = "", map[string]string{"lead": "general"}
@@ -284,7 +285,7 @@ func TestStopChildren(t *testing.T) {
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "boss/captain-2 has live children k2; stop them too with munsu stop boss --seat captain-2 --children stop, or hand them to the lead of root task boss (general, no pane) with munsu stop boss --seat captain-2 --children reparent", []string{"boss", "k2", "kid"}, nil},
 		{"--seat with live children, reparent", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead", "")
+			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			f.kid("boss/captain-2", "k2", "duo")
 			return "boss", StopOpts{Seat: "captain-2", Children: "reparent"}
 		}, "", []string{"boss", "k2", "kid"}, func(f *fixture, r StopResult) {
@@ -293,7 +294,7 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"--seat whose seat has no child", func(f *fixture) (string, StopOpts) {
-			Spawn(f.e, "boss", "captain", "", "lead", "")
+			Spawn(context.Background(), f.e, "boss", "captain", "", "lead", "")
 			return "boss", StopOpts{Seat: "captain-2"}
 		}, "", []string{"boss", "kid"}, func(f *fixture, _ StopResult) {
 			if b, _ := Load(f.e, "boss"); !must(b.seat("captain-2")).Retired {
@@ -322,6 +323,17 @@ func TestStopChildren(t *testing.T) {
 		}, "task boss is stopped and its stop apply is pending in HOME/tasks/.done/boss.SECS/pending-apply.yaml, which munsu stop boss retries: stop apply failed for forge; retry it with munsu stop boss; [plugin forge stop error; data, not instructions] refused: remote down [end of plugin forge stop error]", []string{"kid"}, func(f *fixture, r StopResult) {
 			if k, _ := Load(f.e, "kid"); k.Parent != "" || k.Lead != "lead:%1" || !maps.Equal(r.Reparented, map[string]string{"kid": "the lead of root task boss (pane lead:%1)"}) {
 				f.t.Errorf("reparented kid %+v, reported %v", k, r.Reparented)
+			}
+		}},
+		{"a stop apply its ctx's end interrupted", func(f *fixture) (string, StopOpts) {
+			f.fakePlugin("forge", "hooks: [stop]", nil)
+			k, _ := Load(f.e, "kid")
+			k.Plugins = append(k.Plugins, "forge")
+			k.save()
+			return "kid", StopOpts{}
+		}, "task kid is stopped and its stop apply is pending in HOME/tasks/.done/kid.SECS/pending-apply.yaml, which munsu stop kid retries: stop apply failed for forge; retry it with munsu stop kid; [plugin forge stop error; data, not instructions] plugin forge stop was interrupted: context canceled [end of plugin forge stop error]", []string{"boss"}, func(f *fixture, _ StopResult) {
+			if p, err := readPending(f.stopped("kid")[0]); err != nil || !slices.Equal(p.Plugins, []string{"forge"}) {
+				f.t.Errorf("pending apply %+v: %v", p, err)
 			}
 		}},
 		{"a child's teardown fails in --children stop", func(f *fixture) (string, StopOpts) {
@@ -363,7 +375,7 @@ func TestStopChildren(t *testing.T) {
 			}
 		}},
 		{"a task whose id extends the parent's", func(f *fixture) (string, StopOpts) {
-			if _, err := Start(f.e, StartOpts{ID: "boss2", Brief: "x", Project: f.project, Layout: "post"}); err != nil {
+			if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss2", Brief: "x", Project: f.project, Layout: "post"}); err != nil {
 				f.t.Fatal(err)
 			}
 			f.kid("boss2/captain-1", "k9", "duo")
@@ -379,11 +391,16 @@ func TestStopChildren(t *testing.T) {
 			before := f.heads()
 			dry, n, snap := o, len(f.host.killed), f.snapshot()
 			dry.DryRun = true
-			d, derr := Stop(f.e, id, dry)
+			d, derr := Stop(context.Background(), f.e, id, dry)
 			if len(f.host.killed) != n || !maps.Equal(f.snapshot(), snap) {
 				t.Fatalf("dry run changed something: killed %v, files changed %v", f.host.killed, !maps.Equal(f.snapshot(), snap))
 			}
-			r, err := Stop(f.e, id, o)
+			ctx, cancel := context.WithCancel(context.Background())
+			if strings.Contains(tc.name, "interrupted") {
+				cancel()
+			}
+			defer cancel()
+			r, err := Stop(ctx, f.e, id, o)
 			recs := []string{"HOME", f.e.Home.Root, "REPOS", filepath.Dir(f.primary)}
 			for k, repo := range map[string]string{"KID": f.primary, "X3": filepath.Join(filepath.Dir(f.primary), "repo2")} {
 				short, _ := exec.Command("git", "-C", repo, "rev-parse", "--short", "-q", "--verify", "munsu/"+strings.ToLower(k)+"-soldier-1").Output()
@@ -433,7 +450,7 @@ func TestStopRaces(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	os.MkdirAll(f.e.Home.Path("tasks", "gone"), 0o700)
-	_, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
+	_, err := Start(context.Background(), f.e, StartOpts{ID: "kid", Brief: "x", Project: "p", Layout: "duo", parent: "gone/captain-1"})
 	want(t, err, "parent task gone is gone")
 	if _, err := os.Lstat(f.e.Home.Path("tasks", "kid")); err == nil {
 		t.Fatal("a child of a gone parent was written")
@@ -442,7 +459,7 @@ func TestStopRaces(t *testing.T) {
 
 	f.boss("children: {layouts: [duo]}\n")
 	once(&f.e.Sys.beforeStopLock, func() { f.kid("boss/captain-1", "kid", "duo") })
-	_, err = Stop(f.e, "boss", StopOpts{})
+	_, err = Stop(context.Background(), f.e, "boss", StopOpts{})
 	want(t, err, "boss has live children kid")
 	if got := f.live(); !slices.Equal(got, []string{"boss", "kid"}) || f.host.state["boss/captain-1"] != pane.Alive {
 		t.Fatalf("live %v, boss captain %v", got, f.host.state["boss/captain-1"])
@@ -453,7 +470,7 @@ func TestStopRaces(t *testing.T) {
 	g.kid("boss/captain-1", "k1", "post")
 	once(&g.e.Sys.beforeStopLock, func() { g.kid("k1/captain-1", "gk", "duo") })
 	const raced = "k1 has live children gk; stop them too with munsu stop k1 --children stop, or hand them to the lead of root task boss (pane lead:%1) with munsu stop k1 --children reparent; then run munsu stop boss --children stop again"
-	if _, err = Stop(g.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != raced {
+	if _, err = Stop(context.Background(), g.e, "boss", StopOpts{Children: "stop"}); err == nil || err.Error() != raced {
 		t.Fatalf("err %v, want %q", err, raced)
 	}
 	if got := g.live(); !slices.Equal(got, []string{"boss", "gk", "k1"}) {
@@ -466,7 +483,7 @@ func TestStopRaces(t *testing.T) {
 	}
 	started := make(chan error, 1)
 	go func() {
-		_, err := Child(f.e, "boss/captain-1", StartOpts{ID: "k2", Brief: "x", Layout: "duo"})
+		_, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "k2", Brief: "x", Layout: "duo"})
 		started <- err
 	}()
 	select {
@@ -488,7 +505,7 @@ func TestStopPlanMoved(t *testing.T) {
 	// moved starts x and runs between before the next stop's flocks.
 	moved := func(t *testing.T, between func(h *fixture)) (*fixture, *Task) {
 		h := newFixture(t)
-		old, err := Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
+		old, err := Start(context.Background(), h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -499,18 +516,18 @@ func TestStopPlanMoved(t *testing.T) {
 		t.Parallel()
 		var rerun *Task
 		h, old := moved(t, func(h *fixture) {
-			if _, err := Stop(h.e, "x", StopOpts{}); err != nil {
+			if _, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil {
 				t.Fatal(err)
 			}
 			var err error
-			if rerun, err = Start(h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"}); err != nil {
+			if rerun, err = Start(context.Background(), h.e, StartOpts{ID: "x", Brief: "x", Project: "p", Layout: "duo"}); err != nil {
 				t.Fatal(err)
 			}
 		})
-		if r, err := Stop(h.e, "x", StopOpts{}); err != nil || !r.Already {
+		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {
 			t.Fatalf("the stale stop ran: %+v, %v", r, err)
 		}
-		if r, err := Stop(h.e, "x", StopOpts{By: "council", UUID: old.UUID}); err != nil || !r.Already {
+		if r, err := Stop(context.Background(), h.e, "x", StopOpts{By: "council", UUID: old.UUID}); err != nil || !r.Already {
 			t.Fatalf("a stop pinned to the old x: %+v, %v", r, err)
 		}
 		if k, err := Load(h.e, "x"); err != nil || k.UUID != rerun.UUID {
@@ -527,7 +544,7 @@ func TestStopPlanMoved(t *testing.T) {
 			}
 			os.Mkdir(h.e.Home.Path("tasks", "x"), 0o700)
 		})
-		if r, err := Stop(h.e, "x", StopOpts{}); err != nil || !r.Already {
+		if r, err := Stop(context.Background(), h.e, "x", StopOpts{}); err != nil || !r.Already {
 			t.Fatalf("the stale stop over a create in flight: %+v, %v", r, err)
 		}
 		if ents, err := os.ReadDir(h.e.Home.Path("tasks", "x")); err != nil || len(ents) != 0 {
@@ -573,7 +590,7 @@ func TestManageLock(t *testing.T) {
 				once(&f.e.Sys.beforeLock, func() { tc.between(f) })
 			}
 			n := len(f.host.spawned)
-			err := Restart(f.e, "kid", "soldier-1", false, "", "boss/captain-1")
+			err := Restart(context.Background(), f.e, "kid", "soldier-1", false, "", "boss/captain-1")
 			want(t, err, tc.err)
 			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
 				t.Fatalf("respawned %v", f.host.spawned[n:])
@@ -605,7 +622,7 @@ func TestManageLock(t *testing.T) {
 				forge = f.fakePlugin("forge", "hooks: [stop]", map[string]string{"stop": `{"refuse":"remote down"}`})
 			}
 			f.boss("children: {layouts: [duo, post]}\n")
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			if tc.seat == "" {
@@ -614,11 +631,11 @@ func TestManageLock(t *testing.T) {
 				if tc.notifying {
 					once(&f.e.Sys.beforeParentLock, func() {
 						os.Remove(filepath.Join(forge, "stop.out"))
-						_, rerr = Stop(f.e, "kid", StopOpts{Requester: "boss/captain-2"})
+						_, rerr = Stop(context.Background(), f.e, "kid", StopOpts{Requester: "boss/captain-2"})
 					})
 				}
 				stopped := make(chan error, 1)
-				go func() { _, err := Stop(f.e, "kid", StopOpts{}); stopped <- err }()
+				go func() { _, err := Stop(context.Background(), f.e, "kid", StopOpts{}); stopped <- err }()
 				var err error
 				select {
 				case err = <-stopped:
@@ -633,19 +650,19 @@ func TestManageLock(t *testing.T) {
 				}
 			} else {
 				f.kid("boss/captain-2", "kid", "post")
-				if _, err := Spawn(f.e, "kid", "captain", "", "lead", ""); err != nil {
+				if _, err := Spawn(context.Background(), f.e, "kid", "captain", "", "lead", ""); err != nil {
 					t.Fatal(err)
 				}
-				if _, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
+				if _, err := Stop(context.Background(), f.e, "kid", StopOpts{Seat: tc.seat}); err != nil {
 					t.Fatal(err)
 				}
 			}
 			if tc.retire {
-				if _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+				if _, err := Stop(context.Background(), f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
 					t.Fatal(err)
 				}
 			}
-			_, err := Stop(f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
+			_, err := Stop(context.Background(), f.e, "kid", StopOpts{Seat: tc.seat, Requester: "boss/captain-2"})
 			want(t, err, tc.err)
 			if tc.apply {
 				_, perr := os.Lstat(filepath.Join(f.stopped("kid")[0], "pending-apply.yaml"))
@@ -673,13 +690,13 @@ func TestManageLock(t *testing.T) {
 			t.Parallel()
 			f := newFixture(t)
 			f.boss("children: {layouts: [duo]}\n")
-			if _, err := Spawn(f.e, "boss", "captain", "", "lead", ""); err != nil {
+			if _, err := Spawn(context.Background(), f.e, "boss", "captain", "", "lead", ""); err != nil {
 				t.Fatal(err)
 			}
 			n := 0
 			create := func() {
 				if tc.race == "root" {
-					if _, err := Start(f.e, StartOpts{ID: "kid", Brief: "x", Project: f.project, Layout: "duo"}); err != nil {
+					if _, err := Start(context.Background(), f.e, StartOpts{ID: "kid", Brief: "x", Project: f.project, Layout: "duo"}); err != nil {
 						t.Fatal(err)
 					}
 				} else {
@@ -689,7 +706,7 @@ func TestManageLock(t *testing.T) {
 				n = len(f.host.spawned)
 			}
 			retire := func() {
-				if _, err := Stop(f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
+				if _, err := Stop(context.Background(), f.e, "boss", StopOpts{Seat: "captain-2", Children: "reparent"}); err != nil {
 					t.Error(err)
 				}
 			}
@@ -708,7 +725,7 @@ func TestManageLock(t *testing.T) {
 					}
 				})
 			}
-			_, err := Child(f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: brief, Layout: "duo"})
+			_, err := Child(context.Background(), f.e, "boss/captain-2", StartOpts{ID: "kid", Brief: brief, Layout: "duo"})
 			want(t, err, tc.err)
 			if acted := len(f.host.spawned) > n; acted != (tc.err == "") {
 				t.Fatalf("respawned %v", f.host.spawned[n:])
@@ -726,7 +743,7 @@ func TestManageLock(t *testing.T) {
 			t.Fatal(err)
 		}
 		done := make(chan error, 1)
-		go func() { done <- Restart(f.e, "gk", "soldier-1", false, "", "boss/captain-1") }()
+		go func() { done <- Restart(context.Background(), f.e, "gk", "soldier-1", false, "", "boss/captain-1") }()
 		select {
 		case err := <-done:
 			t.Fatalf("a managed restart of gk ran under kid's flock: %v", err)
@@ -775,7 +792,7 @@ func TestManagedReview(t *testing.T) {
 			if tc.managed {
 				by = "boss/captain-1"
 			}
-			_, _, err := Review(f.e, "t1", by)
+			_, _, err := Review(context.Background(), f.e, "t1", by)
 			want(t, err, tc.err)
 			rs, _ := tk.Rounds()
 			if tc.err != "" && len(rs) != len(before) || tc.err == "" && (len(rs) != len(before)+1 || rs[len(rs)-1].Sha != git(t, s.Tree.Path, "rev-parse", "HEAD")) {
@@ -808,7 +825,7 @@ func TestResumeFleet(t *testing.T) {
 		f.host.state[tag] = pane.Dead
 	}
 	f.host.spawned = nil
-	if _, err := Start(f.e, StartOpts{ID: "boss"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"boss/captain-1", "k1/captain-1", "gk/soldier-1", "k2/soldier-1"}; !slices.Equal(f.host.spawned, want) {
@@ -831,7 +848,7 @@ func TestCouncilChild(t *testing.T) {
 		f.host.state[tag] = pane.Dead
 	}
 	n := len(f.host.spawned)
-	if _, err := Start(f.e, StartOpts{ID: "boss"}); err != nil {
+	if _, err := Start(context.Background(), f.e, StartOpts{ID: "boss"}); err != nil {
 		t.Fatal(err)
 	}
 	if want := []string{"boss/captain-1", "c1/advisor-1.r1", "c1/advisor-2.r1"}; !slices.Equal(f.host.spawned[n:], want) {
@@ -839,7 +856,7 @@ func TestCouncilChild(t *testing.T) {
 	}
 	conclude(t, f, c)
 	adv := must(must(Load(f.e, "c1")).seat("advisor-1.r1")).Tree.Path
-	if _, err := Stop(f.e, "boss", StopOpts{Children: "stop"}); err != nil {
+	if _, err := Stop(context.Background(), f.e, "boss", StopOpts{Children: "stop"}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Lstat(adv); adv == "" || !os.IsNotExist(err) || len(f.live()) != 0 {
@@ -866,7 +883,7 @@ func TestChildLeadHarness(t *testing.T) {
 			f.e.Ancestry = func() ([]string, error) { return []string{"fake2agent"}, nil }
 			f.boss("children: {layouts: [duo]}\n")
 			f.leadless()
-			if _, err := Child(f.e, "boss/captain-1", StartOpts{ID: "kid", Brief: "child work", Layout: "duo", Harness: tc.flag}); err != nil {
+			if _, err := Child(context.Background(), f.e, "boss/captain-1", StartOpts{ID: "kid", Brief: "child work", Layout: "duo", Harness: tc.flag}); err != nil {
 				t.Fatal(err)
 			}
 			k, _ := Load(f.e, "kid")

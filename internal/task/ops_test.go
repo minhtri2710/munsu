@@ -1,6 +1,7 @@
 package task
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -227,7 +228,7 @@ func TestDiagnose(t *testing.T) {
 	reviewed := func(f *fixture) {
 		tk, _ := Load(f.e, "t1")
 		f.work(tk)
-		Review(f.e, "t1", "")
+		Review(context.Background(), f.e, "t1", "")
 	}
 	round := func(age time.Duration) func(f *fixture) {
 		return func(f *fixture) {
