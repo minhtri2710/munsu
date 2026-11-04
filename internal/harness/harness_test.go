@@ -618,6 +618,12 @@ func TestVersion(t *testing.T) {
 	if v, err := a.Version(); v != "2.1.303" || err != nil {
 		t.Fatalf("got %q %v", v, err)
 	}
+	// A child left holding stdout past the exit does not hold Version.
+	a.VersionCmd = []string{"/bin/sh", "-c", "echo 2.1.303; sleep 10 &"}
+	start := time.Now()
+	if v, err := a.Version(); v != "2.1.303" || err != nil || time.Since(start) > 5*time.Second {
+		t.Fatalf("with a child holding stdout: got %q %v after %s", v, err, time.Since(start))
+	}
 	a.VersionCmd = []string{"/bin/echo", "no version here"}
 	if _, err := a.Version(); err == nil || !strings.Contains(err.Error(), "printed no version") {
 		t.Fatalf("err = %v", err)

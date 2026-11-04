@@ -322,15 +322,7 @@ func Probe(pid int) (Ident, error) {
 // start xnu records once, at fork, which a step of the wall clock never moves. A ps that does not
 // answer within wait is an error, as a host call's is.
 func probePS(pid int, wait time.Duration) (Ident, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
-	c := exec.CommandContext(ctx, "ps", "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
-	c.Env = append(os.Environ(), "LC_ALL=C")
-	c.WaitDelay = time.Second
-	out, err := c.Output()
-	if ctx.Err() != nil {
-		return Ident{}, fmt.Errorf("read process table: ps did not answer within %s", wait)
-	}
+	out, err := readPS(wait, "-ww", "-o", "lstart=,command=", "-p", strconv.Itoa(pid))
 	var ee *exec.ExitError
 	if errors.As(err, &ee) {
 		stderr := bytes.TrimSpace(ee.Stderr)
@@ -358,9 +350,11 @@ func Procs() (map[int]Proc, error) {
 	if runtime.GOOS == "linux" {
 		return procsProc("/proc", readStat)
 	}
-	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
-	c.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := c.Output()
+	return procsPS(callWait)
+}
+
+func procsPS(wait time.Duration) (map[int]Proc, error) {
+	out, err := readPS(wait, "-A", "-ww", "-o", "pid=,pgid=,lstart=,comm=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
@@ -382,14 +376,29 @@ func Procs() (map[int]Proc, error) {
 
 // Ancestry lists the commands of this process's ancestors, nearest first, from one read of
 // the process table.
-func Ancestry() ([]string, error) {
-	c := exec.Command("ps", "-A", "-ww", "-o", "pid=,ppid=,command=")
-	c.Env = append(os.Environ(), "LC_ALL=C")
-	out, err := c.Output()
+func Ancestry() ([]string, error) { return ancestryPS(callWait) }
+
+func ancestryPS(wait time.Duration) ([]string, error) {
+	out, err := readPS(wait, "-A", "-ww", "-o", "pid=,ppid=,command=")
 	if err != nil {
 		return nil, fmt.Errorf("read process table: %w", err)
 	}
 	return ancestry(os.Getppid(), out), nil
+}
+
+// readPS runs ps with args in the C locale. A ps that does not answer within wait is an error,
+// as a host call's is.
+func readPS(wait time.Duration, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	c := exec.CommandContext(ctx, "ps", args...)
+	c.Env = append(os.Environ(), "LC_ALL=C")
+	c.WaitDelay = time.Second
+	out, err := c.Output()
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("ps did not answer within %s", wait)
+	}
+	return out, err
 }
 
 func ancestry(pid int, out []byte) []string {

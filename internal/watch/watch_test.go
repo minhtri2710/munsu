@@ -779,11 +779,31 @@ func TestRoundLifecycle(t *testing.T) {
 
 // TestHandinRefusals: one blocking and one nearest valid row per hand-in check. A refusal is
 // recorded once, tells the seat, and logs nothing on later passes. A "*" in a result splits
-// the wanted prefix from text the result must contain.
+// the wanted prefix from text the result must contain. A tip read whose git hangs is cut at
+// tipWait, logged once, and leaves the hand-in pending, unrefused, for a later pass.
 func TestHandinRefusals(t *testing.T) {
 	t.Parallel()
 	done := func(f *fixture, seat string, h task.Handin) {
 		store.WriteYAML(f.path("t1", "seats", seat, "rw", "done"), h)
+	}
+	hang := func(f *fixture, id, seat string) string {
+		real, err := exec.LookPath("git")
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		bin := f.t.TempDir()
+		flag := filepath.Join(bin, "hang")
+		os.WriteFile(flag, nil, 0o600)
+		os.WriteFile(filepath.Join(bin, "git"), []byte(fmt.Sprintf("#!/bin/sh\ncase \"$*\" in *' fetch '*|*'rev-parse --verify refs/heads/'*) [ -e '%s' ] && exec sleep 120;; esac\nexec '%s' \"$@\"\n", flag, real)), 0o700)
+		f.setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		start := time.Now()
+		f.files()
+		if rs := f.handins(id, seat); time.Since(start) > tipWait+5*time.Second || !slices.Equal(rs, []string{""}) || len(f.logs) != 1 || !strings.Contains(f.logs[0], "stays pending") {
+			f.t.Fatalf("with git hung: %s, results %q, logs %q", time.Since(start), rs, f.logs)
+		}
+		os.Remove(flag)
+		f.logs = nil
+		return seat
 	}
 	round := func(f *fixture) { f.handIn("t1"); f.files() }
 	headIn := func(f *fixture) {
@@ -832,6 +852,7 @@ func TestHandinRefusals(t *testing.T) {
 			return "soldier-1"
 		}, "refused: the hand-in sha is not a commit sha; the tip of munsu/t1-soldier-1 is *; commit, then run munsu done again"},
 		{"sha is the tip", func(f *fixture) string { f.handIn("t1"); return "soldier-1" }, "ok"},
+		{"sha is the tip, read once git answers", func(f *fixture) string { f.handIn("t1"); return hang(f, "t1", "soldier-1") }, "ok"},
 		{"sha is the task's base sha", func(f *fixture) string {
 			tk, err := task.Load(f.e, "t1")
 			if err != nil {
@@ -846,6 +867,11 @@ func TestHandinRefusals(t *testing.T) {
 			return "helper-1"
 		}, "ok"},
 		{"worker sha is the tip", func(f *fixture) string { f.start("tr", "trio"); f.handInAs("tr", "helper-1"); return "helper-1" }, "ok"},
+		{"worker sha is the tip, fetched once git answers", func(f *fixture) string {
+			f.start("tr", "trio")
+			f.handInAs("tr", "helper-1")
+			return hang(f, "tr", "helper-1")
+		}, "ok"},
 		{"worker clone unreadable", func(f *fixture) string {
 			f.start("tr", "trio")
 			f.handInAs("tr", "helper-1")
@@ -1392,8 +1418,33 @@ func TestRecoverStopApply(t *testing.T) {
 		t.Fatal("apply should fail")
 	}
 	os.WriteFile(filepath.Join(dir, "stop.out"), []byte(`{"ok":true,"notices":[{"kind":"x","text":"MARK-apply"}]}`), 0o600)
-	f.w.recover()
+	// A job runs while the re-delivered stop's hook waits.
+	os.WriteFile(filepath.Join(dir, "stop.sh"), []byte(`: > "$d/waiting"; until [ -e "$d/go" ]; do sleep 0.05; done`), 0o600)
+	recovered, ran := make(chan struct{}), make(chan struct{})
+	go func() { f.w.recover(); close(recovered) }()
+	for i := 0; i < 200 && !exists(filepath.Join(dir, "waiting")); i++ {
+		time.Sleep(50 * time.Millisecond)
+	}
+	queued := make(chan struct{})
+	go func() {
+		f.w.mu.Lock()
+		f.w.job("t1", "", func() { close(ran) })
+		f.w.mu.Unlock()
+		close(queued)
+	}()
+	var waited bool
+	select {
+	case <-ran:
+	case <-time.After(5 * time.Second):
+		waited = true
+	}
+	os.WriteFile(filepath.Join(dir, "go"), nil, 0o600)
+	<-recovered
+	<-queued
 	f.w.jobs.Wait()
+	if waited {
+		t.Fatal("a job waited on recover's stop hook")
+	}
 	if recs, _ := filepath.Glob(f.path(".done", "t1.*", "pending-apply.yaml")); len(recs) != 0 {
 		t.Fatalf("pending apply left %v", recs)
 	}

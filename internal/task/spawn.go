@@ -379,7 +379,7 @@ func (t *Task) tree(ctx context.Context, e Env, name string, s *Seat) error {
 		// A worker's branch forks from the hand-in seat's, which spawns first. A
 		// harness verify task has writers and no hand-in seat.
 		if hs := t.HandinSeat(); !r.HandIn && hs != "" {
-			if spec.Base, err = t.Tip(e, hs); err != nil {
+			if spec.Base, err = t.Tip(ctx, e, hs); err != nil {
 				return fmt.Errorf("seat %s/%s forks from the hand-in seat's branch: %w", t.ID, name, err)
 			}
 		}

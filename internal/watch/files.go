@@ -535,19 +535,28 @@ func (w *watcher) record(t *task.Task, p string, v any) {
 // worker checks a worker's hand-in of task k outside the flock: its branch is fetched into the
 // primary, where the hand-in seat merges it, and must be at the handed-in sha.
 func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
-	e := w.e
+	ctx, e := w.ctx, w.e
 	t, err := task.Load(e, k.ID)
 	if err != nil || t.UUID != k.UUID {
 		return
 	}
 	var tip string
 	var r *paneRead
+	var cut error
 	look := w.glance(t, s)
 	w.off(func() {
-		if tip, err = t.Tip(e, s); err == nil && tip == h.Sha && look != nil {
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tipWait)
+		defer cancel()
+		if tip, err = t.Tip(gctx, e, s); err != nil && gctx.Err() != nil {
+			cut = err
+		} else if err == nil && tip == h.Sha && look != nil {
 			r = look()
 		}
 	})
+	if cut != nil {
+		w.tipCut(t, s, req, cut)
+		return
+	}
 	if err == nil && tip != h.Sha {
 		err = fmt.Errorf("the tip is %s", tip)
 	}
@@ -563,6 +572,12 @@ func (w *watcher) worker(k *task.Task, s, req string, h task.Handin) {
 		w.record(t, p, handin{h, "ok"})
 		w.reportUp(t, s, req, h.Sha, r)
 	})
+}
+
+// tipCut logs once that hand-in req of seat s stays pending for a later pass: a git read of its
+// tip, or of its commits' committers, did not answer within tipWait.
+func (w *watcher) tipCut(t *task.Task, s, req string, err error) {
+	w.once(t.ID, "tip "+t.ID+"/"+s+" "+req, fmt.Sprintf("%s/%s hand-in %s stays pending: git did not answer within %s: %v", t.ID, s, req, tipWait, err))
 }
 
 // notTip is the refusal of a hand-in whose sha is not the tip of branch. The sha is the seat's
@@ -740,13 +755,20 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 	refusal, retry := "", false
 	var held []plugin.Result
 	var notices []plugin.Notice
+	var cut error
 	summary := w.seatPath(t, s, "files", req+".md")
 	w.off(func() {
+		gctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), tipWait)
+		defer cancel()
 		if h.Sha == t.BaseSha {
 			refusal = fmt.Sprintf("hand-in %s is the task's base sha: %s has no commit since the task started; commit your work, then run munsu done again", h.Sha, s)
-		} else if tip, err := t.Tip(e, s); err != nil || tip != h.Sha {
+		} else if tip, err := t.Tip(gctx, e, s); err != nil && gctx.Err() != nil {
+			cut = err
+		} else if err != nil || tip != h.Sha {
 			refusal = notTip(h.Sha, t.Branch(s), tip, "")
-		} else if err := t.Strangers(e, s, h.Sha); err != nil {
+		} else if err := t.Strangers(gctx, e, s, h.Sha); err != nil && gctx.Err() != nil {
+			cut = err
+		} else if err != nil {
 			refusal = err.Error()
 		} else {
 			proj := e.Config.Projects[t.Project]
@@ -764,6 +786,10 @@ func (w *watcher) done(k *task.Task, s, req string, h task.Handin) {
 			}
 		}
 	})
+	if cut != nil {
+		w.tipCut(t, s, req, cut)
+		return
+	}
 	if refusal == "" && retry {
 		w.locked(t, func(t *task.Task) {
 			w.pluginNotices(t, notices)
@@ -1473,7 +1499,8 @@ func (w *watcher) leftovers(t *task.Task) {
 // record's, where a marker moves with its task or a stop's notice wrote it; then stop apply
 // events with no terminal result are re-delivered, on Run's ctx, until it ends; the next watcher
 // re-delivers the rest. A start reads hooks/ of each record, which gc removes, and loads only a
-// record that holds a marker.
+// record that holds a marker. Each stop runs off mu, so jobs, the notice hooks queued here
+// included, run while it waits; recover returns after the last, so the first pass still follows.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -1513,7 +1540,9 @@ func (w *watcher) recover() {
 			return
 		}
 		if _, err := os.Lstat(w.e.Home.Path("tasks", id)); errors.Is(err, fs.ErrNotExist) {
-			r, err := task.Stop(w.ctx, w.e, id, task.StopOpts{})
+			ctx, e := w.ctx, w.e
+			var r task.StopResult
+			w.off(func() { r, err = task.Stop(ctx, e, id, task.StopOpts{}) })
 			if r.Moved != nil {
 				w.afterStop(r.Moved, r)
 			}

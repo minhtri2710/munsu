@@ -930,12 +930,12 @@ func TestSpawnContainment(t *testing.T) {
 			git(f.t, w.Tree.Path, "branch", "feature")
 			w.Branch = "feature"
 			store.WriteYAML(tk.seatDir("soldier-1", "seat.yaml"), w)
-			_, err := tk.Tip(f.e, "soldier-1")
+			_, err := tk.Tip(context.Background(), f.e, "soldier-1")
 			return err
 		}, "seat t1/soldier-1: branch feature is not the seat's branch munsu/t1-soldier-1"},
 		{"clone branch is the seat's", func(f *fixture, out string) error {
 			tk, w := f.cloneWriter()
-			tip, err := tk.Tip(f.e, "soldier-1")
+			tip, err := tk.Tip(context.Background(), f.e, "soldier-1")
 			if want := git(f.t, w.Tree.Path, "rev-parse", "HEAD"); err == nil && tip != want {
 				err = fmt.Errorf("tip %s, want %s", tip, want)
 			}

@@ -21,6 +21,10 @@ import (
 // hangs would hold up its task's jobs.
 const gitWait = 10 * time.Second
 
+// tipWait bounds a hand-in's local fetch and tip read; one not done within it keeps the
+// hand-in pending, logged.
+const tipWait = time.Minute
+
 // roundOf is n of a reader seat <role>-<i>.r<n>.
 func roundOf(seat string) int {
 	n, _ := strconv.Atoi(seat[strings.LastIndex(seat, ".r")+2:])

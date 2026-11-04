@@ -799,7 +799,7 @@ func (p *stopping) merged(e Env) error {
 		}
 		if hs := t.HandinSeat(); o.Seat != "" && hs != "" {
 			if hb == "" && hbErr == nil {
-				hb, hbErr = t.Tip(e, hs)
+				hb, hbErr = t.Tip(ctx, e, hs)
 			}
 			if hbErr == nil {
 				own, oerr := g.Run(ctx, slices.Concat([]string{"rev-list", "--count"}, tips, []string{"^" + hb, "^refs/heads/" + t.BaseBranch})...)

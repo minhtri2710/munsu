@@ -1245,7 +1245,7 @@ func TestProbe(t *testing.T) {
 }
 
 // Only a silent exit 1 from ps means no such process; any other failure, a ps that does not
-// answer within its bound included, reads as unknown.
+// answer within its bound included, reads as unknown. A whole-table read fails on each.
 func TestProbePSFailures(t *testing.T) {
 	rows := []struct {
 		name, script string
@@ -1275,6 +1275,14 @@ func TestProbePSFailures(t *testing.T) {
 			hung := strings.Contains(r.name, "does not answer")
 			if !r.gone && !strings.Contains(err.Error(), "read process table") || r.script == "" && !errors.Is(err, exec.ErrNotFound) || hung != strings.Contains(err.Error(), "did not answer within 1s") || time.Since(start) > 5*time.Second {
 				t.Fatalf("probePS = %v, want a process-table error", err)
+			}
+			start = time.Now()
+			_, perr := procsPS(time.Second)
+			_, aerr := ancestryPS(time.Second)
+			for _, err := range []error{perr, aerr} {
+				if err == nil || !strings.Contains(err.Error(), "read process table") || hung != strings.Contains(err.Error(), "did not answer within 1s") || time.Since(start) > 10*time.Second {
+					t.Fatalf("procsPS, ancestryPS = %v, %v after %s, want process-table errors", perr, aerr, time.Since(start))
+				}
 			}
 		})
 	}

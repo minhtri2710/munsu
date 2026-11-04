@@ -89,7 +89,7 @@ func Review(ctx context.Context, e Env, id, by string) (n int, superseded Round,
 	if s == "" {
 		return 0, Round{}, fmt.Errorf("task %s has no hand-in seat to review; %s", id, t.endStep(e.dead(t)))
 	}
-	sha, err := t.Tip(e, s)
+	sha, err := t.Tip(ctx, e, s)
 	if err != nil {
 		return 0, Round{}, err
 	}
@@ -154,9 +154,9 @@ func (t *Task) HandinMerge(branch string) (git, lead string) {
 
 // Tip returns the tip of the seat's branch in the primary, fetched there first from a
 // clone tree.
-func (t *Task) Tip(e Env, seat string) (string, error) {
+func (t *Task) Tip(ctx context.Context, e Env, seat string) (string, error) {
 	primary, err := t.primary(e)
-	g, ctx := e.Git(primary, e.Config.Projects[t.Project].CacheEnv), context.Background()
+	g := e.Git(primary, e.Config.Projects[t.Project].CacheEnv)
 	s, serr := t.seat(seat)
 	ref := "refs/heads/" + s.Branch
 	if err = cmp.Or(err, serr); err == nil && s.Provider == "clone" {
@@ -179,13 +179,13 @@ func (t *Task) Identity(seat string) (name, email string) {
 
 // Strangers refuses a direct hand-in seat's sha while a commit on its first-parent line since
 // the base has another committer: in a direct task only the hand-in seat commits.
-func (t *Task) Strangers(e Env, seat, sha string) error {
+func (t *Task) Strangers(ctx context.Context, e Env, seat, sha string) error {
 	s, err := t.seat(seat)
 	if err != nil || s.Provider != "direct" {
 		return err
 	}
 	proj := e.Config.Projects[t.Project]
-	out, err := e.Git(proj.Path, proj.CacheEnv).Run(context.Background(), "log", "--first-parent", "--format=%h %ce", t.BaseSha+".."+sha)
+	out, err := e.Git(proj.Path, proj.CacheEnv).Run(ctx, "log", "--first-parent", "--format=%h %ce", t.BaseSha+".."+sha)
 	if err != nil {
 		return err
 	}

@@ -473,12 +473,15 @@ func state(data []byte, gen int) string {
 
 var versionRe = regexp.MustCompile(`\d+(\.\d+)+`)
 
-// Version runs version_cmd and returns the first dotted number it prints.
+// Version runs version_cmd and returns the first dotted number it prints. What it printed by
+// a second after a successful exit counts, though a child of it still holds stdout.
 func (a *Adapter) Version() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, a.VersionCmd[0], a.VersionCmd[1:]...).Output()
-	if err != nil {
+	c := exec.CommandContext(ctx, a.VersionCmd[0], a.VersionCmd[1:]...)
+	c.WaitDelay = time.Second
+	out, err := c.Output()
+	if err != nil && !errors.Is(err, exec.ErrWaitDelay) {
 		return "", fmt.Errorf("%s: %w", strings.Join(a.VersionCmd, " "), err)
 	}
 	v := versionRe.FindString(string(out))
