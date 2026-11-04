@@ -613,11 +613,12 @@ func (w *watcher) post(b box, k, text string) (linked bool) {
 
 // remote runs the notice hooks for a notice the Human must act on, once, when it is first
 // linked into the pane lead's inbox. The key names the task the notice is about, which a
-// held or undelivered notice climbs from, and the seat when the kind is a seat's. They run as a
-// job that takes no mu, one at a time per task, so they log through sys.log; they fail open. Its
-// marker, hooks/<key> in t's dir holding the text, is written as the job is queued, never making
-// that dir, and removed once the hooks end any way but cut by ctx's end, before or while they
-// run; the next watcher's recover runs a marked notice's hooks again.
+// held or undelivered notice climbs from, live or in the record its stop left, and the seat when
+// the kind is a seat's. They run as a job that takes no mu, one at a time per task, so they log
+// through sys.log; they fail open. Its marker, hooks/<key> in t's dir holding the text, is
+// written as the job is queued, never making that dir, and removed once the hooks end any way
+// but cut by ctx's end, before or while they run; the next watcher's recover runs a marked
+// notice's hooks again.
 func (w *watcher) remote(t *task.Task, k, text string) {
 	mark := filepath.Join(t.Dir(), "hooks", k)
 	kind, rest, _ := strings.Cut(k, "_")
@@ -628,10 +629,10 @@ func (w *watcher) remote(t *task.Task, k, text string) {
 		return
 	}
 	id, rest, _ := strings.Cut(rest, "_")
-	_, rest, _ = strings.Cut(rest, "_")
+	uuid, rest, _ := strings.Cut(rest, "_")
 	about, err := t, error(nil)
 	if id != t.ID {
-		about, err = task.Load(w.e, id)
+		about, err = task.LoadAs(w.e, id, uuid)
 	}
 	seat := ""
 	if err == nil && !slices.Contains([]string{"decide", "stalled", "council", "close"}, kind) {

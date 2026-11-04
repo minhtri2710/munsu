@@ -154,27 +154,35 @@ func (w *watcher) end(k *task.Task, rd task.Round) {
 // decided. From the newest ended round back, it stops at the first whose notice is in its lead's
 // inbox, or whose verdicts decided its outcome, which it tells; one superseded undecided has no
 // notice, and the walk goes on past it. So a start reads one round per task, and more only after
-// rounds superseded undecided. The caller holds the flock.
+// rounds superseded undecided. No one read the branch since a PASS (tipUnknown). The caller holds
+// the flock.
 func (w *watcher) silenced(t *task.Task) {
 	rs, _ := t.Rounds()
+	lb, err := w.leadBox(t)
+	if err != nil {
+		return
+	}
+	council, _, _, _ := t.CouncilNotice(w.e)
 	for _, rd := range slices.Backward(rs) {
 		if rd.Outcome == string(task.RoundOpen) {
 			continue
 		}
-		k := t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == string(task.RoundStalled)], rd.N)
-		if t.Layout.Council {
-			k, _, _, _ = t.CouncilNotice(w.e)
+		k := council
+		if !t.Layout.Council {
+			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == string(task.RoundStalled)], rd.N)
 		}
-		lb, err := w.leadBox(t)
 		switch {
-		case err != nil || exists(filepath.Join(w.inbox(lb), k)):
+		case exists(filepath.Join(w.inbox(lb), k)):
 			return
 		case string(outcome(t, rd)) == rd.Outcome:
-			w.tell(t, rd, task.Outcome(rd.Outcome), make([]*paneRead, len(t.Readers(rd.N))), "")
+			w.tell(t, rd, task.Outcome(rd.Outcome), make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
 			return
 		}
 	}
 }
+
+// tipUnknown is the tip of a PASS's branch that no one read since the PASS.
+const tipUnknown = "unknown"
 
 // ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
 // line was written. The caller holds the flock.
@@ -194,8 +202,9 @@ func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*
 // tell posts the notices of round rd's outcome out: the lead gets decide or stalled, the hand-in
 // seat too on FAIL, and on a child's PASS the root task's lead too; a council's lead gets council
 // instead. Their keys hold the round, so a second tell posts nothing. reads are the readers'
-// screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread. The
-// caller holds the flock.
+// screens, and tip the hand-in branch as a PASS found it in the primary, "" when unread, which
+// reads as unmoved; with tipUnknown the notice pushes the passed sha, as for a moved branch, and
+// names no tip. The caller holds the flock.
 func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) {
 	readers := t.Readers(rd.N)
 	_, _, _, verdicts := t.Votes(readers)
@@ -204,7 +213,8 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 	head := fmt.Sprintf("task %s round %d on %s: %s.", t.ID, rd.N, rd.Sha, out)
 	msg, passed := head, ""
 	if out == task.RoundPass && hs != "" {
-		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha
+		b, primary, moved := t.Branch(hs), w.e.Config.Projects[t.Project].Path, tip != "" && tip != rd.Sha && tip != tipUnknown
+		pinned := moved || tip == tipUnknown
 		passed = fmt.Sprintf("Branch %s at %s passed.", b, rd.Sha)
 		if moved {
 			passed = fmt.Sprintf("Branch %s passed at %s but is now at %s, not the passed sha.", b, rd.Sha, tip)
@@ -217,11 +227,11 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		case direct:
 			// The seat keeps working on the branch after the notice, so even an unmoved branch may
 			// carry commits no round passed by the time the lead pushes.
-			if !moved {
+			if !pinned {
 				msg += fmt.Sprintf("It is already on %s in the primary. ", b)
 			}
 			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: from the primary %s %s, then open and merge a PR if %s is not the target; munsu never pushes.", rd.Sha, primary, pushSha, b)
-		case moved:
+		case pinned:
 			msg += fmt.Sprintf("Integrate %s with your own git, gh or gh-axi: merge it into %s in the primary %s, or from there %s, then open a PR into %s and merge it; either way with a merge commit, not a squash or rebase; munsu never pushes.", rd.Sha, t.BaseBranch, primary, pushSha, t.BaseBranch)
 		default:
 			msg += fmt.Sprintf("Integrate it with your own git, gh or gh-axi: push %s from the primary %s, open a PR into %s and merge it with a merge commit, not a squash or rebase; munsu never pushes.", b, primary, t.BaseBranch)
@@ -232,7 +242,7 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		msg += fmt.Sprintf(" Once it is merged, stop the task with munsu stop %s", t.ID)
 		switch {
 		case direct:
-		case moved:
+		case pinned:
 			msg += fmt.Sprintf("; while %s holds commits no round passed, stop names them and needs --discard to drop them, or a round that passes the new head; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", b, t.BaseBranch, t.BaseBranch)
 		default:
 			msg += fmt.Sprintf("; stop reads %s in the primary, so after a merge on a forge, pull it into %s there first", t.BaseBranch, t.BaseBranch)

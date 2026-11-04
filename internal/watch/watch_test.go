@@ -585,12 +585,29 @@ func (f *fixture) panes() {
 // A round a FAIL decided, whose tally reads a screen while munsu review opens the next, or is
 // queued behind a hand-in's done hook on a new sha, ends FAIL in that write too, and its tally
 // posts its decide notice; one whose tally the signal skipped before munsu review gets it from
-// the next watcher. A restarted watcher posts nothing for a round superseded undecided.
+// the next watcher, a PASS with the passed sha to push, and a decided STALLED its stalled
+// notice. A restarted watcher posts nothing for a round superseded undecided.
 func TestRoundSuperseded(t *testing.T) {
 	t.Parallel()
 	review := func(f *fixture) {
 		if _, _, err := task.Review(context.Background(), f.e, "t1", ""); err != nil {
 			t.Error(err)
+		}
+	}
+	// skipped votes reviewer-2.r1 v2, and reviewer-1.r1 v1 when given, on a watcher the signal ended.
+	skipped := func(v2 string, v1 ...string) func(f *fixture) string {
+		return func(f *fixture) string {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			f.w.ctx = ctx
+			for _, v := range v1 {
+				f.vote("t1", "reviewer-1.r1", v)
+			}
+			f.vote("t1", "reviewer-2.r1", v2)
+			f.files()
+			review(f)
+			f.w = newWatcher(context.Background(), f.e, f.sys)
+			return ""
 		}
 	}
 	for _, tc := range []struct {
@@ -621,16 +638,9 @@ func TestRoundSuperseded(t *testing.T) {
 			f.w.jobs.Wait()
 			return next
 		}, "FAIL", true},
-		{"munsu review after the signal skipped a decided round's tally", func(f *fixture) string {
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			f.w.ctx = ctx
-			f.vote("t1", "reviewer-2.r1", "FAIL")
-			f.files()
-			review(f)
-			f.w = newWatcher(context.Background(), f.e, f.sys)
-			return ""
-		}, "FAIL", true},
+		{"munsu review after the signal skipped a decided round's tally", skipped("FAIL"), "FAIL", true},
+		{"munsu review after the signal skipped a PASS's tally", skipped("PASS", "PASS"), "PASS", true},
+		{"munsu review after the signal skipped a decided STALLED's tally", skipped("BLOCKED", "PASS"), "STALLED", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -644,18 +654,27 @@ func TestRoundSuperseded(t *testing.T) {
 			if r, want := f.read("t1", "round"), "1 "+sha+" open\n1 "+sha+" "+tc.out+"\n2 "+next+" open\n"; r != want {
 				t.Fatalf("round %q, want %q", r, want)
 			}
-			for _, s := range []string{"lead", "soldier-1"} {
-				if n := f.read("t1", "seats", s, "inbox", f.key("decide", "t1", 1)); tc.decide != (strings.Contains(n, ": FAIL.") && strings.Contains(n, "reasons of reviewer-2.r1")) {
-					t.Fatalf("%s decide notice %q", s, n)
-				}
+			k := f.key(map[bool]string{false: "decide", true: "stalled"}[tc.out == "STALLED"], "t1", 1)
+			lead, soldier := f.read("t1", "seats", "lead", "inbox", k), f.read("t1", "seats", "soldier-1", "inbox", k)
+			if tc.decide != (strings.Contains(lead, ": "+tc.out+".") && strings.Contains(lead, "reasons of reviewer-2.r1")) || (tc.decide && tc.out == "FAIL") != strings.Contains(soldier, ": FAIL.") {
+				t.Fatalf("decide notice: lead %q soldier %q", lead, soldier)
 			}
-			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); v != "ABSENT superseded by round 2\n" {
+			// The branch may have moved since the PASS, which no one read: the passed sha is pushed.
+			if tc.out == "PASS" && (!strings.Contains(lead, "push "+sha+", not the branch") || strings.Contains(lead, "Integrate it with")) {
+				t.Fatalf("PASS notice %q", lead)
+			}
+			// A decided PASS or STALLED took reviewer-1.r1's vote too.
+			voted, late := tc.decide && tc.out != "FAIL", []string{"late"}
+			if voted {
+				late = []string{"late", "ok"}
+			}
+			if v := f.read("t1", "seats", "reviewer-1.r1", "verdict"); !voted && v != "ABSENT superseded by round 2\n" {
 				t.Fatalf("verdict %q", v)
 			}
 			f.w = newWatcher(context.Background(), f.e, f.sys)
 			f.writeDone("t1", "reviewer-1.r1", task.Handin{Verdict: "PASS", Body: "reasons of reviewer-1.r1"})
 			f.files()
-			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(rs, []string{"late"}) {
+			if rs := f.handins("t1", "reviewer-1.r1"); !slices.Equal(slices.Sorted(slices.Values(rs)), late) {
 				t.Fatalf("vote after the supersede %v", rs)
 			}
 			for _, n := range f.inbox("t1", "lead") {
@@ -5117,8 +5136,9 @@ func TestTick(t *testing.T) {
 // TestNoticeHook: a notice the Human must act on runs the notice hooks once, when it is first
 // linked into the pane lead's inbox, and off the watcher goroutine. Other kinds, other boxes
 // and a repeat run none. A hook the watcher's ctx ended before it ran, cut while it ran, or left
-// queued keeps its marker, and the next watcher's recover runs it once; a failing hook is logged,
-// keeps no marker and changes nothing.
+// queued keeps its marker, and the next watcher's recover runs it once, also once the task the
+// notice is about stopped, and from a stopped task's record; a marker no active plugin runs is
+// removed. A failing hook is logged, keeps no marker and changes nothing.
 func TestNoticeHook(t *testing.T) {
 	f := newFixture(t)
 	dir := f.plugin("pager", "notice", nil)
@@ -5137,6 +5157,18 @@ func TestNoticeHook(t *testing.T) {
 		w.recover()
 		w.jobs.Wait()
 	}
+	// ended posts k into b on a watcher the signal ended, so its hooks only leave a marker.
+	ended := func(b box, k string) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		w := newWatcher(ctx, f.e, f.sys)
+		w.notice(b, k, "seat exited")
+		w.jobs.Wait()
+		if !exists(filepath.Join(b.t.Dir(), "hooks", k)) {
+			t.Fatalf("no marker %s", k)
+		}
+	}
+	var held3 string
 	for _, tc := range []struct {
 		name  string
 		send  func()
@@ -5161,18 +5193,38 @@ func TestNoticeHook(t *testing.T) {
 		{"close names no seat and runs", func() { f.w.notice(lead, f.key("close", "t1", "r1", "abc"), "x") }, 8},
 		{"answered to the pane lead runs", func() { f.w.notice(lead, f.key("answered", "t1", "soldier-1", 1, 5), "x") }, 9},
 		{"failed to the pane lead runs", func() { f.w.notice(lead, f.key("failed", "t1", "soldier-1", 1), "x") }, 10},
-		{"a notice on an ended watcher runs no hook and keeps its marker", func() {
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			ended := newWatcher(ctx, f.e, f.sys)
-			ended.notice(lead, cut, "seat exited")
-			ended.jobs.Wait()
-			if !exists(f.path("t1", "hooks", cut)) {
-				t.Fatal("no marker")
-			}
-		}, 10},
+		{"a notice on an ended watcher runs no hook and keeps its marker", func() { ended(lead, cut) }, 10},
 		{"a restarted watcher runs it once", restart, 11},
 		{"another restart runs none", restart, 11},
+		{"a restart runs held about a task stopped meanwhile, from its record", func() {
+			f.start("t3", "stand")
+			held3 = f.key("held", "t3", "captain-1", "m")
+			ended(lead, held3)
+			f.stopped("t3")
+			restart()
+		}, 12},
+		{"a restart runs a notice posted into a stopped task's record, on the same event", func() {
+			rec, err := task.Stopped(f.e, "t3")
+			if err != nil {
+				t.Fatal(err)
+			}
+			k := rec.NoticeKey("undelivered", "captain-1", "stop")
+			ended(box{rec.Task, "lead"}, k)
+			restart()
+			if c := calls(); len(c) != 13 || !strings.Contains(c[12], rec.UUID+"/notice/"+k) || exists(filepath.Join(rec.Dir, "hooks", k)) {
+				t.Fatalf("record notice: %d calls, last %q", len(c), c[len(c)-1])
+			}
+		}, 13},
+		{"a marker no active plugin runs is removed", func() {
+			ended(lead, f.key("exit", "t1", "soldier-1", 3))
+			if err := f.e.Plugins.Disable("pager", ""); err != nil {
+				t.Fatal(err)
+			}
+			restart()
+			if err := f.e.Plugins.Enable("pager", ""); err != nil || exists(f.path("t1", "hooks", f.key("exit", "t1", "soldier-1", 3))) {
+				t.Fatalf("marker kept: %v", err)
+			}
+		}, 13},
 	} {
 		tc.send()
 		if got := calls(); len(got) != tc.calls {
@@ -5190,6 +5242,7 @@ func TestNoticeHook(t *testing.T) {
 		6:  {"task": "t2", "project": "p", "seat": "captain-1", "kind": "spawn", "key": f.key("spawn", "t2", "captain-1", 1), "seat_text": "x"},
 		7:  {"task": "t1", "project": "p", "seat": "", "kind": "close", "key": f.key("close", "t1", "r1", "abc"), "seat_text": "x"},
 		10: {"task": "t1", "project": "p", "seat": "soldier-1", "kind": "exit", "key": cut, "seat_text": "seat exited"},
+		11: {"task": "t3", "project": "p", "seat": "captain-1", "kind": "held", "key": held3, "seat_text": "seat exited"},
 	} {
 		var in struct {
 			Event   string
@@ -5209,17 +5262,17 @@ func TestNoticeHook(t *testing.T) {
 	w := newWatcher(ctx, f.e, f.sys)
 	w.notice(lead, running, "x")
 	w.notice(lead, queued, "x")
-	for i := 0; i < 500 && len(calls()) < 12; i++ {
+	for i := 0; i < 500 && len(calls()) < 14; i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
 	cancel()
 	w.jobs.Wait()
 	os.Remove(filepath.Join(dir, "notice.sh"))
-	if n := len(calls()); n != 12 || !exists(f.path("t1", "hooks", running)) || !exists(f.path("t1", "hooks", queued)) {
+	if n := len(calls()); n != 14 || !exists(f.path("t1", "hooks", running)) || !exists(f.path("t1", "hooks", queued)) {
 		t.Fatalf("at the signal: %d calls", n)
 	}
 	restart()
-	if n := len(calls()); n != 14 || exists(f.path("t1", "hooks", running)) || exists(f.path("t1", "hooks", queued)) {
+	if n := len(calls()); n != 16 || exists(f.path("t1", "hooks", running)) || exists(f.path("t1", "hooks", queued)) {
 		t.Fatalf("after a restart: %d calls", n)
 	}
 

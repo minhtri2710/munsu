@@ -1459,13 +1459,27 @@ func (w *watcher) leftovers(t *task.Task) {
 }
 
 // recover is the rest of that crash recovery, before the first file pass: the notice hooks a
-// marker holds are queued again, as the notice first queued them; then stop apply events with no
-// terminal result are re-delivered, on Run's ctx, until it ends; the next watcher re-delivers the
-// rest. A marker moves with its task to tasks/.done, where nothing runs it.
+// marker holds are queued again, as the notice first queued them, a live task's or a tasks/.done
+// record's, where a marker moves with its task or a stop's notice wrote it; then stop apply
+// events with no terminal result are re-delivered, on Run's ctx, until it ends; the next watcher
+// re-delivers the rest. A start reads hooks/ of each record, which gc removes, and loads only a
+// record that holds a marker.
 func (w *watcher) recover() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	for _, t := range w.tasks() {
+	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
+	ts := w.tasks()
+	for _, d := range ents {
+		if ms, _ := os.ReadDir(w.e.Home.Path("tasks", ".done", d.Name(), "hooks")); !d.IsDir() || len(ms) == 0 {
+			continue
+		}
+		if t, err := task.LoadRecord(w.e, d.Name()); err != nil {
+			w.log(fmt.Sprintf("record %s: its notice hooks do not run again: %v", d.Name(), err))
+		} else {
+			ts = append(ts, t)
+		}
+	}
+	for _, t := range ts {
 		dir := filepath.Join(t.Dir(), "hooks")
 		ents, _ := os.ReadDir(dir)
 		for _, d := range ents {
@@ -1478,7 +1492,6 @@ func (w *watcher) recover() {
 			w.remote(t, d.Name(), string(text))
 		}
 	}
-	ents, _ := os.ReadDir(w.e.Home.Path("tasks", ".done"))
 	done := map[string]bool{}
 	for _, d := range ents {
 		id := d.Name()[:max(0, strings.LastIndex(d.Name(), "."))]

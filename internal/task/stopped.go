@@ -86,6 +86,31 @@ func stoppedAs(e Env, id, uuid string) (*Record, error) {
 	return nil, err
 }
 
+// LoadAs loads task id whose uuid is uuid: the live task, or once it stopped, the tasks/.done
+// record that holds it.
+func LoadAs(e Env, id, uuid string) (*Task, error) {
+	t, err := Load(e, id)
+	if err == nil && t.UUID == uuid {
+		return t, nil
+	}
+	if r, _ := stoppedAs(e, id, uuid); r != nil {
+		return r.Task, nil
+	}
+	if err == nil {
+		err = &store.NoTask{ID: id}
+	}
+	return nil, err
+}
+
+// LoadRecord loads the task that tasks/.done entry name holds.
+func LoadRecord(e Env, name string) (*Task, error) {
+	id, _, ok := doneName(name)
+	if !ok {
+		return nil, fmt.Errorf("%s is not named <id>.<UTC seconds>", e.Home.Path("tasks", ".done", name))
+	}
+	return loadAt(e.Home.Path("tasks", ".done", name), id)
+}
+
 // record loads recs[i], a record of id, with the records older than it.
 func record(id string, recs []DoneRecord, i int) (*Record, error) {
 	dir := recs[i].Dir
