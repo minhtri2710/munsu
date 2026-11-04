@@ -2236,7 +2236,7 @@ func TestRoute(t *testing.T) {
 	}})
 	// A pass's *Task outlives a stop that moves its dir into tasks/.done, and what it then writes
 	// makes no dir at tasks/t1; a live task still gets it. A message outside the task dir stands
-	// in for one opened before the stop.
+	// in for one opened before the stop. A row with no made runs only stopped, where it logs log.
 	mailed := func(from, to string) func(*fixture, *task.Task) {
 		return func(f *fixture, tk *task.Task) {
 			own, sender := filepath.Join(filepath.Dir(f.e.Home.Root), "opened"), cmp.Or(map[bool]string{true: "lead"}[from == "lead"], "t1/"+from)
@@ -2249,16 +2249,17 @@ func TestRoute(t *testing.T) {
 		row  string
 		call func(*fixture, *task.Task)
 		made []string // under tasks/t1, for a live task
+		log  string
 	}{
-		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}},
+		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}, ""},
 		{"hold", func(f *fixture, tk *task.Task) {
 			f.w.hold(tk, "soldier-1", f.w.seatPath(tk, "soldier-1"), f.w.seatPath(tk, "soldier-1", "rw", "outbox", m1))
-		}, []string{"seats", "soldier-1", "held", m1}},
-		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), []string{"seats", "soldier-1", "inbox", m1}},
-		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}},
-		{"lead ring claim", func(f *fixture, tk *task.Task) { tk.ClaimLead([]string{m1}) }, []string{"seats", "lead", "rung", m1}},
+		}, []string{"seats", "soldier-1", "held", m1}, ""},
+		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), nil, "t1/soldier-1 is not a spawned seat"},
+		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}, ""},
+		{"lead ring claim", func(f *fixture, tk *task.Task) { tk.ClaimLead([]string{m1}) }, []string{"seats", "lead", "rung", m1}, ""},
 	} {
-		for _, stop := range []bool{true, false} {
+		for _, stop := range map[bool][]bool{false: {true, false}, true: {true}}[tc.made == nil] {
 			t.Run(fmt.Sprintf("%s, stopped %t", tc.row, stop), func(t *testing.T) {
 				f := newFixture(t)
 				f.start("t1", "")
@@ -2269,7 +2270,7 @@ func TestRoute(t *testing.T) {
 				}
 				tc.call(f, tk)
 				_, err := os.Lstat(f.path(append([]string{"t1"}, tc.made...)...))
-				if _, gone := os.Lstat(f.path("t1")); stop && !errors.Is(gone, fs.ErrNotExist) || !stop && err != nil {
+				if _, gone := os.Lstat(f.path("t1")); stop && !errors.Is(gone, fs.ErrNotExist) || !stop && err != nil || !strings.Contains(strings.Join(f.logs, "\n"), tc.log) {
 					t.Fatalf("tasks/t1: %v, %s: %v, logs %q", gone, filepath.Join(tc.made...), err, f.logs)
 				}
 			})

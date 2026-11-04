@@ -475,8 +475,8 @@ func TestWaitInbox(t *testing.T) {
 }
 
 // TestWaitInboxHeldRival: a wait that holds plugin notices claims one with the message that
-// would end it, which a rival reader claims first; the claimed notice is returned whether the
-// task then stops or the time runs out.
+// would end it. A rival reader that claims that message first leaves the claimed notice to the
+// deadline; a stop there instead returns both, the message unacked, and makes no tasks/t1.
 func TestWaitInboxHeldRival(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
@@ -484,7 +484,7 @@ func TestWaitInboxHeldRival(t *testing.T) {
 		stop bool
 		err  string
 	}{
-		{"then the task stops", true, "stopped waiting: %h/tasks/t1 is not a task"},
+		{"then the task stops", true, ""},
 		{"then the deadline", false, ErrNoMessage.Error()},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -504,19 +504,16 @@ func TestWaitInboxHeldRival(t *testing.T) {
 					return
 				}
 				if tc.stop {
-					// The ack dir comes back, so this read's claim of Q still meets the rival's ack,
-					// and the next poll finds a dir with no task in it.
-					done := f.e.Home.Path("tasks", ".done", "t1.1700000000")
-					os.MkdirAll(filepath.Dir(done), 0o700)
-					os.Rename(tk.dir, done)
+					toDone(f, "t1")
+				} else {
+					os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 				}
-				os.MkdirAll(ack, 0o700)
-				os.WriteFile(filepath.Join(ack, filepath.Base(q)), nil, 0o600)
 			}
 			msgs, err := WaitInbox(f.e, "t1", "", false, 300*time.Millisecond, 100*time.Millisecond, true, nil)
-			want(t, err, strings.ReplaceAll(tc.err, "%h", f.e.Home.Root))
-			if len(msgs) != 1 || msgs[0].Path != p {
-				t.Fatalf("messages %+v, want only %s", msgs, p)
+			want(t, err, tc.err)
+			_, gone := os.Lstat(f.e.Home.Path("tasks", "t1"))
+			if len(msgs) != map[bool]int{false: 1, true: 2}[tc.stop] || msgs[0].Path != p || tc.stop && (msgs[1].Path != q || msgs[1].Acked || !errors.Is(gone, os.ErrNotExist)) {
+				t.Fatalf("messages %+v, tasks/t1 %v; want %s, then %s unacked if the task stopped", msgs, gone, p, q)
 			}
 		})
 	}

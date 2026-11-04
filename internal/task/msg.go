@@ -172,7 +172,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		head += steerLine + "\n"
 	}
 	msg := fmt.Appendf(nil, "%s\n%s", head, body)
-	return why, store.WriteFile(filepath.Join(append([]string{dir}, append(out, NewUUID())...)...), msg, 0o600)
+	return why, store.WriteFile(filepath.Join(dir, filepath.Join(out...), NewUUID()), msg, 0o600)
 }
 
 // sendGone is send's refusal of task id, whose dir err found gone: the stop, once id has a
@@ -482,9 +482,12 @@ type Message struct {
 }
 
 // inboxDir is one box of the task id with uuid in dir: in and ack are its dirs, rel the inbox's
-// place under the task dir, which a stopped task's record keeps. parent is a seat box's task's
-// parent seat, whose mail reads as its lead's.
-type inboxDir struct{ in, ack, id, uuid, rel, parent, dir string }
+// place under the task dir, which a stopped task's record keeps, and ackRel the ack's elems
+// there. parent is a seat box's task's parent seat, whose mail reads as its lead's.
+type inboxDir struct {
+	in, ack, id, uuid, rel, parent, dir string
+	ackRel                              []string
+}
 
 // inboxDirs are the boxes Inbox reads: the seat's own, or the lead's of one task or every live task.
 func inboxDirs(e Env, id string) ([]inboxDir, error) {
@@ -493,7 +496,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent, t.dir}}, nil
+		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent, t.dir, []string{"seats", e.Seat, "rw", "ack"}}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -514,7 +517,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), "", t.dir})
+		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), "", t.dir, []string{"seats", "lead", "ack"}})
 	}
 	return boxes, nil
 }
@@ -661,8 +664,7 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 			}
 			if !m.Acked {
 				e.Sys.beforeClaim()
-				rel, _ := filepath.Rel(b.dir, b.ack)
-				if err := MkdirIn(b.dir, strings.Split(rel, string(filepath.Separator))...); errors.Is(err, fs.ErrNotExist) {
+				if err := MkdirIn(b.dir, b.ackRel...); errors.Is(err, fs.ErrNotExist) {
 					msgs = append(msgs, m)
 					break
 				} else if err != nil {
