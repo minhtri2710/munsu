@@ -48,7 +48,7 @@ func (h Home) Path(elem ...string) string {
 // crashPoint lets tests stop WriteFile between fsync and rename.
 var crashPoint = func() {}
 
-// WriteFile replaces path whole: CreateTemp in the same dir, fsync, then rename.
+// WriteFile replaces path whole: CreateTemp in the same dir, fsync, rename, then fsync the dir.
 func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	name, err := writeTemp(path, data, perm)
 	if err != nil {
@@ -57,13 +57,28 @@ func WriteFile(path string, data []byte, perm fs.FileMode) error {
 	crashPoint()
 	if err = os.Rename(name, path); err != nil {
 		os.Remove(name)
+		return err
 	}
-	return err
+	return syncDir(nil, filepath.Dir(path))
+}
+
+// syncDir fsyncs dir, opened through rt when rt is not nil, so the entry a rename or link just put
+// in it survives a crash.
+var syncDir = func(rt *os.Root, dir string) error {
+	open := os.Open
+	if rt != nil {
+		open = rt.Open
+	}
+	d, err := open(dir)
+	if err != nil {
+		return err
+	}
+	return cmp.Or(d.Sync(), d.Close())
 }
 
 // WriteFileExcl creates path whole, only while nothing is there: the same fsynced temp file as
-// WriteFile, linked onto path, so a reader never sees a partial file and a second writer gets
-// fs.ErrExist.
+// WriteFile, linked onto path, then the dir fsynced, so a reader never sees a partial file and a
+// second writer gets fs.ErrExist.
 func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
 	name, err := writeTemp(path, data, perm)
 	if err != nil {
@@ -75,8 +90,9 @@ func WriteFileExcl(path string, data []byte, perm fs.FileMode) error {
 		if errors.As(err, &le) {
 			err = &fs.PathError{Op: "write", Path: path, Err: le.Err}
 		}
+		return err
 	}
-	return err
+	return syncDir(nil, filepath.Dir(path))
 }
 
 // writeTemp writes data to a fsynced temp file beside path and returns its name.
@@ -679,7 +695,8 @@ func RemoveAll(root, path string) error {
 	return rt.RemoveAll(rel)
 }
 
-// Rename moves oldpath to newpath, both inside root, through os.Root as RemoveAll does.
+// Rename moves oldpath to newpath, both inside root, through os.Root as RemoveAll does, then
+// fsyncs newpath's dir.
 func Rename(root, oldpath, newpath string) error {
 	r, from, err := inside(oldpath, root)
 	if err != nil {
@@ -694,7 +711,10 @@ func Rename(root, oldpath, newpath string) error {
 		return err
 	}
 	defer rt.Close()
-	return rt.Rename(from, to)
+	if err := rt.Rename(from, to); err != nil {
+		return err
+	}
+	return syncDir(rt, filepath.Dir(to))
 }
 
 // inside returns the resolved root and path relative to it. The error wraps fs.ErrNotExist

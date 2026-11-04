@@ -56,6 +56,8 @@ type app struct {
 	// cfgErr is why config.yaml did not load, for a config-optional command, which then runs
 	// with e.Config and e.Plugins nil.
 	cfgErr error
+	// outErr is emit's first failed write, which fails the run.
+	outErr error
 }
 
 func Execute() int {
@@ -84,8 +86,9 @@ func processPATH(environ []string) string {
 }
 
 func (a *app) run(args []string) int {
-	// Checked before parsing, so flag and argument errors are JSON too.
-	if slices.Contains(args, "--json") || slices.Contains(args, "--json=true") {
+	// Checked before parsing, so flag and argument errors are JSON too; words after -- are text.
+	a.outErr = nil
+	if flags := flagWords(args); slices.Contains(flags, "--json") || slices.Contains(flags, "--json=true") {
 		a.tty, a.prompt = false, false
 	}
 	root := a.root()
@@ -113,7 +116,7 @@ func (a *app) run(args []string) int {
 	}
 	// Find fails on a first word that names no core command, a plugin command's name, and on
 	// cobra's completion commands, which it adds only at Execute.
-	if rest := slices.DeleteFunc(slices.Clone(args), isJSON); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
+	if rest := dropJSON(args); err != nil && rest[0] != "" && !strings.HasPrefix(rest[0], "-") && !slices.Contains(plugin.CoreCommands, rest[0]) {
 		execute = func() error {
 			perr := a.pluginCommand(err, rest[0], rest[1:])
 			if perr != err && !errors.Is(perr, errPluginUsage) {
@@ -122,10 +125,14 @@ func (a *app) run(args []string) int {
 			return perr
 		}
 	}
-	if err := execute(); err != nil {
-		a.fail(c, err)
+	xerr := execute()
+	if xerr == nil && a.outErr != nil {
+		c, xerr = nil, fmt.Errorf("munsu could not write its output: %w", a.outErr)
+	}
+	if xerr != nil {
+		a.fail(c, xerr)
 		var x exitError
-		if errors.As(err, &x) {
+		if errors.As(xerr, &x) {
 			return x.code
 		}
 		return 1
@@ -257,22 +264,25 @@ func (a *app) warn(s string) {
 	}
 }
 
-func writeJSON(w io.Writer, v any) {
+func writeJSON(w io.Writer, v any) error {
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	enc.SetEscapeHTML(false)
-	enc.Encode(v)
+	return enc.Encode(v)
 }
 
-// emit prints v as JSON, or text on a TTY. Errors go to stderr, so stdout holds one value.
+// emit prints v as JSON, or text on a TTY. Errors go to stderr, so stdout holds one value. A
+// failed write is kept in outErr.
 func (a *app) emit(v any, text func(w io.Writer)) {
+	var err error
 	if !a.tty {
-		writeJSON(a.out, v)
-		return
+		err = writeJSON(a.out, v)
+	} else {
+		var b strings.Builder
+		text(&b)
+		_, err = lipgloss.Fprint(a.out, b.String())
 	}
-	var b strings.Builder
-	text(&b)
-	lipgloss.Fprint(a.out, b.String())
+	a.outErr = cmp.Or(a.outErr, err)
 }
 
 // r renders at the terminal width, 80 when it reports none.

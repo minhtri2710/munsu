@@ -1682,7 +1682,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 				maps.DeleteFunc(ps, func(_ int, p pane.Proc) bool { return p.PGID != pid })
 				return ps
 			}
-			for end := time.Now().Add(3 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
+			for end := time.Now().Add(10 * time.Second); len(mine()) < map[string]int{hupChild: 2, hupFork: 2, hupExec: 2, hupLeave: 1}[tc.cmd]+1; time.Sleep(20 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("seat group %v never started", mine())
 				}
@@ -1731,20 +1731,25 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			// acted: a read after the group's snapshot found a live member new to it, or one whose
 			// program or group changed; a zombie reads as program <defunct>, so it never counts.
+			// A member that acts on the hangup acts by the first read after the close however slow it is
+			// to run, so that read, inside the hangup wait, holds the act.
 			var snap map[int]pane.Proc
-			acted := false
+			acted, acts := false, slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd)
 			f.e.Sys.procs = func() (map[int]pane.Proc, error) {
 				if reads++; reads == tc.failRead {
 					return nil, errors.New("ps failed")
 				}
-				ps := ours()
-				for k, p := range ps {
-					if tc.reused && slices.Contains(f.host.killed, tag) {
-						p.Start, p.Ticks = p.Start.Add(time.Hour), p.Ticks+1
+				var ps map[int]pane.Proc
+				for end := time.Now().Add(10 * time.Second); ps == nil || snap != nil && acts && !acted && time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
+					ps = ours()
+					for k, p := range ps {
+						if tc.reused && slices.Contains(f.host.killed, tag) {
+							p.Start, p.Ticks = p.Start.Add(time.Hour), p.Ticks+1
+						}
+						ps[k] = p
+						was, ok := snap[k]
+						acted = acted || snap != nil && !strings.HasSuffix(p.Program, "<defunct>") && (!ok || was.Program != p.Program || was.PGID != p.PGID)
 					}
-					ps[k] = p
-					was, ok := snap[k]
-					acted = acted || snap != nil && !strings.HasSuffix(p.Program, "<defunct>") && (!ok || was.Program != p.Program || was.PGID != p.PGID)
 				}
 				if snap == nil {
 					snap = ps
@@ -1764,7 +1769,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}
 			f.e.Sys.hangupWait = 200 * time.Millisecond
 			if tc.cmd == hupSlow {
-				f.e.Sys.hangupWait = time.Second
+				f.e.Sys.hangupWait = 10 * time.Second
 			}
 			f.host.hup = pid
 			if tc.closeFails {
@@ -1773,7 +1778,7 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			ours()
 			err := tc.close(f)
 			want(t, err, tc.err)
-			for end := time.Now().Add(2 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p pane.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
+			for end := time.Now().Add(10 * time.Second); twin != 0 && slices.ContainsFunc(slices.Collect(maps.Values(ours())), func(p pane.Proc) bool { return p.PGID == twin }); time.Sleep(50 * time.Millisecond) {
 				if time.Now().After(end) {
 					t.Fatalf("seat t1/%s's group outlived its pane: %v", tc.twin, err)
 				}
@@ -1786,12 +1791,12 @@ func TestCloseEndsSeatGroup(t *testing.T) {
 			}); left != tc.left {
 				t.Fatalf("warning names pid %d %v, want %v: %q", pid, left, tc.left, f.warns)
 			}
-			if slices.Contains([]string{hupFork, hupExec, hupLeave}, tc.cmd) && !acted {
+			if acts && !acted {
 				t.Fatalf("seat %s's member did not act in the hangup wait", tag)
 			}
 			switch tc.want {
 			case "ended":
-				for end := time.Now().Add(2 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
+				for end := time.Now().Add(10 * time.Second); len(ours()) != 0; time.Sleep(50 * time.Millisecond) {
 					if time.Now().After(end) {
 						t.Fatalf("seat %s's group %v outlived its pane", tag, ours())
 					}

@@ -1161,9 +1161,9 @@ func TestDoneHooks(t *testing.T) {
 		var delays []time.Duration
 		for range 11 {
 			f.files()
-			for _, b := range f.w.backs {
-				delays = append(delays, b.delay)
-				f.clock = b.next
+			for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+				delays = append(delays, hw.Delay)
+				f.clock = hw.Next
 			}
 		}
 		want := []time.Duration{30 * time.Second, time.Minute, 2 * time.Minute, 4 * time.Minute, 8 * time.Minute, 10 * time.Minute, 10 * time.Minute, 10 * time.Minute, 10 * time.Minute, 10 * time.Minute, 10 * time.Minute}
@@ -1187,7 +1187,15 @@ func TestDoneHooks(t *testing.T) {
 			t.Fatalf("events %v calls %d", events, strings.Count(string(all), `"event":`))
 		}
 		os.Remove(filepath.Join(dir, "done.out"))
+		// A restart keeps the backoff: no call before its next try, the call at it.
+		next := f.clock
+		f.clock = next.Add(-time.Second)
 		f.w = newWatcher(context.Background(), f.e, f.sys)
+		f.files()
+		if again, _ := os.ReadFile(filepath.Join(dir, "done.all")); len(again) != len(all) {
+			t.Fatalf("a restarted watcher ran the hook before its next try %s", next)
+		}
+		f.clock = next
 		f.files()
 		all2, _ := os.ReadFile(filepath.Join(dir, "done.all"))
 		var event string
@@ -1345,9 +1353,9 @@ func TestDoneHookFailureLog(t *testing.T) {
 			var delays []time.Duration
 			for range 2 {
 				f.files()
-				for _, b := range f.w.backs {
-					delays = append(delays, b.delay)
-					f.clock = b.next
+				for _, hw := range f.load("t1").HandinWaits("soldier-1") {
+					delays = append(delays, hw.Delay)
+					f.clock = hw.Next
 				}
 			}
 			if !slices.Equal(delays, []time.Duration{30 * time.Second, time.Minute}) {

@@ -58,6 +58,40 @@ func TestWriteFileCrashBeforeRenameKeepsOldFile(t *testing.T) {
 	if ents, _ := os.ReadDir(dir); len(ents) != 2 {
 		t.Fatalf("want task.yaml plus the crashed write's temp file only: %v", ents)
 	}
+
+	// Each write and move into place then fsyncs the dir that holds the new entry.
+	sub := filepath.Join(dir, "sub")
+	os.Mkdir(sub, 0o700)
+	var synced []string
+	sync := syncDir
+	syncDir = func(rt *os.Root, d string) error {
+		abs := d
+		if rt != nil {
+			abs = filepath.Join(rt.Name(), d)
+		}
+		abs, _ = filepath.EvalSymlinks(abs)
+		ents, _ := os.ReadDir(abs)
+		for _, e := range ents {
+			synced = append(synced, filepath.Join(abs, e.Name()))
+		}
+		return sync(rt, d)
+	}
+	t.Cleanup(func() { syncDir = sync })
+	if err := WriteFile(path, []byte("x\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteFileExcl(filepath.Join(dir, "excl"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Rename(dir, filepath.Join(dir, "excl"), filepath.Join(sub, "moved")); err != nil {
+		t.Fatal(err)
+	}
+	rdir, _ := filepath.EvalSymlinks(dir)
+	for _, want := range []string{"task.yaml", "excl", "sub/moved"} {
+		if !slices.Contains(synced, filepath.Join(rdir, want)) {
+			t.Errorf("no fsync of the dir of %s once it was in place: %v", want, synced)
+		}
+	}
 }
 
 func TestWriteFileExcl(t *testing.T) {

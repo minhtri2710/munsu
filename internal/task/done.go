@@ -27,12 +27,14 @@ type Handin struct {
 }
 
 // HandinWait is the done hook that holds a pending hand-in: the plugin that asked to retry, the
-// failure of its last call, stripped and capped, if it failed, and when the watcher asks again.
-// The watcher keeps it in seats/<s>/retry/<request id> until the hooks pass.
+// failure of its last call, stripped and capped, if it failed, when the watcher asks again, and
+// the backoff Delay that set Next. The watcher keeps it in seats/<s>/retry/<request id> until the
+// hooks pass, and backs off from it, also after a restart.
 type HandinWait struct {
-	Plugin string    `yaml:"plugin" json:"plugin"`
-	Error  string    `yaml:"error,omitempty" json:"error,omitempty"`
-	Next   time.Time `yaml:"next" json:"next_try"`
+	Plugin string        `yaml:"plugin" json:"plugin"`
+	Error  string        `yaml:"error,omitempty" json:"error,omitempty"`
+	Next   time.Time     `yaml:"next" json:"next_try"`
+	Delay  time.Duration `yaml:"delay" json:"-"`
 }
 
 // HandinWaits are the waits of seat's hand-ins still pending, their errors framed as plugin text.
@@ -47,7 +49,7 @@ func (t *Task) HandinWaits(seat string) []HandinWait {
 		if h.Error != "" {
 			h.Error = plugin.Failure(h.Plugin, "done", h.Error)
 		}
-		h.Next = h.Next.UTC()
+		h.Next = h.Next.UTC().Truncate(time.Second)
 		out = append(out, h)
 	}
 	return out

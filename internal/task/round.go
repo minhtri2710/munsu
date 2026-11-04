@@ -213,7 +213,8 @@ func (t *Task) convene(ctx context.Context, e Env) error {
 
 // OpenRound starts round n+1 on sha: it appends the round line, records the
 // new readers, kills the previous readers and releases their trees, and spawns each reader in a
-// fresh tree. A latest round still open ends first with its verdict-less
+// fresh tree; a previous reader that fails to go is joined into the error, after the rest went,
+// and no new reader spawns. A latest round still open ends first with its verdict-less
 // readers absent; its outcome line and the new round's open line are one write, then each of
 // those readers gets an ABSENT verdict, and no notice goes out for it. That round is returned as
 // superseded. The caller holds the task flock.
@@ -259,6 +260,7 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 			return n, superseded, err
 		}
 	}
+	var errs []error
 	for _, name := range t.Readers(n - 1) {
 		s, err := t.seat(name)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -273,11 +275,11 @@ func (t *Task) OpenRound(ctx context.Context, e Env, sha string) (n int, superse
 				err = t.release(ctx, e, name, s, tree, t.deliver(e))
 			}
 		}
-		if err != nil {
-			return n, superseded, err
-		}
+		errs = append(errs, err)
 	}
-	var errs []error
+	if err := errors.Join(errs...); err != nil {
+		return n, superseded, err
+	}
 	for _, name := range t.Readers(n) {
 		errs = append(errs, spawnErr(name, t.spawn(ctx, e, host, name, false)))
 	}

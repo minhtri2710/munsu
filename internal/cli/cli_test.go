@@ -1341,12 +1341,27 @@ func TestDoctorNoticeReader(t *testing.T) {
 	}
 }
 
+// TestJSONErrorsOnTTY: --json before -- makes the output JSON, text after -- does not; a
+// failed write of the JSON exits non-zero.
 func TestJSONErrorsOnTTY(t *testing.T) {
 	r := newRig(t, true)
+	if code := r.run("send", "x", "--", "--json"); code != 1 || strings.HasPrefix(r.err.String(), `{`) || !strings.Contains(r.err.String(), "ERROR") {
+		t.Errorf("text after -- flipped the output: exit %d, %q", code, r.err.String())
+	}
 	if code := r.run("send", "x", "--json"); code != 1 || !strings.HasPrefix(r.err.String(), `{`) {
 		t.Errorf("exit %d, error not JSON: %q", code, r.err.String())
 	}
+	r = newRig(t, false)
+	r.fixture(t)
+	r.a.out = failWriter{}
+	if code := r.run("ls", "--json"); code != 1 || !strings.Contains(r.err.String(), "disk full") {
+		t.Errorf("a failed write: exit %d, %q", code, r.err.String())
+	}
 }
+
+type failWriter struct{}
+
+func (failWriter) Write([]byte) (int, error) { return 0, errors.New("disk full") }
 
 func TestInitPluginIdempotent(t *testing.T) {
 	r := newRig(t, false)

@@ -25,6 +25,20 @@ var errPluginUsage = errors.New("usage")
 
 func isJSON(s string) bool { return s == "--json" || strings.HasPrefix(s, "--json=") }
 
+// flagWords is args before a "--": the words that may be flags.
+func flagWords(args []string) []string {
+	if i := slices.Index(args, "--"); i >= 0 {
+		return args[:i]
+	}
+	return args
+}
+
+// dropJSON is args without the --json flags before a "--".
+func dropJSON(args []string) []string {
+	n := len(flagWords(args))
+	return append(slices.DeleteFunc(slices.Clone(args[:n]), isJSON), args[n:]...)
+}
+
 // pluginCommand runs munsu <name> <id> [args], the command name of a plugin active for the
 // task's project; unknown is cobra's error for the name, returned when no plugin
 // that config.yaml enables, in any project, declares it, with each such plugin whose manifest

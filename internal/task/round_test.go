@@ -2,6 +2,8 @@ package task
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
@@ -60,13 +62,17 @@ func TestReviewSupersedes(t *testing.T) {
 		absent   []string
 		// unspawned is a round 1 reader whose seat dir is gone before the second review.
 		unspawned string
+		// killFails is a round 1 reader whose Kill fails; the later readers are still killed and
+		// released, and the review returns the error.
+		killFails string
 	}{
-		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, ""},
-		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, ""},
-		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}, ""},
-		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}, ""},
-		{"a round already decided", nil, "FAIL", "FAIL", nil, ""},
-		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1"},
+		{"no verdict", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", ""},
+		{"a PASS vote is kept but the round stalls", map[string]string{"reviewer-1.r1": "PASS q1"}, "", "STALLED", []string{"reviewer-2.r1", "reviewer-3.r1"}, "", ""},
+		{"two PASS votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "PASS q1", "reviewer-2.r1": "PASS q2"}, "", "PASS", []string{"reviewer-3.r1"}, "", ""},
+		{"two FAIL votes decide the unwritten tally", map[string]string{"reviewer-1.r1": "FAIL q1", "reviewer-2.r1": "FAIL q2"}, "", "FAIL", []string{"reviewer-3.r1"}, "", ""},
+		{"a round already decided", nil, "FAIL", "FAIL", nil, "", ""},
+		{"a reader that was never spawned", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1"}, "reviewer-3.r1", ""},
+		{"a reader whose kill fails", nil, "", "STALLED", []string{"reviewer-1.r1", "reviewer-2.r1", "reviewer-3.r1"}, "", "reviewer-1.r1"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -94,9 +100,25 @@ func TestReviewSupersedes(t *testing.T) {
 				data, _ := os.ReadFile(tk.dir + "/round")
 				os.WriteFile(tk.dir+"/round", append(data, []byte("1 "+rd.Sha+" "+tc.decided+"\n")...), 0o600)
 			}
+			var trees []string
+			if tc.killFails != "" {
+				f.host.killErr, f.host.killAt = errors.New("close failed"), "t1/"+tc.killFails
+				for _, r := range tk.Readers(1)[1:] {
+					s, _ := tk.seat(r)
+					trees = append(trees, s.Tree.Path)
+				}
+			}
 			n, sup, err := Review(context.Background(), f.e, "t1", "")
-			if err != nil || n != 2 {
+			if (err != nil) != (tc.killFails != "") || n != 2 {
 				t.Fatalf("round %d, %v", n, err)
+			}
+			if tc.killFails != "" && (!strings.Contains(err.Error(), "close failed") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1") || !slices.Contains(f.host.killed, "t1/reviewer-3.r1")) {
+				t.Fatalf("%v, killed %v", err, f.host.killed)
+			}
+			for _, p := range trees {
+				if _, err := os.Stat(p); p == "" || !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("tree %q of a later reader was not released: %v", p, err)
+				}
 			}
 			if tc.unspawned != "" && (!slices.Contains(f.host.killed, "t1/reviewer-1.r1") || !slices.Contains(f.host.killed, "t1/reviewer-2.r1")) {
 				t.Fatalf("killed %v", f.host.killed)
