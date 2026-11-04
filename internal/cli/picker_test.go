@@ -230,7 +230,7 @@ func TestQuietKeepsTerminal(t *testing.T) {
 	var attached string
 	r.a.host = attachHosts(&attached, true, pane.Alive, false)
 	r.a.terminal = true
-	if err := r.a.quiet("attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
+	if err := r.a.quiet("", "attach", "fix.login/soldier-1"); err != nil || attached != "fix.login/soldier-1" {
 		t.Fatalf("quiet attach: %v, attached %q", err, attached)
 	}
 }

@@ -158,12 +158,12 @@ type Plugin struct {
 	Status string `json:"status,omitempty"`
 }
 
-// Deps are the cli's code paths: Snapshot is ls, Run runs one munsu command.
+// Deps are the cli's code paths: Snapshot is ls, Run runs one munsu command with in as its stdin.
 type Deps struct {
 	Home     store.Home
 	Labels   map[string]string
 	Snapshot func(id, seat string) (Snapshot, error)
-	Run      func(args ...string) error
+	Run      func(in string, args ...string) error
 }
 
 const every = time.Second
@@ -360,10 +360,10 @@ func (execFn) SetStdin(io.Reader)  {}
 func (execFn) SetStdout(io.Writer) {}
 func (execFn) SetStderr(io.Writer) {}
 
-// do runs a munsu command and reports its result in the footer.
-func (m *model) do(ok string, args ...string) tea.Cmd {
+// do runs a munsu command with in as its stdin and reports its result in the footer.
+func (m *model) do(ok, in string, args ...string) tea.Cmd {
 	return func() tea.Msg {
-		if err := m.d.Run(args...); err != nil {
+		if err := m.d.Run(in, args...); err != nil {
 			return ran{err.Error()}
 		}
 		return ran{ok}
@@ -463,7 +463,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 			text, to := m.ta.Value(), m.to
 			m.ta.Blur()
 			m.ta.Reset()
-			return m.do("sent to "+to, "send", to, "--", text)
+			return m.do("sent to "+to, text, "send", to, "-")
 		case key.Matches(k, keys.Cancel):
 			m.ta.Blur()
 			m.ta.Reset()
@@ -518,7 +518,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	if seat == "" {
 		switch {
 		case key.Matches(k, keys.Stop):
-			return m.ask("stop "+id+"?", m.do(id+" stopped", "stop", id))
+			return m.ask("stop "+id+"?", m.do(id+" stopped", "", "stop", id))
 		case key.Matches(k, keys.Attach, keys.Send, keys.Next, keys.Review, keys.Restart):
 			m.note = id + " is done; x stops it"
 		}
@@ -527,7 +527,7 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 	switch {
 	case key.Matches(k, keys.Attach):
 		sel := m.sel
-		return tea.Exec(execFn(func() error { return m.d.Run("attach", sel) }), func(err error) tea.Msg {
+		return tea.Exec(execFn(func() error { return m.d.Run("", "attach", sel) }), func(err error) tea.Msg {
 			if err != nil {
 				return ran{err.Error()}
 			}
@@ -549,15 +549,15 @@ func (m *model) key(k tea.KeyPressMsg) tea.Cmd {
 		m.ta.SetValue(st.Next[i])
 		return m.ta.Focus()
 	case key.Matches(k, keys.Review):
-		return m.ask("review "+id+"?", m.do(id+" review opened", "review", id))
+		return m.ask("review "+id+"?", m.do(id+" review opened", "", "review", id))
 	case key.Matches(k, keys.Restart):
-		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "restart", m.sel))
+		return m.ask("restart "+m.sel+"?", m.do(m.sel+" restarted", "", "restart", m.sel))
 	case key.Matches(k, keys.Stop):
 		if !m.seat(m.sel).Dynamic {
 			m.note = "x stops only a seat added with munsu spawn, and " + m.sel + " was not; stop the whole task with munsu stop " + id
 			return nil
 		}
-		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "stop", id, "--seat", seat))
+		return m.ask("stop "+m.sel+"?", m.do(m.sel+" stopped", "", "stop", id, "--seat", seat))
 	}
 	return nil
 }

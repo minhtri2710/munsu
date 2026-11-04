@@ -396,14 +396,8 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 		}
 	}
 	if !o.Discard {
-		err := p.clean(e)
-		if err != nil {
+		if err := p.unsaved(e); err != nil {
 			blocks = append(blocks, joined(err)...)
-		}
-		if err == nil || !errors.As(err, new(stepped)) {
-			if err := p.merged(e); err != nil {
-				blocks = append(blocks, joined(err)...)
-			}
 		}
 	}
 	// A child's refusal comes last, so Stop's rerun step follows it.
@@ -411,6 +405,22 @@ func planStop(e Env, t *Task, o StopOpts, again string, tree bool) (*stopping, e
 		return nil, err
 	}
 	return p, nil
+}
+
+// unsaved refuses while a writer's work is not saved where the stop keeps it: clean's refusal,
+// then merged's unless clean's needs its step first.
+func (p *stopping) unsaved(e Env) error {
+	var bad []error
+	err := p.clean(e)
+	if err != nil {
+		bad = joined(err)
+	}
+	if err == nil || !errors.As(err, new(stepped)) {
+		if err := p.merged(e); err != nil {
+			bad = append(bad, joined(err)...)
+		}
+	}
+	return errors.Join(bad...)
 }
 
 // clean refuses while a writer's tree, which teardown deletes, holds uncommitted changes,
@@ -1164,9 +1174,9 @@ func plural(xs []string, one, many string) string {
 // command, which a refusal tells the Human to run again. Every path it deletes or runs git on is
 // proven first, so a refusal stops and deletes nothing. A dry run stops after the proofs and
 // returns the branches the stop would delete and keep. Every pane is closed before any seat's
-// group gets its hangup wait, which they share. Without o.Discard, clean and merged run again
-// after the kills: a writer's edit or commit since the plan keeps every tree and branch, with the
-// seats already stopped.
+// group gets its hangup wait, which they share. Without o.Discard, unsaved runs again after the
+// kills: a writer's edit or commit since the plan keeps every tree and branch, with the seats
+// already stopped.
 func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.Notice)) ([]Deleted, []Kept, error) {
 	t, ss, o, again := p.t, p.ss, p.o, p.again
 	primary, err := t.primary(e)
@@ -1222,11 +1232,7 @@ func (p *stopping) teardown(ctx context.Context, e Env, notices func([]plugin.No
 		return nil, nil, t.after(o, ss, 0, false, err)
 	}
 	if !o.Discard {
-		err := p.clean(e)
-		if err == nil {
-			err = p.merged(e)
-		}
-		if err != nil {
+		if err := p.unsaved(e); err != nil {
 			return nil, nil, t.after(o, ss, 0, false, err)
 		}
 	}

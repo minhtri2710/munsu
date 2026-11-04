@@ -433,11 +433,11 @@ func (a *app) dashboardCmd() *cobra.Command {
 		}}
 }
 
-// quiet runs one munsu command with its output discarded, so the dashboard's keys take the
-// commands' own paths.
-func (a *app) quiet(args ...string) error {
+// quiet runs one munsu command with in as its stdin and its output discarded, so the dashboard's
+// keys take the commands' own paths and never read the terminal the dashboard holds.
+func (a *app) quiet(in string, args ...string) error {
 	c := *a
-	c.out, c.err, c.tty, c.prompt = io.Discard, io.Discard, false, false
+	c.in, c.out, c.err, c.tty, c.prompt = strings.NewReader(in), io.Discard, io.Discard, false, false
 	r := c.root()
 	r.SetArgs(args)
 	r.SetOut(io.Discard)
