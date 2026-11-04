@@ -437,12 +437,20 @@ type backoff struct {
 }
 
 // handins consumes the seat's rw/done into handin/<request id>, then acts on every consumed
-// hand-in, each one not yet answered. The caller holds the flock.
+// hand-in, each one not yet answered, in arrival order: by mtime, rw/done's write time, which
+// the rename keeps, then by name. The caller holds the flock.
 func (w *watcher) handins(t *task.Task, s string) {
 	if err := store.Rename(w.seatPath(t, s), w.seatPath(t, s, "rw", "done"), w.seatPath(t, s, "handin", task.NewUUID())); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		w.once(t.ID, "consume "+t.ID+"/"+s, err.Error())
 	}
 	ents, _ := os.ReadDir(w.seatPath(t, s, "handin"))
+	mtime := func(d fs.DirEntry) time.Time {
+		if fi, err := d.Info(); err == nil {
+			return fi.ModTime()
+		}
+		return time.Time{}
+	}
+	slices.SortStableFunc(ents, func(a, b fs.DirEntry) int { return mtime(a).Compare(mtime(b)) })
 	for _, d := range ents {
 		req, p := d.Name(), w.seatPath(t, s, "handin", d.Name())
 		if exists(task.Answered(p)) {
