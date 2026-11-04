@@ -80,7 +80,7 @@ func TestSendRoutes(t *testing.T) {
 	// steers are the rows sent with --steer; --steer to a root task's lead is refused.
 	steers := map[string]bool{"reader steers lead": true, "reader steers a herdr lead": true, "reader steers a lead with no pane": true, "lead steers a seat": true, "child's seat steers its lead": true}
 	// stops are the rows whose task stops between send's checks and its outbox, so a dry run passes.
-	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true}
+	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true, "parent stopped between Load and the outbox mkdir": true}
 	// lead sets t1's host and lead pane.
 	lead := func(host, tag string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
@@ -122,6 +122,8 @@ func TestSendRoutes(t *testing.T) {
 		{"lead steers a seat", "", "", "t1/soldier-1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"child lead to the child's reader", "t1", "soldier-1", "t2/reviewer-1.r1", "a seat acting as a child's lead reaches only that child's writers", "", "", nil},
 		{"child lead to the child's writer", "t1", "soldier-1", "t2/soldier-1", "", "t1/soldier-1", "t1/seats/soldier-1/rw/outbox", nil},
+		// Send reads nothing of the sender's own task before its outbox, so a stop before Send is that window.
+		{"parent stopped between Load and the outbox mkdir", "t1", "soldier-1", "t2/soldier-1", "outbox of task t1…is gone", "", "t1/seats/soldier-1/rw/outbox", func(f *fixture, _ *Task) { toDone(f, "t1") }},
 		{"seat to a task it does not lead", "t2", "soldier-1", "t1/soldier-1", "t2/soldier-1 has no route to task t1", "", "", nil},
 		{"seat to its own task", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},
 		{"child's seat steers its lead", "t2", "soldier-1", "t2/lead", "", "t2/soldier-1", "t2/seats/soldier-1/rw/outbox", nil},

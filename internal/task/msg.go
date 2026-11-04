@@ -111,12 +111,12 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		}
 		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead %s; send it with munsu send %s TEXT", how, to)
 	}
-	// out is the outbox under dir, the dir of task owner: the target, or a child's lead's own task.
-	from, fromAddr, owner, dir, out := "lead", "lead", id, t.dir, []string{"seats", "lead", "outbox"}
+	// out is the outbox under dir: the target's, or a child's lead's in its own task.
+	from, fromAddr, dir, out := "lead", "lead", t.dir, []string{"seats", "lead", "outbox"}
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat
 	switch {
 	case childLead:
-		fromAddr, owner, dir, out = t.Parent, e.Task, e.Home.Path("tasks", e.Task), []string{"seats", e.Seat, "rw", "outbox"}
+		fromAddr, dir, out = t.Parent, e.Home.Path("tasks", e.Task), []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "" && e.Task == id:
 		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "":
@@ -160,8 +160,10 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	if e.Seat == "" && seat == "lead" && t.Parent == "" {
 		e.warn(fmt.Sprintf("you lead task %s, so %[1]s/lead is your own inbox: the message comes back to you", id))
 	}
-	if err := MkdirIn(dir, out...); errors.Is(err, fs.ErrNotExist) {
-		return "", e.sendGone(owner, err)
+	if err := MkdirIn(dir, out...); errors.Is(err, fs.ErrNotExist) && childLead {
+		return "", fmt.Errorf("send: outbox of task %s is gone: %w", e.Task, err)
+	} else if errors.Is(err, fs.ErrNotExist) {
+		return "", e.sendGone(id, err)
 	} else if err != nil {
 		return "", err
 	}
