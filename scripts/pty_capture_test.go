@@ -21,7 +21,8 @@ import (
 // "cwd" to leave detached processes behind that their cwd ties to the root, one with an empty
 // environment, "argv" to leave ones that only their argv ties to it, and the path of a binary that sleeps when run with
 // "pty-sleeper". It lists sessions before it prints, so a refusal reaches the outer script
-// before the capture.
+// before the capture. With <marker>.hold present it then holds the pane until the script's reap
+// ends it, so the pane cannot die before a signal the test sends.
 const fakeBinary = `#!/bin/sh
 case "$1 $2" in "config show") exec "$(dirname "$0")/munsu" "$@" ;; esac
 printf ran > "$1"
@@ -57,6 +58,7 @@ if [ -f "$1.pids" ]; then
 	for p in $(cat "$1.pids"); do kill -0 "$p" && echo "$p up" >> "$1.alive"; done
 fi
 printf '\033[38;2;10;20;30mTRUECOLOR-OK\033[0m\n'
+[ ! -e "$1.hold" ] || exec sleep 60
 `
 
 const fakeTmux = `#!/bin/sh
@@ -503,9 +505,10 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	case "label":
 		sock = "label:human"
 	}
-	text := "TRUECOLOR-OK"
+	// A hup row's wait outlasts runHup's 20s wait for the fake.
+	text, wait := "TRUECOLOR-OK", "10"
 	if r.hup {
-		text = "NEVER"
+		text, wait = "NEVER", "30"
 	}
 	fixture := fixtureDir(t, r.fixture, real)
 	// config-inside's harness commands share their dir with a herdr, as ~/.local/bin can, and
@@ -520,7 +523,7 @@ func runScript(t *testing.T, r row, real string) (res result) {
 		path = hx + ":" + path
 	}
 	cmd := exec.Command("/bin/sh", script(t, "pty-capture.sh"),
-		"-b", bin, "-H", fixture, "-s", "40x16", "-o", out, "-t", "10",
+		"-b", bin, "-H", fixture, "-s", "40x16", "-o", out, "-t", wait,
 		"-w", text, "-c", "shot", "--", marker, sock, detach, exe)
 	cmd.Env = append(envWithout("HERDR_", "HOME=", "PTY_CANARY=", "TMPDIR=", "PATH="),
 		"HERDR_ENV=1", "HERDR_PANE_ID=1", "HOME="+real, "PTY_CANARY=leak", "PATH="+path)
@@ -615,9 +618,11 @@ func runScript(t *testing.T, r row, real string) (res result) {
 	return
 }
 
-// runHup starts cmd, waits until the fake's detached processes are up, then sends SIGHUP.
+// runHup starts cmd with the fake holding its pane, waits until the fake's detached processes are
+// up, then sends SIGHUP.
 func runHup(t *testing.T, cmd *exec.Cmd, marker string) (stdout, stderr string, code int) {
 	t.Helper()
+	write(t, marker+".hold", "", 0o600)
 	var o, e bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &o, &e
 	if err := cmd.Start(); err != nil {

@@ -354,7 +354,8 @@ const unregistered = "munsu service install, or munsu watch in the foreground wh
 // once munsu's executable is another file than its watcher's, by inode, size or mtime, never by
 // the watcher's start time; a restart kills a watcher that ignores SIGTERM through launchd, never
 // through systemd and fails on one its stop leaves; every call that waits for the watcher to
-// start is bounded past the rendered ThrottleInterval or RestartSec, which a start can wait out;
+// start is bounded past the rendered ThrottleInterval or RestartSec, which a start can wait out,
+// and every call that waits for the watcher to exit past the rendered ExitTimeOut or TimeoutStopSec;
 // uninstall unloads an enabled unit that is not running, only removes a file that never loaded,
 // and removes only its own registration, never a task, the config or another home's; status
 // reports the watcher's readiness apart from the registration, a foreground watcher's too, its
@@ -415,7 +416,13 @@ func TestLifecycle(t *testing.T) {
 				[]string{"systemctl --user is-active --quiet " + N, "systemctl --user daemon-reload", "systemctl --user enable --now " + N})
 			loaded := pick([]string{"launchctl print gui/501/" + L}, []string{"systemctl --user is-active --quiet " + N})
 			starts := pick([]string{"launchctl kickstart gui/501/" + L}, []string{"systemctl --user start " + N, "systemctl --user enable --now " + N})
-			throttle, err := strconv.Atoi(parse(t, goos, s.m.render(u)).keys[pick([]string{"ThrottleInterval"}, []string{"RestartSec"})[0]])
+			stops := pick([]string{"launchctl bootout gui/501/" + L}, []string{"systemctl --user disable --now " + N, "systemctl --user stop " + N})
+			keys := parse(t, goos, s.m.render(u)).keys
+			throttle, err := strconv.Atoi(keys[pick([]string{"ThrottleInterval"}, []string{"RestartSec"})[0]])
+			if err != nil {
+				t.Fatal(err)
+			}
+			bound, err := strconv.Atoi(keys[pick([]string{"ExitTimeOut"}, []string{"TimeoutStopSec"})[0]])
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -534,6 +541,9 @@ func TestLifecycle(t *testing.T) {
 				for i, c := range m.calls {
 					if slices.Contains(starts, c) && m.waits[i] <= time.Duration(throttle)*time.Second {
 						t.Errorf("%s: %s within %s, not past the %ds throttle", step.name, c, m.waits[i], throttle)
+					}
+					if slices.Contains(stops, c) && m.waits[i] <= time.Duration(bound)*time.Second {
+						t.Errorf("%s: %s within %s, not past the %ds stop bound", step.name, c, m.waits[i], bound)
 					}
 				}
 				switch r := got.(type) {
