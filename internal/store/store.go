@@ -278,6 +278,8 @@ type PluginConfig struct {
 }
 
 // Pin holds the sha256 of a plugin's manifest and exec, and any quarantine cause.
+// It detects a change to the plugin between enable and run; it is not a sandbox: whoever can
+// write the plugin's dir can also rewrite its pin in config.yaml.
 type Pin struct{ Manifest, Exec, Quarantine string }
 
 type Project struct {

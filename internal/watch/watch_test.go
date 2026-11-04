@@ -246,6 +246,15 @@ attention:
   needs_input: ["DIALOG?"]
 `
 
+// fakeKey is the fingerprint of a role with no model, effort or args under fakeHarness.
+var fakeKey = func() string {
+	a := &harness.Adapter{}
+	if err := store.DecodeYAML([]byte(fakeHarness), a); err != nil {
+		panic(err)
+	}
+	return a.ArgsKey("", "", nil)
+}()
+
 const duo = `name: duo
 roles:
   soldier:  {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md}
@@ -354,7 +363,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	h := store.Home{Root: filepath.Join(dir, ".munsu")}
 	for f, body := range map[string]string{"harnesses/fake.yaml": fakeHarness, "layouts/duo.yaml": duo, "layouts/stand.yaml": stand, "layouts/trio.yaml": trio, "layouts/poll.yaml": poll,
-		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: c044cc485e01}\n- {harness: fake, version: \"1.0\", provider: clone, args: c044cc485e01}\n- {harness: fake, version: \"1.0\", provider: direct, args: c044cc485e01}\n"} {
+		"verified.yaml": "rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: clone, args: " + fakeKey + "}\n- {harness: fake, version: \"1.0\", provider: direct, args: " + fakeKey + "}\n"} {
 		os.MkdirAll(filepath.Dir(h.Path(f)), 0o700)
 		os.WriteFile(h.Path(f), []byte(body), 0o600)
 	}
@@ -1618,7 +1627,7 @@ func TestRequestRefusals(t *testing.T) {
 			os.WriteFile(filepath.Join(f.primary, "dirty.txt"), []byte("x\n"), 0o644)
 		}, ""},
 		{"start of a direct task on a clean primary", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "", false, func(f *fixture) { f.e.Config.Defaults.Worktree = "direct" }, ""},
-		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree with spawn fingerprint c044cc485e01", false, func(f *fixture) {
+		{"start of a harness with no live pass", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "fake has no live pass for git-worktree with spawn fingerprint " + fakeKey, false, func(f *fixture) {
 			os.WriteFile(f.e.Home.Path("verified.yaml"), nil, 0o600)
 		}, ""},
 		{"start over a stopped task with a pending apply", captain, name, "kind: start\nid: c2\nlayout: duo\ntext: go\n", "stopped task c2 has a pending apply in", false, func(f *fixture) {
@@ -3481,7 +3490,7 @@ func TestPluginNotices(t *testing.T) {
 				os.WriteFile(f.e.Home.Path("layouts", "sqt.yaml"), []byte("name: sqt\nroles:\n  sergeant: {harness: fake, count: 1, access: write, hand_in: true, prompt: soldier.md, can_spawn: [soldier]}\n"+
 					"  soldier: {harness: fake, count: 1, access: write, reports_to: sergeant, prompt: soldier.md, worktree: tree}\n  reviewer: {harness: fake, count: 1, access: read, prompt: reviewer.md}\nlimits: {max_seats: 5}\n"), 0o600)
 				v, _ := os.ReadFile(f.e.Home.Path("verified.yaml"))
-				os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: c044cc485e01}\n"...), 0o600)
+				os.WriteFile(f.e.Home.Path("verified.yaml"), append(v, "- {harness: fake, version: \"1.0\", provider: tree, args: "+fakeKey+"}\n"...), 0o600)
 				dir := f.plugin("tree", "worktree", nil)
 				os.WriteFile(filepath.Join(dir, "run"), []byte(`#!/bin/sh
 in=$(cat)

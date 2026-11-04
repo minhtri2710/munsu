@@ -498,6 +498,10 @@ func TestRolePrompt(t *testing.T) {
 // keyed gives the fake adapter a model and an effort key.
 const keyed = "model: [--model, \"{model}\"]\neffort: [--effort, \"{effort}\"]\n"
 
+// livePass is check's warning for a harness with no live pass, which a role's model or effort,
+// or the keyed adapter, moves off the fixture's passes; TestCheckVerifyStep pins it.
+func livePass(w string) bool { return strings.HasPrefix(w, "harness fake has no live pass") }
+
 // TestCheckConfigRoleKeys: a config role model or effort is a warning, never an error, when the
 // harness the role resolves to, the layout's or the config's, has no key for it: start refuses
 // it, but a write that adds it must not fail.
@@ -519,6 +523,7 @@ func TestCheckConfigRoleKeys(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+tc.keys), 0o600)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
+			warns = slices.DeleteFunc(warns, livePass)
 			want := []string{f.e.Home.Path("config.yaml") + ": " + tc.err}
 			if len(errs) != 0 || tc.err == "" && len(warns) != 0 || tc.err != "" && !slices.Equal(warns, want) {
 				t.Fatalf("errors %q, warnings %q, want warnings %q", errs, warns, want)
@@ -548,6 +553,7 @@ func TestCheckConfigRoles(t *testing.T) {
 			f := newFixture(t)
 			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+keyed), 0o600)
 			errs, warns := CheckConfig(f.e, []byte(tc.config))
+			warns = slices.DeleteFunc(warns, livePass)
 			at := f.e.Home.Path("config.yaml") + ": "
 			for _, c := range []struct {
 				got  []string

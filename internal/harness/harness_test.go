@@ -633,7 +633,7 @@ func TestVersion(t *testing.T) {
 func TestCheckRefusals(t *testing.T) {
 	a := load(t, "claude")
 	v := &Verified{Rows: []VerifiedRow{
-		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: a.ArgsKey([]string{"--x", "y"}), Date: "2026-10-19"},
+		{Harness: "claude", Version: "2.1.300", Provider: "git-worktree", Args: a.ArgsKey("", "", []string{"--x", "y"}), Date: "2026-10-19"},
 	}}
 	tests := []struct {
 		name, version, provider string
@@ -644,12 +644,12 @@ func TestCheckRefusals(t *testing.T) {
 		{"equal to min_version", "2.1.300", "git-worktree", []string{"--x", "y"}, "", ""},
 		{"shorter version below", "2.1", "git-worktree", []string{"--x", "y"}, "below min_version", ""},
 		{"no live pass", "2.1.300", "clone", []string{"--x", "y"}, "no live pass for clone", ""},
-		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with spawn fingerprint " + a.ArgsKey([]string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
+		{"no live pass for these args", "2.1.300", "git-worktree", []string{"--x y"}, "no live pass for git-worktree with spawn fingerprint " + a.ArgsKey("", "", []string{"--x y"}) + "; run munsu harness verify claude --layout l --project p", ""},
 		{"pass at another version", "2.1.303", "git-worktree", []string{"--x", "y"}, "", "passed at another version"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey(tt.args)}, "munsu harness verify claude --layout l --project p")
+			warn, err := a.Check(v, tt.version, Key{tt.provider, a.ArgsKey("", "", tt.args)}, "munsu harness verify claude --layout l --project p")
 			if tt.wantErr == "" && err != nil || tt.wantErr != "" && (err == nil || !strings.Contains(err.Error(), tt.wantErr)) {
 				t.Fatalf("err = %v, want %q", err, tt.wantErr)
 			}

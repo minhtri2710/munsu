@@ -20,7 +20,7 @@ type VerifiedRow struct {
 }
 
 // Key is what a live pass covers besides harness and version: the role's worktree provider,
-// and its spawn fingerprint.
+// and its spawn fingerprint (ArgsKey).
 type Key struct{ Provider, Args string }
 
 // Describe names k as the start gate does.
@@ -29,10 +29,12 @@ func (k Key) Describe() string {
 }
 
 // ArgsKey is a role's spawn fingerprint under a: the first 12 hex digits of the sha256 of a's
-// spawn fields and the role's args, each word quoted and each map sorted by key.
-func (a *Adapter) ArgsKey(args []string) string {
+// spawn fields, its model and effort templates, its ready and attention markers, and the role's
+// model, effort and args as the spawn gets them, each word quoted and each map sorted by key.
+func (a *Adapter) ArgsKey(model, effort string, args []string) string {
 	sum := sha256.Sum256(fmt.Appendf(nil, "%q", []any{a.Command, a.VersionCmd, a.SessionNew, a.SessionResume, a.PromptArg,
-		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, args}))
+		a.Args, a.Approval, a.DenyTools, a.Isolate, a.EnvVars, a.EnvPass, a.Model, a.Effort, a.ReadyMarkers, a.Markers,
+		model, effort, args}))
 	return hex.EncodeToString(sum[:])[:12]
 }
 

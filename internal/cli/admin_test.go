@@ -112,7 +112,7 @@ func TestAdminGolden(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				return a.ArgsKey(nil)
+				return a.ArgsKey("", "", nil)
 			}
 			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n"+
 				"- {harness: claude, version: \"2.1.400\", provider: clone, args: "+key("claude")+", date: \"2026-10-20\"}\n"+
@@ -190,19 +190,24 @@ func TestShowJSON(t *testing.T) {
 }
 
 // TestHarnessShowStale: harness show marks a pass stale, saying why, once the adapter's command
-// changes its fingerprint; with the command it passed with, the pass is live.
+// or a role's model as config.yaml fills it in changes its fingerprint; with the command and
+// model it passed with, the pass is live.
 func TestHarnessShowStale(t *testing.T) {
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [%s]\n"
-	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
-	for _, c := range []struct{ command, stale string }{
-		{"fakeagent", ""},
-		{"ghostbin", "no layout role's args under fake's spawn keys give its fingerprint " + fp + ", so start refuses it"},
+	fp := func(model string) string {
+		return (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(model, "", nil)
+	}
+	for _, c := range []struct{ name, command, passed, model, stale string }{
+		{"fakeagent", "fakeagent", "", "", ""},
+		{"ghostbin", "ghostbin", "", "", "no layout role's model, effort and args under fake's spawn keys give its fingerprint " + fp("") + ", so start refuses it"},
+		{"model from config.yaml", "fakeagent", "m1", "m1", ""},
+		{"no model in config.yaml", "fakeagent", "m1", "", "no layout role's model, effort and args under fake's spawn keys give its fingerprint " + fp("m1") + ", so start refuses it"},
 	} {
-		t.Run(c.command, func(t *testing.T) {
+		t.Run(c.name, func(t *testing.T) {
 			r := newRig(t, false)
-			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{})
+			write(t, filepath.Join(r.home, ".munsu", "config.yaml"), store.Config{Defaults: store.Defaults{Roles: map[string]store.Role{"soldier": {Model: c.model}}}})
 			write(t, filepath.Join(r.home, ".munsu", "harnesses", "fake.yaml"), []byte(fmt.Sprintf(fake, c.command)))
-			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp+"}\n"))
+			write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+fp(c.passed)+"}\n"))
 			var got struct{ Verified []map[string]any }
 			if code := r.run("harness", "show", "fake"); code != 0 || json.Unmarshal(r.out.Bytes(), &got) != nil || len(got.Verified) != 1 || cmp.Or(got.Verified[0]["stale"], any("")) != c.stale {
 				t.Fatalf("exit %d, want stale %q: %s%s", code, c.stale, r.out.String(), r.err.String())

@@ -259,11 +259,12 @@ func TestVerify(t *testing.T) {
 						t.Fatalf("%s %s why %q, want %q", p.Seat, c.Name, c.Why, tc.why)
 					}
 				}
+				var model, effort string
 				var args []string
 				if p.Seat == "reviewer-1.r1" && cmp.Or(tc.flag, tc.layout) == "mixed" {
-					args = []string{"--model", "m1"}
+					model, effort, args = "m2", "high", []string{"--model", "m1"}
 				}
-				if p.Version != "1.0" || p.Args != argsKey(adapter, args...) {
+				if p.Version != "1.0" || p.Args != argsKey(adapter, model, effort, args...) {
 					t.Fatalf("%s: version %s args %s", p.Seat, p.Version, p.Args)
 				}
 				got = append(got, p.Seat+" "+p.Provider+": "+strings.Join(cs, " "))
@@ -622,7 +623,7 @@ func TestNeedsLayoutMissing(t *testing.T) {
 func TestNeeds(t *testing.T) {
 	t.Parallel()
 	need := func(provider string, args ...string) Need {
-		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, args...)}}
+		return Need{"p", harness.Key{Provider: provider, Args: argsKey(fakeHarness, "", "", args...)}}
 	}
 	noiso := strings.NewReplacer("name: fake", "name: noiso", "isolate: {argv: [--isolate]}\n", "").Replace(fakeHarness)
 	for _, tc := range []struct {
@@ -633,7 +634,7 @@ func TestNeeds(t *testing.T) {
 		{"roles list no harness", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{need("git-worktree")}},
 		{"roles list another harness", strings.ReplaceAll(duo, "harness: fake,", "harness: other,"), nil},
 		{"role args", strings.Replace(duo, "prompt: reviewer.md", "prompt: reviewer.md, args: [--x]", 1), []Need{need("git-worktree", "--x"), need("git-worktree")}},
-		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso)}}}},
+		{"a reader with no harness skips one that cannot isolate", strings.ReplaceAll(duo, "harness: fake, ", ""), []Need{{"p", harness.Key{Provider: "git-worktree", Args: argsKey(noiso, "", "")}}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()

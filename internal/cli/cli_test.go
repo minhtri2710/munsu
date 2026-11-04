@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/minhtri2710/munsu/internal/dashboard"
+	"github.com/minhtri2710/munsu/internal/harness"
 	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/pane"
 	"github.com/minhtri2710/munsu/internal/service"
@@ -1156,8 +1157,8 @@ func TestStartWarnsOnce(t *testing.T) {
 	r := newRig(t, false)
 	startable(t, r)
 	r.watcher(t)
-	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: c044cc485e01}\n"+
-		"- {harness: fake, version: \"0.9\", provider: direct, args: c044cc485e01}\n"))
+	write(t, filepath.Join(r.home, ".munsu", "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"0.9\", provider: git-worktree, args: "+startableKey+"}\n"+
+		"- {harness: fake, version: \"0.9\", provider: direct, args: "+startableKey+"}\n"))
 	const w = "fake 1.0 has no live pass; it passed at another version"
 	code := r.run("start", "new1", "--project", "app", "-m", "x", "--dry-run")
 	if n := strings.Count(r.err.String(), w); code != 0 || n != 1 {
@@ -1174,6 +1175,17 @@ func TestStartWarnsOnce(t *testing.T) {
 	}
 }
 
+const startableHarness = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"
+
+// startableKey is the fingerprint of a role with no model, effort or args under startableHarness.
+var startableKey = func() string {
+	a := &harness.Adapter{}
+	if err := store.DecodeYAML([]byte(startableHarness), a); err != nil {
+		panic(err)
+	}
+	return a.ArgsKey("", "", nil)
+}()
+
 // startable writes a config whose project app is a clean git repo and whose roles run a verified
 // fake harness, so a dry-run start of a new task validates, and returns the repo.
 func startable(t *testing.T, r *rig) string {
@@ -1185,8 +1197,8 @@ func startable(t *testing.T, r *rig) string {
 		}
 	}
 	root := filepath.Join(r.home, ".munsu")
-	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte("name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nsession_resume: [--resume, \"{session}\"]\nisolate: {argv: [--isolate]}\nprompt_arg: [\"{prompt}\"]\n"))
-	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: c044cc485e01}\n- {harness: fake, version: \"1.0\", provider: direct, args: c044cc485e01}\n"))
+	write(t, filepath.Join(root, "harnesses", "fake.yaml"), []byte(startableHarness))
+	write(t, filepath.Join(root, "verified.yaml"), []byte("rows:\n- {harness: fake, version: \"1.0\", provider: git-worktree, args: "+startableKey+"}\n- {harness: fake, version: \"1.0\", provider: direct, args: "+startableKey+"}\n"))
 	write(t, filepath.Join(root, "config.yaml"), store.Config{Defaults: store.Defaults{Host: "tmux", Layout: "solo",
 		Roles: map[string]store.Role{"soldier": {Harness: store.Names{"fake"}}, "reviewer": {Harness: store.Names{"fake"}}}},
 		Projects: map[string]store.Project{"app": {Path: repo}}})

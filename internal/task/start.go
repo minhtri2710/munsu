@@ -709,7 +709,8 @@ func (t *Task) provider(e Env, name, seat string, notices func([]plugin.Notice))
 
 // passKey is the key of the live pass the start gate wants for a seat of role running a.
 func (t *Task) passKey(e Env, a *harness.Adapter, role string) harness.Key {
-	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(t.Layout.Roles[role].Args)}
+	r := t.Layout.Roles[role]
+	return harness.Key{Provider: t.defaultProvider(e, role), Args: a.ArgsKey(r.Model, r.Effort, r.Args)}
 }
 
 func (t *Task) defaultProvider(e Env, role string) string {

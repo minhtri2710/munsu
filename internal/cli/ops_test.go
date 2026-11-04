@@ -206,7 +206,7 @@ func TestCheck(t *testing.T) {
 	const fake = "name: fake\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nisolate: {argv: [--isolate]}\n"
 	const passed = "rows:\n- {harness: fake, version: \"1.0\", provider: clone}\n"
 	const needs = "attention: {needs_input: [\"NEED?\"]}\n"
-	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey(nil)
+	fp := (&harness.Adapter{Command: []string{"fakeagent"}, VersionCmd: []string{"echo", "1.0"}}).ArgsKey("", "", nil)
 	// probe is mine with a role on plugin provider probe, and passes of fake for providers.
 	probe := func(providers ...string) map[string]string {
 		rows := "rows:\n"

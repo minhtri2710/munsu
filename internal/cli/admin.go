@@ -362,18 +362,28 @@ func (a *app) layoutView(name, from string, l *layout.Layout, errs []string) str
 func (a *app) harnessCmd() *cobra.Command {
 	dir := func() string { return a.e.Home.Path("harnesses") }
 	var raw bool
-	// passes are ad's live passes, each stale when no layout role's args give its fingerprint
-	// under ad's spawn keys, so start refuses it for every role.
+	// passes are ad's live passes, each stale when no layout role's model, effort and args, as
+	// config.yaml fills them in each project, give its fingerprint under ad's spawn keys, so start
+	// refuses it for every role.
 	passes := func(ad *harness.Adapter) ([]shownPass, error) {
 		v, err := harness.LoadVerified(a.e.Home)
 		if err != nil {
 			return nil, err
 		}
+		ps := []string{""}
+		if c := a.e.Config; c != nil && len(c.Projects) > 0 {
+			ps = slices.Collect(maps.Keys(c.Projects))
+		}
 		fps, ldir := map[string]bool{}, a.e.Home.Path("layouts")
 		for _, n := range layout.List(ldir) {
-			if l, err := layout.Load(n, ldir); err == nil {
-				for _, r := range l.Roles {
-					fps[ad.ArgsKey(r.Args)] = true
+			for _, p := range ps {
+				if l, err := layout.Load(n, ldir); err == nil {
+					if a.e.Config != nil {
+						l.Apply(a.e.Config, p)
+					}
+					for _, r := range l.Roles {
+						fps[ad.ArgsKey(r.Model, r.Effort, r.Args)] = true
+					}
 				}
 			}
 		}
@@ -382,7 +392,7 @@ func (a *app) harnessCmd() *cobra.Command {
 			if r.Harness == ad.Name {
 				p := shownPass{VerifiedRow: r}
 				if !fps[r.Args] {
-					p.Stale = "no layout role's args under " + ad.Name + "'s spawn keys give its fingerprint " + r.Args + ", so start refuses it"
+					p.Stale = "no layout role's model, effort and args under " + ad.Name + "'s spawn keys give its fingerprint " + r.Args + ", so start refuses it"
 				}
 				rows = append(rows, p)
 			}
