@@ -99,18 +99,7 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	}
 	t, err := Load(e, id)
 	if err != nil {
-		if r, _ := Stopped(e, id); r != nil {
-			why := ""
-			if r.Why != "" {
-				why = " (" + r.Why + ")"
-			}
-			err = fmt.Errorf("task %s stopped%s; munsu ls %[1]s shows its record", id, why)
-		}
-		if e.Seat != "" {
-			why, _, _ := strings.Cut(err.Error(), "; ")
-			err = fmt.Errorf("%s; send to %s instead", why, e.Up())
-		}
-		return "", err
+		return "", e.sendGone(id, err)
 	}
 	if steer && seat == "lead" && t.Parent == "" {
 		how := "is only notified on " + t.Host + ", never rung"
@@ -122,13 +111,14 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		}
 		return "", fmt.Errorf("--steer rings a seat mid-turn, and a root task's lead %s; send it with munsu send %s TEXT", how, to)
 	}
-	from, fromAddr, out := "lead", "lead", t.seatDir("lead", "outbox")
+	// out is the outbox under dir, the dir of task owner: the target, or a child's lead's own task.
+	from, fromAddr, owner, dir, out := "lead", "lead", id, t.dir, []string{"seats", "lead", "outbox"}
 	childLead := e.Seat != "" && t.Parent == e.Task+"/"+e.Seat
 	switch {
 	case childLead:
-		fromAddr, out = t.Parent, e.Home.Path("tasks", e.Task, "seats", e.Seat, "rw", "outbox")
+		fromAddr, owner, dir, out = t.Parent, e.Task, e.Home.Path("tasks", e.Task), []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "" && e.Task == id:
-		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, t.seatDir(e.Seat, "rw", "outbox")
+		from, fromAddr, out = e.Seat, e.Task+"/"+e.Seat, []string{"seats", e.Seat, "rw", "outbox"}
 	case e.Seat != "":
 		return "", fmt.Errorf("%s/%s has no route to task %s: it neither belongs to it nor leads it; send to %s instead", e.Task, e.Seat, id, e.Up())
 	}
@@ -170,7 +160,9 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 	if e.Seat == "" && seat == "lead" && t.Parent == "" {
 		e.warn(fmt.Sprintf("you lead task %s, so %[1]s/lead is your own inbox: the message comes back to you", id))
 	}
-	if err := os.MkdirAll(out, 0o700); err != nil {
+	if err := MkdirIn(dir, out...); errors.Is(err, fs.ErrNotExist) {
+		return "", e.sendGone(owner, err)
+	} else if err != nil {
 		return "", err
 	}
 	head := fmt.Sprintf("from: %s\nto: %s/%s\n", fromAddr, id, seat)
@@ -178,7 +170,24 @@ func Send(e Env, to string, body []byte, dryRun, steer bool) (string, error) {
 		head += steerLine + "\n"
 	}
 	msg := fmt.Appendf(nil, "%s\n%s", head, body)
-	return why, store.WriteFile(filepath.Join(out, NewUUID()), msg, 0o600)
+	return why, store.WriteFile(filepath.Join(append([]string{dir}, append(out, NewUUID())...)...), msg, 0o600)
+}
+
+// sendGone is send's refusal of task id, whose dir err found gone: the stop, once id has a
+// record, and for a seat the step to send up instead.
+func (e Env) sendGone(id string, err error) error {
+	if r, _ := Stopped(e, id); r != nil {
+		why := ""
+		if r.Why != "" {
+			why = " (" + r.Why + ")"
+		}
+		err = fmt.Errorf("task %s stopped%s; munsu ls %[1]s shows its record", id, why)
+	}
+	if e.Seat != "" {
+		why, _, _ := strings.Cut(err.Error(), "; ")
+		err = fmt.Errorf("%s; send to %s instead", why, e.Up())
+	}
+	return err
 }
 
 // DeadNote is what becomes of the lead's message just sent to to while that seat reads dead: it
@@ -470,10 +479,10 @@ type Message struct {
 	plugin bool
 }
 
-// inboxDir is one box of the task id with uuid: in and ack are its dirs, rel the inbox's place
-// under the task dir, which a stopped task's record keeps. parent is a seat box's task's parent
-// seat, whose mail reads as its lead's.
-type inboxDir struct{ in, ack, id, uuid, rel, parent string }
+// inboxDir is one box of the task id with uuid in dir: in and ack are its dirs, rel the inbox's
+// place under the task dir, which a stopped task's record keeps. parent is a seat box's task's
+// parent seat, whose mail reads as its lead's.
+type inboxDir struct{ in, ack, id, uuid, rel, parent, dir string }
 
 // inboxDirs are the boxes Inbox reads: the seat's own, or the lead's of one task or every live task.
 func inboxDirs(e Env, id string) ([]inboxDir, error) {
@@ -482,7 +491,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 		if err != nil {
 			return nil, err
 		}
-		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent}}, nil
+		return []inboxDir{{t.seatDir(e.Seat, "inbox"), t.seatDir(e.Seat, "rw", "ack"), t.ID, t.UUID, filepath.Join("seats", e.Seat, "inbox"), t.Parent, t.dir}}, nil
 	}
 	var ts []*Task
 	var err error
@@ -503,7 +512,7 @@ func inboxDirs(e Env, id string) ([]inboxDir, error) {
 	}
 	var boxes []inboxDir
 	for _, t := range ts {
-		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), ""})
+		boxes = append(boxes, inboxDir{t.seatDir("lead", "inbox"), t.seatDir("lead", "ack"), t.ID, t.UUID, filepath.Join("seats", "lead", "inbox"), "", t.dir})
 	}
 	return boxes, nil
 }
@@ -630,7 +639,8 @@ func SendOrder(dir string) ([]os.DirEntry, error) {
 
 // readInbox claims each unacked message with an exclusive ack after reading it, so a concurrent
 // reader that lost the claim skips it (--all lists it acked). It returns every message it
-// claimed, even with an error, so a caller shows what it acked.
+// claimed, even with an error, so a caller shows what it acked. A box whose task a stop moved
+// away since the read ends there: its message is returned unacked, and its mail stays in the record.
 func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 	var msgs []Message
 	for _, b := range boxes {
@@ -648,10 +658,14 @@ func readInbox(e Env, boxes []inboxDir, all bool) ([]Message, error) {
 				return msgs, err
 			}
 			if !m.Acked {
-				if err := os.MkdirAll(b.ack, 0o700); err != nil {
+				e.Sys.beforeClaim()
+				rel, _ := filepath.Rel(b.dir, b.ack)
+				if err := MkdirIn(b.dir, strings.Split(rel, string(filepath.Separator))...); errors.Is(err, fs.ErrNotExist) {
+					msgs = append(msgs, m)
+					break
+				} else if err != nil {
 					return msgs, err
 				}
-				e.Sys.beforeClaim()
 				err := store.WriteFileExcl(filepath.Join(b.ack, d.Name()), nil, 0o600)
 				if errors.Is(err, fs.ErrExist) {
 					if !all {

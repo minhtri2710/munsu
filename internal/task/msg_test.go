@@ -54,13 +54,18 @@ func trioT4(f *fixture, _ *Task) {
 	}
 }
 
-// stopT3 leaves a stopped task t3: its dir moved to a tasks/.done record.
-func stopT3(f *fixture, _ *Task) {
-	f.mustStart("t3")
+// toDone moves task id's dir to a tasks/.done record, as a stop does.
+func toDone(f *fixture, id string) {
 	os.MkdirAll(f.e.Home.Path("tasks", ".done"), 0o700)
-	if err := os.Rename(f.e.Home.Path("tasks", "t3"), f.e.Home.Path("tasks", ".done", "t3.1700000000")); err != nil {
+	if err := os.Rename(f.e.Home.Path("tasks", id), f.e.Home.Path("tasks", ".done", id+".1700000000")); err != nil {
 		f.t.Fatal(err)
 	}
+}
+
+// stopT3 leaves a stopped task t3.
+func stopT3(f *fixture, _ *Task) {
+	f.mustStart("t3")
+	toDone(f, "t3")
 }
 
 // TestSendRoutes holds one blocking row and its nearest valid row per send refusal. t2 is a
@@ -74,6 +79,8 @@ func TestSendRoutes(t *testing.T) {
 		"lead to a dead absent reader": "seat t1/reviewer-1.r1 is dead and does not come back"}
 	// steers are the rows sent with --steer; --steer to a root task's lead is refused.
 	steers := map[string]bool{"reader steers lead": true, "reader steers a herdr lead": true, "reader steers a lead with no pane": true, "lead steers a seat": true, "child's seat steers its lead": true}
+	// stops are the rows whose task stops between send's checks and its outbox, so a dry run passes.
+	stops := map[string]bool{"lead to its own lead, stopped before its outbox": true}
 	// lead sets t1's host and lead pane.
 	lead := func(host, tag string) func(*fixture, *Task) {
 		return func(f *fixture, tk *Task) {
@@ -100,6 +107,9 @@ func TestSendRoutes(t *testing.T) {
 			f.e.Sys.probe = func(int) (pane.Ident, error) { return pane.Ident{}, pane.ErrNoProcess }
 		}},
 		{"lead to its own lead", "", "", "t1/lead", "", "lead", "t1/seats/lead/outbox", nil},
+		{"lead to its own lead, stopped before its outbox", "", "", "t1/lead", "task t1 stopped; munsu ls t1 shows its record", "", "t1/seats/lead/outbox", func(f *fixture, _ *Task) {
+			f.e.Warn = func(string) { toDone(f, "t1") }
+		}},
 		{"lead to a child's lead", "", "", "t2/lead", "", "lead", "t2/seats/lead/outbox", nil},
 		{"lead by bare name", "", "", "reviewer-1.r1", "", "lead", "t1/seats/lead/outbox", nil},
 		{"reader to a writer", "t1", "reviewer-1.r1", "soldier-1", "reviewer-1.r1 is a reader; readers reach only lead; see the reports_to edges with munsu layout show duo (a role that sets none reports to lead)", "", "", nil},
@@ -171,7 +181,7 @@ func TestSendRoutes(t *testing.T) {
 			e.Task, e.Seat = tc.task, tc.seat
 			body := strings.Repeat("x", MaxBody)
 			_, err := Send(e, tc.to, []byte(body), true, steers[tc.name])
-			want(t, err, tc.err)
+			want(t, err, map[bool]string{false: tc.err}[stops[tc.name]])
 			if tc.err != "" {
 				if tc.outbox == "" {
 					return
@@ -180,6 +190,12 @@ func TestSendRoutes(t *testing.T) {
 				want(t, err, tc.err)
 				if ents, _ := os.ReadDir(f.e.Home.Path("tasks", tc.outbox)); len(ents) != 0 {
 					t.Fatalf("refused send wrote %d files", len(ents))
+				}
+				// A dir the refusal left without its task.yaml would refuse a start of its id.
+				if id, _, _ := strings.Cut(tc.outbox, "/"); !IsTask(f.e.Home, id) {
+					if _, err := f.start(id); err != nil && strings.Contains(err.Error(), "is not a task") {
+						t.Fatal(err)
+					}
 				}
 				return
 			}
@@ -506,22 +522,25 @@ func TestWaitInboxHeldRival(t *testing.T) {
 
 // TestInboxClaim: an ack is a claim. A rival that acks between a reader's read and its claim
 // takes the message, and the loser skips it, or with --all lists it acked. Each row ends with
-// one ack file and one acked:false copy across both calls.
+// one ack file and one acked:false copy across both calls; a task that stops there instead gets
+// no ack and no dir at tasks/t1, and its message comes back unacked.
 func TestInboxClaim(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name, seat string
 		all, wait  bool
-		rival      bool
+		race       string // what runs between the read and the claim: "rival", "stop" or none
 		outer      int
 		outerAcked bool
 		err        error
 	}{
-		{"lead: a rival acks first", "", false, false, true, 0, false, nil},
-		{"lead --all: a rival acks first", "", true, false, true, 1, true, nil},
-		{"seat: a rival acks first", "soldier-1", false, false, true, 0, false, nil},
-		{"wait: a rival acks first, nothing claimed", "", false, true, true, 0, false, ErrNoMessage},
-		{"lead: no rival", "", false, false, false, 1, false, nil},
+		{"lead: a rival acks first", "", false, false, "rival", 0, false, nil},
+		{"lead --all: a rival acks first", "", true, false, "rival", 1, true, nil},
+		{"seat: a rival acks first", "soldier-1", false, false, "rival", 0, false, nil},
+		{"wait: a rival acks first, nothing claimed", "", false, true, "rival", 0, false, ErrNoMessage},
+		{"lead: the task stops", "", false, false, "stop", 1, false, nil},
+		{"seat: the task stops", "soldier-1", false, false, "stop", 1, false, nil},
+		{"lead: no rival", "", false, false, "", 1, false, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -537,8 +556,11 @@ func TestInboxClaim(t *testing.T) {
 			os.WriteFile(filepath.Join(in, "m1"), []byte("from: t1/x\n\nhi"), 0o600)
 			var rivalMsgs []Message
 			once(&f.e.Sys.beforeClaim, func() {
-				if tc.rival {
+				switch tc.race {
+				case "rival":
 					rivalMsgs, _ = Inbox(e, "t1", false)
+				case "stop":
+					toDone(f, "t1")
 				}
 			})
 			var msgs []Message
@@ -560,8 +582,12 @@ func TestInboxClaim(t *testing.T) {
 					unacked++
 				}
 			}
-			if ents, _ := os.ReadDir(ack); len(ents) != 1 || unacked != 1 {
-				t.Fatalf("%d ack files, %d acked:false copies (rival %+v, outer %+v); want one of each", len(ents), unacked, rivalMsgs, msgs)
+			stop := tc.race == "stop"
+			if ents, _ := os.ReadDir(ack); len(ents) != map[bool]int{false: 1}[stop] || unacked != 1 {
+				t.Fatalf("%d ack files, %d acked:false copies (rival %+v, outer %+v); want one copy, and one ack unless the task stopped", len(ents), unacked, rivalMsgs, msgs)
+			}
+			if _, err := os.Lstat(f.e.Home.Path("tasks", "t1")); stop != errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("tasks/t1: %v, stopped %v", err, stop)
 			}
 		})
 	}
