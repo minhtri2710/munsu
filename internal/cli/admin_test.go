@@ -481,8 +481,6 @@ func TestAdminErrors(t *testing.T) {
 		{"enable with a core command", []string{"plugin", "enable", "b5"}, `plugin b5 command "stop" collides with a core command` + fix + "b5"},
 		{"enable for an unknown project", []string{"plugin", "enable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
 		{"disable for an unknown project", []string{"plugin", "disable", "p1", "--project", "nope"}, `no project "nope" in config.yaml; list them with munsu config show`},
-		{"enable a reserved name", []string{"plugin", "enable", "treehouse"}, `plugin name "treehouse" is reserved for a built-in plugin; rename the plugin's dir, then run munsu plugin enable <new name>`},
-		{"init with a reserved name", []string{"init", "--plugin", "treehouse"}, `plugin name "treehouse" is reserved for a built-in plugin; rename the plugin's dir, then run munsu plugin enable <new name>`},
 		{"enable a sound plugin", []string{"plugin", "enable", "p1", "--project", "app"}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {

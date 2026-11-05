@@ -29,11 +29,11 @@ import (
 	"github.com/minhtri2710/munsu/plugins/notify"
 )
 
-// reserved holds the built-in plugin names; those in builtins ship in the binary.
-var reserved = []string{"notify", "treehouse"}
-
 // Reserved reports whether name is a built-in plugin name.
-func Reserved(name string) bool { return slices.Contains(reserved, name) }
+func Reserved(name string) bool {
+	_, ok := builtins[name]
+	return ok
+}
 
 var builtins = map[string]struct {
 	manifest []byte
@@ -294,9 +294,6 @@ func (p *Host) quarantine(name, cause string, judged store.Pin) error {
 // Enable checks the manifest and the enable refusals, then records the plugin and a
 // fresh pin, which clears any quarantine; a built-in records no pin.
 func (p *Host) Enable(name, project string) error {
-	if _, ok := builtins[name]; !ok && Reserved(name) {
-		return stepped{fmt.Errorf("plugin name %q is reserved for a built-in plugin; rename the plugin's dir, then run munsu plugin enable <new name>", name)}
-	}
 	if err := p.c.HasProject(project); err != nil {
 		return err
 	}

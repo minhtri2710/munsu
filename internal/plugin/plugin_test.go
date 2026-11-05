@@ -114,8 +114,6 @@ func TestEnableRefusals(t *testing.T) {
 			os.Symlink(e.file("b", "run"), e.file("a", "run"))
 		}},
 		{name: "plain name with exec inside the plugin dir allowed", plugin: "a", manifest: "exec: run"},
-		{name: "reserved name refused", plugin: "treehouse", refuse: `plugin name "treehouse" is reserved for a built-in plugin; rename `, step: true},
-		{name: "unreserved name allowed", plugin: "treehousex"},
 		{name: "parent-dir plugin name refused", plugin: "../a", refuse: `invalid plugin name "../a"`},
 		{name: "hidden plugin name refused", plugin: ".a", refuse: `invalid plugin name ".a"`},
 		{name: "unknown manifest key refused", broken: true, plugin: "a", manifest: "unknown: 1", refuse: "unknown is not a key in plugin.yaml"},
@@ -530,7 +528,7 @@ func TestBuiltin(t *testing.T) {
 	if st := e.p.List(); st[0].State != "enabled" || len(e.c.Plugins.Pins) != 0 {
 		t.Fatalf("after enable: %+v pins %+v", st, e.c.Plugins.Pins)
 	}
-	contains(t, RunBuiltin("treehouse", nil, nil, nil), `no built-in plugin "treehouse"`)
+	contains(t, RunBuiltin("nosuch", nil, nil, nil), `no built-in plugin "nosuch"`)
 }
 
 func TestTimeoutKillsGroupWithoutQuarantine(t *testing.T) {

@@ -167,7 +167,7 @@ func TestRunLookGit(t *testing.T) {
 }
 
 func TestCoreNames(t *testing.T) {
-	for name, ok := range map[string]bool{"direct": true, "git-worktree": true, "clone": true, "treehouse": false} {
+	for name, ok := range map[string]bool{"direct": true, "git-worktree": true, "clone": true, "plugprov": false} {
 		if _, got := Core(name, Git{}); got != ok {
 			t.Errorf("Core(%q) = %v, want %v", name, got, ok)
 		}

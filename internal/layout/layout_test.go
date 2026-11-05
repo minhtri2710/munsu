@@ -75,7 +75,7 @@ func TestValidateRefusals(t *testing.T) {
 		{"writer non-isolate harness", roles("w: {harness: noiso, count: 1, access: write, hand_in: true}\n", rd), ""},
 		{"none non-isolate harness", roles("n: {harness: noiso, count: 1, access: none}\n"), "role n: harness noiso cannot isolate, which access none needs"},
 		{"none isolate harness", roles("n: {harness: a, count: 1, access: none}\n"), ""},
-		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: treehouse}\n"), "role r: a read role uses only clone or git-worktree, not treehouse"},
+		{"reader non-core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: plugprov}\n"), "role r: a read role uses only clone or git-worktree, not plugprov"},
 		{"reader direct provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: direct}\n"), "role r: a read role uses only clone or git-worktree, not direct"},
 		{"reader core provider", roles(w, "r: {harness: a, count: 1, access: read, worktree: git-worktree}\n"), ""},
 		{"cycle", roles("w: {harness: a, count: 1, access: write, hand_in: true, reports_to: x}\n", "x: {harness: a, count: 1, access: write, reports_to: w}\n", rd), "role w: reports_to forms a cycle"},

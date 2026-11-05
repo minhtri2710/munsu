@@ -1434,7 +1434,7 @@ func TestPluginRun(t *testing.T) {
 	if code := r.run("plugin-run", "notify", "hook", "doctor"); code != 0 || !strings.Contains(r.out.String(), `"refuse":"notify sets neither desktop: true nor ntfy`) {
 		t.Fatalf("exit %d out %s err %s", code, r.out.String(), r.err.String())
 	}
-	if code := r.run("plugin-run", "treehouse", "hook", "doctor"); code != 1 || !strings.Contains(r.err.String(), `no built-in plugin \"treehouse\"`) {
+	if code := r.run("plugin-run", "nosuch", "hook", "doctor"); code != 1 || !strings.Contains(r.err.String(), `no built-in plugin \"nosuch\"`) {
 		t.Fatalf("exit %d err %s", code, r.err.String())
 	}
 }
