@@ -118,7 +118,8 @@ type Seat struct {
 	DeadStep string `json:"dead_step,omitempty"`
 	// EndStep is the runnable next step for a reader of an ended round, which never runs again.
 	EndStep string `json:"-"`
-	// The seat's own munsu status, and the `## Next` lines of its latest body.
+	// The seat's own munsu status; Next is the `## Next` lines of its latest body, or for an
+	// unreadable seat its seat.yaml error and the fix step.
 	Status  string   `json:"status,omitempty"`
 	Percent *int     `json:"percent,omitempty"`
 	Next    []string `json:"next,omitempty"`
