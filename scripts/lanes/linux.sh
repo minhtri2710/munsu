@@ -88,6 +88,8 @@ SHARED="ci shared holders"
 mkdir -p "$ST/locks"
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; quit 3; }; sleep 1; done; }
 unlock() { rmdir "$MX"; }
+# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
+nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 # prune's *sh test and the empty holders/<pid> file are shared with apexinvest (scripts/lib/ci-lock.sh)
 # and jay-garden (tools/remote/beos-max.sh), which write and prune the same dir; it moves to a
 # pid+lstart holder only when all three move together.
@@ -143,7 +145,7 @@ while :; do
   unlock
   [ -n "$SLOT" ] && break
   [ $n -eq 0 ] && say "both munsu-linux slots held; waiting"
-  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: no slot free after 30m"; quit 3; }; sleep 30
+  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: no slot free after 30m"; quit 3; }; nap
 done
 say "slot $SLOT of 2"
 # Only this run removes its own live slot, so freeing it needs no mutex.
@@ -164,7 +166,7 @@ while :; do
   fi
   unlock
   [ $n -eq 0 ] && say "lock held by: $(cat "$LK/owner" 2>/dev/null); waiting"
-  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: lock still held after 30m"; quit 3; }; sleep 30
+  n=$((n+1)); [ $n -gt 60 ] && { say "ABORT: lock still held after 30m"; quit 3; }; nap
 done
 # release drops this run's holder; under a foreign owner (a "stuck: ..." note) it touches nothing else.
 release() {
@@ -208,7 +210,7 @@ n=0
 while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; do
   [ $n -ge 20 ] && { say "load $a still over 20 after 10m; starting anyway"; break; }
   [ $n -eq 0 ] && say "load $a over 20; waiting up to 10m"
-  n=$((n+1)); sleep 30
+  n=$((n+1)); nap
 done
 say "load at start (1 5 15 min): $(load)"
 say "run (bound 1800s)"

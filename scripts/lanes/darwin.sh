@@ -61,6 +61,8 @@ load() { $SSH sysctl -n vm.loadavg 2>/dev/null | tr -d '{}' | awk '{print $1, $2
 P=
 stop() { trap '' TERM INT HUP; say "INTERRUPTED: ending the remote run"; : > "$O/.stop"; [ -n "$P" ] && wait $P; say "load at end (1 5 15 min): $(load)"; rel; say "DARWIN EXIT=143"; exit 143; }
 trap stop TERM INT HUP
+# nap sleeps 30 s in 1 s steps: a trap waits for the foreground sleep, so this bounds its delay to 1 s.
+nap() { j=0; while [ $j -lt 30 ]; do sleep 1; j=$((j+1)); done; }
 # The sweep comes before the load gate, so an orphaned body from an earlier run adds no load
 # while this run waits. It is guarded like the run and bounded at 300 s; any failure aborts.
 perl -e "$G" $$ "$O/.stop" 300 $SSH "exec /usr/bin/perl -MMIME::Base64 -e 'eval decode_base64 shift; die \$@ if \$@; exit 99' $WRAP sweep" < /dev/null 2>>"$O/remote.log" &
@@ -73,7 +75,7 @@ n=0
 while a=$(load) && [ -n "$a" ] && awk -v l="${a%% *}" 'BEGIN{exit !(l > 20)}'; do
   [ $n -ge 20 ] && { say "load $a still over 20 after 10m; starting anyway"; break; }
   [ $n -eq 0 ] && say "load $a over 20; waiting up to 10m"
-  n=$((n+1)); sleep 30
+  n=$((n+1)); nap
 done
 say "load at start (1 5 15 min): $(load)"
 say "run on beos-max (bound 3600s), remote run dir ~/munsu-lanes/r/$S7-$$"
