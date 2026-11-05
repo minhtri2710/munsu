@@ -1,0 +1,195 @@
+package task
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
+	"github.com/minhtri2710/munsu/internal/pane"
+	"github.com/minhtri2710/munsu/internal/store"
+	"go.yaml.in/yaml/v3"
+)
+
+// TestRestartRefusals holds one blocking row and its nearest valid row per restart refusal.
+func TestRestartRefusals(t *testing.T) {
+	t.Parallel()
+	const plain = "name: plain\nversion_cmd: [echo, \"1.0\"]\ncommand: [fakeagent]\nsession_new: [--session, \"{session}\"]\nprompt_arg: [\"{prompt}\"]\n"
+	for _, tc := range []struct {
+		name, seat, harness string
+		setup               func(f *fixture, tk *Task)
+		err                 string
+	}{
+		{"harness outside the role's list", "soldier-1", "pi", nil, "harness pi is not in role soldier's list [fake plain]; pick one of them"},
+		{"harness in the role's list", "soldier-1", "plain", nil, ""},
+		{"harness outside a role that runs one", "soldier-1", "pi", func(f *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.Harness = []string{"fake"}
+			tk.Layout.Roles["soldier"] = r
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+		}, "on fake alone"},
+		{"non-isolate harness for a reader", "reviewer-1.r1", "plain", nil, "harness plain cannot isolate, which read seat reviewer-1.r1 needs"},
+		{"isolate harness for a reader", "reviewer-1.r1", "fake", nil, ""},
+		{"reader of an ended round", "reviewer-1.r1", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, "reader reviewer-1.r1 belongs to an ended round; open a new round with munsu review t1"},
+		{"reader of the open round", "reviewer-1.r2", "", func(f *fixture, tk *Task) { Review(context.Background(), f.e, "t1", "") }, ""},
+		{"reader of a council's ended round", "advisor-1.r1", "", func(f *fixture, tk *Task) {
+			Stop(context.Background(), f.e, "t1", StopOpts{Discard: true})
+			os.WriteFile(f.e.Home.Path("layouts", "board.yaml"), []byte(board), 0o600)
+			f.e.Config.Projects["p"] = store.Project{Path: f.primary}
+			c, err := Start(context.Background(), f.e, StartOpts{ID: "t1", Brief: "which way?", Project: "p", Layout: "board"})
+			if err != nil {
+				f.t.Fatal(err)
+			}
+			conclude(f.t, f, c)
+			*tk = *c
+		}, "reader advisor-1.r1 belongs to an ended round; a council ends once the lead has read its notice: run munsu inbox t1, or end it now with munsu stop t1"},
+		{"reader that said BLOCKED", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("BLOCKED\n"), 0o600)
+		}, "reader reviewer-1.r1 is absent, and absence is final; open a new round with munsu review t1"},
+		{"reader marked absent", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("ABSENT timeout\n"), 0o600)
+		}, "is absent, and absence is final; open a new round with munsu review t1"},
+		{"reader at attention", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			s, _ := tk.seat("reviewer-1.r1")
+			s.Attention = "trust_gate"
+			store.WriteYAML(tk.SeatDir("reviewer-1.r1").SeatYAML(), s)
+		}, "is absent, and absence is final; open a new round with munsu review t1"},
+		{"reader that voted", "reviewer-1.r1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.SeatDir("reviewer-1.r1").Verdict(), []byte("PASS\n"), 0o600)
+		}, ""},
+		{"lead, even with a planted seat.yaml", "lead", "", func(f *fixture, tk *Task) {
+			os.WriteFile(tk.SeatDir("lead").SeatYAML(), []byte("role: lead\n"), 0o600)
+		},
+			"t1/lead is not a spawned seat; list the seats with munsu ls t1"},
+		{"writer index past the role's count", "soldier-99", "", nil, "t1/soldier-99 is not a spawned seat"},
+		{"reader index past the role's count", "reviewer-99.r1", "", nil, "t1/reviewer-99.r1 is not a spawned seat"},
+		{"reader that never spawned", "reviewer-2.r1", "", func(f *fixture, tk *Task) { os.Remove(tk.SeatDir("reviewer-2.r1").SeatYAML()) },
+			"t1/reviewer-2.r1 is not a spawned seat"},
+		{"reader that spawned", "reviewer-2.r1", "", nil, ""},
+		{"seat state unknown", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Unknown },
+			"seat t1/soldier-1: identity unknown; nothing signalled or deleted"},
+		{"seat dead", "soldier-1", "", func(f *fixture, tk *Task) { f.host.state["t1/soldier-1"] = pane.Dead }, ""},
+		{"resume with no session file", "soldier-1", "", withSessionDir("fake", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"resume with a session file", "soldier-1", "", withSessionDir("fake", "s.jsonl"), ""},
+		{"seat with no session to resume, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
+			withSessionDir("fake", "")(f, tk)
+			s, _ := tk.seat("soldier-1")
+			s.Session = ""
+			store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), s)
+		}, ""},
+		{"seat that never ran, no session file", "soldier-1", "", func(f *fixture, tk *Task) {
+			withSessionDir("fake", "")(f, tk)
+			os.Remove(tk.SeatDir("soldier-1").Ident())
+			f.host.state["t1/soldier-1"] = pane.Dead
+		}, ""},
+		{"resume on --harness with no session file", "soldier-1", "plain", withSessionDir("plain", ""), "no session file to resume; start it fresh with munsu restart t1/soldier-1 --fresh"},
+		{"resume on --harness with a session file", "soldier-1", "plain", withSessionDir("plain", "s.jsonl"), ""},
+		{"resume on a harness that fails to expand", "soldier-1", "", func(f *fixture, tk *Task) {
+			os.WriteFile(f.e.Home.Path("harnesses", "fake.yaml"), []byte(fakeHarness+"session_dir: \"{cfg:x}\"\n"), 0o600)
+		}, "harness fake: {cfg:x}: unknown placeholder"},
+		{"dynamic seat whose spawn never finished", "soldier-2", "", func(f *fixture, tk *Task) { f.halfSpawn("soldier-2") },
+			"t1/soldier-2 never finished spawning; resume it with munsu start t1"},
+		{"dynamic seat whose first spawn failed at the tree", "worker-2", "", func(f *fixture, tk *Task) {
+			r := tk.Layout.Roles["soldier"]
+			r.HandIn, r.Harness = false, []string{"fake"}
+			tk.Layout.Roles["worker"], tk.Layout.Limits = r, layout.Limits{MaxSeats: 9, MaxDepth: 1}
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			held := filepath.Join(f.t.TempDir(), "held")
+			git(f.t, f.primary, "worktree", "add", "-q", "-b", "munsu/t1-worker-2", held)
+			if _, err := Spawn(context.Background(), f.e, "t1", "worker", "", "lead", ""); err == nil || !strings.Contains(err.Error(), "branch munsu/t1-worker-2 is checked out in the worktree") {
+				f.t.Fatalf("worker-2 spawned onto a branch another worktree holds: %v", err)
+			}
+			git(f.t, f.primary, "worktree", "remove", held)
+		}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			os.WriteFile(f.e.Home.Path("harnesses", "plain.yaml"), []byte(plain), 0o600)
+			tk := f.mustStart("t1")
+			for _, name := range []string{"soldier", "reviewer"} {
+				r := tk.Layout.Roles[name]
+				r.Harness = append(r.Harness, "plain")
+				tk.Layout.Roles[name] = r
+			}
+			ly, _ := yaml.Marshal(tk.Layout)
+			os.WriteFile(filepath.Join(tk.dir, "layout.yaml"), ly, 0o600)
+			f.work(tk)
+			if _, _, err := Review(context.Background(), f.e, "t1", ""); err != nil {
+				t.Fatal(err)
+			}
+			if tc.setup != nil {
+				tc.setup(f, tk)
+			}
+			before, _ := tk.seat(tc.seat)
+			yb, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())
+			_, ierr := os.Lstat(tk.SeatDir(tc.seat).Ident())
+			st := f.host.state["t1/"+tc.seat]
+			ran := st != pane.Unknown && (ierr == nil || st == pane.Dead)
+			f.host.spawned, f.host.killed = nil, nil
+			err := Restart(context.Background(), f.e, "t1", tc.seat, false, tc.harness, "")
+			want(t, err, tc.err)
+			if tc.err != "" {
+				ya, _ := os.ReadFile(tk.SeatDir(tc.seat).SeatYAML())
+				if len(f.host.killed)+len(f.host.spawned) != 0 || !bytes.Equal(ya, yb) {
+					t.Fatalf("refusal killed %v spawned %v, seat.yaml %q -> %q", f.host.killed, f.host.spawned, yb, ya)
+				}
+				if strings.Contains(err.Error(), "--fresh") != errors.Is(err, harness.ErrNoSession) {
+					t.Fatalf("fresh advice on %v", err)
+				}
+				if strings.Contains(err.Error(), "munsu review") != strings.Contains(tc.err, "munsu review") {
+					t.Fatalf("review advice on %v", err)
+				}
+				return
+			}
+			s, _ := tk.seat(tc.seat)
+			if ran != slices.Equal(f.host.killed, []string{"t1/" + tc.seat}) {
+				t.Fatalf("ran %v, killed %v", ran, f.host.killed)
+			}
+			if !slices.Equal(f.host.spawned, []string{"t1/" + tc.seat}) || s.Gen != before.Gen+1 || s.Harness != cmp.Or(tc.harness, before.Harness, "fake") {
+				t.Fatalf("restart spawned %v, seat %+v", f.host.spawned, s)
+			}
+		})
+	}
+}
+
+// TestRestartSession: a restart resumes the session with the restart line and clears
+// attention; --fresh starts a new session, with no session file.
+func TestRestartSession(t *testing.T) {
+	t.Parallel()
+	for _, fresh := range []bool{false, true} {
+		f := newFixture(t)
+		tk := f.mustStart("t1")
+		// A resume needs the session file; --fresh never looks for one.
+		file := "s.jsonl"
+		if fresh {
+			file = ""
+		}
+		withSessionDir("fake", file)(f, tk)
+		w, _ := tk.seat("soldier-1")
+		w.Attention, w.AttentionAt, w.AttentionHash = "trust_gate", time.Now(), "ab"
+		store.WriteYAML(tk.SeatDir("soldier-1").SeatYAML(), w)
+		if err := Restart(context.Background(), f.e, "t1", "soldier-1", fresh, "", ""); err != nil {
+			t.Fatal(err)
+		}
+		s, _ := tk.seat("soldier-1")
+		wantArgv := []string{"fakeagent", "--resume", w.Session, "--isolate", restartLine}
+		if fresh {
+			wantArgv = []string{"fakeagent", "--session", s.Session, "--isolate", restartLine}
+		}
+		if x := f.execs["soldier-1"]; !slices.Equal(x.argv, wantArgv) || s.Attention != "" || !s.AttentionAt.IsZero() || s.AttentionHash != "" || fresh == (s.Session == w.Session) ||
+			!slices.Equal(f.host.killed, []string{"t1/soldier-1"}) {
+			t.Fatalf("fresh=%v: argv %q seat %+v killed %v", fresh, x.argv, s, f.host.killed)
+		}
+	}
+}

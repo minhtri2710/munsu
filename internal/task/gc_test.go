@@ -1,0 +1,104 @@
+package task
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/minhtri2710/munsu/internal/store"
+)
+
+// stoppedDir writes tasks/.done/<name> holding task.yaml for id, plus files.
+func (f *fixture) stoppedDir(name, id string, files ...string) string {
+	f.t.Helper()
+	dir := f.e.Home.Path("tasks", ".done", name)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		f.t.Fatal(err)
+	}
+	if id != "" {
+		store.WriteYAML(filepath.Join(dir, "task.yaml"), Task{ID: id, Host: "fake"})
+	}
+	for _, p := range files {
+		os.MkdirAll(filepath.Dir(filepath.Join(dir, p)), 0o700)
+		os.WriteFile(filepath.Join(dir, p), nil, 0o600)
+	}
+	return dir
+}
+
+// TestGC: gc removes only old <id>.<seconds> dirs munsu stopped, and never a pending or running apply,
+// another name (the Human's acc1 and dbl1), a dir whose task.yaml names another id, or a link.
+// It names each record by its task id, with its stop time where two records share one.
+func TestGC(t *testing.T) {
+	t.Parallel()
+	now := strconv.FormatInt(time.Now().Unix(), 10)
+	for _, tc := range []struct {
+		name  string
+		older time.Duration
+		dry   bool
+		err   string
+		gone  []string
+		ids   []string
+		// linked: tasks/.done is a link to a dir outside the home; dup adds old.1600000000.
+		linked, dup bool
+	}{
+		{"zero --older", 0, false, "", []string{"new." + now, "old.1700000000"}, []string{"new", "old"}, false, false},
+		{"30 days", 720 * time.Hour, false, "", []string{"old.1700000000"}, []string{"old"}, false, false},
+		{"dry run", 720 * time.Hour, true, "", []string{"old.1700000000"}, []string{"old"}, false, false},
+		{"two records of one id", 720 * time.Hour, false, "", []string{"old.1600000000", "old.1700000000"},
+			[]string{"old stopped 2020-09-13T12:26:40Z", "old stopped 2023-11-14T22:13:20Z"}, false, true},
+		{".done is a link", 720 * time.Hour, false, "HOME/tasks/.done/old.1700000000 is not inside HOME/tasks; check HOME/tasks/.done, then run munsu gc again", nil, nil, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t)
+			f.stoppedDir("old.1700000000", "old", "seats/soldier-1/last.txt")
+			if tc.dup {
+				f.stoppedDir("old.1600000000", "old")
+			}
+			f.stoppedDir("new."+now, "new")
+			f.stoppedDir("pend.1700000000", "pend", "pending-apply.yaml")
+			lf, _ := lockFile(filepath.Join(f.stoppedDir("run.1700000000", "run", "pending-apply.yaml"), "pending-apply.yaml"))
+			defer store.Unflock(lf)
+			f.stoppedDir("acc1", "acc1")
+			f.stoppedDir("dbl1", "")
+			f.stoppedDir("other.1700000000", "else")
+			outside := t.TempDir()
+			os.WriteFile(filepath.Join(outside, "keep"), nil, 0o600)
+			store.WriteYAML(filepath.Join(outside, "task.yaml"), Task{ID: "link"})
+			os.Symlink(outside, f.e.Home.Path("tasks", ".done", "link.1700000000"))
+			old := time.Unix(1700000000, 0)
+			os.Chtimes(f.e.Home.Path("tasks", ".done", "acc1"), old, old)
+			if tc.linked {
+				moved := filepath.Join(t.TempDir(), "done")
+				os.Rename(f.e.Home.Path("tasks", ".done"), moved)
+				os.Symlink(moved, f.e.Home.Path("tasks", ".done"))
+			}
+			gone, err := GC(f.e, tc.older, tc.dry)
+			want(t, err, strings.ReplaceAll(tc.err, "HOME", f.e.Home.Root))
+			if !slices.Equal(gone, tc.ids) {
+				t.Fatalf("removed %v, want %v", gone, tc.ids)
+			}
+			ents, _ := os.ReadDir(f.e.Home.Path("tasks", ".done"))
+			var left []string
+			for _, d := range ents {
+				left = append(left, d.Name())
+			}
+			names := []string{"acc1", "dbl1", "link.1700000000", "new." + now, "old.1700000000", "other.1700000000", "pend.1700000000", "run.1700000000"}
+			if tc.dup {
+				names = append(names, "old.1600000000")
+			}
+			for _, name := range names {
+				if slices.Contains(left, name) == (slices.Contains(tc.gone, name) && !tc.dry) {
+					t.Errorf("%s left %v after removing %v", name, left, gone)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(outside, "keep")); err != nil {
+				t.Fatalf("gc followed the link: %v", err)
+			}
+		})
+	}
+}
