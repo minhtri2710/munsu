@@ -2378,7 +2378,8 @@ func TestRoute(t *testing.T) {
 	}{
 		{"deliver", mailed("soldier-1", "t1/lead"), []string{"seats", "lead", "inbox", m1}, ""},
 		{"hold", func(f *fixture, tk *task.Task) {
-			f.w.hold(tk, "soldier-1", f.w.seatPath(tk, "soldier-1"), f.w.seatPath(tk, "soldier-1", "rw", "outbox", m1))
+			sd := f.w.seatDir(tk, "soldier-1")
+			f.w.hold(tk, "soldier-1", string(sd), filepath.Join(sd.Outbox(), m1))
 		}, []string{"seats", "soldier-1", "held", m1}, ""},
 		{"mail refused unspawned, its notice", mailed("lead", "t1/soldier-1"), nil, "t1/soldier-1 is not a spawned seat"},
 		{"notice", func(f *fixture, tk *task.Task) { f.w.notice(box{tk, "soldier-1"}, m2, "x") }, []string{"seats", "soldier-1", "inbox", m2}, ""},

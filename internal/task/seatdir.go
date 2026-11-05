@@ -19,6 +19,18 @@ func SeatsDir(dir string) string { return filepath.Join(dir, "seats") }
 // SeatAt is seat's dir in the task dir dir.
 func SeatAt(dir, seat string) SeatDir { return SeatDir(filepath.Join(SeatsDir(dir), seat)) }
 
+// SeatNames lists the seat dirs in the task dir dir, the lead's excepted.
+func SeatNames(dir string) []string {
+	ents, _ := os.ReadDir(SeatsDir(dir))
+	var s []string
+	for _, d := range ents {
+		if d.IsDir() && d.Name() != "lead" {
+			s = append(s, d.Name())
+		}
+	}
+	return s
+}
+
 // SeatDir is seat's dir in t's dir.
 func (t *Task) SeatDir(seat string) SeatDir { return SeatAt(t.dir, seat) }
 
@@ -56,6 +68,9 @@ func (d SeatDir) Busy() string       { return d.at("rw", "busy") }
 func (d SeatDir) Done() string       { return d.at("rw", "done") }
 func (d SeatDir) Status() string     { return d.at("rw", "status") }
 
+// AnsweredHandin is answered/handin, where the watcher keeps the seat's answered hand-ins.
+func (d SeatDir) AnsweredHandin() string { return d.at("answered", "handin") }
+
 // ReqIn is rw/req, where the seat's munsu writes its requests.
 func (d SeatDir) ReqIn() string { return d.at("rw", "req") }
 
@@ -73,6 +88,17 @@ func (d SeatDir) Outbox() string {
 		return d.at("outbox")
 	}
 	return d.at("rw", "outbox")
+}
+
+// ReadSeat reads d's seat.yaml, then its ident, and nothing more: the watcher's read on each
+// tick.
+func (d SeatDir) ReadSeat() (*Seat, pane.Ident, error) {
+	st, id := &Seat{}, pane.Ident{}
+	err := store.ReadYAML(d.SeatYAML(), 1<<20, st)
+	if err == nil {
+		err = store.ReadYAML(d.Ident(), 1<<20, &id)
+	}
+	return st, id, err
 }
 
 // SeatState is what ls and attach read of a seat's dir. Each Err is its read's error, a missing
@@ -108,7 +134,7 @@ func (d SeatDir) Read() SeatState {
 	s.Busy, s.BusyErr = store.ReadNoFollow(d.Busy(), 256)
 	_, s.DoneErr = os.Lstat(d.Done())
 	s.Hold, s.Done = s.HoldErr == nil, s.DoneErr == nil
-	s.Status = ReadStatus(string(d))
+	s.Status = ReadStatus(d)
 	if fi, err := os.Stat(d.Last()); err == nil {
 		s.Last = fi.ModTime()
 	} else {

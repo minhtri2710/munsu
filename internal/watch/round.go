@@ -37,10 +37,10 @@ func roundOf(seat string) int {
 // whose write fails is logged once and returns "", so the caller leaves it to a later pass.
 func (w *watcher) mark(t *task.Task, s, line string) string {
 	rd, open := t.CurrentRound()
-	if !open || roundOf(s) != rd.N || exists(w.seatPath(t, s, "verdict")) || outcome(t, rd) != task.RoundOpen {
+	if !open || roundOf(s) != rd.N || exists(w.seatDir(t, s).Verdict()) || outcome(t, rd) != task.RoundOpen {
 		return "late"
 	}
-	if err := store.WriteFile(w.seatPath(t, s, "verdict"), []byte(line+"\n"), 0o600); err != nil {
+	if err := store.WriteFile(w.seatDir(t, s).Verdict(), []byte(line+"\n"), 0o600); err != nil {
 		w.once(t.ID, "verdict "+t.ID+"/"+s+" "+line, err.Error())
 		return ""
 	}
@@ -177,7 +177,7 @@ func (w *watcher) silenced(t *task.Task) {
 			k = t.NoticeKey(map[bool]string{false: "decide", true: "stalled"}[rd.Outcome == string(task.RoundStalled)], rd.N)
 		}
 		switch {
-		case exists(filepath.Join(w.inbox(lb), k)):
+		case exists(filepath.Join(w.seatDir(lb.t, lb.seat).Inbox(), k)):
 			return
 		case string(outcome(t, rd)) == rd.Outcome:
 			w.tell(t, rd, task.Outcome(rd.Outcome), make([]*paneRead, len(t.Readers(rd.N))), tipUnknown)
@@ -192,9 +192,9 @@ const tipUnknown = "unknown"
 // ended writes outcome out of the open round rd, then tells it. It reports whether the outcome
 // line was written. The caller holds the flock.
 func (w *watcher) ended(t *task.Task, rd task.Round, out task.Outcome, reads []*paneRead, tip string) bool {
-	data, err := os.ReadFile(w.path(t, "round"))
+	data, err := os.ReadFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"))
 	if err == nil {
-		err = store.WriteFile(w.path(t, "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
+		err = store.WriteFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"), fmt.Appendf(data, "%d %s %s\n", rd.N, rd.Sha, out), 0o600)
 	}
 	if err != nil {
 		w.once(t.ID, fmt.Sprintf("tally %s %d", t.ID, rd.N), fmt.Sprintf("task %s round %d: %v", t.ID, rd.N, err))
@@ -226,7 +226,7 @@ func (w *watcher) tell(t *task.Task, rd task.Round, out task.Outcome, reads []*p
 		}
 		msg += " " + passed + "\n"
 		pushSha := fmt.Sprintf("push %s, not the branch, as in git push origin %s:refs/heads/%s", rd.Sha, rd.Sha, b)
-		st, _, _ := w.seat(t, hs)
+		st, _, _ := w.seatDir(t, hs).ReadSeat()
 		direct := st.Provider == "direct"
 		switch {
 		case direct:
@@ -327,7 +327,7 @@ func seatOutcome(lb box, t *task.Task, out task.Outcome, passed, head string, re
 // opened is the hand-in seat's request whose answered hand-in opened a round on sha, or "" when
 // none did, as for a round munsu review opened.
 func (w *watcher) opened(t *task.Task, s, sha string) string {
-	dir := w.seatPath(t, s, "answered", "handin")
+	dir := w.seatDir(t, s).AnsweredHandin()
 	ents, _ := os.ReadDir(dir)
 	for _, d := range ents {
 		var h handin

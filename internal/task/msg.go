@@ -303,10 +303,6 @@ func MkdirIn(root string, elem ...string) error {
 	return nil
 }
 
-// Inbox is seat's inbox dir of t, where Post writes. Only the watcher calls it, until it moves
-// onto SeatDir.
-func (t *Task) Inbox(seat string) string { return t.SeatDir(seat).Inbox() }
-
 // LeadBox is t's lead's inbox: seat lead of a root task, or the parent seat of a child.
 func (t *Task) LeadBox(e Env) (*Task, string, error) {
 	if t.Parent == "" {

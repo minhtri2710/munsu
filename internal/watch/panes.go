@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -61,7 +62,7 @@ func (w *watcher) panes() {
 		}()
 		gc := map[string][]string{}
 		for _, t := range w.tasks() {
-			for _, s := range w.seatNames(t) {
+			for _, s := range task.SeatNames(task.TaskDir(w.e.Home, t.ID)) {
 				if k := "poll " + t.ID + "/" + s; !w.busy[k] {
 					w.busy[k] = true
 					w.poll(t, s, true)
@@ -97,7 +98,7 @@ func (w *watcher) panes() {
 // an exit within 30s at once, and a full one of a seat whose needs_input flag its screen may
 // clear, so the flag clears ScreenClear after its dialog leaves the screen.
 func (w *watcher) young(t *task.Task, s string) {
-	st, id, err := w.seat(t, s)
+	st, id, err := w.seatDir(t, s).ReadSeat()
 	full := st.Attention == "needs_input" && st.AttentionHash != ""
 	if err == nil && (full || w.sys.now().Sub(id.Start) < quick) {
 		w.job("host "+t.Host, "poll "+t.ID+"/"+s, func() { w.poll(t, s, full) })
@@ -121,7 +122,7 @@ type paneRead struct {
 // on what they found under the flock, which a pass would take, and the pane polled kept is closed.
 func (w *watcher) poll(k *task.Task, s string, full bool) {
 	tag := k.ID + "/" + s
-	st, id, err := w.seat(k, s)
+	st, id, err := w.seatDir(k, s).ReadSeat()
 	host, herr := w.e.Host(k.Host)
 	var r *paneRead
 	if err == nil && herr == nil && !st.Retired && !(k.Layout.Roles[st.Role].Access == "read" && (st.Attention != "" || k.ReaderDone(s))) {
@@ -158,7 +159,7 @@ func (w *watcher) poll(k *task.Task, s string, full bool) {
 // A read of another generation or process than the seat's now, or none, decides nothing. It
 // reports a pane to close. The caller holds the flock.
 func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill bool) {
-	st, id, err := w.seat(t, s)
+	st, id, err := w.seatDir(t, s).ReadSeat()
 	if errors.Is(err, fs.ErrNotExist) && st.Role != "" && full && !st.Retired && st.Attention == "" {
 		w.lapsed(t, s, "review_timeout")
 		return false
@@ -209,8 +210,8 @@ func (w *watcher) polled(t *task.Task, s string, full bool, r *paneRead) (kill b
 	w.kept(t, s, a, sn, rd)
 	screen := rd.Shown()
 	// Stat before read: a state read after a write since the flag is from after the flag too.
-	fi, _ := os.Lstat(w.seatPath(t, s, "rw", "busy"))
-	data, _ := store.ReadNoFollow(w.seatPath(t, s, "rw", "busy"), 256)
+	fi, _ := os.Lstat(w.seatDir(t, s).Busy())
+	data, _ := store.ReadNoFollow(w.seatDir(t, s).Busy(), 256)
 	busy := harness.ParseBusy(data, st.Gen)
 	sn.started = sn.started || busy != harness.Unknown || harness.Ended(data, st.Gen) || a.Ready(screen)
 	// The poll that closes the window still matches its own screen.
@@ -264,7 +265,7 @@ func timesOut(t *task.Task, round os.FileInfo) time.Time {
 // pane: alive, dead or never started. absent ignores a seat that is not a reader of the open
 // round, or that has a verdict.
 func (w *watcher) lapsed(t *task.Task, s, why string) bool {
-	fi, err := os.Stat(w.path(t, "round"))
+	fi, err := os.Stat(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round"))
 	if err != nil || w.sys.now().Before(timesOut(t, fi)) {
 		return false
 	}
@@ -306,7 +307,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapt
 	if err == nil && len(rd.Lines) > 0 {
 		w.save(t, s, rd)
 	} else {
-		data, _ := store.ReadNoFollow(w.seatPath(t, s, "screen.txt"), 1<<20)
+		data, _ := store.ReadNoFollow(w.seatDir(t, s).Screen(), 1<<20)
 		last = strings.Split(strings.TrimRight(string(data), "\n"), "\n")
 	}
 	if code, ok := a.Attention(last, harness.Window{Exited: true}); ok {
@@ -322,7 +323,7 @@ func (w *watcher) exited(t *task.Task, s string, st *task.Seat, a *harness.Adapt
 	}
 	text := head + task.Evidence(last) + "\n" + next
 	if rd, open := t.CurrentRound(); open && t.Layout.Roles[st.Role].Access == "read" && roundOf(s) == rd.N {
-		if fi, err := os.Stat(w.path(t, "round")); err == nil {
+		if fi, err := os.Stat(filepath.Join(task.TaskDir(w.e.Home, t.ID), "round")); err == nil {
 			text += fmt.Sprintf("; unless it is restarted, round %d counts it absent at %s", rd.N, timesOut(t, fi).UTC().Format(time.RFC3339))
 		}
 	}
@@ -351,8 +352,8 @@ func (w *watcher) kept(t *task.Task, s string, a *harness.Adapter, sn *seen, rd 
 // save keeps a read of seat s's pane: its lines in last.txt, and its screen, which the exit of
 // a pane that is gone matches, in screen.txt.
 func (w *watcher) save(t *task.Task, s string, rd pane.Screen) {
-	store.WriteFile(w.seatPath(t, s, "last.txt"), []byte(strings.Join(rd.Lines, "\n")+"\n"), 0o600)
-	store.WriteFile(w.seatPath(t, s, "screen.txt"), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
+	store.WriteFile(w.seatDir(t, s).Last(), []byte(strings.Join(rd.Lines, "\n")+"\n"), 0o600)
+	store.WriteFile(w.seatDir(t, s).Screen(), []byte(strings.Join(rd.Shown(), "\n")+"\n"), 0o600)
 }
 
 // attention is the attention-code path: the seat's attention is set and the lead gets the
@@ -468,7 +469,7 @@ func screenHash(screen []string) string {
 // acked reports an ack written since the seat's process started, so an earlier
 // generation's acks never close this one's window.
 func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
-	ents, _ := os.ReadDir(w.seatPath(t, s, "rw", "ack"))
+	ents, _ := os.ReadDir(w.seatDir(t, s).Ack())
 	for _, d := range ents {
 		if fi, err := d.Info(); err == nil && !fi.ModTime().Before(since) {
 			return true
@@ -478,7 +479,7 @@ func (w *watcher) acked(t *task.Task, s string, since time.Time) bool {
 }
 
 func (w *watcher) saveSeat(t *task.Task, s string, st *task.Seat) bool {
-	if err := store.WriteYAML(w.seatPath(t, s, "seat.yaml"), st); err != nil {
+	if err := store.WriteYAML(w.seatDir(t, s).SeatYAML(), st); err != nil {
 		w.log(err.Error())
 		return false
 	}
@@ -506,8 +507,8 @@ func (w *watcher) ticked(t *task.Task, rs []plugin.Result) {
 			w.log(r.Failed.Error())
 		}
 		if r.Status != "" {
-			os.MkdirAll(w.path(t, "status"), 0o700)
-			store.WriteFile(w.path(t, "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
+			os.MkdirAll(filepath.Join(task.TaskDir(w.e.Home, t.ID), "status"), 0o700)
+			store.WriteFile(filepath.Join(task.TaskDir(w.e.Home, t.ID), "status", r.Plugin), []byte(r.Status+"\n"), 0o600)
 		}
 		w.pluginNotices(t, r.Notices)
 	}
@@ -574,7 +575,7 @@ func (w *watcher) doorbells(t *task.Task) {
 	if t.Parent == "" {
 		boxes = append(boxes, box{t, "lead"})
 	}
-	for _, s := range w.seatNames(t) {
+	for _, s := range task.SeatNames(task.TaskDir(w.e.Home, t.ID)) {
 		boxes = append(boxes, box{t, s})
 	}
 	for _, b := range boxes {
@@ -601,7 +602,7 @@ func (w *watcher) doorbell(b box) {
 		delete(w.bells, b.addr())
 		return
 	}
-	st, _, _ := w.seat(b.t, b.seat)
+	st, _, _ := w.seatDir(b.t, b.seat).ReadSeat()
 	// New mail starts the ladder over, also when an ack since the last pass kept the count.
 	// It steers for steer mail new to it, or for a steer the ladder it replaces neither rang
 	// nor escalated, while that mail is unacked. While the ladder it replaces still rings, the
@@ -728,7 +729,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 	if why := b.t.ExitWhy(b.seat, gen); why != "" {
 		return why, true
 	}
-	_, id, _ := w.seat(b.t, b.seat)
+	_, id, _ := w.seatDir(b.t, b.seat).ReadSeat()
 	host, err := w.e.Host(b.t.Host)
 	why, stale, probe := "", true, w.sys.probe
 	w.off(func() {
@@ -738,7 +739,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 		why = whyFrom(err, id, probe)
 	})
 	ok := w.try(b.t, func(t *task.Task) {
-		if st, _, _ := w.seat(t, b.seat); !st.Retired && st.Gen == gen {
+		if st, _, _ := w.seatDir(t, b.seat).ReadSeat(); !st.Retired && st.Gen == gen {
 			stale = false
 			w.keep(t, b.seat, gen, why)
 		}
@@ -749,7 +750,7 @@ func (w *watcher) gone(b box, gen int) (string, bool) {
 // keep records why seat s's generation gen stopped, false when it cannot. The caller holds the
 // flock.
 func (w *watcher) keep(t *task.Task, s string, gen int, why string) bool {
-	if err := store.WriteFile(w.seatPath(t, s, "exit"), []byte(fmt.Sprintf("%d %s\n", gen, why)), 0o600); err != nil {
+	if err := store.WriteFile(w.seatDir(t, s).Exit(), []byte(fmt.Sprintf("%d %s\n", gen, why)), 0o600); err != nil {
 		w.once(t.ID, "exit "+t.ID+"/"+s, fmt.Sprintf("record why %s/%s stopped: %v", t.ID, s, err))
 		return false
 	}
@@ -774,15 +775,15 @@ func whyFrom(err error, id pane.Ident, probe func(int) (pane.Ident, error)) stri
 func (w *watcher) waits(b box) string {
 	step, revives := w.e.DeadStep(b.t, b.seat)
 	if revives {
-		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.inbox(b), step)
+		return fmt.Sprintf("it waits in %s/ and is rung once the seat runs again: %s", w.seatDir(b.t, b.seat).Inbox(), step)
 	}
-	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.inbox(b), step)
+	return fmt.Sprintf("it waits in %s/, and the seat does not come back, so you are told which of it was never read once the seat ends: %s", w.seatDir(b.t, b.seat).Inbox(), step)
 }
 
 // held reports a seat on hold whose pane is neither dead nor retired; those still escalate
 // at once.
 func (w *watcher) held(b box) bool {
-	if _, err := os.Lstat(w.seatPath(b.t, b.seat, "hold")); err != nil {
+	if _, err := os.Lstat(w.seatDir(b.t, b.seat).Hold()); err != nil {
 		return false
 	}
 	_, st, _, s := w.alive(b)
@@ -812,7 +813,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	case s == pane.Unknown:
 		return wait
 	}
-	data, _ := store.ReadNoFollow(w.seatPath(t, b.seat, "rw", "busy"), 256)
+	data, _ := store.ReadNoFollow(w.seatDir(t, b.seat).Busy(), 256)
 	bz := harness.ParseBusy(data, st.Gen)
 	// A busy seat that a guard holds still reads busy, so its hold escalates after silent_after.
 	hold := wait
@@ -837,7 +838,7 @@ func (w *watcher) ring(b box, steer bool) ringState {
 	if _, ok := a.Attention(screen, harness.Window{Ended: harness.Ended(data, st.Gen)}); ok {
 		return hold
 	}
-	if now, nid, err := w.seat(t, b.seat); err != nil || now.Gen != st.Gen || now.Retired || now.Attention != "" || nid.PID != id.PID || !nid.SameStart(id) || exists(w.seatPath(t, b.seat, "hold")) {
+	if now, nid, err := w.seatDir(t, b.seat).ReadSeat(); err != nil || now.Gen != st.Gen || now.Retired || now.Attention != "" || nid.PID != id.PID || !nid.SameStart(id) || exists(w.seatDir(t, b.seat).Hold()) {
 		return hold
 	}
 	w.off(func() { err = host.Ring(b.addr(), id) })
@@ -958,7 +959,7 @@ func (w *watcher) leadRead(g []*task.Task) (pane.LeadRinger, pane.Lead, [][]stri
 // alive is the state of seat b's pane, read off mu, with the ident that proves it; Unknown when
 // its seat or host cannot be read, or the seat is retired.
 func (w *watcher) alive(b box) (pane.Host, *task.Seat, pane.Ident, pane.State) {
-	st, id, err := w.seat(b.t, b.seat)
+	st, id, err := w.seatDir(b.t, b.seat).ReadSeat()
 	if err != nil || st.Retired {
 		return nil, st, id, pane.Unknown
 	}
@@ -989,18 +990,18 @@ func (w *watcher) undelivered(b box, why string, live bool, part string) {
 		w.undel[b.addr()] = w.sys.now()
 	}
 	mail := b.t.UnackedMail(b.seat)
-	names := task.UnreadMail(w.inbox(b), mail)
+	names := task.UnreadMail(w.seatDir(b.t, b.seat).Inbox(), mail)
 	why = strings.TrimSuffix(why, ".")
 	msg := fmt.Sprintf("messages to %s are undelivered: %s. Unread: %s.", b.addr(), why, names)
 	if part == "end" {
-		msg = fmt.Sprintf("messages to %s are undelivered: %s. Never read, in %s/: %s.", b.addr(), why, w.inbox(b), names)
+		msg = fmt.Sprintf("messages to %s are undelivered: %s. Never read, in %s/: %s.", b.addr(), why, w.seatDir(b.t, b.seat).Inbox(), names)
 	}
 	if live {
 		msg += " Look with munsu ls " + b.addr()
 	}
 	// The key comes from the mail itself, so a restarted watcher links the same one and runs
 	// no notice hook again; "held" adds its busy spell's start, so each spell gets its notice.
-	st, _, _ := w.seat(b.t, b.seat)
+	st, _, _ := w.seatDir(b.t, b.seat).ReadSeat()
 	sum := sha256.Sum256([]byte(strings.Join(mail, "\n")))
 	parts := []any{b.seat, st.Gen, hex.EncodeToString(sum[:6])}
 	if part != "" {

@@ -536,33 +536,10 @@ func (w *watcher) same(k *task.Task) bool {
 	return err == nil && t.UUID == k.UUID
 }
 
-func (w *watcher) path(t *task.Task, elem ...string) string {
-	return w.e.Home.Path(append([]string{"tasks", t.ID}, elem...)...)
-}
-
-func (w *watcher) seatPath(t *task.Task, seat string, elem ...string) string {
-	return w.path(t, append([]string{"seats", seat}, elem...)...)
-}
-
-// seatNames lists the task's seat dirs, the lead's excepted.
-func (w *watcher) seatNames(t *task.Task) []string {
-	ents, _ := os.ReadDir(w.path(t, "seats"))
-	var s []string
-	for _, d := range ents {
-		if d.IsDir() && d.Name() != "lead" {
-			s = append(s, d.Name())
-		}
-	}
-	return s
-}
-
-func (w *watcher) seat(t *task.Task, s string) (*task.Seat, pane.Ident, error) {
-	st, id := &task.Seat{}, pane.Ident{}
-	err := store.ReadYAML(w.seatPath(t, s, "seat.yaml"), 1<<20, st)
-	if err == nil {
-		err = store.ReadYAML(w.seatPath(t, s, "ident"), 1<<20, &id)
-	}
-	return st, id, err
+// seatDir is seat s's dir under tasks/<t.ID>, never under t's own dir, which a verify task or a
+// moved record changes.
+func (w *watcher) seatDir(t *task.Task, s string) task.SeatDir {
+	return task.SeatAt(task.TaskDir(w.e.Home, t.ID), s)
 }
 
 // box is an inbox: a seat's, or with seat "lead" a root task's lead.
@@ -588,8 +565,6 @@ func (w *watcher) toLead(t *task.Task, k, text string) {
 	}
 	w.notice(lb, k, text)
 }
-
-func (w *watcher) inbox(b box) string { return w.seatPath(b.t, b.seat, "inbox") }
 
 // notice is a core notice: post, then the notice hooks when it is first linked into the pane
 // lead's inbox.

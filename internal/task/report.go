@@ -41,12 +41,12 @@ func Status(e Env, text string, percent *int) error {
 	return err
 }
 
-// ReadStatus reads the rw/status in a seat's dir, which the seat may also write by hand: a file
-// that does not parse reads as none, the text keeps its first line within the cap, stripped of
-// control bytes, and a percent outside 0..100 is dropped.
-func ReadStatus(dir string) SeatStatus {
+// ReadStatus reads the rw/status in d, which the seat may also write by hand: a file that does
+// not parse reads as none, the text keeps its first line within the cap, stripped of control
+// bytes, and a percent outside 0..100 is dropped.
+func ReadStatus(d SeatDir) SeatStatus {
 	var s SeatStatus
-	if store.ReadYAML(SeatDir(dir).Status(), 1<<10, &s) != nil {
+	if store.ReadYAML(d.Status(), 1<<10, &s) != nil {
 		return SeatStatus{}
 	}
 	line, _, _ := strings.Cut(esc.Strip(s.Text), "\n")
