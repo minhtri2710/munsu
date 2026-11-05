@@ -785,7 +785,7 @@ func (a *app) form(fs ...huh.Field) error {
 }
 
 // offer is the installed plugins neither active nor disabled for project, "" for the defaults;
-// a dir with a built-in name is not offered: enable takes the built-in or refuses the name.
+// a dir with a built-in name is not offered: enable takes the built-in.
 func (a *app) offer(project string) []string {
 	c := a.e.Config
 	disabled := c.Plugins.Disabled
