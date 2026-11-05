@@ -240,9 +240,10 @@ func put(t *testing.T, files map[string]string) {
 	}
 }
 
-// TestSnapSweep runs snap-sweep.sh under a temp HOME with a stub ps that answers every lstart with
-// STUB_LSTART: a snapshot goes only when its .holder, a file in a real dir, names a numeric pid whose
-// start time is not the recorded one.
+// TestSnapSweep runs snap-sweep.sh under LC_ALL=en_US.UTF-8 TZ=ICT-7 and a temp HOME with a stub ps
+// that answers every lstart with STUB_LSTART, with $LC_ALL and $TZ appended unless they are C and
+// UTC0, the form chain.sh writes: a snapshot goes only when its .holder, a file in a real dir, names
+// a numeric pid whose start time is not the recorded one.
 func TestSnapSweep(t *testing.T) {
 	zsh, err := exec.LookPath("zsh")
 	if err != nil {
@@ -272,7 +273,7 @@ func TestSnapSweep(t *testing.T) {
 			if r.kind == "dirlink" {
 				real = filepath.Join(outside, "snap")
 			}
-			put(t, map[string]string{filepath.Join(bin, "ps"): "#!/bin/sh\necho \"$STUB_LSTART\"\n", filepath.Join(real, "x"): "", filepath.Join(home, ".cache", ".keep"): ""})
+			put(t, map[string]string{filepath.Join(bin, "ps"): "#!/bin/sh\n[ \"$LC_ALL/$TZ\" = C/UTC0 ] && echo \"$STUB_LSTART\" || echo \"$STUB_LSTART $LC_ALL $TZ\"\n", filepath.Join(real, "x"): "", filepath.Join(home, ".cache", ".keep"): ""})
 			if r.holder != "" {
 				rec := filepath.Join(real, ".holder")
 				if r.kind == "holderlink" {
@@ -293,7 +294,7 @@ func TestSnapSweep(t *testing.T) {
 				t.Fatal(err)
 			}
 			c := exec.Command(zsh, "-f", "lanes/snap-sweep.sh")
-			c.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "STUB_LSTART="+r.lstart)
+			c.Env = append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "LC_ALL=en_US.UTF-8", "TZ=ICT-7", "STUB_LSTART="+r.lstart)
 			out, err := c.CombinedOutput()
 			_, gone := os.Lstat(d)
 			_, realGone := os.Stat(filepath.Join(real, "x"))
@@ -510,9 +511,10 @@ func TestDarwinWrap(t *testing.T) {
 // TestLinux runs linux.sh with stub ssh and ps first on PATH under a temp HOME, from a copy of
 // lanes/ inside a throwaway repo. The stub ssh plays beos-max: colima ci, `docker ps` listing
 // $HOME/containers, `docker rm -f` and the lane run, whose rc is STUB_RUN; the stub ps answers
-// from $HOME/ps.tab ("pid field=$TZ value" lines, else "pid field= value"), else the real ps; every
-// row runs with TZ=ICT-7. A sweep row (run "") runs `linux.sh --sweep` with ci up and one
-// colima-ci holder or one container, a slot record fills both slots; a term row runs linux.sh for
+// from $HOME/ps.tab ("pid field= value" lines), else the real ps, and appends $LC_ALL and $TZ to an
+// lstart unless they are C and UTC0; every row runs with LC_ALL=en_US.UTF-8 TZ=ICT-7. A sweep row
+// (run "") runs `linux.sh --sweep` with ci up and one colima-ci holder or one container, a slot
+// record fills both slots; a term row runs linux.sh for
 // the commit with both slots held, TERMs its process group once it waits for a slot, and wants
 // LINUX EXIT=143; a chain row runs
 // linux.sh green for the commit, then `chain.sh <repo> <sha> t linux` with STUB_RUN=run, and
@@ -535,7 +537,6 @@ func TestLinux(t *testing.T) {
 		{"container whose runner is gone", "", "", "", box, "", 0, []string{"orphan container " + box, "docker rm " + box}, ""},
 		{"container of a live shell in no slot", "", "", "4100001 lstart= " + st + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
 		{"container whose slot records another start", "", "4100001\t" + st, "4100001 lstart= " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"docker rm " + box}, ""},
-		{"container of a held slot, run under another TZ", "", "4100001\t" + st, "4100001 lstart= " + st + "\n4100001 lstart=ICT-7 " + st2 + "\n4100001 comm= zsh\n", box, "", 0, []string{"colima stopped"}, "docker rm"},
 		{"TERM while waiting for a slot", "", "4100001\t" + st, "4100001 lstart= " + st + "\n", "", "term", 143, []string{"both munsu-linux slots held", "LINUX EXIT=143"}, "slot 1 of 2"},
 		{"holder of a live shell", "4100002", "", "4100002 comm= zsh\n", "", "", 0, []string{"live holders 4100002"}, "colima stopped"},
 		{"holder that is no shell", "4100002", "", "4100002 comm= sleep\n", "", "", 0, []string{"colima stopped"}, "live holders"},
@@ -553,8 +554,8 @@ func TestLinux(t *testing.T) {
 			files := map[string]string{
 				filepath.Join(home, "ps.tab"):     r.ps,
 				filepath.Join(home, "containers"): r.container,
-				filepath.Join(bin, "ps"): "#!/bin/sh\nk() { awk -v f=\"$1\" -v p=\"$2\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\"; }\n" +
-					"v=$(k \"$2$TZ\" \"$4\"); [ -n \"$v\" ] || v=$(k \"$2\" \"$4\")\n" +
+				filepath.Join(bin, "ps"): "#!/bin/sh\nv=$(awk -v f=\"$2\" -v p=\"$4\" '$1 == p && $2 == f { sub(/^[^ ]+ [^ ]+ /, \"\"); print }' \"$HOME/ps.tab\")\n" +
+					"[ \"$2\" != lstart= ] || [ \"$LC_ALL/$TZ\" = C/UTC0 ] || v=${v:+\"$v $LC_ALL $TZ\"}\n" +
 					"[ -n \"$v\" ] && { printf '%s\\n' \"$v\"; exit 0; }\nexec " + ps + " \"$@\"\n",
 				filepath.Join(bin, "ssh"): `#!/bin/sh
 for a; do c=$a; done
@@ -592,7 +593,7 @@ esac
 				}
 			}
 			put(t, files)
-			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN=0", "TZ=ICT-7")
+			env := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1", "STUB_RUN=0", "LC_ALL=en_US.UTF-8", "TZ=ICT-7")
 			git := exec.Command("sh", "-c", "git init -q && git -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -q --allow-empty -m x && git rev-parse HEAD")
 			git.Dir, git.Env = repo, env
 			o, err := git.Output()

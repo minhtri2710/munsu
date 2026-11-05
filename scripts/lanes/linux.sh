@@ -70,8 +70,9 @@ while (1) {
 PL
 )
 say() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$LOG"; }
-# quit writes the run's EXIT line and exits rc $1: every exit after the start line has that line.
-quit() { say "$EX EXIT=$1"; exit "$1"; }
+# quit writes the run's EXIT line and exits rc $1: every exit after the start line has that line,
+# and only one, so a signal between the two is ignored.
+quit() { trap '' TERM INT HUP; say "$EX EXIT=$1"; exit "$1"; }
 # R runs one sh command line on beos-max (its login shell is fish, so wrap in /bin/sh -c);
 # fish's startup noise goes to ssh's stderr, which is dropped; the command's own stderr is kept.
 R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max "/bin/sh -c 'export PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin; $1' 2>&1" 2>/dev/null; }
@@ -216,6 +217,9 @@ P=$!
 # A trapped signal interrupts wait, so the trap runs while the remote run is still going.
 wait $P
 rc=$?
+# The remote run is over, so a signal from here on has nothing to interrupt; ignoring it keeps
+# release() from running twice (its lock() would wait on its own mutex).
+trap '' TERM INT HUP
 [ $rc -eq 0 ] || R "$D rm -f $NAME" >>"$LOG"
 say "load at end (1 5 15 min): $(load)"
 release
