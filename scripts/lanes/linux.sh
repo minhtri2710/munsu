@@ -78,6 +78,7 @@ R() { ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o 
 ci() { R 'colima list -p ci 2>/dev/null' | awk '$1=="ci"{print $2}'; }
 mkdir -p "$ST/reports/munsu/linux" || exit 2
 say "=== linux.sh $MODE run, sha ${SHA:-none}, pid $$"
+trap 'quit 143' TERM INT HUP
 say "host beos-max, colima profile ci"
 R true || { say "ABORT: beos-max unreachable; the linux lane fails closed, the merge waits"; quit 4; }
 LK=$ST/locks/colima-ci
@@ -91,8 +92,11 @@ unlock() { rmdir "$MX"; }
 # pid+lstart holder only when all three move together.
 prune() { for f in "$LK"/holders/*; do [ -e "$f" ] || continue; case "$(ps -o comm= -p "${f##*/}" 2>/dev/null)" in (*sh) ;; (*) rm "$f";; esac; done; }
 SL=$ST/locks/munsu-linux-slots
+# lst prints pid $1's start time in one form whatever the caller's TZ and locale: a slot record
+# written by one run is read by another.
+lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
 # mine: a slot records runner pid $1 with the ps lstart that pid has now, so that runner holds it.
-mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(ps -o lstart= -p "$g" 2>/dev/null)" = "$s" ] && return 0; done; return 1; }
+mine() { for i in 1 2; do IFS='	' read -r g s < "$SL/$i/holder" 2>/dev/null && [ "$g" = "$1" ] && [ -n "$s" ] && [ "$(lst "$g")" = "$s" ] && return 0; done; return 1; }
 # orphans removes each munsu-linux-*-<pid> container whose runner holds no slot.
 orphans() {
   for c in $(R "$D ps -a --filter name=^munsu-linux- --format {{.Names}}"); do
@@ -122,7 +126,7 @@ SLOT=
 # (pid and ps lstart), or no process has that pid (a pid is not reused while its group lives).
 held() {
   IFS='	' read -r g s < "$1/holder" 2>/dev/null || return 1
-  now=$(ps -o lstart= -p "$g" 2>/dev/null)
+  now=$(lst "$g")
   [ "$now" = "$s" ] || { [ -z "$now" ] && perl -e 'exit !kill 0, -$ARGV[0]' "$g"; }
 }
 n=0
@@ -133,7 +137,7 @@ while :; do
     elif held "$SL/$i"; then continue
     else say "slot $i: holder group '$(tr '\t' ' ' < "$SL/$i/holder" 2>/dev/null)' has no live member; reclaimed"; rm -rf "${SL:?}/$i"; mkdir "$SL/$i"
     fi
-    printf '%s\t%s\n' $$ "$(ps -o lstart= -p $$)" > "$SL/$i/holder"; SLOT=$i; break
+    printf '%s\t%s\n' $$ "$(lst $$)" > "$SL/$i/holder"; SLOT=$i; break
   done
   unlock
   [ -n "$SLOT" ] && break
@@ -214,6 +218,5 @@ wait $P
 rc=$?
 [ $rc -eq 0 ] || R "$D rm -f $NAME" >>"$LOG"
 say "load at end (1 5 15 min): $(load)"
-say "LINUX EXIT=$rc"
 release
-exit $rc
+quit $rc

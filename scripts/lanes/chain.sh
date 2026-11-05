@@ -19,7 +19,7 @@ case $TAG in (''|*[!A-Za-z0-9._-]*) usage;; esac
 [ "$(git -C "$C" rev-parse --verify -q "$SHA^{commit}")" = "$SHA" ] || { echo "NO SUCH COMMIT"; exit 9; }
 "$H/snap-sweep.sh"
 mkdir -p "$HOME/.cache" && W=$(mktemp -d "$HOME/.cache/munsu-snap.XXXXXX") || exit 9; T=
-printf '%s\t%s\n' $$ "$(ps -o lstart= -p $$)" > "$W/.holder"
+printf '%s\t%s\n' $$ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p $$)" > "$W/.holder"
 # A normal exit or TERM/INT/HUP removes the snapshot (with its GOCACHE) and the e2e TMPDIR. A SIGKILL
 # skips the trap; the next chain sweeps that snapshot once its holder is gone.
 trap 'cd / && rm -rf "$W" ${T:+"$T"}' EXIT

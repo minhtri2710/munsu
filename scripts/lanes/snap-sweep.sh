@@ -13,6 +13,6 @@ for d in ${P}*; do
   IFS=$'\t' read -r pid start < "$d/.holder" || continue
   case $pid in (''|*[!0-9]*) continue;; esac
   [ -n "$start" ] || continue
-  [ "$(ps -o lstart= -p "$pid" 2>/dev/null)" = "$start" ] && continue
+  [ "$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null)" = "$start" ] && continue
   rm -rf "$d" && echo "swept $d (holder $pid gone)"
 done

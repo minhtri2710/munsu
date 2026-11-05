@@ -36,7 +36,9 @@ STDERR->autoflush(1);
 open my $TL, '>>', "$L/teardown.log" or die "teardown.log: $!\n";
 $TL->autoflush(1);
 sub note { my $l = strftime("%FT%TZ", gmtime) . " $id @_\n"; print $TL $l; print STDERR $l }
-sub lstart { my $p = shift; my $s = `/bin/ps -o lstart= -p $p 2>/dev/null`; chomp $s; $s }
+# lstart is in one form whatever TZ and LC_* (ssh passes the runner's LC_*): a sweep reads the
+# records an earlier run wrote.
+sub lstart { my $p = shift; my $s = `LC_ALL=C TZ=UTC0 /bin/ps -o lstart= -p $p 2>/dev/null`; chomp $s; $s }
 # rec writes pid, its ps lstart and an optional id; readrec returns pid, lstart and id.
 sub rec { my ($f, $p, $i) = @_; open my $h, '>', $f or die "$f: $!\n"; print $h join("\t", $p, lstart($p), $i // ()) . "\n"; close $h }
 sub readrec { my $f = shift; open my $h, '<', $f or return; my $l = <$h> // ''; chomp $l; my ($p, $s, $i) = split /\t/, $l, 3; ($p // '') =~ /\A[0-9]+\z/ && $p > 1 && ($s // '') ne '' ? ($p, $s, $i // '') : () }

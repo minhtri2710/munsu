@@ -29,11 +29,14 @@ say "sha $SHA part $PART, host beos-max ~/munsu-lanes"
 ssh -q -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=4 beos-max true 2>/dev/null || { say "ABORT: beos-max unreachable; the darwin lane fails closed"; say "DARWIN EXIT=4"; exit 4; }
 LK=$HOME/.paseo/locks/munsu-darwin
 MX=$LK.mutex
-ME="$$	$(ps -o lstart= -p $$)"
+# lst prints pid $1's start time in one form whatever the caller's TZ and locale: another run reads
+# the holder record.
+lst() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null; }
+ME="$$	$(lst $$)"
 mkdir -p "$HOME/.paseo/locks"
 lock() { m=0; until mkdir "$MX" 2>/dev/null; do m=$((m+1)); [ $m -gt 900 ] && { say "ABORT: $MX held 15m"; say "DARWIN EXIT=3"; exit 3; }; sleep 1; done; }
 unlock() { rmdir "$MX"; }
-live() { [ -f "$LK/holder" ] && IFS='	' read -r p s < "$LK/holder" && [ -n "$p" ] && [ "$(ps -o lstart= -p "$p" 2>/dev/null)" = "$s" ]; }
+live() { [ -f "$LK/holder" ] && IFS='	' read -r p s < "$LK/holder" && [ -n "$p" ] && [ "$(lst "$p")" = "$s" ]; }
 n=0
 while :; do
   lock
