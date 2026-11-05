@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,6 +11,7 @@ import (
 	"testing/iotest"
 
 	"github.com/minhtri2710/munsu/internal/harness"
+	"github.com/minhtri2710/munsu/internal/layout"
 	"github.com/minhtri2710/munsu/internal/store"
 	"github.com/minhtri2710/munsu/internal/ui"
 )
@@ -230,10 +232,10 @@ func TestLayoutWrites(t *testing.T) {
 		t.Errorf("copy.yaml:\n%s", data)
 	}
 
-	// Accessible huh, role w: harness 4 toggles pi, 0 ends; count, access and hand-in kept;
+	// Accessible huh, roles in name order. Role r: harness none; count x, refused, then 2; the
+	// rest kept; no copy. Role w: harness 4 toggles pi, 0 ends; count, access and hand-in kept;
 	// model opus; effort 4 = high after default, low, medium; prompt kept; copy it, yes.
-	// Role r: harness none; count 2; the rest kept; no copy.
-	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("4\n0\n\n\n\nopus\n4\n\ny\n0\n2\n\n\n\n\n\n\n")), true, true
+	r.a.in, r.a.prompt, r.a.accessible = iotest.OneByteReader(strings.NewReader("0\nx\n2\n\n\n\n\n\n\n4\n0\n\n\n\nopus\n4\n\ny\n")), true, true
 	out = runLayout(t, r, "edit", "mine")
 	want := `# my team
 name: mine
@@ -252,12 +254,50 @@ roles:
 	if want := verifySteps("mine", "app", "claude", "app", "pi", "web", "omp"); !reflect.DeepEqual(out.Next, want) {
 		t.Errorf("edit: next %q, want %q", out.Next, want)
 	}
+	if !strings.Contains(r.out.String(), `count "x" is not a whole number`) {
+		t.Errorf("count x: no refusal in\n%s", r.out.String())
+	}
 
 	// Keeping every answer changes nothing and writes nothing.
-	r.a.in = iotest.OneByteReader(strings.NewReader("0\n\n\n\n\n\n\n0\n\n\n\n\n\n\n\n"))
+	r.a.in = iotest.OneByteReader(strings.NewReader("0\n\n\n\n\n\n\n\n0\n\n\n\n\n\n\n"))
 	if out = runLayout(t, r, "edit", "mine"); out.Changed || out.Next == nil || len(out.Next) != 0 {
 		t.Errorf("unchanged edit: %+v", out)
 	}
+
+	// The form writes through no alias: a's model is anchored and b's aliases it, or not; role b
+	// is an alias of a's mapping. Each role keeps every answer but the one given.
+	keep := "0\n\n\n\n\n\n\n\n"
+	for _, c := range []struct {
+		name, body, in string
+		want           map[string]string
+	}{
+		{"anchored model", "name: anc\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: &m opus}\n" +
+			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: *m}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
+			map[string]string{"a": "1 sonnet", "b": "1 opus"}},
+		{"plain model", "name: anc\nroles:\n  a: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md, model: opus}\n" +
+			"  b: {harness: claude, count: 1, access: read, prompt: reviewer.md, model: opus}\n", "0\n\n\n\nsonnet\n\n\n\n" + keep,
+			map[string]string{"a": "1 sonnet", "b": "1 opus"}},
+		{"aliased role", "name: ali\nroles:\n  a: &c {harness: claude, count: 1, access: read, prompt: reviewer.md}\n  b: *c\n" +
+			"  w: {harness: claude, count: 1, access: write, hand_in: true, prompt: soldier.md}\n", keep + "0\n2\n\n\n\n\n\n\n" + keep,
+			map[string]string{"a": "1 ", "b": "2 ", "w": "1 "}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			write(t, filepath.Join(dir, "alias.yaml"), []byte(c.body))
+			r.a.in = iotest.OneByteReader(strings.NewReader(c.in))
+			if out := runLayout(t, r, "edit", "alias"); !out.Changed {
+				t.Errorf("unchanged: %+v", out)
+			}
+			l, err := layout.Load("alias", dir)
+			got := map[string]string{}
+			for n, role := range l.Roles {
+				got[n] = fmt.Sprint(role.Count, " ", role.Model)
+			}
+			if data, _ := os.ReadFile(filepath.Join(dir, "alias.yaml")); err != nil || !reflect.DeepEqual(got, c.want) {
+				t.Errorf("roles %v %v, want %v:\n%s", got, err, c.want, data)
+			}
+		})
+	}
+	os.Remove(filepath.Join(dir, "alias.yaml"))
 
 	// The form cannot edit a file that does not parse, and names the whole-file edits.
 	write(t, filepath.Join(dir, "broken.yaml"), []byte("{"))

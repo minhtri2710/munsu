@@ -271,8 +271,15 @@ type Role struct {
 	Model, Effort string `yaml:",omitempty"`
 }
 
-// Names decodes one name or a list of names.
+// Names decodes and encodes one name as a scalar, more as a list.
 type Names []string
+
+func (n Names) MarshalYAML() (any, error) {
+	if len(n) == 1 {
+		return n[0], nil
+	}
+	return []string(n), nil
+}
 
 func (n *Names) UnmarshalYAML(v *yaml.Node) error {
 	if v.Kind == yaml.ScalarNode {
@@ -421,11 +428,8 @@ func (updateConfig) Is(target error) bool { return target == ErrUpdateConfig }
 
 func (e updateConfig) Unwrap() error { return e.error }
 
-// UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes the
-// result when it differs. Only the values change sets differ in the file: its flow style,
-// comments and aliases stay, though the encoder may re-indent it and drop blank lines. An alias
-// whose value no longer matches its anchor is written out in full. A change error writes
-// nothing and is returned as is.
+// UpdateConfig applies change to config.yaml as it is now, under LockConfig, and writes it
+// through EditYAML when that changes it. A change error writes nothing and is returned as is.
 func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) {
 	l, err := LockConfig(h)
 	if err != nil {
@@ -437,13 +441,12 @@ func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) 
 	if errors.Is(err, fs.ErrNotExist) {
 		err = nil
 	}
-	var c *Config
-	var doc, before, after yaml.Node
+	var before, c *Config
 	if err == nil {
-		c, err = ParseConfig(h, data)
+		before, err = ParseConfig(h, data)
 	}
 	if err == nil {
-		err = cmp.Or(yaml.Unmarshal(data, &doc), before.Encode(c))
+		c, err = ParseConfig(h, data)
 	}
 	if err != nil {
 		return false, updateConfig{err}
@@ -451,30 +454,42 @@ func UpdateConfig(h Home, change func(*Config) error) (changed bool, err error) 
 	if err := change(c); err != nil {
 		return false, err
 	}
-	if err := after.Encode(c); err != nil {
+	out, err := EditYAML(data, before, c)
+	if err == nil && !bytes.Equal(out, data) {
+		changed, err = true, WriteFile(path, out, 0o600)
+	}
+	if err != nil {
 		return false, updateConfig{err}
 	}
-	if sameNode(&before, &after) {
-		return false, nil
+	return changed, nil
+}
+
+// EditYAML writes into data, a YAML document whose value encodes as before, only the values
+// that differ in after: its flow style, comments and aliases stay, though the encoder may
+// re-indent it and drop blank lines. An alias whose value no longer matches its anchor is
+// written out in full. data is returned as is when before and after encode the same.
+func EditYAML(data []byte, before, after any) ([]byte, error) {
+	var doc, was, now yaml.Node
+	if err := cmp.Or(yaml.Unmarshal(data, &doc), was.Encode(before), now.Encode(after)); err != nil {
+		return nil, err
+	}
+	if sameNode(&was, &now) {
+		return data, nil
 	}
 	if len(doc.Content) == 0 {
 		doc.Kind, doc.Content = yaml.DocumentNode, []*yaml.Node{{Kind: yaml.MappingNode}}
 	}
 	var aliases []yaml.Node
 	expand(&doc, &aliases)
-	mergeNode(doc.Content[0], &before, &after)
+	mergeNode(doc.Content[0], &was, &now)
 	restore(&doc, aliases)
 	var b bytes.Buffer
 	enc := yaml.NewEncoder(&b)
 	enc.SetIndent(indentOf(doc.Content[0]))
-	err = enc.Encode(&doc)
-	if err == nil {
-		err = WriteFile(path, b.Bytes(), 0o600)
+	if err := enc.Encode(&doc); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return false, updateConfig{err}
-	}
-	return true, nil
+	return b.Bytes(), nil
 }
 
 // expand makes each alias under n a copy of its anchor's node with no anchor, so an edit reaches

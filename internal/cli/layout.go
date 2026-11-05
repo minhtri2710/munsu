@@ -21,7 +21,6 @@ import (
 	"github.com/minhtri2710/munsu/internal/task"
 	"github.com/minhtri2710/munsu/internal/ui"
 	"github.com/spf13/cobra"
-	"go.yaml.in/yaml/v3"
 )
 
 var layoutNameRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
@@ -49,17 +48,19 @@ func (a *app) layoutWriteCmds() []*cobra.Command {
 		if errors.Is(err, layout.ErrNoLayout) {
 			return err
 		}
-		doc, err := layoutDoc(data, err)
+		var l *layout.Layout
+		if err == nil {
+			l, err = layout.Parse(data)
+		}
 		if err != nil {
 			return fmt.Errorf("layout %s: %w; fix it, then run munsu check", from, err)
 		}
-		root := doc.Content[0]
-		if v := mapValue(root, "name"); v != nil {
-			setNode(v, str(name))
-		} else {
-			root.Content = append([]*yaml.Node{str("name"), str(name)}, root.Content...)
+		named := *l
+		named.Name = name
+		if data, err = store.EditYAML(data, l, &named); err != nil {
+			return err
 		}
-		return a.writeLayout(name, nil, doc, "munsu layout new "+name+" --from "+from)
+		return a.writeLayout(name, nil, data, "munsu layout new "+name+" --from "+from)
 	}}
 	add.Flags().StringVar(&from, "from", "solo", "layout to copy")
 	var editor bool
@@ -157,27 +158,12 @@ func (a *app) checkLayout(name string) func([]byte) (errs, warns []string) {
 	return func(data []byte) ([]string, []string) { return task.CheckLayout(a.e, name, data) }
 }
 
-// layoutDoc decodes data, read with err, as a YAML document whose root is a mapping.
-func layoutDoc(data []byte, err error) (*yaml.Node, error) {
-	doc := &yaml.Node{}
-	if err == nil {
-		err = yaml.Unmarshal(data, doc)
-	}
-	if err == nil && (len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode) {
-		err = errors.New("not a YAML mapping")
-	}
-	return doc, err
-}
-
-// layoutForm asks each role's keys and writes the keys the Human changed into the layout's
-// YAML, so its comments stay. disk is the user file's bytes, nil when data is the built-in's.
+// layoutForm asks each role's keys, in name order, and writes the keys the Human changed into
+// the layout's YAML through store.EditYAML. disk is the user file's bytes, nil when data is the
+// built-in's.
 func (a *app) layoutForm(name string, disk, data []byte) error {
 	again := "munsu layout edit " + name
 	l, err := layout.Parse(data)
-	var doc *yaml.Node
-	if err == nil {
-		doc, err = layoutDoc(data, nil)
-	}
 	if err != nil {
 		return fmt.Errorf("layout %s: %w; fix it with %s --file PATH, PATH holding the whole fixed layout, or with --editor, then run munsu check", name, err, again)
 	}
@@ -191,13 +177,9 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 			}
 		}
 	}()
-	changed := false
-	roles := mapValue(doc.Content[0], "roles")
-	for i := 0; roles != nil && i+1 < len(roles.Content); i += 2 {
-		rn, node := roles.Content[i].Value, roles.Content[i+1]
-		if node.Kind != yaml.MappingNode {
-			continue
-		}
+	edited := *l
+	edited.Roles = maps.Clone(l.Roles)
+	for _, rn := range slices.Sorted(maps.Keys(l.Roles)) {
 		r, title := l.Roles[rn], "Role "+esc.Strip(rn)
 		hs := []string(slices.Clone(r.Harness))
 		if err := a.form(a.harnessField(title+": harnesses (none: config.yaml's or the lead's)", &hs)); err != nil {
@@ -211,7 +193,13 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 			access = append(access, r.Access)
 		}
 		fields := []huh.Field{huh.NewNote().Title(title),
-			huh.NewInput().Title("Count").Value(&count),
+			// An empty count keeps the role's: the accessible form reads an empty line as the default.
+			huh.NewInput().Title("Count").Value(&count).Validate(func(s string) error {
+				if _, err := strconv.Atoi(strings.TrimSpace(s)); s != "" && err != nil {
+					return fmt.Errorf("count %q is not a whole number", s)
+				}
+				return nil
+			}),
 			huh.NewSelect[string]().Title("Access").Options(huh.NewOptions(access...)...).Value(&n.Access),
 			huh.NewConfirm().Title("Hand-in").Value(&n.HandIn)}
 		fields = append(fields, a.modelEffort(n.Harness, &n.Model, &n.Effort)...)
@@ -240,58 +228,32 @@ func (a *app) layoutForm(name string, disk, data []byte) error {
 			}
 			n.Prompt = target
 		}
-		set := func(key string, was, now string, v *yaml.Node) {
-			if was != now {
-				setKey(node, key, v)
-				changed = true
-			}
+		if c, err := strconv.Atoi(strings.TrimSpace(count)); err == nil {
+			n.Count = c
 		}
-		var hv *yaml.Node
-		switch len(n.Harness) {
-		case 0:
-		case 1:
-			hv = str(n.Harness[0])
-		default:
-			hv = &yaml.Node{Kind: yaml.SequenceNode, Style: yaml.FlowStyle}
-			for _, h := range n.Harness {
-				hv.Content = append(hv.Content, str(h))
-			}
-		}
-		set("harness", fmt.Sprint(r.Harness), fmt.Sprint(n.Harness), hv)
-		set("count", strconv.Itoa(r.Count), count, &yaml.Node{Kind: yaml.ScalarNode, Value: count})
-		set("access", r.Access, n.Access, orNil(n.Access))
-		var hand *yaml.Node
-		if n.HandIn {
-			hand = &yaml.Node{Kind: yaml.ScalarNode, Value: "true"}
-		}
-		set("hand_in", strconv.FormatBool(r.HandIn), strconv.FormatBool(n.HandIn), hand)
-		set("model", r.Model, n.Model, orNil(n.Model))
-		set("effort", r.Effort, n.Effort, orNil(n.Effort))
-		set("prompt", r.Prompt, n.Prompt, orNil(n.Prompt))
+		edited.Roles[rn] = n
 	}
-	if !changed {
+	out, err := store.EditYAML(data, l, &edited)
+	if err != nil {
+		return err
+	}
+	if bytes.Equal(out, data) {
 		a.layoutWrote(name, false)
 		return nil
 	}
-	if err := a.writeLayout(name, disk, doc, again); err != nil {
+	if err := a.writeLayout(name, disk, out, again); err != nil {
 		return err
 	}
 	written = true
 	return nil
 }
 
-// writeLayout writes doc as layout name only if munsu check passes on it and the user file
+// writeLayout writes data as layout name only if munsu check passes on it and the user file
 // still holds disk, then prints the next steps. again is the command that redoes the write.
-func (a *app) writeLayout(name string, disk []byte, doc *yaml.Node, again string) error {
-	var b bytes.Buffer
-	enc := yaml.NewEncoder(&b)
-	enc.SetIndent(2)
-	if err := enc.Encode(doc); err != nil {
-		return err
-	}
+func (a *app) writeLayout(name string, disk, data []byte, again string) error {
 	path := a.layoutPath(name)
-	same, refused, err := writeIfSame(a.e.Home, path, disk, b.Bytes(), func() error {
-		return a.passesCheck(path, a.checkLayout(name), b.Bytes(), "fix them, then run "+again+" again")
+	same, refused, err := writeIfSame(a.e.Home, path, disk, data, func() error {
+		return a.passesCheck(path, a.checkLayout(name), data, "fix them, then run "+again+" again")
 	})
 	if refused != nil {
 		return refused
@@ -324,47 +286,4 @@ func (a *app) layoutWrote(name string, changed bool) {
 			fmt.Fprintln(w, a.r().Footer(nil, steps))
 		}
 	})
-}
-
-func str(v string) *yaml.Node { return &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: v} }
-
-// orNil is a string node for v, or nil, which drops the key, when v is empty.
-func orNil(v string) *yaml.Node {
-	if v == "" {
-		return nil
-	}
-	return str(v)
-}
-
-// mapValue is the value of key in mapping m, or nil.
-func mapValue(m *yaml.Node, key string) *yaml.Node {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
-		}
-	}
-	return nil
-}
-
-// setKey sets key in mapping m to v in its place, keeping its comments, or drops it when v is
-// nil; a new key goes last.
-func setKey(m *yaml.Node, key string, v *yaml.Node) {
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			if v == nil {
-				m.Content = slices.Delete(m.Content, i, i+2)
-			} else {
-				setNode(m.Content[i+1], v)
-			}
-			return
-		}
-	}
-	if v != nil {
-		m.Content = append(m.Content, str(key), v)
-	}
-}
-
-// setNode gives n v's value, keeping n's comments and position.
-func setNode(n, v *yaml.Node) {
-	n.Kind, n.Style, n.Tag, n.Value, n.Content, n.Alias = v.Kind, v.Style, v.Tag, v.Value, v.Content, nil
 }
